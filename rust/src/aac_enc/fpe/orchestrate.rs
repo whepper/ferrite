@@ -27,13 +27,18 @@
 //! stage runs the FPE-owned composite mirror
 //! ([`super::thresholds::advance_thresholds`]) instead of the Q31
 //! composite `psy::advance_thresholds`; the mirror owns the sequencing
-//! and integration boundary while every value stage still delegates to
-//! the existing Q31 kernels (clip/spreading/PCM floor, pre-echo), so the
-//! swap is zero value change. Every other value calculation still calls
-//! the existing Q31 kernels (MS energies), whose stored-int / f64-Ld
-//! results pass through unchanged. The integer raw energy sums are still
-//! computed — they feed ONLY the maxNrg/finalShift representation
-//! decision (ADR-0005).
+//! and integration boundary. Since M4.3 (FPE-4.1b) the mirror's clip
+//! stage is FPE-native ([`super::thresholds::clip_cap_f`]: fraction
+//! restart, f64 `min`, single `05` §7 boundary round — a capped band can
+//! sit one stored LSB above the Q31 arithmetic-shift floor, the
+//! documented M4.3 numerical difference); the remaining value stages
+//! still delegate to the unchanged Q31 kernels (spreading, spread-energy
+//! copy, PCM floor, pre-echo). The Q31 kernels remain the production
+//! default and the numerical reference for every delegated stage. Every
+//! other value calculation still calls the existing Q31 kernels (MS
+//! energies), whose stored-int / f64-Ld results pass through unchanged.
+//! The integer raw energy sums are still computed — they feed ONLY the
+//! maxNrg/finalShift representation decision (ADR-0005).
 //!
 //! **M2 pass-through semantics** (still authoritative for every kernel not
 //! yet floated): no fraction conversion, no rounding, no rescaling is
@@ -58,7 +63,7 @@
 //! | Rescale: raw energies + joint maxNrg | `psy.rs:687-733` | `band_nrg.cpp:140-184` |
 //! | zero_elem shortcut / rescale_shifts / re-shift + thr init / repr shift | `psy.rs:734-811` | `psy_main.cpp:669-749` |
 //! | TNS detect / sync / active-OR / encode+recompute / overflow rescale | `psy.rs:813-963` | `psy_main.cpp:766-920` |
-//! | Threshold advance — FPE-owned mirror `super::thresholds::advance_thresholds` (M4.2), value stages delegated | `psy.rs:965-1006` | `psy_main.cpp:922-1019` |
+//! | Threshold advance — FPE-owned mirror `super::thresholds::advance_thresholds` (M4.2; M4.3 FPE-native clip, remaining stages Q31-delegated) | `psy.rs:965-1006` | `psy_main.cpp:922-1019` |
 //! | MS energies + stale-on-short Ld history | `psy.rs:1008-1057` | `psy_main.cpp:1021-1037` |
 //! | Grouping + output assembly | `psy.rs:1059-1129` | `psy_main.cpp:1039-1130` |
 //!
@@ -88,11 +93,15 @@ use super::thresholds::{advance_thresholds, init_threshold_f};
 /// f64 `E_f·C_RATIO_F` product boundary-quantized at the §7 boundary; from
 /// M4.2 (A-13 seam) the threshold-advance stage runs the FPE-owned
 /// composite mirror `super::thresholds::advance_thresholds` (sequencing
-/// FPE-owned, value stages still Q31-delegated, zero value change). Every
-/// other value kernel still delegates to Q31 and passes its results through
-/// unchanged, so representation fields and mutated spectra remain exact and
-/// the remaining value fields move only through the replaced energy and
-/// threshold values.
+/// FPE-owned); since M4.3 (FPE-4.1b) that mirror's clip stage is FPE-native
+/// (`super::thresholds::clip_cap_f`, with the documented one-stored-LSB
+/// rounding difference on capped bands), while its spreading, spread-energy
+/// copy, PCM-floor and pre-echo stages still delegate to the unchanged Q31
+/// kernels — which remain the production default and the numerical
+/// reference. Every other value kernel still delegates to Q31 and passes
+/// its results through unchanged, so representation fields and mutated
+/// spectra remain exact and the remaining value fields move only through
+/// the replaced energy and threshold values.
 pub(super) fn process_pair(
     left: &mut FpeChannel,
     right: Option<&mut FpeChannel>,
@@ -621,8 +630,11 @@ pub(super) fn process_pair(
     // --- Threshold advance per channel (`psy.rs:965-1006`,
     // psy_main:922-1019 minus MS). M4.2 (A-13 seam): the FPE-owned
     // composite mirror `super::thresholds::advance_thresholds` owns the
-    // sequencing; every value stage still delegates to the Q31 kernels it
-    // called before the swap (zero value change). `spread_*` placeholders
+    // sequencing. M4.3 (FPE-4.1b): the clip stage inside it is FPE-native
+    // (`clip_cap_f`, documented one-stored-LSB rounding difference); the
+    // spreading, spread-energy copy, PCM-floor and pre-echo stages still
+    // delegate to the unchanged Q31 kernels (the production default and
+    // numerical reference). `spread_*` placeholders
     // are fully overwritten per band by the advance mirror, reset here to
     // the exact former zeros and exact length. ---
     ws.spread_l.resize(n_win_l, Vec::new());

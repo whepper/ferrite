@@ -48,6 +48,23 @@
 //! The tests deliberately do not touch clip/spreading/PCM-floor/pre-echo
 //! numerical behaviour (M4.3–M4.5, M5, M6), do not widen any tolerance, and
 //! do not rebaseline any historical pin.
+//!
+//! **Historical-evidence status after M4.3 (FPE-4.1b):** three assertions in
+//! this file — `m42_psy_boundary_corpus_pins`,
+//! `m42_mirror_matches_q31_composite_on_the_state_matrix` and
+//! `m42_clip_and_floor_stages_delegate_to_q31_kernels` — pin the M4.2
+//! zero-value-change contract "the mirror delegates the clip stage to the
+//! Q31 `clip_cap` kernel". M4.3 replaced that delegation with the
+//! FPE-native `clip_cap_f` (documented +1-stored-LSB rounding difference),
+//! so these three assertions hold on the **M4.2 implementation** and no
+//! longer hold on M4.3. They are preserved unchanged as historical M4.2
+//! evidence and quarantined via `#[ignore]` (M43-R1): they are not active
+//! M4.3 regressions, and their pins and expectations are not modified,
+//! regenerated, or replaced. To verify the M4.2 evidence, check out the
+//! M4.2 baseline (`bacbefb`), where all three run in the default suite and
+//! pass; on this tree run them explicitly with `cargo test -- --ignored`
+//! only to observe the characterized M4.3 difference. The active M4.3
+//! regression coverage for the clip stage lives in `m4_3_clip_cap.rs`.
 
 use super::*;
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
@@ -543,7 +560,17 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// `f64::log2`/libm) and is enforced on the reference platform only;
 /// frame counts and the 2,662-frame corpus accounting are pinned on
 /// every target.
+///
+/// **Historical M4.2 evidence (M43-R1 quarantine):** this pin asserts the
+/// M4.2 zero-value-change contract against the M4.2 implementation and is
+/// intended to be verified on the M4.2 baseline (`bacbefb`), where it
+/// passes. M4.3's FPE-native clip stage (documented +1-stored-LSB
+/// rounding difference on capped bands) changes the psy-boundary digests,
+/// so the pin no longer holds on the M4.3 implementation; it is ignored
+/// here, preserved verbatim, and is not a successor pin (the active M4.3
+/// coverage lives in `m4_3_clip_cap.rs`).
 #[test]
+#[ignore = "historical M4.2 evidence: holds on the M4.2 baseline (bacbefb), superseded by the M4.3 FPE clip kernel — see the M43-R1 note in this file's module doc"]
 fn m42_psy_boundary_corpus_pins() {
     let corpus = [
         "silence-stereo",
@@ -726,7 +753,19 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
 /// this matrix (pre-echo control is stateful, `energyShift` accumulates
 /// across windows, the STOP/START resets bracket `control`), so exact
 /// equality everywhere is the ordering/no-skip/no-double gate.
+///
+/// **Historical M4.2 evidence (M43-R1 quarantine):** this exact-equality
+/// gate asserts the M4.2 zero-value-change contract (Q31 clip delegation)
+/// and is intended to be verified on the M4.2 baseline (`bacbefb`), where
+/// it passes. M4.3's FPE-native clip stage makes capped bands sit +1
+/// stored LSB above the Q31 arithmetic-shift floor (the documented M4.3
+/// numerical difference), so exact equality no longer holds on the M4.3
+/// implementation; the matrix is ignored here and preserved verbatim. The
+/// active M4.3 characterization of the same matrix (exact when no band
+/// is capped, bounded `0/+1` at the clip stage, bit-exact spread lane)
+/// lives in `m4_3_clip_cap.rs`.
 #[test]
+#[ignore = "historical M4.2 evidence: holds on the M4.2 baseline (bacbefb), superseded by the M4.3 FPE clip kernel — see the M43-R1 note in this file's module doc"]
 fn m42_mirror_matches_q31_composite_on_the_state_matrix() {
     let tables = tables_48k();
     let configs: [(&crate::aac_enc::sfb::SfbConfig, bool, usize); 2] =
@@ -894,7 +933,20 @@ fn lfe_advance(
 /// is covered by the state matrix against the composite). A clip stage
 /// that did not use `clip_cap`, or a floor with the wrong accumulated
 /// shift, fails here.
+///
+/// **Historical M4.2 evidence (M43-R1 quarantine):** this delegation
+/// signature asserts the M4.2 zero-value-change contract (the mirror's
+/// clip stage is the Q31 `clip_cap` law, floor semantics included) and is
+/// intended to be verified on the M4.2 baseline (`bacbefb`), where it
+/// passes. M4.3 replaced the clip delegation with the FPE-native
+/// `clip_cap_f` and the `05` §7 boundary round, so a capped band can sit
+/// +1 stored LSB above the Q31 arithmetic-shift floor (the documented
+/// M4.3 numerical difference) and this signature no longer holds on the
+/// M4.3 implementation; it is ignored here and preserved verbatim. The
+/// active M4.3 coverage of the same law (Q31-floor ≤ FPE cap ≤ floor+1,
+/// hand-law integration tests) lives in `m4_3_clip_cap.rs`.
 #[test]
+#[ignore = "historical M4.2 evidence: holds on the M4.2 baseline (bacbefb), superseded by the M4.3 FPE clip kernel — see the M43-R1 note in this file's module doc"]
 fn m42_clip_and_floor_stages_delegate_to_q31_kernels() {
     let tables = tables_48k();
     for (conf, short, n_win) in [
