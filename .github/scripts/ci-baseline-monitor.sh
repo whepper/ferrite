@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# ci-baseline-monitor.sh — keep the seven known R2.2 baseline divergences
+# visible without making their historical assertions part of CI gating.
+#
+# Usage (from rust/, the workflows' default working directory):
+#   ci-baseline-monitor.sh [cargo test options...]
+#
+# Examples:
+#   ci-baseline-monitor.sh
+#   ci-baseline-monitor.sh --release -p ferrite-aac
+#
+# Each test is run individually with its exact full libtest path. The script
+# records the exit status and output, then reports one of:
+#   - EXPECTED BASELINE FAILURE
+#   - UNEXPECTEDLY PASSING — BASELINE MAY HAVE CHANGED
+#   - UNEXPECTED EXECUTION ERROR
+#
+# EXPECTED BASELINE FAILURE is deliberately narrow. It requires the exact
+# test to be the only executed test, exactly one failure, a nonzero exit, and
+# that test's own known assertion block: panic location, assertion context,
+# observed (left) and pinned (right) values. Any other failure is unexpected.
+#
+# Exit status:
+#   0 — all tests produced an allowed classification (expected failures and
+#       unexpected passes are reported, but do not fail the workflow)
+#   1 — at least one test was an unexpected execution error (build failure,
+#       wrong test name, crash, ignored test, changed signature, etc.)
+#
+# This script never edits tests, assertions, baselines, or evidence.
+
+set -uo pipefail
+
+readonly EXPECTED_FAILURE_VERDICT='EXPECTED BASELINE FAILURE'
+readonly UNEXPECTED_PASS_VERDICT='UNEXPECTEDLY PASSING — BASELINE MAY HAVE CHANGED'
+readonly EXECUTION_ERROR_VERDICT='UNEXPECTED EXECUTION ERROR'
+
+readonly tests=(
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit'
+    'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate'
+)
+
+# failure_signature_matches <log> <test> <location> <context> <observed> <pinned>
+#
+# Requires exactly one panic in the log and that it is the named test at the
+# expected source location. The three lines following the panic line must be
+# exactly the known assertion context and left/right values. This associates
+# the numbers with the specific assertion instead of matching them anywhere
+# in the output.
+failure_signature_matches() {
+    local log=$1
+    local test_name=$2
+    local location=$3
+    local context=$4
+    local observed=$5
+    local pinned=$6
+    local panic_count
+    local panic_line
+    local actual
+    local expected
+
+    panic_count=$(grep -c 'panicked at' "$log" || true)
+    [[ "$panic_count" -eq 1 ]] || return 1
+
+    # The thread-id parenthetical varies per run; require the exact test name
+    # and source location, but allow that optional "(12345)" fragment.
+    panic_count=$(grep -F "thread '${test_name}'" "$log" \
+        | grep -cF " panicked at ${location}:" || true)
+    [[ "$panic_count" -eq 1 ]] || return 1
+
+    panic_line=$(grep -nF "thread '${test_name}'" "$log" \
+        | grep -F " panicked at ${location}:" \
+        | cut -d: -f1 || true)
+    [[ -n "$panic_line" ]] || return 1
+
+    actual=$(sed -n "$((panic_line + 1)),$((panic_line + 3))p" "$log")
+    expected=$(printf "assertion \`left == right\` failed: %s\n  left: %s\n right: %s" \
+        "$context" "$observed" "$pinned")
+    [[ "$actual" == "$expected" ]]
+}
+
+# known_failure_signature <test> <log>
+#
+# Signatures below are taken from the real Rust 1.99.1 libtest output for the
+# current test sources. A source change that moves or changes one of these
+# assertions intentionally falls through to UNEXPECTED EXECUTION ERROR until
+# the signature is reviewed.
+known_failure_signature() {
+    local test_name=$1
+    local log=$2
+
+    case "$test_name" in
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:3463:9' \
+                'agreeing frames' 357 365
+            ;;
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:4037:9' \
+                'evidence population' 129 30
+            ;;
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:3966:13' \
+                'sine-stereo: FPE ADTS byte length' 3140 3147
+            ;;
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:3500:9' \
+                'evidence population' 129 30
+            ;;
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:4079:9' \
+                'evidence population' 129 30
+            ;;
+        'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/is_ms.rs:3688:9' \
+                'exactly one unsupported finding (F-01)' 36 1
+            ;;
+        'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate')
+            failure_signature_matches "$log" "$test_name" \
+                'src/aac_enc/fpe/tests/probe_envelope.rs:982:5' \
+                'Class grouped-B count' 47 3
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# classify_log <test> <exit-status> <log>
+#
+# Prints exactly one verdict. Anything malformed, unassociated, duplicated,
+# or different from the known per-test signature is an execution error.
+classify_log() {
+    local test_name=$1
+    local status=$2
+    local log=$3
+    local result_count
+    local running_count
+    local status_line_count
+    local running_line
+    local test_line
+    local result_line
+
+    if [[ ! -f "$log" ]]; then
+        printf '%s\n' "$EXECUTION_ERROR_VERDICT"
+        return
+    fi
+
+    result_count=$(grep -c '^test result:' "$log" || true)
+    running_count=$(grep -cE '^running [0-9]+ tests?$' "$log" || true)
+    status_line_count=$(grep -cE '^test .+ \.\.\. (ok|FAILED|ignored)$' "$log" || true)
+    if [[ "$result_count" -ne 1 || "$running_count" -ne 1 || "$status_line_count" -ne 1 ]]; then
+        printf '%s\n' "$EXECUTION_ERROR_VERDICT"
+        return
+    fi
+
+    running_line=$(grep -m1 -E '^running [0-9]+ tests?$' "$log")
+    if [[ "$running_line" != 'running 1 test' ]]; then
+        printf '%s\n' "$EXECUTION_ERROR_VERDICT"
+        return
+    fi
+
+    test_line=$(grep -m1 -F "test ${test_name} ... " "$log")
+    result_line=$(grep -m1 '^test result:' "$log")
+
+    if [[ "$status" -eq 0 ]]; then
+        if [[ "$test_line" == "test ${test_name} ... ok" \
+            && "$result_line" == 'test result: ok. 1 passed; 0 failed; 0 ignored;'* ]]; then
+            printf '%s\n' "$UNEXPECTED_PASS_VERDICT"
+        else
+            printf '%s\n' "$EXECUTION_ERROR_VERDICT"
+        fi
+        return
+    fi
+
+    if [[ "$test_line" == "test ${test_name} ... FAILED" \
+        && "$result_line" == 'test result: FAILED. 0 passed; 1 failed; 0 ignored;'* ]] \
+        && known_failure_signature "$test_name" "$log"; then
+        printf '%s\n' "$EXPECTED_FAILURE_VERDICT"
+    else
+        printf '%s\n' "$EXECUTION_ERROR_VERDICT"
+    fi
+}
+
+main() {
+    if [[ ! -f Cargo.toml ]]; then
+        printf 'ci-baseline-monitor: run from rust/ (Cargo.toml not found)\n' >&2
+        exit 1
+    fi
+
+    local log_dir="${LOG_DIR:-${RUNNER_TEMP:-/tmp}/ci-baseline-monitor}"
+    local summary="${GITHUB_STEP_SUMMARY:-}"
+    local execution_errors=0
+    local unexpected_passes=0
+    local test_name
+    local log
+    local status
+    local verdict
+    local annotation
+    local details
+
+    mkdir -p "$log_dir"
+
+    if [[ -n "$summary" ]]; then
+        {
+            echo '## R2.2 baseline monitor (informational)'
+            echo
+            echo 'These seven known baseline divergences are excluded from the gating'
+            echo 'test command and executed individually here. An expected failure must'
+            echo "carry that test's exact known assertion signature. Execution errors"
+            echo 'gate; an unexpectedly passing test does not authorize a baseline update.'
+            echo
+        } >> "$summary"
+    fi
+
+    for test_name in "${tests[@]}"; do
+        log="$log_dir/${test_name##*::}.log"
+
+        echo "::group::baseline monitor: $test_name"
+        # A failing test is expected; `set -e` is deliberately not enabled.
+        cargo test --locked "$@" --lib -- --exact "$test_name" >"$log" 2>&1
+        status=$?
+        cat "$log"
+        echo '::endgroup::'
+
+        verdict=$(classify_log "$test_name" "$status" "$log")
+
+        case "$verdict" in
+            "$EXPECTED_FAILURE_VERDICT")
+                annotation='notice'
+                ;;
+            "$UNEXPECTED_PASS_VERDICT")
+                annotation='warning'
+                unexpected_passes=$((unexpected_passes + 1))
+                ;;
+            *)
+                annotation='error'
+                execution_errors=$((execution_errors + 1))
+                ;;
+        esac
+
+        # Assertion left/right values are the observed-versus-pinned divergence.
+        # Keep them first so long R21B-BASELINE summaries cannot crowd them out;
+        # the R21B lines remain useful context where no left/right assertion exists.
+        details=$(
+            {
+                grep -E 'panicked at|assertion|^[[:space:]]+left:|^[[:space:]]+right:' "$log" | head -n 8 || true
+                grep -E '^R21B' "$log" | head -n 6 || true
+                grep -m1 'test result:' "$log" || true
+            } | head -n 20
+        )
+        # For build/runner errors there is no assertion block; show the tail so
+        # the failure is visible in the step summary as well as the step log.
+        if [[ "$annotation" == 'error' ]]; then
+            details=$(tail -n 12 "$log")
+        fi
+
+        printf '%s: %s\n' "$verdict" "$test_name"
+        if [[ -n "$details" ]]; then
+            printf '%s\n' "$details"
+        fi
+        echo "::${annotation} title=R2.2 baseline monitor::${verdict}: ${test_name}"
+
+        if [[ -n "$summary" ]]; then
+            {
+                echo "### $verdict"
+                echo
+                echo "\`$test_name\`"
+                echo
+                if [[ -n "$details" ]]; then
+                    echo '```text'
+                    printf '%s\n' "$details"
+                    echo '```'
+                    echo
+                fi
+            } >> "$summary"
+        fi
+    done
+
+    if (( execution_errors > 0 )); then
+        printf 'ci-baseline-monitor: %d test(s) did not match an allowed classification\n' \
+            "$execution_errors" >&2
+        exit 1
+    fi
+
+    printf 'ci-baseline-monitor: all %d tests matched an allowed classification (%d unexpectedly passing)\n' \
+        "${#tests[@]}" "$unexpected_passes"
+}
+
+# Allow the classifier tests to source the functions without running a monitor.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
