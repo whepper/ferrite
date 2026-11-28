@@ -12,18 +12,21 @@
 //! on FPE-owned state ([`super::FpeChannel`]) and scratch
 //! ([`super::FpeScratch`]).
 //!
-//! **M3 value-lane status (FPE-3.1 + FPE-3.2):** the rescale-stage band
-//! energies and their Ld vector are native f64
+//! **M3 value-lane status (FPE-3.1 + FPE-3.2) and M4.1 (FPE-4.1a):** the
+//! rescale-stage band energies and their Ld vector are native f64
 //! ([`super::energy::rescale_band_energy_into`]) in the Q31-fraction domain,
 //! converted to stored `i32` at the `05` §7 boundary
 //! ([`super::output::fraction_to_stored`]), and the TNS energy recompute is
 //! likewise floated ([`super::energy::tns_recompute_energy_into`], `05`
-//! §6.2) with the mirror-then-replace discipline below. Every other value
-//! calculation still calls the existing Q31 kernels (threshold
-//! init/clip/spreading/PCM floor, pre-echo, MS energies), whose stored-int /
-//! f64-Ld results pass through unchanged. The integer raw energy sums are
-//! still computed — they feed ONLY the maxNrg/finalShift representation
-//! decision (ADR-0005).
+//! §6.2) with the mirror-then-replace discipline below. From M4.1 the
+//! rescale-site threshold initialization is also native f64
+//! ([`super::thresholds::init_threshold_f`], `T_f = E_f·C_RATIO_F`) and is
+//! converted at the same §7 boundary; it no longer consumes the stored
+//! energy or the Q31 `fmult`. Every other value calculation still calls the
+//! existing Q31 kernels (clip/spreading/PCM floor, pre-echo, MS energies),
+//! whose stored-int / f64-Ld results pass through unchanged. The integer raw
+//! energy sums are still computed — they feed ONLY the maxNrg/finalShift
+//! representation decision (ADR-0005).
 //!
 //! **M2 pass-through semantics** (still authoritative for every kernel not
 //! yet floated): no fraction conversion, no rounding, no rescaling is
@@ -64,8 +67,9 @@ use crate::aac_enc::psy::{
     self, ChannelInput, ChannelOutput, MsOutput, MDCT_SCALE_LONG, MDCT_SCALE_SHORT,
 };
 use crate::aac_enc::q31::shift_int;
-use crate::aac_enc::thresholds::init_threshold;
 use crate::aac_enc::tns;
+
+use super::thresholds::init_threshold_f;
 
 /// Per-pair orchestration entry (called by [`super::process_pair_reuse`]).
 ///
@@ -73,10 +77,12 @@ use crate::aac_enc::tns;
 /// stage-for-stage over FPE-owned state and scratch. From M3 (FPE-3.1 +
 /// FPE-3.2) the rescale band energies with their Ld vector and the TNS
 /// recomputed energies (long stored + Ld, short stored only) are
-/// float-derived; every other value kernel still delegates to Q31 and passes
-/// its results through unchanged, so representation fields and mutated
-/// spectra remain exact and the remaining value fields move only through
-/// the replaced energy values.
+/// float-derived; from M4.1 (FPE-4.1a) the rescale-site thresholds are the
+/// f64 `E_f·C_RATIO_F` product boundary-quantized at the §7 boundary. Every
+/// other value kernel still delegates to Q31 and passes its results through
+/// unchanged, so representation fields and mutated spectra remain exact and
+/// the remaining value fields move only through the replaced energy and
+/// threshold values.
 pub(super) fn process_pair(
     left: &mut FpeChannel,
     right: Option<&mut FpeChannel>,
@@ -356,7 +362,9 @@ pub(super) fn process_pair(
             );
             for b in 0..active_l {
                 ws.e_l[w][b] = output::fraction_to_stored(ws.ef_l[w][b]);
-                ws.t_l[w][b] = init_threshold(ws.e_l[w][b]);
+                // M4.1 (FPE-4.1a): float threshold init on the native
+                // fraction energy; stored only at the §7 boundary.
+                ws.t_l[w][b] = output::fraction_to_stored(init_threshold_f(ws.ef_l[w][b]));
             }
         }
         if stereo {
@@ -375,7 +383,8 @@ pub(super) fn process_pair(
                 );
                 for b in 0..active_r {
                     ws.e_r[w][b] = output::fraction_to_stored(ws.ef_r[w][b]);
-                    ws.t_r[w][b] = init_threshold(ws.e_r[w][b]);
+                    // M4.1 (FPE-4.1a): same float init, right channel.
+                    ws.t_r[w][b] = output::fraction_to_stored(init_threshold_f(ws.ef_r[w][b]));
                 }
             }
         }

@@ -263,6 +263,13 @@ fn fpe31r1_full_corpus_energy_audit() {
         "FPE Ld identity coverage"
     );
     assert!(total.identity.decomp.checked > 0, "decomposition coverage");
+    // M4.1: the delegated pre-echo scale-alignment amplification path must be
+    // exercised by the corpus (the exact predicted delta, not a tolerance).
+    assert!(
+        total.threshold_preecho_widened > 0,
+        "pre-echo amplification path exercised (widenings {})",
+        total.threshold_preecho_widened
+    );
     assert!(
         total.sentinels.long_a + total.sentinels.short_a > 0,
         "Class A exercised on the corpus"
@@ -351,6 +358,8 @@ fn run_mono_audited(
         x: &spec,
         tns_active,
         conf,
+        is_lfe: false,
+        seq,
     };
     audit.compare_channel(&ctx, &out_f, &out_q);
     (out_q, out_f, audit)
