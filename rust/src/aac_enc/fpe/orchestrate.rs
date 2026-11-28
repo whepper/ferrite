@@ -12,7 +12,8 @@
 //! on FPE-owned state ([`super::FpeChannel`]) and scratch
 //! ([`super::FpeScratch`]).
 //!
-//! **M3 value-lane status (FPE-3.1 + FPE-3.2) and M4.1 (FPE-4.1a):** the
+//! **M3 value-lane status (FPE-3.1 + FPE-3.2), M4.1 (FPE-4.1a) and M4.2
+//! (A-13 seam):** the
 //! rescale-stage band energies and their Ld vector are native f64
 //! ([`super::energy::rescale_band_energy_into`]) in the Q31-fraction domain,
 //! converted to stored `i32` at the `05` §7 boundary
@@ -22,11 +23,17 @@
 //! rescale-site threshold initialization is also native f64
 //! ([`super::thresholds::init_threshold_f`], `T_f = E_f·C_RATIO_F`) and is
 //! converted at the same §7 boundary; it no longer consumes the stored
-//! energy or the Q31 `fmult`. Every other value calculation still calls the
-//! existing Q31 kernels (clip/spreading/PCM floor, pre-echo, MS energies),
-//! whose stored-int / f64-Ld results pass through unchanged. The integer raw
-//! energy sums are still computed — they feed ONLY the maxNrg/finalShift
-//! representation decision (ADR-0005).
+//! energy or the Q31 `fmult`. From M4.2 (A-13 seam) the threshold-advance
+//! stage runs the FPE-owned composite mirror
+//! ([`super::thresholds::advance_thresholds`]) instead of the Q31
+//! composite `psy::advance_thresholds`; the mirror owns the sequencing
+//! and integration boundary while every value stage still delegates to
+//! the existing Q31 kernels (clip/spreading/PCM floor, pre-echo), so the
+//! swap is zero value change. Every other value calculation still calls
+//! the existing Q31 kernels (MS energies), whose stored-int / f64-Ld
+//! results pass through unchanged. The integer raw energy sums are still
+//! computed — they feed ONLY the maxNrg/finalShift representation
+//! decision (ADR-0005).
 //!
 //! **M2 pass-through semantics** (still authoritative for every kernel not
 //! yet floated): no fraction conversion, no rounding, no rescaling is
@@ -51,7 +58,7 @@
 //! | Rescale: raw energies + joint maxNrg | `psy.rs:687-733` | `band_nrg.cpp:140-184` |
 //! | zero_elem shortcut / rescale_shifts / re-shift + thr init / repr shift | `psy.rs:734-811` | `psy_main.cpp:669-749` |
 //! | TNS detect / sync / active-OR / encode+recompute / overflow rescale | `psy.rs:813-963` | `psy_main.cpp:766-920` |
-//! | Threshold advance (clip/spread/PCM/pre-echo/spread-energy) | `psy.rs:965-1006` | `psy_main.cpp:922-1019` |
+//! | Threshold advance — FPE-owned mirror `super::thresholds::advance_thresholds` (M4.2), value stages delegated | `psy.rs:965-1006` | `psy_main.cpp:922-1019` |
 //! | MS energies + stale-on-short Ld history | `psy.rs:1008-1057` | `psy_main.cpp:1021-1037` |
 //! | Grouping + output assembly | `psy.rs:1059-1129` | `psy_main.cpp:1039-1130` |
 //!
@@ -69,7 +76,7 @@ use crate::aac_enc::psy::{
 use crate::aac_enc::q31::shift_int;
 use crate::aac_enc::tns;
 
-use super::thresholds::init_threshold_f;
+use super::thresholds::{advance_thresholds, init_threshold_f};
 
 /// Per-pair orchestration entry (called by [`super::process_pair_reuse`]).
 ///
@@ -78,7 +85,10 @@ use super::thresholds::init_threshold_f;
 /// FPE-3.2) the rescale band energies with their Ld vector and the TNS
 /// recomputed energies (long stored + Ld, short stored only) are
 /// float-derived; from M4.1 (FPE-4.1a) the rescale-site thresholds are the
-/// f64 `E_f·C_RATIO_F` product boundary-quantized at the §7 boundary. Every
+/// f64 `E_f·C_RATIO_F` product boundary-quantized at the §7 boundary; from
+/// M4.2 (A-13 seam) the threshold-advance stage runs the FPE-owned
+/// composite mirror `super::thresholds::advance_thresholds` (sequencing
+/// FPE-owned, value stages still Q31-delegated, zero value change). Every
 /// other value kernel still delegates to Q31 and passes its results through
 /// unchanged, so representation fields and mutated spectra remain exact and
 /// the remaining value fields move only through the replaced energy and
@@ -609,15 +619,18 @@ pub(super) fn process_pair(
     }
 
     // --- Threshold advance per channel (`psy.rs:965-1006`,
-    // psy_main:922-1019 minus MS). `spread_*` placeholders are fully
-    // overwritten per band by `advance_thresholds`, reset here to the exact
-    // former zeros and exact length. ---
+    // psy_main:922-1019 minus MS). M4.2 (A-13 seam): the FPE-owned
+    // composite mirror `super::thresholds::advance_thresholds` owns the
+    // sequencing; every value stage still delegates to the Q31 kernels it
+    // called before the swap (zero value change). `spread_*` placeholders
+    // are fully overwritten per band by the advance mirror, reset here to
+    // the exact former zeros and exact length. ---
     ws.spread_l.resize(n_win_l, Vec::new());
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
     }
-    psy::advance_thresholds(
+    advance_thresholds(
         &mut left.preecho,
         &mut ws.t_l,
         &mut ws.spread_l,
@@ -637,7 +650,7 @@ pub(super) fn process_pair(
             ws.spread_r[w].resize(active_r, 0);
         }
         let rstate = right.as_deref_mut().expect("stereo state");
-        psy::advance_thresholds(
+        advance_thresholds(
             &mut rstate.preecho,
             &mut ws.t_r,
             &mut ws.spread_r,

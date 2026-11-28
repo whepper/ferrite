@@ -46,6 +46,7 @@ mod f6_tns;
 mod is_ms;
 mod m2_stages;
 mod m4_1_threshold_init;
+mod m4_2_advance_mirror;
 mod precision;
 mod probe_envelope;
 mod r22_capture;

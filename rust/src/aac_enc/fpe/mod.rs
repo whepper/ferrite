@@ -15,17 +15,22 @@
 //! `07`, roadmap `09`; ADR-0001/0002/0003/0004/0005).
 //!
 //! **M2 status (roadmap `09` M2, explicit orchestration mirror), M3
-//! (FPE-3.1 + FPE-3.2) and M4.1 (FPE-4.1a):** the FPE path runs its **own
-//! explicit per-pair processing sequence** ([`orchestrate`]) that mirrors the
-//! Q31 order stage-for-stage and operates on **FPE-owned state**
-//! ([`FpeChannel`]) and **FPE-owned scratch** ([`FpeScratch`]). **FPE-3.1**
-//! replaces the rescale-stage band energy value arithmetic with native f64 in
-//! the Q31-fraction domain (`energy.rs`, `05` §6.1), **FPE-3.2** replaces the
-//! TNS recompute energies (`energy.rs`, `05` §6.2, mirror-then-replace over
-//! the unchanged Q31 `tns_encode_channel`/`overflow_rescale`), and **FPE-4.1a**
-//! replaces the rescale-site threshold initialization with the f64
-//! `T_f = E_f·C_RATIO_F` product (`thresholds.rs`, `05` §6.3). The `05` §7
-//! boundary is active for those energies and thresholds; every other value
+//! (FPE-3.1 + FPE-3.2), M4.1 (FPE-4.1a) and M4.2 (A-13 seam):** the FPE path
+//! runs its **own explicit per-pair processing sequence** ([`orchestrate`])
+//! that mirrors the Q31 order stage-for-stage and operates on
+//! **FPE-owned state** ([`FpeChannel`]) and **FPE-owned scratch**
+//! ([`FpeScratch`]). **FPE-3.1** replaces the rescale-stage band energy value
+//! arithmetic with native f64 in the Q31-fraction domain (`energy.rs`, `05`
+//! §6.1), **FPE-3.2** replaces the TNS recompute energies (`energy.rs`,
+//! `05` §6.2, mirror-then-replace over the unchanged Q31
+//! `tns_encode_channel`/`overflow_rescale`), **FPE-4.1a** replaces the
+//! rescale-site threshold initialization with the f64 `T_f = E_f·C_RATIO_F`
+//! product (`thresholds.rs`, `05` §6.3), and **M4.2** moves the
+//! threshold-advance sequencing into the FPE-owned composite mirror
+//! `thresholds::advance_thresholds` (A-13 disposition: every value stage
+//! still delegates to the unchanged Q31 kernels — clip cap, spreading,
+//! PCM floor, pre-echo control — zero value change). The `05` §7 boundary
+//! is active for those energies and thresholds; every other value
 //! calculation still calls the existing Q31 kernels, whose stored-int /
 //! f64-Ld results pass through **unchanged** (no fraction conversion, no
 //! rounding, no rescaling). The Q31 engine remains authoritative and the
@@ -192,12 +197,15 @@ pub(crate) struct FpeScratch {
 /// tuple, and everything downstream (`LiveChannel`, IS/MS, PE, S2, S4, S6,
 /// S8) is untouched (ADR-0001/0003).
 ///
-/// **M2/M3/M4.1 explicit orchestration mirror:** runs the FPE-owned per-pair
-/// processing sequence ([`orchestrate::process_pair`]) over FPE-owned state
-/// and scratch. **FPE-3.1 + FPE-3.2** replace the rescale band-energy and the
-/// TNS recompute energy value arithmetic with f64; **FPE-4.1a** replaces the
-/// rescale-site threshold initialization with the f64 `E_f·C_RATIO_F`
-/// product. The `docs/fpe/05` §7 boundary conversion is active for those
+/// **M2/M3/M4.1/M4.2 explicit orchestration mirror:** runs the FPE-owned
+/// per-pair processing sequence ([`orchestrate::process_pair`]) over
+/// FPE-owned state and scratch. **FPE-3.1 + FPE-3.2** replace the rescale
+/// band-energy and the TNS recompute energy value arithmetic with f64;
+/// **FPE-4.1a** replaces the rescale-site threshold initialization with
+/// the f64 `E_f·C_RATIO_F` product; **M4.2** runs the threshold-advance
+/// stage through the FPE-owned composite mirror (value stages still
+/// Q31-delegated, zero value change). The `docs/fpe/05` §7 boundary
+/// conversion is active for those
 /// values; every other value calculation still calls the existing Q31
 /// kernels, whose stored-int / f64-Ld results and the mutated f64 spectrum
 /// pass through unchanged. D-022 preconditions are asserted at entry,
