@@ -45,6 +45,9 @@ mod evidence;
 mod f6_tns;
 mod is_ms;
 mod m2_stages;
+mod m4_1_threshold_init;
+mod m4_2_advance_mirror;
+mod m4_3_clip_cap;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
@@ -597,6 +600,8 @@ impl DiffStream {
                 x: &specs_input[0],
                 tns_active,
                 conf,
+                is_lfe: false,
+                seq: seqs[0],
             };
             self.audit.compare_channel(&ctx, &ol_f, &ol_q);
         }
@@ -610,6 +615,8 @@ impl DiffStream {
                 x: &specs_input[1],
                 tns_active,
                 conf,
+                is_lfe: false,
+                seq: seqs[1],
             };
             self.audit.compare_channel(&ctx, g, w);
         }

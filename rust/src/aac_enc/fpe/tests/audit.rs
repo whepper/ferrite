@@ -12,6 +12,10 @@
 //! - compare energy Ld in the energy domain, measuring absolute Ld deltas;
 //! - retain `q31_tol` for thresholds, `nm1`, grouped thresholds and reused
 //!   Q31-kernel outputs;
+//! - extend the N-5 propagated threshold bound (`ΔE·C_RATIO_F + 1`) with the
+//!   **exact** post-pre-echo difference predicted from the measured `nm1`
+//!   state (the delegated Q31 control scale-aligns `prev` by a power of two);
+//!   widenings are counted and reported, never hidden;
 //! - run the three independent checks (Q31 reference, FPE arithmetic, and
 //!   decomposition term-bound consistency; the latter is not claimed as a
 //!   general shared-error detector);
@@ -19,6 +23,7 @@
 
 use super::super::constants::C_RATIO_F;
 use super::envelope::{self, BandEnvelope};
+use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::psy::{ChannelOutput, GroupedOutput};
 use crate::aac_enc::sfb::SfbConfig;
 
@@ -351,6 +356,11 @@ pub(super) struct ChannelEnergyCtx<'a> {
     pub x: &'a [f64],
     pub tns_active: [bool; 8],
     pub conf: &'a SfbConfig,
+    /// LFE elements skip the pre-echo control (`psy_main.cpp:975-1006`), so
+    /// the pre-echo propagation term is not applicable.
+    pub is_lfe: bool,
+    /// Window sequence: START/STOP resets drive the pre-echo state machine.
+    pub seq: WindowSequence,
 }
 
 /// Complete audit accumulator (test-only).
@@ -377,6 +387,28 @@ pub(super) struct EnergyAudit {
     /// Thresholds that would exceed `q31_tol` alone; the propagated bound
     /// covers them (reported, not hidden).
     pub threshold_q31_failures: usize,
+    /// Threshold comparisons where the derived pre-echo propagation term
+    /// exceeds `max(q31_tol, propagated energy bound)`. The delegated Q31
+    /// pre-echo control aligns the previous threshold to the current scale
+    /// with `2^(2|Δm|+1)` in its cap path, so a bounded `nm1` difference is
+    /// deterministically amplified. Widenings are reported explicitly
+    /// (`05` §9.3); the term is derived from the measured `nm1` deltas, not
+    /// a blanket tolerance.
+    pub threshold_preecho_widened: usize,
+    pub max_threshold_preecho_excess: f64,
+    pub max_threshold_preecho_term: f64,
+    /// Maximum observed stored-threshold delta and its utilisation of the
+    /// final (retained/propagated/pre-echo) tolerance, recorded per stage.
+    pub max_threshold_delta: i64,
+    pub max_threshold_util: f64,
+    /// Previous channel-call pre-echo state (test-only, per-stream; not
+    /// merged): the post-control `nm1` values (the `prev` thresholds the next
+    /// call sees), `prev_scale`, and the enabled flag. `None` values mean the
+    /// initializer values (PCM-floor history, scale 8, enabled).
+    prev_nm1_q31: [Vec<i32>; 2],
+    prev_nm1_fpe: [Vec<i32>; 2],
+    prev_scale: [Option<i32>; 2],
+    prev_enabled: [Option<bool>; 2],
     /// F-6 (R1a): short elements observed with element-global
     /// `tnsSpecShift != 0`. R1 does not validate the pre-rescale exponent
     /// reconstruction for this case; it must be covered in R2.
@@ -619,6 +651,105 @@ impl EnergyAudit {
         }
     }
 
+    /// Exact post-pre-echo reference for the delegated Q31
+    /// [`crate::aac_enc::thresholds::PreEchoState::control`] (`05` §6.5).
+    ///
+    /// `c` is the pre-clamp threshold (the output's `nm1`), `p` the previous
+    /// pre-clamp threshold, `pscale` the previous scale. The function mirrors
+    /// the kernel's two scale branches exactly so the audit can predict the
+    /// post-control difference from the **measured** inputs instead of
+    /// applying a blanket tolerance. It performs no threshold arithmetic of
+    /// its own; it reproduces the shared Q31 stage.
+    fn preecho_reference(c: i32, p: i32, m: i32, pscale: i32, enabled: bool) -> i32 {
+        use crate::aac_enc::q31::{fmult_sgl, shift_int};
+        use crate::aac_enc::thresholds::{MAX_INCREASE, MIN_REMAINING_Q15};
+
+        if !enabled {
+            // Memorize-only path: the threshold passes through unchanged.
+            return c;
+        }
+        let floor = fmult_sgl(MIN_REMAINING_Q15, c);
+        if m > pscale {
+            let scaling = 2 * (m - pscale);
+            let cap = MAX_INCREASE.wrapping_mul(shift_int(p, -scaling));
+            c.min(cap).max(floor)
+        } else {
+            let scaling = 2 * (pscale - m);
+            let cap = (MAX_INCREASE >> 1) * p;
+            let mut out = c;
+            if shift_int(c, -(scaling + 1)) > cap {
+                out = shift_int(cap, scaling + 1);
+            }
+            out.max(floor)
+        }
+    }
+
+    /// Derived long-window pre-echo propagation delta (`05` §9.3, N-5).
+    ///
+    /// The delegated Q31 pre-echo control aligns the previous threshold to the
+    /// current scale with a power-of-two cap, so a bounded `nm1` difference can
+    /// be amplified deterministically. The returned value is the **exact**
+    /// post-control difference predicted from the measured Q31/FPE pre-clamp
+    /// thresholds and cached state, not a tolerance widening. `None` where the
+    /// stage does not run (LFE) or its per-window state is not externally
+    /// observable (short windows: only the last window's `nm1` is exported).
+    fn preecho_threshold_delta(
+        &self,
+        ctx: &ChannelEnergyCtx<'_>,
+        got: &ChannelOutput,
+        want: &ChannelOutput,
+        b: usize,
+    ) -> Option<f64> {
+        if ctx.short || ctx.is_lfe || b >= got.nm1.len() || b >= want.nm1.len() {
+            return None;
+        }
+        let enabled_in = if ctx.seq == WindowSequence::Stop {
+            // STOP resets the control state before `control` runs.
+            false
+        } else {
+            self.prev_enabled
+                .get(ctx.ch)
+                .copied()
+                .flatten()
+                .unwrap_or(true)
+        };
+        let pscale = self.prev_scale.get(ctx.ch).copied().flatten().unwrap_or(8);
+        let p_q = self
+            .prev_nm1_q31
+            .get(ctx.ch)
+            .and_then(|v| v.get(b))
+            .copied()
+            .unwrap_or(want.nm1[b]);
+        let p_f = self
+            .prev_nm1_fpe
+            .get(ctx.ch)
+            .and_then(|v| v.get(b))
+            .copied()
+            .unwrap_or(got.nm1[b]);
+        let out_q = Self::preecho_reference(want.nm1[b], p_q, got.mdct_scale, pscale, enabled_in);
+        let out_f = Self::preecho_reference(got.nm1[b], p_f, got.mdct_scale, pscale, enabled_in);
+        Some((out_f as i64 - out_q as i64).unsigned_abs() as f64)
+    }
+
+    /// Store this call's post-control pre-echo state for the next channel
+    /// call. The output `nm1` is exactly `prev` after `control` (the pre-clamp
+    /// threshold), `m_nm1` is `prev_scale`, and `calc_pre_echo` is the enabled
+    /// flag. See [`Self::preecho_threshold_delta`].
+    fn cache_preecho_state(
+        &mut self,
+        ctx: &ChannelEnergyCtx<'_>,
+        got: &ChannelOutput,
+        want: &ChannelOutput,
+    ) {
+        if ctx.ch < self.prev_nm1_q31.len() {
+            let n = ctx.active.min(got.nm1.len()).min(want.nm1.len());
+            self.prev_nm1_q31[ctx.ch] = want.nm1[..n].to_vec();
+            self.prev_nm1_fpe[ctx.ch] = got.nm1[..n].to_vec();
+            self.prev_scale[ctx.ch] = Some(want.m_nm1);
+            self.prev_enabled[ctx.ch] = Some(want.calc_pre_echo != 0);
+        }
+    }
+
     /// Run the full energy/Ld/value audit for one channel against its Q31
     /// reference. Exact representation fields are compared separately.
     #[allow(clippy::needless_range_loop)]
@@ -664,13 +795,18 @@ impl EnergyAudit {
         if let (Some(g), Some(r)) = (&got.threshold_ld, &want.threshold_ld) {
             for b in 0..active {
                 let e_want = ld_to_e(r[b]);
+                let tol_ld = 32.0 + e_want / 500.0;
+                let tol_ld = match self.preecho_threshold_delta(ctx, got, want, b) {
+                    Some(t) => tol_ld.max(t),
+                    None => tol_ld,
+                };
                 self.compare_ld(
                     ctx,
                     LdClass::Threshold,
                     format!("threshold-ld b{b}"),
                     g[b],
                     r[b],
-                    32.0 + e_want / 500.0,
+                    tol_ld,
                 );
             }
         }
@@ -683,6 +819,7 @@ impl EnergyAudit {
             && want.energies.iter().all(|w| w.iter().all(|&e| e == 0))
             && got.energies.iter().all(|w| w.iter().all(|&e| e == 0));
         if zero_element {
+            self.cache_preecho_state(ctx, got, want);
             return;
         }
 
@@ -765,9 +902,29 @@ impl EnergyAudit {
                         self.max_threshold_prop_excess.max(prop - q_tol);
                 }
                 let tol_t = if tns { q_tol } else { q_tol.max(prop) };
+                // Derived pre-echo propagation term (long windows only; see
+                // `preecho_threshold_delta`). Counted and reported whenever it
+                // widens the retained/propagated gate.
+                let pe_term = self.preecho_threshold_delta(ctx, got, want, b);
+                let tol_t = match pe_term {
+                    Some(t) => {
+                        self.max_threshold_preecho_term = self.max_threshold_preecho_term.max(t);
+                        if t > tol_t {
+                            self.threshold_preecho_widened += 1;
+                            self.max_threshold_preecho_excess =
+                                self.max_threshold_preecho_excess.max(t - tol_t);
+                        }
+                        tol_t.max(t)
+                    }
+                    None => tol_t,
+                };
                 if (got_t as i64 - want_t as i64).abs() as f64 > q_tol {
                     self.threshold_q31_failures += 1;
                 }
+                let delta_t = (got_t as i64 - want_t as i64).abs();
+                self.max_threshold_delta = self.max_threshold_delta.max(delta_t);
+                self.max_threshold_util =
+                    self.max_threshold_util.max(delta_t as f64 / tol_t.max(1.0));
                 self.record_value_tol(ctx, "threshold", w * active + b, got_t, want_t, tol_t);
 
                 if tns {
@@ -1133,6 +1290,8 @@ impl EnergyAudit {
                 );
             }
         }
+
+        self.cache_preecho_state(ctx, got, want);
     }
 
     #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
@@ -1349,6 +1508,15 @@ impl EnergyAudit {
         self.max_threshold_prop_excess = self
             .max_threshold_prop_excess
             .max(other.max_threshold_prop_excess);
+        self.threshold_preecho_widened += other.threshold_preecho_widened;
+        self.max_threshold_preecho_excess = self
+            .max_threshold_preecho_excess
+            .max(other.max_threshold_preecho_excess);
+        self.max_threshold_preecho_term = self
+            .max_threshold_preecho_term
+            .max(other.max_threshold_preecho_term);
+        self.max_threshold_delta = self.max_threshold_delta.max(other.max_threshold_delta);
+        self.max_threshold_util = self.max_threshold_util.max(other.max_threshold_util);
         self.threshold_q31_failures += other.threshold_q31_failures;
         self.short_tns_spec_shift_seen += other.short_tns_spec_shift_seen;
     }
@@ -1505,6 +1673,17 @@ impl EnergyAudit {
             self.threshold_prop_widened,
             self.max_threshold_prop_excess,
             self.threshold_q31_failures
+        );
+        println!(
+            "  threshold pre-echo amplification widenings: {} (max excess {:.3}, \
+             max term {:.3})",
+            self.threshold_preecho_widened,
+            self.max_threshold_preecho_excess,
+            self.max_threshold_preecho_term
+        );
+        println!(
+            "  threshold max |Δ|={} LSB, max utilisation={:.6}",
+            self.max_threshold_delta, self.max_threshold_util
         );
         println!(
             "  F-6 short-TNS tnsSpecShift!=0 observations (R1 unvalidated): {}",
@@ -1719,6 +1898,123 @@ mod tests {
             x: &[],
             tns_active: [false; 8],
             conf,
+            is_lfe: false,
+            seq: WindowSequence::Long,
+        }
+    }
+
+    /// The audit's pre-echo reference must reproduce the delegated Q31
+    /// `PreEchoState::control` exactly across both scale branches, the
+    /// memorize-only path and the STOP reset.
+    #[test]
+    fn preecho_reference_matches_q31_control() {
+        use crate::aac_enc::thresholds::PreEchoState;
+
+        let pcm: Vec<i32> = (0..8).map(|b| 1_000 + 137 * b as i32).collect();
+        let mut state = PreEchoState::new(&pcm);
+        assert_eq!(state.prev_scale(), 8, "initializer scale");
+        assert!(state.is_enabled(), "initializer enabled");
+
+        // (mdct_scale, thresholds, reset_before, enable_after)
+        let frames: &[(i32, [i32; 8], bool, bool)] = &[
+            (
+                8,
+                [
+                    0,
+                    25,
+                    1_000,
+                    30_000,
+                    300_000,
+                    3_000_000,
+                    30_000_000,
+                    300_000_000,
+                ],
+                false,
+                true,
+            ),
+            (
+                10,
+                [
+                    0,
+                    25,
+                    1_000,
+                    30_000,
+                    300_000,
+                    3_000_000,
+                    30_000_000,
+                    300_000_000,
+                ],
+                false,
+                true,
+            ),
+            (
+                6,
+                [
+                    0,
+                    25,
+                    1_000,
+                    30_000,
+                    300_000,
+                    3_000_000,
+                    30_000_000,
+                    300_000_000,
+                ],
+                false,
+                true,
+            ),
+            (
+                6,
+                [
+                    0,
+                    25,
+                    1_000,
+                    30_000,
+                    300_000,
+                    3_000_000,
+                    30_000_000,
+                    300_000_000,
+                ],
+                true,
+                true,
+            ),
+            (
+                6,
+                [
+                    0,
+                    25,
+                    1_000,
+                    30_000,
+                    300_000,
+                    3_000_000,
+                    30_000_000,
+                    300_000_000,
+                ],
+                false,
+                true,
+            ),
+            (4, [0, 0, 0, 0, 0, 0, 0, 0], false, true),
+            (12, [1, 2, 3, 4, 5, 6, 7, 8], false, true),
+        ];
+
+        for &(m, thr_in, reset, enable_after) in frames {
+            if reset {
+                state.reset_for_transition(thr_in.len());
+            }
+            let p = state.prev().to_vec();
+            let pscale = state.prev_scale();
+            let enabled = state.is_enabled();
+            let mut thr = thr_in;
+            state.control(&mut thr, m);
+            if enable_after {
+                state.set_enabled(true);
+            }
+            for (b, (&want, &p_b)) in thr.iter().zip(p.iter()).enumerate() {
+                let got = EnergyAudit::preecho_reference(thr_in[b], p_b, m, pscale, enabled);
+                assert_eq!(
+                    got, want,
+                    "preecho ref m={m} reset={reset} b={b} pscale={pscale} enabled={enabled}"
+                );
+            }
         }
     }
 

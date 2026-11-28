@@ -2,7 +2,40 @@
 //! Codec Library for Android. Modifications and Rust implementation copyright
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-11-16.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
-//! FPE float threshold chain — skeleton (no float kernel in M1).
+//! FPE float threshold chain — M4.1 threshold initialization and M4.2
+//! advance-stage composite orchestration mirror implemented.
+//!
+//! **M4.1 (FPE-4.1a):** [`init_threshold_f`] replaces the Q31
+//! `fmult(E_st, C_RATIO_Q31)` at the rescale site with the native f64
+//! fraction product `T_f = E_f·C_RATIO_F` (`docs/fpe/05` §6.3), consuming
+//! the M3 float band energies. The stored `i32` threshold is produced only
+//! at the `05` §7 boundary ([`super::output::fraction_to_stored`]) — no Q31
+//! intermediate is computed.
+//!
+//! **M4.2 (A-13 seam stage):** [`advance_thresholds`] is the FPE-owned
+//! composite orchestration mirror of `psy::advance_thresholds`
+//! (`psy.rs:1256-1292`). It owns the sequencing and integration boundary
+//! only — per-window clip → threshold spreading → PCM floor → pre-echo
+//! control with the STOP-before/START-after resets and `set_enabled(true)`
+//! → spread-energy copy + spreading — while the value stages that have
+//! not yet been migrated still delegate to the unchanged Q31 kernels
+//! (`thresholds::spreading_max`, `thresholds::apply_pcm_floor`,
+//! `thresholds::PreEchoState`). M4 plan §3.2/§6; M4.3 swapped the clip
+//! call site, M4.4/M4.5 swap the spreading call sites, M5 the PCM-floor
+//! call site and M6 the pre-echo state type, one call site each.
+//!
+//! **M4.3 (FPE-4.1b):** [`clip_cap_f`] is the FPE-native clip cap
+//! (`docs/fpe/05` §6.3) and the mirror's clip stage uses it: the stored
+//! threshold is restarted as its exact Q31 fraction (`05` §1.3),
+//! `T'_f = min(T_f, C_cap)`, and the result is re-quantized at the single
+//! `05` §7 boundary ([`super::output::fraction_to_stored`]) — the Q31
+//! `clip_cap` delegation is removed from the FPE path (the Q31 kernel
+//! itself is unchanged and remains the production default). Uncapped
+//! bands round-trip bit-exactly; a capped band can differ from the Q31
+//! arithmetic-shift floor by one stored LSB (round-to-nearest at the
+//! boundary) — the documented and characterized M4.3 numerical
+//! difference, bounded by the retained `q31_tol` gate and the M4.7
+//! envelope to come.
 //!
 //! Planned content (roadmap `09`, one kernel group per milestone, each
 //! gated by the Q31↔FPE differential harness):
@@ -14,7 +47,9 @@
 //!   factors (`SfbConfig::mask_factors()`/`mask_factors_spr()`, never
 //!   recomputed in float — `docs/fpe/03` §4.3). Tonality is not
 //!   implemented (PNS-gated upstream, absent in Ferrite; FPE-4.3 asserts
-//!   the absence).
+//!   the absence). **M4.1 swapped the init kernel; M4.2 added the
+//!   orchestration mirror; M4.3 swapped the clip kernel; both spreadings
+//!   remain Q31-delegated until their stages.**
 //! - **M5 (FPE-5.1):** float PCM quantization floor with the accumulating
 //!   per-window `energyShift` (start 2m, +16/window, cap 31, sign
 //!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4).
@@ -23,7 +58,219 @@
 //!
 //! Upstream: `psy_main.cpp:702-703/926-939/955-971/1009-1017`,
 //! `spreading.cpp:105-125`. Q31 mirrors (read-only):
-//! `thresholds.rs:130/137/149/167`.
-//!
-//! **M1:** the value lane delegates to those Q31 kernels via
-//! [`super::orchestrate`]; this module intentionally contains no code.
+//! `thresholds.rs:130/137/149/167`, `psy.rs:1256-1292`.
+
+use super::constants::{C_RATIO_F, MAXVAL_F};
+use super::output::fraction_to_stored;
+use crate::aac_enc::block_switch::WindowSequence;
+use crate::aac_enc::sfb::SfbConfig;
+use crate::aac_enc::thresholds::{apply_pcm_floor, spreading_max, PreEchoState, THR_SHIFTBITS};
+
+/// Float threshold initialization (`docs/fpe/05` §6.3; FPE-4.1a).
+///
+/// `T_f = E_f · C_RATIO_F`, one f64 product in the Q31-fraction domain on
+/// the native float band energy from [`super::energy`]. The product is
+/// correctly rounded by IEEE-754 and is **not** a Q31 result converted back
+/// to floating point: the Q31 `fmult` floor is never performed. The
+/// orchestration converts the returned fraction threshold to the stored
+/// `i32` at the established `05` §7 boundary
+/// ([`super::output::fraction_to_stored`], round-to-nearest, saturating).
+///
+/// Upstream: `psy_main.cpp:702-703` (`fMult(E, C_RATIO)`). Q31 mirror
+/// (read-only): [`crate::aac_enc::thresholds::init_threshold`].
+pub(super) fn init_threshold_f(energy_f: f64) -> f64 {
+    energy_f * C_RATIO_F
+}
+
+/// Proven reachable `mdctScale` range at the clip call sites (M4.3
+/// runtime range proof, verified against the production call path in
+/// `psy.rs` / `fpe/orchestrate.rs` — the only suppliers of `advance_thresholds`'
+/// `mdct_scale`):
+///
+/// - **Lower bound `-3`:** the initial scale is `MDCT_SCALE_LONG = 12` /
+///   `MDCT_SCALE_SHORT = 9` (the all-zero element path pins `m = 0`), and
+///   the rescale subtracts `finalShift = min(minSpecShift, nrgShift)`
+///   which C asserts `>= 0` and clamps `<= m + 3`, so `m >= m0 - (m0 + 3)
+///   = -3`; the TNS/rescale increments are non-negative.
+/// - **Upper bound `17` (long only):** `12` + 1 (TNS pre-encode halving,
+///   long windows only) + `tnsSpecShift <= 4` (the
+///   `band_energy_long_into` Ld `shiftBits` loop, `k = ceil(maxLd·32)`
+///   with `maxLd < 8/64` for reachable inputs; short windows never
+///   accumulate it — an element is pure-short or pure-long after
+///   block-switch synchronization). Short windows stay `<= 9`.
+///
+/// Hence `shift = 2m - THR_SHIFTBITS ∈ [-10, 30]` and the Q31
+/// `shift_int` right-shift clamp at 31 bits is **unreachable**. If this
+/// range is ever widened, the Q31 `min(shift, 31)` clamp semantics and
+/// the exact float `2^(−shift)` equivalence must be explicitly
+/// reconsidered; the release-active `assert!` in [`clip_cap_f`] makes a
+/// silent divergence impossible in every build (M43-R2).
+pub(super) const MIN_MDCT_SCALE: i32 = -3;
+pub(super) const MAX_MDCT_SCALE: i32 = 17;
+
+/// FPE-native clip cap (M4.3, FPE-4.1b; `docs/fpe/05` §6.3) — the float
+/// image of the Q31 [`crate::aac_enc::thresholds::clip_cap`].
+///
+/// `clip_f` is the configuration's clipping-energy fraction
+/// (`SfbConfig::clip_energy()`); the short-window configuration already
+/// carries its `>> 6` adjustment, which is never applied again. With
+/// `s = 2m − THR_SHIFTBITS` and short-window headroom `h = 6`:
+///
+/// ```text
+/// C_cap = clip_f · 2^(−s)   if s ≥ −h     (exact power-of-two scaling)
+/// C_cap = MAXVAL_F          otherwise     (the uncapped branch)
+/// ```
+///
+/// Both Q31 shift branches (left and right of `s`) are the same exact
+/// power-of-two scaling in the fraction domain (`05` §4) — the branch
+/// matters in Q31 only for its overflow/uncapped behaviour — and the
+/// short-window flag enters only through the headroom condition. The
+/// `2f64.powi` scaling is bit-exact for every exponent in the proven
+/// range above. The stored image of a scaled cap is `round(clip·2^(−s))`
+/// at the §7 boundary, which can sit one stored LSB above the Q31
+/// arithmetic-shift floor (the documented M4.3 rounding difference).
+///
+/// Upstream: `psy_main.cpp:926-939`. Q31 mirror (read-only):
+/// [`crate::aac_enc::thresholds::clip_cap`].
+pub(super) fn clip_cap_f(clip_f: f64, mdct_scale: i32, short_window: bool) -> f64 {
+    #[cfg(test)]
+    test_hooks::record_clip_f_call();
+    // Release-active range guard (M43-R2): the proven production
+    // invariant is rechecked against the `mdct_scale` derivation
+    // (initial scale 12/9 or 0 on the all-zero path, `final_shift`
+    // clamped `<= m0 + 3` and `>= 0`, long-only TNS `+1`,
+    // `tns_spec_shift <= 4`), so no valid encoder input can reach this
+    // panic. The check is a single integer range comparison per call
+    // (one clip evaluation per channel frame) — no other behaviour or
+    // performance impact.
+    assert!(
+        (MIN_MDCT_SCALE..=MAX_MDCT_SCALE).contains(&mdct_scale),
+        "FPE clip_cap_f: mdct_scale {mdct_scale} outside the proven range \
+         [{MIN_MDCT_SCALE}, {MAX_MDCT_SCALE}] — the Q31 min(shift, 31) clamp \
+         semantics must be reconsidered before the range is widened"
+    );
+    let shift = 2 * mdct_scale - THR_SHIFTBITS;
+    let headroom = if short_window { 6 } else { 0 };
+    if shift >= -headroom {
+        clip_f * 2f64.powi(-shift)
+    } else {
+        MAXVAL_F
+    }
+}
+
+/// FPE-owned threshold-advance composite mirror (M4.2 seam stage, A-13
+/// disposition; M4 plan §3.2/§6, `docs/fpe/05` §6.3/§6.4).
+///
+/// Stage-for-stage mirror of [`crate::aac_enc::psy::advance_thresholds`]
+/// (`psy.rs:1256-1292`, upstream `psy_main.cpp:922-1019` minus MS),
+/// operating on FPE-owned state and scratch. **M4.2 owns the
+/// sequencing and integration boundary**: identical per-channel
+/// factors/headroom setup, identical `active` band indexing, LFE
+/// handling, `energyShift` accumulation, window iteration order, and the
+/// pre-echo STOP-before/START-after reset discipline with
+/// `set_enabled(true)` between them. **M4.3 owns the clip stage**
+/// ([`clip_cap_f`] with the per-band fraction restart and the `05` §7
+/// boundary round). **The remaining value stages delegate to the
+/// unchanged Q31 kernels**: threshold spreading
+/// (`thresholds::spreading_max`), the PCM floor
+/// (`thresholds::apply_pcm_floor`, whose `energyShift` accumulation
+/// lives here exactly as in the Q31 composite), the pre-echo control
+/// (`thresholds::PreEchoState::{control, reset_for_transition,
+/// set_enabled}`) and the spread-energy copy + spreading. No other
+/// arithmetic is introduced or altered; later milestones replace single
+/// call sites here (M4.4 spreading, M4.5 spread energy, M5 PCM floor,
+/// M6 pre-echo state).
+///
+/// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
+/// [`crate::aac_enc::psy::advance_thresholds`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn advance_thresholds(
+    preecho: &mut PreEchoState,
+    thr: &mut [Vec<i32>],
+    spread: &mut [Vec<i32>],
+    energies: &[Vec<i32>],
+    conf: &SfbConfig,
+    active: usize,
+    mdct_scale: i32,
+    short_window: bool,
+    seq: WindowSequence,
+    is_lfe: bool,
+) {
+    #[cfg(test)]
+    test_hooks::record_advance_call();
+    let (mask_hi, mask_lo) = conf.mask_factors_q31();
+    let (spr_hi, spr_lo) = conf.mask_factors_spr_q31();
+    let cap_f = clip_cap_f(conf.clip_energy(), mdct_scale, short_window);
+    let mut energy_shift = 2 * mdct_scale;
+    for w in 0..thr.len() {
+        for t in thr[w][..active].iter_mut() {
+            // M4.3 clip stage (FPE-4.1b, `05` §6.3): fraction restart —
+            // the stored threshold is read as its exact Q31 fraction
+            // (`05` §1.3; every i32 is exact in f64 and the /2^31
+            // exponent shift rounds nowhere), capped in f64, and
+            // re-quantized at the single `05` §7 boundary. Uncapped
+            // bands round-trip bit-exactly; a capped band can sit one
+            // stored LSB above the Q31 arithmetic-shift floor — the
+            // documented M4.3 rounding difference.
+            let t_f = *t as f64 / 2_147_483_648.0;
+            *t = fraction_to_stored(t_f.min(cap_f));
+        }
+        spreading_max(active, mask_lo, mask_hi, &mut thr[w]);
+        apply_pcm_floor(&mut thr[w], conf.pcm_quant_q31(), &mut energy_shift);
+        if !is_lfe {
+            if seq == WindowSequence::Stop {
+                preecho.reset_for_transition(active);
+            }
+            preecho.control(&mut thr[w], mdct_scale);
+            preecho.set_enabled(true);
+            if seq == WindowSequence::Start {
+                preecho.reset_for_transition(active);
+            }
+        }
+        spread[w][..active].copy_from_slice(&energies[w][..active]);
+        spreading_max(active, spr_lo, spr_hi, &mut spread[w]);
+    }
+}
+
+/// Test-only dispatch evidence (M4.2 advance mirror, M4.3 clip kernel;
+/// production never reads this).
+#[cfg(test)]
+pub(super) mod test_hooks {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        /// Number of times the FPE-owned [`advance_thresholds`] mirror was
+        /// entered on this thread. Thread-local so the M4.2 dispatch tests
+        /// stay exact under the test binary's parallel test threads: each
+        /// test drives the engines on its own thread. Lets them prove the
+        /// FPE execution path reaches the FPE-owned orchestration (mono
+        /// 1 / stereo 2 per frame, multi-frame accounting exact) and the
+        /// Q31 engine does not (0). No production observability is added:
+        /// the counter exists only under `cfg(test)`.
+        static ADVANCE_MIRROR_CALLS: Cell<u64> = const { Cell::new(0) };
+
+        /// Number of times the FPE-native [`clip_cap_f`] kernel was
+        /// entered on this thread (M4.3 dispatch evidence; the mirror
+        /// calls it exactly once per channel frame). Same thread-local
+        /// discipline as `ADVANCE_MIRROR_CALLS`.
+        static CLIP_F_CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn record_advance_call() {
+        ADVANCE_MIRROR_CALLS.set(ADVANCE_MIRROR_CALLS.get() + 1);
+    }
+
+    /// Take (and reset) the per-thread mirror call count.
+    pub(crate) fn take_advance_calls() -> u64 {
+        ADVANCE_MIRROR_CALLS.take()
+    }
+
+    pub(crate) fn record_clip_f_call() {
+        CLIP_F_CALLS.set(CLIP_F_CALLS.get() + 1);
+    }
+
+    /// Take (and reset) the per-thread FPE clip-kernel call count.
+    pub(crate) fn take_clip_f_calls() -> u64 {
+        CLIP_F_CALLS.take()
+    }
+}

@@ -270,6 +270,8 @@ fn fpe_lfe_path_skips_tns_and_preecho() {
         x: &sf,
         tns_active: [false; 8],
         conf: &tables.long_cfg,
+        is_lfe: true,
+        seq: WindowSequence::Long,
     };
     audit.compare_channel(&ctx, &of, &oq);
     audit.assert_clean("lfe ch0");
