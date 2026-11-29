@@ -8,8 +8,10 @@
 - **Production/default engine:** Q31 remains the production default and numerical reference.
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
-- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).\n- **Repository baseline for this registration:** `main @ ${baseline}` (PR #10 merge).
-- **Current task:** M4.4 Rev 3.3 specification/evidence registration and preservation only; no implementation.
+- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
+- **Current repository baseline:** `main @ f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` (after PR #12).
+- **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
+- **Next task:** plan the remaining M4.4 evidence obligations; no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
@@ -29,6 +31,18 @@ For future worktree synchronization, inspect full Git status and target-commit p
 
 This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone; M4.4 implementation remains NOT AUTHORIZED; OD-4 remains withheld.**
 
+## Latest worktree synchronization
+
+The local `shiny-moon` worktree was synchronized to public Ferrite commit `f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` on 29 November 2026.
+
+- Before: detached at `de2632881533c5f631095d33c1d78fa930c1aaef`, with 14 untracked files and no tracked modifications or staged changes.
+- After: detached at the exact target commit, with a clean worktree and no tracked modifications or staged changes.
+- Preservation: all 14 original untracked files were retained in local `stash@{0}`, stash commit `061dd7e1209a805ff257d4b3bc04fe715f894e19`; it was not applied or dropped.
+- Integrity: all 12 FPE documents in the stash matched the private workbench archive's committed SHA256SUMS; all 14 stashed files matched their pre-stash hashes.
+- No source, test, CI, manifest, pin, dependency, or production changes were made. No commit or push was made as part of the local synchronization.
+
+This records the local handover report; the stash exists in the user's local clone and is not part of this public repository.
+
 ## Accepted milestones
 
 | Milestone | Owner disposition | Authoritative record | Boundary |
@@ -39,7 +53,7 @@ This repository separation does not alter milestone status or authorization. **Q
 
 ## M4.4 — current state
 
-**Lifecycle:** Specification remediation / independent-review preparation.  
+**Lifecycle:** Reviewed specification candidate; outstanding numerical, test, and configuration evidence gates remain open.  
 **Implementation authorization:** **WITHHELD.**
 
 ### Owner decisions already made
@@ -53,7 +67,7 @@ The owner approved the proposed Rev 2 OD dispositions:
 ### Registered candidate and review status
 
 - **Current candidate:** Rev 3.3, SHA-256
-  `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`.
+  `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a` (public tracked file; archived local original: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`).
 - **Lifecycle:** REVIEWED — focused consistency check completed; PASS with one
   minor editorial note. The check confirms the F-01–F-03 corrections and
   preserves the outstanding evidence obligations. It is not an independent
@@ -62,20 +76,23 @@ The owner approved the proposed Rev 2 OD dispositions:
   FINDINGS** (no BLOCKER/HIGH/MEDIUM findings). That verdict applies to Rev 3.2
   only; no verdict transfers to Rev 3.3.
 - **Rev 3.3 remediation report:** SHA-256
-  `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`.
+  `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873` (public tracked file; archived local original: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`).
 - **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
   artifact. Their conditions remain binding. OD-4 remains withheld.
 - **Registration baseline:** this documentation-only registration is based on
-  `main @ 4d6a226a6d95aed71827b6059ace5a774060fb97` (PR #10 merge). Historical M4.4 analysis and review
+  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Historical M4.4 analysis and review
   records correctly retain their earlier `8e8ca49` baseline.
 
 ### Registered M4.4 evidence
 
-The index lists the current specification, its editorial remediation report,
-the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2 owner
-decision, and the Rev 3.2 consistency/remediation/closure records. All four
-supporting originals newly supplied for this audit were SHA-256 verified
-against the values in the Rev 3.3 remediation report before registration.
+The index lists the current specification, the completed Rev 3.3 focused
+consistency review and its review-status addendum, the editorial remediation
+report, the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2
+owner decision, and the Rev 3.2 consistency/remediation/closure records. The
+focused review is a consistency review only; it does not close numerical or
+implementation-validation gates. All four supporting originals newly supplied
+for this audit were SHA-256 verified against the values in the Rev 3.3
+remediation report before registration.
 
 ### Remaining gates and authorization
 
