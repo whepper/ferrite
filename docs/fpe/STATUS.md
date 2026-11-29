@@ -9,11 +9,15 @@
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
-- **Current repository baseline:** `main @ f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` (after PR #12).
+- **Current repository baseline:** `main @ e838563fb1982789e881a7d1adee9aeba6345380` (after PR #13).
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
-- **Next task:** plan the remaining M4.4 evidence obligations; no implementation.
+- **Next task:** execute planning-only WP0 preflight and numerical feasibility planning per [M4.4 evidence work plan](assessment/M4.4-evidence-work-plan.md); no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
+
+## M4.4 evidence work plan
+
+A proposed planning-only work plan is registered at [assessment/M4.4-evidence-work-plan.md](assessment/M4.4-evidence-work-plan.md). It decomposes the outstanding obligations into WP0–WP9, with dependencies, exact deliverables, and stop conditions. The highest-risk OD-1 obligations (full-domain exact recovery and the separate ≤2 ULP claim) are front-loaded before any implementation authorization request. This plan is not a specification amendment, does not close any gate, and does not authorize implementation. **OD-4 remains withheld; Q31 remains the production default; M4.3 remains the last accepted milestone.**
 
 ## Private FPE Workbench
 
