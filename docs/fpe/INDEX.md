@@ -54,9 +54,10 @@ acceptance, or implementation authorization.
 
 | Artifact | Path | Status / authority |
 |---|---|---|
-| Current M4.4 specification | [Rev 3.3](M4.4-float-threshold-spreading-spec-rev3.3.md) | **REVIEWED** — focused consistency check; candidate only; not owner accepted or implementation authorized. SHA-256: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`. |
+| Current M4.4 specification | [Rev 3.3](M4.4-float-threshold-spreading-spec-rev3.3.md) | **REVIEWED** — focused consistency check; candidate only; not owner accepted or implementation authorized. Public-file SHA-256: `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a`; archived local original SHA-256: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`. |
 | Rev 3.3 focused consistency review | [Assessment](assessment/M4.4-rev3.3-focused-consistency-review.md) | **REVIEWED** — PASS with one minor editorial note; not an independent Mistral review. |
-| Rev 3.3 editorial remediation report | [Assessment](assessment/M4.4-rev3.3-editorial-remediation-report.md) | **REVIEWED** — records F-01–F-03 changes and preservation claims. SHA-256: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`. |
+| Rev 3.3 review-status addendum | [Assessment](assessment/M4.4-rev3.3-review-status-addendum.md) | **CURRENT STATUS CLARIFICATION** — records completion of the focused review and supersedes stale pending-review lifecycle wording in the immutable specification; no gate or authorization changes. |
+| Rev 3.3 editorial remediation report | [Assessment](assessment/M4.4-rev3.3-editorial-remediation-report.md) | **REVIEWED** — records F-01–F-03 changes and preservation claims. Public-file SHA-256: `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873`; archived local original SHA-256: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`. |
 | Prior M4.4 specification | [Rev 3.2](M4.4-float-threshold-spreading-spec-rev3.2.md) | **SUPERSEDED** as current candidate; retained byte-for-byte for provenance. SHA-256: `b9b04b6fa5339e81dcad58edc3155f8510098fdae41b029a89414b20f214d274`. |
 | Rev 3.2 independent Mistral review | [Evidence](evidence/m4.4/M4.4-rev3.2-independent-review.md) | **REVIEWED — PASS WITH FINDINGS**; applies to Rev 3.2 only, not Rev 3.3. SHA-256: `d77b9ae42eaa1d4cf78937820fbce67f237a332b7b3392410e3f7d379a04a943`. |
 | OD-1 / OD-2 owner-decision record | [Assessment](assessment/M4.4-OD1-OD2-owner-decision.md) | **OWNER DECISIONS RECORDED** — OD-1 conditional approval and OD-2 approval with preservation conditions; OD-4 remains withheld. SHA-256: `ff80a84233f0088b70ca0d7c4a3bb2a2770a825f440832af495e76f4708304a3`. |
@@ -64,8 +65,7 @@ acceptance, or implementation authorization.
 | Rev 3.2 remediation report | [Assessment](assessment/M4.4-rev3.2-remediation-report.md) | Historical change/provenance record. SHA-256: `a6f35f3dea9f6f6e143318a74b5fc169d3b5f34e80314f7c20bdd6a68fdf486a`. |
 | Rev 3.2 contradiction closure matrix | [Assessment](assessment/M4.4-rev3.2-contradiction-closure-matrix.md) | Historical C1–C4/A1–A4 closure record; not owner acceptance. SHA-256: `2438dba0ac310cb9e304f529ab883d17441eb37b0fa75087173fb24860a1232e`. |
 
-**Baseline note:** the registration branch is based on `main @ 4d6a226a6d95aed71827b6059ace5a774060fb97`
-(PR #10 merge). The Rev 3.2/3.3 analytical and review records retain their
+**Baseline note:** the M4.4 candidate/evidence registration was merged in PR #11 at `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`. The current documentation-governance baseline after PR #12 is `f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4`. The Rev 3.2/3.3 analytical and review records retain their
 historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
 provenance for those earlier activities, not the current repository HEAD.
 
