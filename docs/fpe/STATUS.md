@@ -8,8 +8,10 @@
 - **Production/default engine:** Q31 remains the production default and numerical reference.
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
-- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).\n- **Repository baseline for this registration:** `main @ ${baseline}` (PR #10 merge).
-- **Current task:** M4.4 Rev 3.3 specification/evidence registration and preservation only; no implementation.
+- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
+- **Current repository baseline:** `main @ f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` (after PR #12).
+- **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
+- **Current task:** reconcile the registered Rev 3.3 review status and plan remaining evidence work; no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
@@ -39,7 +41,7 @@ This repository separation does not alter milestone status or authorization. **Q
 
 ## M4.4 — current state
 
-**Lifecycle:** Specification remediation / independent-review preparation.  
+**Lifecycle:** Reviewed specification candidate; outstanding numerical, test, and configuration evidence gates remain open.  
 **Implementation authorization:** **WITHHELD.**
 
 ### Owner decisions already made
@@ -53,7 +55,7 @@ The owner approved the proposed Rev 2 OD dispositions:
 ### Registered candidate and review status
 
 - **Current candidate:** Rev 3.3, SHA-256
-  `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`.
+  `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a` (public tracked file; archived local original: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`).
 - **Lifecycle:** REVIEWED — focused consistency check completed; PASS with one
   minor editorial note. The check confirms the F-01–F-03 corrections and
   preserves the outstanding evidence obligations. It is not an independent
@@ -62,11 +64,11 @@ The owner approved the proposed Rev 2 OD dispositions:
   FINDINGS** (no BLOCKER/HIGH/MEDIUM findings). That verdict applies to Rev 3.2
   only; no verdict transfers to Rev 3.3.
 - **Rev 3.3 remediation report:** SHA-256
-  `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`.
+  `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873` (public tracked file; archived local original: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`).
 - **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
   artifact. Their conditions remain binding. OD-4 remains withheld.
 - **Registration baseline:** this documentation-only registration is based on
-  `main @ 4d6a226a6d95aed71827b6059ace5a774060fb97` (PR #10 merge). Historical M4.4 analysis and review
+  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Historical M4.4 analysis and review
   records correctly retain their earlier `8e8ca49` baseline.
 
 ### Registered M4.4 evidence
