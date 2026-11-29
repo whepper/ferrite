@@ -53,3 +53,39 @@ This section is an engineering and repository-maintenance rule, not a legal opin
 
 - Run `rust/tools/check-licensing.sh` (offline, read-only; never rewrites files) and `git diff --check` before sending changes for review.
 - The check verifies package-level files exist, the prominent modified-version notice is intact, and every `rust/src/**/*.rs` file carries a Ferrite/Third-Party-Modified-Version notice (accepting either the full-block or concise form). It deliberately does not enforce the new-file template on `rust/convert/`, `tools/`, build scripts, or tests, and a text match is only a hygiene signal — not proof of legal compliance.
+
+## Project Documentation and Artifact Discovery
+
+### General rules
+
+- Treat tracked repository documents as the default source of truth. A document mentioned in a prompt, prior session, worktree, scratch directory, or model transcript is not authoritative merely because it exists or has a newer-looking revision number.
+- Before starting a non-trivial task, identify the applicable project documentation, current Git baseline, accepted decisions, review findings, and explicit scope/authorization boundary.
+- Prefer exact paths and references supplied by the task or the relevant project index. Do not compensate for missing context with broad recursive searches across the repository, home directory, unrelated worktrees, or session history.
+- If an expected artifact is missing, first inspect the relevant tracked index and its declared locations. Then use targeted Git checks (git status --short, git worktree list --porcelain, and git ls-files --others --exclude-standard) to identify relevant untracked work. Search only the specific worktree or directory indicated by those results.
+- Do not silently promote an untracked file, scratch output, or model-generated document to authoritative status. Report its exact path, worktree, Git status, provenance, and relationship to the current baseline. Preserve it until its status is resolved.
+- Do not delete, move, overwrite, rename, or rewrite user worktree artifacts as part of discovery. Do not clean worktrees or scratch directories.
+- If two documents conflict, do not resolve the conflict by timestamp, filename, model identity, or revision number alone. Report the conflict and request an owner decision where authority is ambiguous.
+- Every task handover that creates or revises a material specification, review, decision, acceptance record, or evidence package must update the relevant tracked index/status entry in the same documentation change.
+- A critical project artifact must not remain available only in an untracked worktree, scratch directory, or model session. Once reviewed and approved for retention, promote it into the repository's canonical documentation/evidence structure with provenance and status recorded.
+
+### FPE-specific discovery protocol
+
+For any task involving the Ferrite Float Psychoacoustic Engine (FPE):
+
+1. Read docs/fpe/INDEX.md first, then docs/fpe/STATUS.md.
+2. Follow the index to the exact milestone specification, owner decisions, acceptance records, independent reviews, and evidence. Read only the material relevant to the assigned task.
+3. Verify the current branch and HEAD, working-tree state, and whether the task's declared baseline is an ancestor/current accepted baseline. Do not assume a stale worktree is authoritative.
+4. Confirm that every referenced artifact exists and record whether it is tracked, untracked, ignored, or external to the repository.
+5. If an indexed artifact is missing or is only in an untracked worktree, stop broad searching. Inspect the declared worktree and its Git status using the targeted checks above. If the location is not declared, report the missing locator and ask the owner rather than searching the entire filesystem or session history.
+6. Before implementation, verify the explicit owner authorization for that exact milestone and scope. A specification, review PASS, prior milestone acceptance, or proposed owner-decision record does not itself authorize implementation.
+7. Preserve historical pins, assertions, review reports, and accepted records. Never silently rebaseline, weaken a gate, quarantine a test, or change a disposition.
+
+If either FPE index file does not yet exist, do not invent project status. Report that the discovery entry point is missing and propose creating it from verified repository records and explicit owner decisions before continuing.
+
+### FPE artifact lifecycle
+
+- Canonical specifications belong under docs/fpe/specs/<milestone>/; owner decisions and acceptance records belong under docs/fpe/decisions/ or docs/fpe/assessment/; independent reviews and reproducible evidence belong under docs/fpe/evidence/<milestone>/. Follow an existing milestone's established structure where one exists and record any deliberate exception in the index.
+- Each indexed artifact must have: repository-relative path (or explicit external locator while awaiting promotion), artifact type, revision/identifier, status, provenance/author, applicable baseline, and authority/limitations.
+- Use explicit lifecycle labels: DRAFT, REVIEW REQUESTED, REVIEWED, OWNER ACCEPTED, SUPERSEDED, or REJECTED. A review verdict and owner acceptance are separate statuses.
+- Keep scratch logs, raw outputs, and exploratory material distinct from normative specifications and owner decisions. Evidence must state the exact command, baseline, environment, inputs/fixtures, result, and any exclusions needed for reproduction.
+- When a document is superseded, retain it where practical and mark it SUPERSEDED, linking the successor. Do not erase historical review or decision records.
