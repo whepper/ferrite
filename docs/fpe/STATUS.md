@@ -13,6 +13,22 @@
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
+## Private FPE Workbench
+
+The private companion repository [`whepper/ferrite-fpe-workbench`](https://github.com/whepper/ferrite-fpe-workbench) was initialized with archival commit `c6a90d86a1f589b294e2296dbc83417d3d5ba7f6`.
+
+Its purpose is to preserve historical FPE drafts, original candidate artifacts, independent reviews, remediation reports, decision-support records, and experimental evidence with verifiable provenance. The initial archive contains 12 artifacts plus `README.md`, `MANIFEST.md`, and `SHA256SUMS`; all 14 manifest entries passed SHA-256 verification at archive creation.
+
+The repositories have separate authority:
+
+- **Public Ferrite** is authoritative for accepted project state, tracked specifications and decisions, implementation, milestone status, and explicit implementation authorization.
+- **Private FPE Workbench** is authoritative as an archive of the retained historical/working copies and their provenance. It does not supersede public Ferrite records, establish owner acceptance, close validation gates, or authorize implementation.
+- Where copies differ, preserve both and use the workbench manifest to establish provenance. Do not silently replace a public registered artifact with an archived original or vice versa.
+
+For future worktree synchronization, inspect full Git status and target-commit path collisions first. Preserve and hash-verify colliding untracked artifacts in the private workbench before checkout; never force, reset, clean, delete, rename, or overwrite them. Retain temporary backups until post-sync verification is complete.
+
+This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone; M4.4 implementation remains NOT AUTHORIZED; OD-4 remains withheld.**
+
 ## Accepted milestones
 
 | Milestone | Owner disposition | Authoritative record | Boundary |
