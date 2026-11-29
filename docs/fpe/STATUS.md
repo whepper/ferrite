@@ -11,7 +11,7 @@
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
 - **Current repository baseline:** `main @ f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` (after PR #12).
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
-- **Current task:** reconcile the registered Rev 3.3 review status and plan remaining evidence work; no implementation.
+- **Next task:** plan the remaining M4.4 evidence obligations; no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
@@ -30,6 +30,18 @@ The repositories have separate authority:
 For future worktree synchronization, inspect full Git status and target-commit path collisions first. Preserve and hash-verify colliding untracked artifacts in the private workbench before checkout; never force, reset, clean, delete, rename, or overwrite them. Retain temporary backups until post-sync verification is complete.
 
 This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone; M4.4 implementation remains NOT AUTHORIZED; OD-4 remains withheld.**
+
+## Latest worktree synchronization
+
+The local `shiny-moon` worktree was synchronized to public Ferrite commit `f8bd2a9ecbcfa5d5c58b35da5f39028bf27bbec4` on 29 November 2026.
+
+- Before: detached at `de2632881533c5f631095d33c1d78fa930c1aaef`, with 14 untracked files and no tracked modifications or staged changes.
+- After: detached at the exact target commit, with a clean worktree and no tracked modifications or staged changes.
+- Preservation: all 14 original untracked files were retained in local `stash@{0}`, stash commit `061dd7e1209a805ff257d4b3bc04fe715f894e19`; it was not applied or dropped.
+- Integrity: all 12 FPE documents in the stash matched the private workbench archive's committed SHA256SUMS; all 14 stashed files matched their pre-stash hashes.
+- No source, test, CI, manifest, pin, dependency, or production changes were made. No commit or push was made as part of the local synchronization.
+
+This records the local handover report; the stash exists in the user's local clone and is not part of this public repository.
 
 ## Accepted milestones
 
