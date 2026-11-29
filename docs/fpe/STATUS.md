@@ -85,11 +85,14 @@ The owner approved the proposed Rev 2 OD dispositions:
 
 ### Registered M4.4 evidence
 
-The index lists the current specification, its editorial remediation report,
-the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2 owner
-decision, and the Rev 3.2 consistency/remediation/closure records. All four
-supporting originals newly supplied for this audit were SHA-256 verified
-against the values in the Rev 3.3 remediation report before registration.
+The index lists the current specification, the completed Rev 3.3 focused
+consistency review and its review-status addendum, the editorial remediation
+report, the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2
+owner decision, and the Rev 3.2 consistency/remediation/closure records. The
+focused review is a consistency review only; it does not close numerical or
+implementation-validation gates. All four supporting originals newly supplied
+for this audit were SHA-256 verified against the values in the Rev 3.3
+remediation report before registration.
 
 ### Remaining gates and authorization
 
