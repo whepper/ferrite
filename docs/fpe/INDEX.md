@@ -21,17 +21,34 @@
 | M4.2 owner acceptance | [assessment/m4-2-owner-acceptance.md](assessment/m4-2-owner-acceptance.md) | OWNER ACCEPTED — ACCEPT WITH DOCUMENTED LIMITATIONS. Does not itself authorize later stages. |
 | M4.3 owner acceptance | [assessment/m4-3-owner-acceptance.md](assessment/m4-3-owner-acceptance.md) | OWNER ACCEPTED — ACCEPT WITH DOCUMENTED LIMITATIONS. Explicitly does not authorize M4.4 or later stages. |
 
-## M4.4 artifact discovery and promotion queue
+## M4.4 — registered specification candidate and evidence
 
-The following artifacts have been reported in a local, untracked worktree, but are **not yet established as canonical tracked repository artifacts by this index**:
+The current M4.4 specification candidate is **Rev 3.3**. It has passed a focused
+consistency check of the F-01–F-03 editorial corrections and related status/
+authorization language. This is not an independent Mistral review, owner
+acceptance, or implementation authorization.
 
-| Reported artifact | Reported location | Current status | Required action |
-|---|---|---|---|
-| M4.4 specification Rev 2.1 | Worktree named `shiny-moon` (exact absolute path and Git status must be verified locally) | DISCOVERED BY LOCAL AGENT; NOT YET PROMOTED / authority not established by this index | Verify exact path, file hash, revision header, provenance, baseline, and relationship to earlier Rev 2 / Rev 2.1 copies. Then preserve and promote the selected authoritative copy after owner confirmation. |
-| Independent Review 2 report | Review-session/worktree location not yet recorded here | LOCATOR NOT RECORDED; authority not established by this index | Identify the exact report and supporting evidence; record path, hash, author/model, date, baseline, verdict, and findings. |
-| Rev 2 / Rev 2.1 scratch experiments and logs | Local scratch/worktree locations not yet recorded here | EVIDENCE LOCATORS NOT RECORDED | Inventory only the specific declared worktree and scratch paths. Separate reproducible evidence from exploratory output; do not discard raw logs. |
+| Artifact | Path | Status / authority |
+|---|---|---|
+| Current M4.4 specification | [Rev 3.3](M4.4-float-threshold-spreading-spec-rev3.3.md) | **REVIEWED** — focused consistency check; candidate only; not owner accepted or implementation authorized. SHA-256: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`. |
+| Rev 3.3 focused consistency review | [Assessment](assessment/M4.4-rev3.3-focused-consistency-review.md) | **REVIEWED** — PASS with one minor editorial note; not an independent Mistral review. |
+| Rev 3.3 editorial remediation report | [Assessment](assessment/M4.4-rev3.3-editorial-remediation-report.md) | **REVIEWED** — records F-01–F-03 changes and preservation claims. SHA-256: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`. |
+| Prior M4.4 specification | [Rev 3.2](M4.4-float-threshold-spreading-spec-rev3.2.md) | **SUPERSEDED** as current candidate; retained byte-for-byte for provenance. SHA-256: `b9b04b6fa5339e81dcad58edc3155f8510098fdae41b029a89414b20f214d274`. |
+| Rev 3.2 independent Mistral review | [Evidence](evidence/m4.4/M4.4-rev3.2-independent-review.md) | **REVIEWED — PASS WITH FINDINGS**; applies to Rev 3.2 only, not Rev 3.3. SHA-256: `d77b9ae42eaa1d4cf78937820fbce67f237a332b7b3392410e3f7d379a04a943`. |
+| OD-1 / OD-2 owner-decision record | [Assessment](assessment/M4.4-OD1-OD2-owner-decision.md) | **OWNER DECISIONS RECORDED** — OD-1 conditional approval and OD-2 approval with preservation conditions; OD-4 remains withheld. SHA-256: `ff80a84233f0088b70ca0d7c4a3bb2a2770a825f440832af495e76f4708304a3`. |
+| Rev 3.2 whole-document consistency audit | [Assessment](assessment/M4.4-rev3.2-consistency-audit.md) | Historical consistency evidence; no production code/tests executed. SHA-256: `25c08c8998f193038db0878701d442f35451049f172c9faba6a86415d9f1d8e2`. |
+| Rev 3.2 remediation report | [Assessment](assessment/M4.4-rev3.2-remediation-report.md) | Historical change/provenance record. SHA-256: `a6f35f3dea9f6f6e143318a74b5fc169d3b5f34e80314f7c20bdd6a68fdf486a`. |
+| Rev 3.2 contradiction closure matrix | [Assessment](assessment/M4.4-rev3.2-contradiction-closure-matrix.md) | Historical C1–C4/A1–A4 closure record; not owner acceptance. SHA-256: `2438dba0ac310cb9e304f529ab883d17441eb37b0fa75087173fb24860a1232e`. |
 
-**Important:** The current owner has approved the proposed OD-1 and OD-2 dispositions discussed for M4.4 Rev 2. This approval is limited to those decision items and their stated conditions. It does not establish that Rev 2.1 incorporates them, does not constitute acceptance of a revised specification, and does not authorize M4.4 implementation.
+**Baseline note:** the registration branch is based on `main @ 4d6a226a6d95aed71827b6059ace5a774060fb97`
+(PR #10 merge). The Rev 3.2/3.3 analytical and review records retain their
+historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
+provenance for those earlier activities, not the current repository HEAD.
+
+**Authorization boundary:** Q31 remains the production default; M4.3 remains
+the last accepted milestone; M4.4 implementation is **NOT AUTHORIZED**.
+M4.5 and later remain outside the authorized scope. A separate explicit OD-4
+owner decision is required before any M4.4 implementation task.
 
 ## Canonical structure for new M4 artifacts
 
