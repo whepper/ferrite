@@ -8,8 +8,8 @@
 - **Production/default engine:** Q31 remains the production default and numerical reference.
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
-- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (merge commit). This is a historical project checkpoint, not a substitute for checking the current `origin/main` HEAD.
-- **Current task:** M4.4 specification/evidence reconciliation only.
+- **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).\n- **Repository baseline for this registration:** `main @ ${baseline}` (PR #10 merge).
+- **Current task:** M4.4 Rev 3.3 specification/evidence registration and preservation only; no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
@@ -34,28 +34,52 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **OD-2: Option (a), approved with preservation conditions.** Apply the documented quarantine approach to the seven identified tests; preserve original assertions and historical expectations verbatim; do not delete tests, rewrite expected values, or silently rebaseline pins; document rationale/provenance and resulting test-count/CI-skip changes; keep `m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded` active.
 - These decisions approve only the stated dispositions and conditions. They do **not** accept Rev 3, close the remaining gates, or authorize implementation.
 
-### Artifacts still requiring local verification and promotion
+### Registered candidate and review status
 
-A local agent reported finding an M4.4 Rev 2.1 specification in a worktree named `shiny-moon` and reading an Independent Review 2 report. These files are not yet indexed as tracked canonical artifacts.
+- **Current candidate:** Rev 3.3, SHA-256
+  `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`.
+- **Lifecycle:** REVIEWED — focused consistency check completed; PASS with one
+  minor editorial note. The check confirms the F-01–F-03 corrections and
+  preserves the outstanding evidence obligations. It is not an independent
+  Mistral review and is not owner acceptance.
+- **Independent review:** Mistral's Rev 3.2 review returned **PASS WITH
+  FINDINGS** (no BLOCKER/HIGH/MEDIUM findings). That verdict applies to Rev 3.2
+  only; no verdict transfers to Rev 3.3.
+- **Rev 3.3 remediation report:** SHA-256
+  `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`.
+- **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
+  artifact. Their conditions remain binding. OD-4 remains withheld.
+- **Registration baseline:** this documentation-only registration is based on
+  `main @ 4d6a226a6d95aed71827b6059ace5a774060fb97` (PR #10 merge). Historical M4.4 analysis and review
+  records correctly retain their earlier `8e8ca49` baseline.
 
-Before using them as normative inputs:
+### Registered M4.4 evidence
 
-1. Verify the exact worktree path and Git status.
-2. Verify the specification's exact filename, revision/date, file hash, provenance, and baseline.
-3. Locate the complete Independent Review 2 report and all cited supporting logs/experiments.
-4. Reconcile Rev 2, Rev 2.1, and any later amendments without choosing by timestamp or model identity.
-5. Preserve the selected source files and raw evidence; promote the agreed canonical documents into `docs/fpe/specs/m4.4/` and `docs/fpe/evidence/m4.4/` in a documentation-only change.
-6. Update this status file and the index with exact paths, hashes, baselines, review verdict, and limitations.
-
-Until this is complete, the reported Rev 2.1 is **discovered local working material**, not a verified canonical repository specification.
+The index lists the current specification, its editorial remediation report,
+the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2 owner
+decision, and the Rev 3.2 consistency/remediation/closure records. All four
+supporting originals newly supplied for this audit were SHA-256 verified
+against the values in the Rev 3.3 remediation report before registration.
 
 ### Remaining gates and authorization
 
-- OD-1 conditions and both corpus reruns must be evidenced.
-- OD-2 quarantine implementation and exact CI/test accounting must be independently checked.
-- OD-3 implementation-time checks remain mandatory, including current accepted baseline, acceptance-chain presence, all production sample rates and bandwidths, corpus/seed requirements, and stop conditions.
-- An independent review of the reconciled amended specification is required.
-- A separate explicit owner decision is required before any M4.4 implementation task begins.
+- **Gate 4 / OD-1:** full-domain recovery-invariant demonstration over
+  `D = 0..=2^31−1`; ≤ 2 ULP demonstration under a defined reference; both
+  affected corpus-audit reruns; no-masking/boundary probes; D4 record. If any
+  condition cannot be demonstrated, retain the blocker and escalate.
+- **Gate 8 / OD-2:** apply the seven-test quarantine with original assertions
+  and historical expectations preserved verbatim; report exact test-count and
+  CI-skip changes; re-verify the failure set at implementation time.
+- **OD-3:** complete the all-production-sample-rate and all-production-
+  bandwidth K12 sweep and all other implementation-time re-verification.
+- **Gate 10:** implementation-time independent numerical review of the actual
+  implementation/evidence bundle remains required before owner acceptance.
+- **OD-4:** separate explicit owner authorization against the completed M4.3
+  evidence remains required before any M4.4 implementation task.
+
+**No implementation work is authorized by this registration.** Q31 remains
+the production default. M4.3 remains the last accepted milestone. M4.5 and
+later remain unauthorized.
 
 ## Rules for the next agent
 
