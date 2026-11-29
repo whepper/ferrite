@@ -82,6 +82,27 @@ For any task involving the Ferrite Float Psychoacoustic Engine (FPE):
 
 If either FPE index file does not yet exist, do not invent project status. Report that the discovery entry point is missing and propose creating it from verified repository records and explicit owner decisions before continuing.
 
+### Private FPE Workbench
+
+The private companion repository is [whepper/ferrite-fpe-workbench](https://github.com/whepper/ferrite-fpe-workbench). It is the durable archive and working-evidence store for historical FPE drafts, original candidate files, independent reviews, remediation reports, decision-support material, and experimental evidence.
+
+Authority is deliberately split:
+
+- **Public `whepper/ferrite` remains authoritative** for accepted project state: accepted specifications and decisions, implementation, milestone status, release state, and explicit owner authorizations.
+- **Private `whepper/ferrite-fpe-workbench` preserves provenance and working history.** Its contents do not silently supersede public Ferrite records, establish acceptance, close validation gates, or grant implementation authorization.
+- When the two repositories contain different versions of a document, do not choose by timestamp, filename, revision number, or hash alone. Follow the public FPE index/status and report the discrepancy.
+
+Workbench handling rules:
+
+1. Preserve historical artifacts byte-for-byte. Create a new file/revision for substantive changes; do not rewrite historical records.
+2. Maintain `MANIFEST.md` and `SHA256SUMS` for archived artifacts. Record original source path, artifact type, provenance, revision, applicable baseline, lifecycle status, and any corresponding public Ferrite path/hash.
+3. Keep drafts, reviews, decisions, raw evidence, and accepted records clearly classified. A review verdict is not owner acceptance; owner acceptance is not implementation authorization.
+4. Before synchronizing any Ferrite worktree to a newer public commit, inspect its complete Git status and identify untracked-file collisions with paths tracked by the target commit.
+5. Never force a checkout, reset, clean, delete, rename, or overwrite a colliding artifact. First preserve the original outside the worktree (and, for material FPE artifacts, archive it in the private workbench), then verify byte identity and SHA-256 against the archive.
+6. Keep temporary backups until the target checkout and post-sync preservation checks have succeeded. Record before/after HEAD, status, target commit, preserved paths, and hash-verification results.
+7. Do not copy archived historical versions back over public registered files. If a historical version needs to be represented in public Ferrite, use a deliberate documentation change with provenance and owner disposition.
+8. The private repository does not change the authorization boundary: verify explicit owner authorization for the exact milestone and scope in public project records before implementation. In particular, M4.4 remains unauthorized until explicit OD-4 authorization is recorded.
+
 ### FPE artifact lifecycle
 
 - Canonical specifications belong under docs/fpe/specs/<milestone>/; owner decisions and acceptance records belong under docs/fpe/decisions/ or docs/fpe/assessment/; independent reviews and reproducible evidence belong under docs/fpe/evidence/<milestone>/. Follow an existing milestone's established structure where one exists and record any deliberate exception in the index.
