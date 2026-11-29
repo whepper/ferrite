@@ -11,6 +11,30 @@
 - Untracked and scratch artifacts are working material until their provenance, contents, review status, and owner disposition are established and they are deliberately promoted.
 - A review verdict is not owner acceptance; owner acceptance is not implementation authorization. Verify authorization for the exact milestone and scope.
 
+## Private FPE Workbench and artifact provenance
+
+The companion private repository is [`whepper/ferrite-fpe-workbench`](https://github.com/whepper/ferrite-fpe-workbench). Its initial archival commit is `c6a90d86a1f589b294e2296dbc83417d3d5ba7f6`.
+
+Use the private workbench for historical drafts and original candidate files, review reports, remediation records, decision-support material, and experimental evidence that should be retained without making it part of the public implementation repository.
+
+**Authority boundary:**
+
+- This public repository and its tracked FPE index/status remain authoritative for accepted specifications, owner decisions, implementation, milestone state, and implementation authorization.
+- The private workbench is an archival/provenance and working-evidence repository. Its contents do not supersede public records, constitute owner acceptance, close gates, or authorize implementation.
+- When a private artifact differs from a public registered counterpart, preserve both and consult the manifest/provenance record. Do not resolve the discrepancy by timestamp, filename, revision number, or hash alone.
+
+**Archive and synchronization protocol:**
+
+- Preserve historical artifacts byte-for-byte. New revisions are separate files; do not rewrite historical records.
+- Maintain the workbench `MANIFEST.md` and `SHA256SUMS`, including source paths, hashes, artifact classifications, provenance, baselines, and public counterpart relationships.
+- Before moving a Ferrite worktree to a newer public commit, inspect the full worktree status and identify untracked paths that collide with files tracked by the target commit.
+- Never force checkout, reset, clean, delete, rename, or overwrite colliding material. Archive and hash-verify originals first; retain temporary backups until synchronization and post-sync preservation checks succeed.
+- Record the source and target HEADs, before/after status, preserved paths, and hash-verification results in the handover.
+
+The workbench currently records the original M4.4 planning/review artifacts separately from the versions registered in this repository. Consult its manifest for exact hashes and relationships; do not substitute one version for another.
+
+**This archive does not change M4.4 authority:** Q31 remains the production default, M4.3 remains the last accepted milestone, and M4.4 implementation remains **NOT AUTHORIZED** unless a separate explicit OD-4 owner authorization is recorded here.
+
 ## Tracked FPE planning package
 
 | Artifact | Path | Status / authority |
