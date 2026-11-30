@@ -56,11 +56,13 @@ This records the local handover report; the stash exists in the user's local clo
 | M4.2 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-2-owner-acceptance.md](assessment/m4-2-owner-acceptance.md) | Does not authorize later stages by itself. |
 | M4.3 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-3-owner-acceptance.md](assessment/m4-3-owner-acceptance.md) | Explicitly does not authorize M4.4 or later stages. |
 
-## M4.4 — current state
+## M4.4 — current state (Rev 3.6 working proposal, 30 November 2026)
 
-**Lifecycle:** Reviewed specification candidate pending formal registration; outstanding numerical, test, and configuration evidence gates remain open.
+**Lifecycle:** Reviewed specification candidate pending formal registration (Rev 3.6 unregistered candidate); outstanding numerical, test, and configuration evidence gates remain open.
 
 **Implementation authorization:** **WITHHELD.**
+
+**Working-proposal notice:** this is an unregistered working copy for provenance only. It does not register Rev 3.6 in public Ferrite and does not authorize implementation.
 
 ### Owner decisions already made
 
@@ -70,24 +72,43 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **OD-2: Option (a), approved with preservation conditions.** Apply the documented quarantine approach to the seven identified tests; preserve original assertions and historical expectations verbatim; do not delete tests, rewrite expected values, or silently rebaseline pins; document rationale/provenance and resulting test-count/CI-skip changes; keep `m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded` active.
 - These decisions approve only the stated dispositions and conditions. They do **not** accept Rev 3, close the remaining gates, or authorize implementation.
 
+### Owner decisions of 30 November 2026 (D1/D2/D3/provenance gap)
+
+- **D1 — numerical reference: ACCEPTED.** End-to-end absolute error `|ld_to_e(ld(st)) − st|`; exact stored integer `st` reference; stored-LSB unit.
+- **D2 — error cap: ACCEPTED.** `st ≥ 1`: `≤ 2^−16` stored LSB; `st = 0`: exactly `0.25`; recovery invariant separate; analytical bound conditional on A1–A6; measurement valid for the recorded reference platform only.
+- **D3 — WP2 exhaustive evidence: EVIDENCE ACCEPTED; PRIOR AUTHORIZATION NOT ESTABLISHED.** Completed evidence accepted for continued use with documented limitations; no prior execution authorization established; subsequent acceptance is not retroactive authorization; historical D3 authorization claim corrected by addendum.
+- **Missing proposal (SHA-256 `167029f3f135d2333d93c30f072dc35be3e5c74ce027fd6d2306d650942366f3`): PROVENANCE GAP ACCEPTED.** Unavailable; do not reconstruct.
+- Acceptance of evidence is not implementation authorization. See the standalone owner-decision record and the completion-report addendum of the same date.
+
 ### Registered candidate and review status
 
-- **Current candidate:** Rev 3.4, SHA-256
-  `98e5b85cad071bbb88dfb96703b0eaad03e28da11daef7aa783e91d37da3b897` — an
-  owner-authorized documentation-only editorial successor to Rev 3.3
-  correcting the G-1/A-4 corpus-identity attribution (classification D
-  (A + C); G-1 probe corpus six probes / 84 frames; full differential corpus
-  25 fixtures / 2,662 frames; A-4 precision corpus 27 fixtures / 2,757 frames
-  as FPE-3.3 evidence, not G-1 evidence and not an M4.4 corpus). See the
-  [Rev 3.4 editorial remediation report](assessment/M4.4-rev3.4-editorial-remediation-report.md) (SHA-256 `e9f5e16cc5427578ce76f4978473a997789c4924d4411bde9f2333935e3b9ee8`).
-- **Lifecycle:** CANDIDATE PENDING FORMAL REGISTRATION — the independent
+- **Current candidate:** Rev 3.6 (unregistered candidate pending formal registration), SHA-256
+  `f61d3de38b9af692258bfffe70f3a923a7e815405feeaebbaddcd1a4287bc7fc` — an
+  owner-decision archival based on Rev 3.5 registering the 30 November 2026 dispositions
+  (D1 ACCEPTED, D2 ACCEPTED; D3 EVIDENCE ACCEPTED without prior authorization; missing-proposal gap ACCEPTED).
+  Rev 3.5 (SHA-256
+  `94eb82d04e6c30e31eba2b98bcba03da9f168e760d3308c911e0cf3b5d3eaab5`)
+  is preserved byte-for-byte as the amendment base; Rev 3.4 (SHA-256
+  `98e5b85cad071bbb88dfb96703b0eaad03e28da11daef7aa783e91d37da3b897`)
+  is preserved byte-for-byte. See the Rev 3.6
+  provenance block and change log (Appendix E). The WP2 mathematical review
+  of the clarification proposal is complete (**PASS WITH FINDINGS** — F1
+  LOW, F2 LOW, F3 LOW editorial, F4 INFO; no material defect); F3 is
+  incorporated in Rev 3.6 §7.5.3(b). D1/D2 numerical definitions preserved; A1–A6 and platform
+  limitations retained; scope restrictions and stop rules retained. No registration or implementation
+  authorization is claimed for Rev 3.6.
+- **Lifecycle:** CANDIDATE PENDING FORMAL REGISTRATION (Rev 3.6 UNREGISTERED) — the independent
   Mistral Large 4 review of Rev 3.4 is complete (**PASS WITH FINDINGS** — six
   findings, all LOW; no BLOCKER, HIGH, or MEDIUM findings), and the focused
   Rev 3.4 consistency check is complete (**PASS** — a consistency check, not
   an independent review); the findings of both are dispositioned under the
-  owner-accepted documentation cleanup. No
+  owner-accepted documentation cleanup. The WP2 mathematical review (proposal
+  Rev 2) is complete as recorded above. No
   owner acceptance or
-  implementation authorization is claimed for Rev 3.4.
+  implementation authorization is claimed for Rev 3.5. WP2 exhaustive
+  validation is recorded in the [WP2 completion report](assessment/M4.4-WP2-completion-report.md)
+  (two complete runs, deterministic; 0 failures, 0 violations); it is
+  evidence only and does not close OD-1, grant OD-4, or authorize M4.4.
 - **Predecessor:** Rev 3.3, SHA-256
   `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a`
   (public tracked file; archived local original: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`).
@@ -107,9 +128,9 @@ The owner approved the proposed Rev 2 OD dispositions:
   artifact. Their conditions remain binding. OD-4 remains withheld.
 - **Registration baseline:** the Rev 3.2/3.3 candidate/evidence registration
   was based on
-  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). This
-  Rev 3.4 registration preparation is based on
-  `main @ c5beaaae51df8202c90b4ec71bcfbad8fcd3708c` (PR #14 merge). Historical M4.4 analysis and review
+  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). The
+  Rev 3.4 registration preparation was based on
+  `main @ c5beaaae51df8202c90b4ec71bcfbad8fcd3708c` (PR #14 merge); the public registered INDEX still lists Rev 3.4 because Rev 3.6 remains unregistered (this working proposal does not register Rev 3.6). Historical M4.4 analysis and review
   records correctly retain their earlier `8e8ca49` baseline.
 
 ### Registered M4.4 evidence
@@ -128,22 +149,23 @@ remediation report before registration.
 ### Remaining gates and authorization
 
 - **Gate 4 / OD-1:** full-domain recovery-invariant demonstration over
-  `D = 0..=2^31−1`; ≤ 2 ULP demonstration under a defined reference; both
-  affected corpus-audit reruns; no-masking/boundary probes; D4 record. If any
+  `D = 0..=2^31−1`; numerical-accuracy demonstration under the Rev 3.6
+  D1/D2 criterion (end-to-end error `|ld_to_e(ld(st)) − st|` within the §7.5.3(a) cap `2^−16` for `st ≥ 1`, exact `0.25` at `st = 0`);
+  both affected corpus-audit reruns (OD-1 condition 4 open); no-masking/boundary probes (condition 5 open); D4 record (condition 6 open); no-widening (condition 7 open). OD-1 conditions 4–7 remain open. WP2 evidence accepted for continued use with limitations; Gate 4 remains unpassed. If any
   condition cannot be demonstrated, retain the blocker and escalate.
 - **Gate 8 / OD-2:** apply the seven-test quarantine with original assertions
   and historical expectations preserved verbatim; report exact test-count and
-  CI-skip changes; re-verify the failure set at implementation time.
+  CI-skip changes; re-verify the failure set at implementation time. OD-2 condition 6 remains open.
 - **OD-3:** complete the all-production-sample-rate and all-production-
-  bandwidth K12 sweep and all other implementation-time re-verification.
+  bandwidth K12 sweep and all other implementation-time re-verification. OD-3 remains open.
 - **Gate 10:** implementation-time independent numerical review of the actual
-  implementation/evidence bundle remains required before owner acceptance.
+  implementation/evidence bundle remains required before owner acceptance. Gate 10 remains outstanding.
 - **OD-4:** separate explicit owner authorization against the completed M4.3
-  evidence remains required before any M4.4 implementation task.
+  evidence remains required before any M4.4 implementation task. OD-4 remains withheld.
 
-**No implementation work is authorized by this registration.** Q31 remains
-the production default. M4.3 remains the last accepted milestone. M4.5 and
-later remain unauthorized.
+**No implementation work is authorized by this working proposal. Rev 3.6 is an unregistered candidate; no registration is claimed.** Q31 remains
+the production default. M4.3 remains the last accepted milestone. M4.4 implementation remains **NOT AUTHORIZED**. M4.5 and
+later remain unauthorized. WP2 evidence acceptance does not close gates and is not implementation authorization.
 
 ## Rules for the next agent
 

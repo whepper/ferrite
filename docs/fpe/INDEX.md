@@ -47,22 +47,40 @@ The workbench currently records the original M4.4 planning/review artifacts sepa
 
 ## M4.4 — registered specification candidate and evidence
 
-The current M4.4 specification candidate is **Rev 3.4**, an owner-authorized
-documentation-only editorial successor to Rev 3.3 correcting the G-1/A-4
-corpus-identity attribution (classification D (A + C); see the Rev 3.4
-editorial remediation report). The independent Mistral Large 4 review of
-Rev 3.4 is complete (**PASS WITH FINDINGS** — six findings, all LOW; no
+The current M4.4 specification candidate is **Rev 3.6**, an owner-decision archival
+candidate based on Rev 3.5 registering the explicit owner decisions of 30 November 2026:
+**D1 ACCEPTED** and **D2 ACCEPTED** (single end-to-end numerical-accuracy criterion
+`|ld_to_e(ld(st)) − st|` with the `2^−16` / exact-`0.25` cap; see the Rev 3.6 provenance block
+and the WP2 mathematical review); **D3 EVIDENCE ACCEPTED; PRIOR AUTHORIZATION NOT
+ESTABLISHED** (completed WP2 exhaustive evidence accepted for continued use with limitations;
+no prior execution authorization established; subsequent acceptance is not retroactive authorization);
+and the **missing-proposal provenance gap ACCEPTED** (proposal SHA-256
+`167029f3f135d2333d93c30f072dc35be3e5c74ce027fd6d2306d650942366f3` unavailable).
+Rev 3.5 is preserved byte-for-byte; Rev 3.4 is preserved byte-for-byte.
+The independent Mistral Large 4 review of Rev 3.4 is complete (**PASS WITH FINDINGS** — six findings, all LOW; no
 BLOCKER, HIGH, or MEDIUM findings), and the focused Rev 3.4 consistency
 check is complete (**PASS** — a consistency check, not an independent
 review); the findings are dispositioned under the owner-accepted
-documentation cleanup. Rev 3.4 remains a candidate pending formal
-registration. Rev 3.3 is preserved
-byte-for-byte. Neither revision is owner accepted or
-implementation authorized.
+documentation cleanup. The WP2 mathematical review of the D1/D2 clarification
+proposal is complete (**PASS WITH FINDINGS** — F1 LOW, F2 LOW, F3 LOW
+editorial, F4 INFO; no material defect); F3 is incorporated in Rev 3.5/Rev 3.6
+§7.5.3(b). The WP2 exhaustive evidence is accepted for continued use subject to
+documented limitations (conditional A1–A6; reference-platform-only; re-implementation,
+not instrumentation); this acceptance is not gate closure and not implementation
+authorization. Rev 3.6 remains an **unregistered candidate pending formal
+registration**. Rev 3.3 is preserved
+byte-for-byte. No revision is owner accepted or
+implementation authorized. M4.3 remains the last accepted milestone; Q31 remains the
+production default; M4.4 implementation remains NOT AUTHORIZED; OD-1 conditions 4–7,
+OD-2 condition 6, OD-3, and Gate 10 remain open; OD-4 remains withheld.
 
 | Artifact | Path | Status / authority |
 |---|---|---|
-| Current M4.4 specification | [Rev 3.4](M4.4-float-threshold-spreading-spec-rev3.4.md) | **CANDIDATE — PENDING FORMAL REGISTRATION** — documentation-only editorial successor to Rev 3.3 (G-1/A-4 corpus-identity remediation); independent Mistral Large 4 review complete (PASS WITH FINDINGS, six findings all LOW) and focused consistency check complete (PASS; a consistency check, not an independent review); not owner accepted or implementation authorized. SHA-256: `98e5b85cad071bbb88dfb96703b0eaad03e28da11daef7aa783e91d37da3b897`. |
+| Current M4.4 specification | [Rev 3.6](M4.4-float-threshold-spreading-spec-rev3.6.md) | **CANDIDATE — PENDING FORMAL REGISTRATION (UNREGISTERED)** — owner-decision archival based on Rev 3.5 (SHA-256 `94eb82d04e6c30e31eba2b98bcba03da9f168e760d3308c911e0cf3b5d3eaab5`, preserved byte-for-byte); D1 ACCEPTED, D2 ACCEPTED (end-to-end `|ld_to_e(ld(st)) − st|`, exact-`st` reference, stored-LSB unit; cap `2^−16` for `st ≥ 1`, exact `0.25` at `st = 0`; recovery invariant retained; A1–A6; platform limitations retained); D3 EVIDENCE ACCEPTED without prior authorization; missing-proposal gap (SHA-256 `167029f3f135d2333d93c30f072dc35be3e5c74ce027fd6d2306d650942366f3` unavailable) ACCEPTED; D3 wording corrected; scope/stop rules and outstanding conditions retained; OD-4 withheld; no registration or implementation authorization claimed. SHA-256: `f61d3de38b9af692258bfffe70f3a923a7e815405feeaebbaddcd1a4287bc7fc`. |
+| WP2 mathematical review (D1/D2 proposal) | [Reviews](reviews/M4.4-WP2-independent-mathematical-review.md) | **REVIEWED — PASS WITH FINDINGS** (F1 LOW, F2 LOW, F3 LOW editorial, F4 INFO; no material defect); applies to the WP2 clarification proposal Rev 2 only. SHA-256: `3a3caee3ba93a90225a86663199f6f2793e0014adcb82dc4bb829f00930570eb`. |
+| WP2 exhaustive validation report | [Assessment](assessment/M4.4-WP2-completion-report.md) | **EVIDENCE ACCEPTED FOR CONTINUED USE WITH LIMITATIONS** — two complete runs, deterministic; full domain `0..=2^31−1`, 0 recovery failures, 0 cap violations, max `2.62e-6` LSB at `st=2023184933`, `st=0` exact `0.25`; `chunks.txt`/`summary.json` byte-identical. Accepted 30 Nov 2026 for continued use and subsequent decisions; prior execution authorization NOT established (D3 correction by addendum); conditional A1–A6, reference-platform-only, re-implementation not instrumentation. Does not close OD-1 (conditions 4–7 open), OD-2 condition 6, OD-3, or Gate 10; does not grant OD-4; does not authorize implementation. SHA-256: `8bcb9a9e84edd77a58b781ef5e46b84df867bd0d2712fe0330cad77dd6858047` (preserved byte-for-byte; see addendum). |
+| Prior M4.4 specification | [Rev 3.5](M4.4-float-threshold-spreading-spec-rev3.5.md) | **SUPERSEDED** as current candidate by Rev 3.6; retained byte-for-byte. SHA-256: `94eb82d04e6c30e31eba2b98bcba03da9f168e760d3308c911e0cf3b5d3eaab5`. |
+| Prior M4.4 specification | [Rev 3.4](M4.4-float-threshold-spreading-spec-rev3.4.md) | **SUPERSEDED** as current candidate by Rev 3.5; retained byte-for-byte. SHA-256: `98e5b85cad071bbb88dfb96703b0eaad03e28da11daef7aa783e91d37da3b897`. |
 | Rev 3.4 editorial remediation report | [Assessment](assessment/M4.4-rev3.4-editorial-remediation-report.md) | **REVIEWED-INTERNAL** — records the corpus-identity corrections E-01–E-04, the complete changed-line ledger, Rev 3.3 preservation verification, the corpus-reference consistency audit, and the post-review status update with the finding dispositions (§10). No gate or authorization changes. SHA-256: `e9f5e16cc5427578ce76f4978473a997789c4924d4411bde9f2333935e3b9ee8`. |
 | Prior M4.4 specification (last reviewed candidate) | [Rev 3.3](M4.4-float-threshold-spreading-spec-rev3.3.md) | **REVIEWED** — focused consistency check PASS with one minor editorial note; superseded as current candidate by Rev 3.4; retained byte-for-byte. Public-file SHA-256: `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a`; archived local original SHA-256: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`. |
 | Rev 3.3 focused consistency review | [Assessment](assessment/M4.4-rev3.3-focused-consistency-review.md) | **REVIEWED** — PASS with one minor editorial note; not an independent Mistral review. |
@@ -71,12 +89,14 @@ implementation authorized.
 | Prior M4.4 specification | [Rev 3.2](M4.4-float-threshold-spreading-spec-rev3.2.md) | **SUPERSEDED** as current candidate; retained byte-for-byte for provenance. Archived local original (private workbench) SHA-256: `b9b04b6fa5339e81dcad58edc3155f8510098fdae41b029a89414b20f214d274`; public tracked blob at current HEAD (`c5beaaae51df8202c90b4ec71bcfbad8fcd3708c`) SHA-256: `e91eeb853a82803756aedcfa26cc832c9914e592254ee237af03822bc96ebf1a`. These two hashes label two distinct preserved artifacts (a pre-existing provenance discrepancy, Rev 3.4 review finding L-1), not two hashes of one file; neither artifact or hash is replaced. |
 | Rev 3.2 independent Mistral review | [Evidence](evidence/m4.4/M4.4-rev3.2-independent-review.md) | **REVIEWED — PASS WITH FINDINGS**; applies to Rev 3.2 only, not Rev 3.3. SHA-256: `d77b9ae42eaa1d4cf78937820fbce67f237a332b7b3392410e3f7d379a04a943`. |
 | OD-1 / OD-2 owner-decision record | [Assessment](assessment/M4.4-OD1-OD2-owner-decision.md) | **OWNER DECISIONS RECORDED** — OD-1 conditional approval and OD-2 approval with preservation conditions; OD-4 remains withheld. SHA-256: `ff80a84233f0088b70ca0d7c4a3bb2a2770a825f440832af495e76f4708304a3`. |
+| D1/D2/D3/provenance owner-decision (30 Nov 2026) | [Assessment](assessment/M4.4-WP2-D1-D2-D3-provenance-owner-decision-2026-11-30.md) | **OWNER DECISIONS RECORDED 30 NOV 2026** — D1 ACCEPTED, D2 ACCEPTED, D3 EVIDENCE ACCEPTED without prior authorization, missing-proposal gap ACCEPTED; acceptance of evidence is not implementation authorization; OD-1 conditions 4–7, OD-2 condition 6, OD-3, Gate 10 open; OD-4 withheld; M4.4 NOT AUTHORIZED. SHA-256: `fc3b3090ad7b3d146dcbe3502c91b909e9ca8becd2022c0ef44c3967a874ffcb`. |
+| WP2 completion-report addendum (30 Nov 2026) | [Assessment](assessment/M4.4-WP2-completion-report-addendum-2026-11-30.md) | **CORRECTION RECORD** — corrects inaccurate D3 authorization claim; original preserved byte-for-byte; distinguishes authorized/executed/accepted/limitations; no gate closed; no authorization granted. SHA-256: `d0f481f5ec6b7936868760977164ff618089e70a63dfc13312f63c396e5e2b73`. |
 | M4.4 evidence work plan | [Assessment](assessment/M4.4-evidence-work-plan.md) | **PROPOSED — PLANNING ONLY**; decomposes WP0–WP9, dependencies, deliverables, and stop conditions. Does not close gates or authorize implementation; OD-4 remains withheld. |
 | Rev 3.2 whole-document consistency audit | [Assessment](assessment/M4.4-rev3.2-consistency-audit.md) | Historical consistency evidence; no production code/tests executed. SHA-256: `25c08c8998f193038db0878701d442f35451049f172c9faba6a86415d9f1d8e2`. |
 | Rev 3.2 remediation report | [Assessment](assessment/M4.4-rev3.2-remediation-report.md) | Historical change/provenance record. SHA-256: `a6f35f3dea9f6f6e143318a74b5fc169d3b5f34e80314f7c20bdd6a68fdf486a`. |
 | Rev 3.2 contradiction closure matrix | [Assessment](assessment/M4.4-rev3.2-contradiction-closure-matrix.md) | Historical C1–C4/A1–A4 closure record; not owner acceptance. SHA-256: `2438dba0ac310cb9e304f529ab883d17441eb37b0fa75087173fb24860a1232e`. |
 
-**Baseline note:** the M4.4 candidate/evidence registration was merged in PR #11 at `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`. The current documentation-governance baseline after PR #14 is `c5beaaae51df8202c90b4ec71bcfbad8fcd3708c`; this Rev 3.4 registration preparation is based on that baseline. The Rev 3.2/3.3 analytical and review records retain their
+**Baseline note (Rev 3.6 working proposal):** the M4.4 candidate/evidence registration was merged in PR #11 at `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`. The current documentation-governance baseline after PR #14 is `c5beaaae51df8202c90b4ec71bcfbad8fcd3708c`; this Rev 3.6 working proposal is based on that baseline and remains unregistered. The Rev 3.2/3.3 analytical and review records retain their
 historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
 provenance for those earlier activities, not the current repository HEAD.
 
