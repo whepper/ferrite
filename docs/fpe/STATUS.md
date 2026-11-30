@@ -1,6 +1,7 @@
 # FPE Project Status
 
-**Status date:** 2026-11-29  
+**Status date:** 2026-11-30
+
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
 ## Overall state
@@ -9,7 +10,7 @@
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
-- **Current repository baseline:** `main @ e838563fb1982789e881a7d1adee9aeba6345380` (after PR #13).
+- **Current repository baseline:** `main @ c5beaaae51df8202c90b4ec71bcfbad8fcd3708c` (after PR #14).
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
 - **Next task:** execute planning-only WP0 preflight and numerical feasibility planning per [M4.4 evidence work plan](assessment/M4.4-evidence-work-plan.md); no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
@@ -57,7 +58,8 @@ This records the local handover report; the stash exists in the user's local clo
 
 ## M4.4 — current state
 
-**Lifecycle:** Reviewed specification candidate; outstanding numerical, test, and configuration evidence gates remain open.  
+**Lifecycle:** Reviewed specification candidate pending formal registration; outstanding numerical, test, and configuration evidence gates remain open.
+
 **Implementation authorization:** **WITHHELD.**
 
 ### Owner decisions already made
@@ -70,30 +72,55 @@ The owner approved the proposed Rev 2 OD dispositions:
 
 ### Registered candidate and review status
 
-- **Current candidate:** Rev 3.3, SHA-256
-  `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a` (public tracked file; archived local original: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`).
-- **Lifecycle:** REVIEWED — focused consistency check completed; PASS with one
-  minor editorial note. The check confirms the F-01–F-03 corrections and
-  preserves the outstanding evidence obligations. It is not an independent
-  Mistral review and is not owner acceptance.
+- **Current candidate:** Rev 3.4, SHA-256
+  `98e5b85cad071bbb88dfb96703b0eaad03e28da11daef7aa783e91d37da3b897` — an
+  owner-authorized documentation-only editorial successor to Rev 3.3
+  correcting the G-1/A-4 corpus-identity attribution (classification D
+  (A + C); G-1 probe corpus six probes / 84 frames; full differential corpus
+  25 fixtures / 2,662 frames; A-4 precision corpus 27 fixtures / 2,757 frames
+  as FPE-3.3 evidence, not G-1 evidence and not an M4.4 corpus). See the
+  [Rev 3.4 editorial remediation report](assessment/M4.4-rev3.4-editorial-remediation-report.md) (SHA-256 `e9f5e16cc5427578ce76f4978473a997789c4924d4411bde9f2333935e3b9ee8`).
+- **Lifecycle:** CANDIDATE PENDING FORMAL REGISTRATION — the independent
+  Mistral Large 4 review of Rev 3.4 is complete (**PASS WITH FINDINGS** — six
+  findings, all LOW; no BLOCKER, HIGH, or MEDIUM findings), and the focused
+  Rev 3.4 consistency check is complete (**PASS** — a consistency check, not
+  an independent review); the findings of both are dispositioned under the
+  owner-accepted documentation cleanup. No
+  owner acceptance or
+  implementation authorization is claimed for Rev 3.4.
+- **Predecessor:** Rev 3.3, SHA-256
+  `537715aa92a41a8abc60fdb9fb3bf79f487477c40ac95946435195b177ac105a`
+  (public tracked file; archived local original: `1094c34813445537d8f1144660537f14a1e1369c97207d6f1c4bd69498f2d3bf`).
+  Its focused consistency check is complete (**PASS**, one minor editorial
+  note); that verdict concerns Rev 3.3 only and does not transfer to
+  Rev 3.4. Rev 3.3 is preserved byte-for-byte.
 - **Independent review:** Mistral's Rev 3.2 review returned **PASS WITH
-  FINDINGS** (no BLOCKER/HIGH/MEDIUM findings). That verdict applies to Rev 3.2
-  only; no verdict transfers to Rev 3.3.
+  FINDINGS** (no BLOCKER/HIGH/MEDIUM findings). The independent Mistral
+  Large 4 review of Rev 3.4 returned **PASS WITH FINDINGS** (six findings,
+  all LOW; no BLOCKER/HIGH/MEDIUM findings). Each verdict applies to its own
+  revision only; no verdict transfers to another revision. The focused
+  Rev 3.4 consistency check (**PASS**) is a separate, distinct consistency
+  check — not another independent review; it must not be described as one.
 - **Rev 3.3 remediation report:** SHA-256
   `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873` (public tracked file; archived local original: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`).
 - **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
   artifact. Their conditions remain binding. OD-4 remains withheld.
-- **Registration baseline:** this documentation-only registration is based on
-  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Historical M4.4 analysis and review
+- **Registration baseline:** the Rev 3.2/3.3 candidate/evidence registration
+  was based on
+  `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). This
+  Rev 3.4 registration preparation is based on
+  `main @ c5beaaae51df8202c90b4ec71bcfbad8fcd3708c` (PR #14 merge). Historical M4.4 analysis and review
   records correctly retain their earlier `8e8ca49` baseline.
 
 ### Registered M4.4 evidence
 
-The index lists the current specification, the completed Rev 3.3 focused
-consistency review and its review-status addendum, the editorial remediation
-report, the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2
+The index lists the current specification (Rev 3.4) and its editorial
+remediation report, the completed Rev 3.3 focused
+consistency review and its review-status addendum, the Rev 3.3 predecessor,
+the Rev 3.2 predecessor, the Rev 3.2 Mistral review, the OD-1/OD-2
 owner decision, and the Rev 3.2 consistency/remediation/closure records. The
-focused review is a consistency review only; it does not close numerical or
+focused consistency reviews (Rev 3.3 and Rev 3.4) are consistency reviews
+only; they do not close numerical or
 implementation-validation gates. All four supporting originals newly supplied
 for this audit were SHA-256 verified against the values in the Rev 3.3
 remediation report before registration.
