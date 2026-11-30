@@ -10,7 +10,7 @@
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
 - **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
-- **PR #16 registration base:** `main @ 3e0c0d06eb19b020c19e0f708c5c7084154b6182` (PR #15 merge); merging PR #16 advances `main` to the Rev 3.6 registration.
+- **PR #16 registration:** merged into `main` at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6.
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
 - **Next task:** execute planning-only WP0 preflight and numerical feasibility planning per [M4.4 evidence work plan](assessment/M4.4-evidence-work-plan.md); no implementation.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
@@ -56,9 +56,9 @@ This records the local handover report; the stash exists in the user's local clo
 | M4.2 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-2-owner-acceptance.md](assessment/m4-2-owner-acceptance.md) | Does not authorize later stages by itself. |
 | M4.3 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-3-owner-acceptance.md](assessment/m4-3-owner-acceptance.md) | Explicitly does not authorize M4.4 or later stages. |
 
-## M4.4 — current state (Rev 3.6 registration PR #16, 30 November 2026)
+## M4.4 — current state (Rev 3.6 registered by PR #16, 1 December 2026)
 
-**Registration transition:** PR #16 is the registration vehicle for Rev 3.6. Merging PR #16 is the registration event; until that merge, Rev 3.4 remains the registered specification. The outstanding numerical, test, and configuration evidence gates remain open.
+**Registration:** Rev 3.6 is the registered M4.4 specification following the merge of PR #16 at `7c705d1796b7530433cde74b94fa513d18b1d9fc`. Rev 3.4 remains preserved byte-for-byte as its predecessor. The outstanding numerical, test, and configuration evidence gates remain open.
 
 **Implementation authorization:** **WITHHELD.** Registration does not authorize implementation.
 
@@ -80,7 +80,7 @@ The owner approved the proposed Rev 2 OD dispositions:
 
 ### Registered candidate and review status
 
-- **Registration candidate:** Rev 3.6, submitted in PR #16 (merge is the registration event), SHA-256
+- **Registered specification:** Rev 3.6, registered by PR #16 merge commit `7c705d1796b7530433cde74b94fa513d18b1d9fc`, SHA-256
   `f61d3de38b9af692258bfffe70f3a923a7e815405feeaebbaddcd1a4287bc7fc` — an
   owner-decision archival based on Rev 3.5 registering the 30 November 2026 dispositions
   (D1 ACCEPTED, D2 ACCEPTED; D3 EVIDENCE ACCEPTED without prior authorization; missing-proposal gap ACCEPTED).
@@ -93,8 +93,8 @@ The owner approved the proposed Rev 2 OD dispositions:
   of the clarification proposal is complete (**PASS WITH FINDINGS** — F1
   LOW, F2 LOW, F3 LOW editorial, F4 INFO; no material defect); F3 is
   incorporated in Rev 3.6 §7.5.3(b). D1/D2 numerical definitions preserved; A1–A6 and platform
-  limitations retained; scope restrictions and stop rules retained. PR #16 submits Rev 3.6 for registration; merge is the registration event. Registration does not grant implementation authorization.
-- **Lifecycle:** REGISTRATION SUBMITTED IN PR #16 (Rev 3.4 remains registered until merge; merging PR #16 registers Rev 3.6) — the independent
+  limitations retained; scope restrictions and stop rules retained. PR #16 registered Rev 3.6. Registration does not grant implementation authorization.
+- **Lifecycle:** REGISTERED — Rev 3.6 was registered by the merge of PR #16; the independent
   Mistral Large 4 review of Rev 3.4 is complete (**PASS WITH FINDINGS** — six
   findings, all LOW; no BLOCKER, HIGH, or MEDIUM findings), and the focused
   Rev 3.4 consistency check is complete (**PASS** — a consistency check, not
@@ -127,13 +127,13 @@ The owner approved the proposed Rev 2 OD dispositions:
   was based on
   `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Rev 3.4
   was registered from `main @ 3e0c0d06eb19b020c19e0f708c5c7084154b6182`
-  (PR #15 merge); PR #16 is based on that commit. Merging PR #16 registers
-  Rev 3.6 and advances `main` to the resulting merge commit. Historical M4.4
+  (PR #15 merge); PR #16 was based on that commit and merged as
+  `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6. Historical M4.4
   analysis and review records correctly retain their earlier `8e8ca49` baseline.
 
 ### M4.4 registration and supporting evidence
 
-- **Registered specification before PR #16 merges:** Rev 3.4 remains the public registered baseline. Merging PR #16 registers Rev 3.6 as its successor.
+- **Registered specification:** Rev 3.6 is the public registered baseline following PR #16. Rev 3.4 is retained byte-for-byte as its predecessor.
 - **Records submitted by PR #16:** Rev 3.6, the 30 November owner-decision record, and the WP2 completion-report addendum. The addendum corrects the historical D3 authorization claim while preserving the original WP2 completion report byte-for-byte.
 - **WP2 mathematical review:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/reviews/M4.4-WP2-independent-mathematical-review.md), not included in the public Ferrite tree. Its PASS WITH FINDINGS verdict applies to the Rev 2 D1/D2 clarification proposal only.
 - **WP2 exhaustive completion report:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/assessment/M4.4-WP2-completion-report.md), not included in the public Ferrite tree. Its evidence is accepted for continued use with the limitations recorded in the owner-decision record and public addendum.
@@ -156,7 +156,7 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **OD-4:** separate explicit owner authorization against the completed M4.3
   evidence remains required before any M4.4 implementation task. OD-4 remains withheld.
 
-**No implementation work is authorized by this registration. PR #16 is the registration vehicle for Rev 3.6; merge is the registration event.** Q31 remains
+**No implementation work is authorized by this registration. PR #16 registered Rev 3.6; registration does not grant implementation authorization.** Q31 remains
 the production default. M4.3 remains the last accepted milestone. M4.4 implementation remains **NOT AUTHORIZED**. M4.5 and
 later remain unauthorized. WP2 evidence acceptance does not close gates and is not implementation authorization.
 
