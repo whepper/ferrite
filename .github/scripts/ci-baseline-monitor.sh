@@ -107,6 +107,31 @@ failure_signature_matches() {
 # CI skip rule is touched. Attribution: reverting only the M4.4 spreading
 # call site (back to Q31 delegation) restores every pre-M4.4 signature
 # exactly (scratch-verified 2026-12-01).
+#
+# Signature review, 1 December 2026 - M5 downstream movement (PR #28, owner
+# movement disposition granted in the project conversation, recorded per the
+# OD-4 precedent): the OD-6-authorized M5 PCM-floor call-site swap moved the
+# OBSERVED (left) values of all six r21b_p0b_* signatures below. Mechanism:
+# the float floor stores round(max(T_f/16, pcm_f*2^(∓es))) at the single
+# 05 §7 boundary where the Q31 kernel truncates (>>4 / >>es), moving stored
+# thresholds by <= +1 LSB per band (recorded M5 law, M5 implementation
+# report §5); that movement propagates into downstream IS/MS band decisions
+# and flips near-boundary FPE-vs-Q31 decisions, as at M4.4. Old -> new
+# observed (left) values, retained here as the adjacent history block (the
+# pre-M5 values also remain in this table's git history, exactly as PR #23
+# did); the PINNED (right) values are NOT rebaselined:
+#   r21b_p0b_aggregates_are_pinned:            'agreeing frames' 348 -> 156 (pinned 365)
+#   r21b_p0b_canonical_evidence_is_emitted:    'evidence population' 149 -> 3128 (pinned 30)
+#   r21b_p0b_byte_baseline_is_pinned:          'sine-stereo: FPE ADTS byte length' 3140 -> 3128 (pinned 3147)
+#   r21b_p0b_per_finding_evidence_is_complete_and_traceable: 'evidence population' 149 -> 3128 (pinned 30)
+#   r21b_p0b_stable_identifiers_are_unique_and_deterministic: 'evidence population' 149 -> 3128 (pinned 30)
+#   r21b_p0b_unsupported_frame_is_explicit:   'exactly one unsupported finding (F-01)' 37 -> 1328 (pinned 1)
+#   (g1_probe_corpus_aggregate is unchanged: 47/3.)
+# The new left values were re-recorded from execution at the M5 branch tree
+# and are deterministic across repeat runs (verified twice). No test,
+# assertion, tolerance, pin, gating step, or CI skip rule is touched; the
+# 22-rule skip list is unchanged. Q31 remains the production default and
+# numerical reference.
 known_failure_signature() {
     local test_name=$1
     local log=$2
@@ -115,32 +140,32 @@ known_failure_signature() {
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3463:9' \
-                'agreeing frames' 348 365
+                'agreeing frames' 156 365
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4037:9' \
-                'evidence population' 149 30
+                'evidence population' 3128 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3966:13' \
-                'sine-stereo: FPE ADTS byte length' 3140 3147
+                'sine-stereo: FPE ADTS byte length' 3128 3147
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3500:9' \
-                'evidence population' 149 30
+                'evidence population' 3128 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4079:9' \
-                'evidence population' 149 30
+                'evidence population' 3128 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3688:9' \
-                'exactly one unsupported finding (F-01)' 37 1
+                'exactly one unsupported finding (F-01)' 1328 1
             ;;
         'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate')
             failure_signature_matches "$log" "$test_name" \

@@ -520,11 +520,70 @@ fn float_init_all_zero_path_is_unchanged() {
         );
     }
     // The all-zero shortcut performs no init (the pre-advance thresholds are
-    // zero), so the downstream Q31-delegated advance result is bit-identical
-    // to Q31.
-    assert_eq!(of.thresholds, oq.thresholds, "all-zero FPE≡Q31 thresholds");
+    // zero), so the PCM floor dominates every band.
+    //
+    // **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+    // statement in the project conversation, recorded per the OD-4 precedent;
+    // see the M5 implementation report remediation section).** Law at this
+    // site: with zero thresholds the floor term wins, `T_f = pcm_f·2^(−es)`
+    // with `es = min(31, 2·0 + 16) = 16`; the Q31 kernel stores the truncated
+    // image `pcm >> 16` while the FPE floor computes the value in f64 and
+    // stores `fraction_to_stored` — round-to-nearest (half away from zero) at
+    // the single `05` §7 boundary where the Q31 kernel truncates
+    // (`>> THR_SHIFTBITS`). Per band the delta is exactly **+1 where the pcm
+    // fraction is ≥ 0.5 (`pcm mod 2^16 ≥ 2^15`)** and 0 otherwise.
+    //
+    // Old assertions, retained verbatim:
+    //   assert_eq!(of.thresholds, oq.thresholds, "all-zero FPE≡Q31 thresholds");
+    //   assert_eq!(of.nm1, oq.nm1, "all-zero FPE≡Q31 nm1");
+    let pcm_f = tables.long_cfg.pcm_quant();
+    let pcm_q = tables.long_cfg.pcm_quant_q31();
+    for b in 0..of.thresholds[0].len() {
+        let want_f = fraction_to_stored(pcm_f[b] * 2f64.powi(-16));
+        let want_q = pcm_q[b] >> 16;
+        assert_eq!(
+            of.thresholds[0][b], want_f,
+            "all-zero w0 b{b}: FPE floor law round(pcm/2^16) at the §7 boundary"
+        );
+        assert_eq!(
+            oq.thresholds[0][b], want_q,
+            "all-zero w0 b{b}: Q31 floor law pcm>>16 (truncation)"
+        );
+        let d = of.thresholds[0][b] as i64 - oq.thresholds[0][b] as i64;
+        assert!(
+            (0..=1).contains(&d),
+            "all-zero w0 b{b}: delta {d} outside the recorded law [0, +1]"
+        );
+        assert_eq!(
+            d,
+            i64::from(pcm_q[b] % 65_536 >= 32_768),
+            "all-zero w0 b{b}: +1 exactly where pcm mod 2^16 >= 2^15"
+        );
+        // nm1 memorizes the pre-clamp (post-floor) value; the all-zero path
+        // does not clamp, so it follows the same per-band law.
+        assert_eq!(of.nm1[b], want_f, "all-zero b{b}: FPE nm1 = post-floor law");
+        assert_eq!(oq.nm1[b], want_q, "all-zero b{b}: Q31 nm1 = pcm>>16");
+    }
+    // Recorded realization (pinned per band; any drift must be re-recorded
+    // deliberately, never silently widened):
+    // old Q31 image [337×10, 675×7, 1013×4, 1351×2, 1688×2, 2026×2, 2364×2, 2702×16]
+    // new FPE image:
+    assert_eq!(
+        of.thresholds[0].as_slice(),
+        &[
+            338, 338, 338, 338, 338, 338, 338, 338, 338, 338, //
+            676, 676, 676, 676, 676, 676, 676, //
+            1013, 1013, 1013, 1013, //
+            1351, 1351, //
+            1689, 1689, //
+            2027, 2027, //
+            2364, 2364, //
+            2702, 2702, 2702, 2702, 2702, 2702, 2702, 2702, //
+            2702, 2702, 2702, 2702, 2702, 2702, 2702, 2702,
+        ],
+        "all-zero recorded FPE post-floor thresholds (was FPE≡Q31 bit-exact)"
+    );
     assert_eq!(of.energies, oq.energies, "all-zero FPE≡Q31 energies");
-    assert_eq!(of.nm1, oq.nm1, "all-zero FPE≡Q31 nm1");
     assert_eq!(of.m_nm1, oq.m_nm1, "all-zero pre-echo scale");
     assert_eq!(of.calc_pre_echo, oq.calc_pre_echo, "all-zero pre-echo flag");
 }

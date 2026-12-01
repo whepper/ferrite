@@ -68,6 +68,7 @@
 
 use super::*;
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
+use crate::aac_enc::fpe::output::fraction_to_stored;
 use crate::aac_enc::fpe::thresholds::{
     advance_thresholds as mirror_advance_thresholds, test_hooks,
 };
@@ -981,12 +982,25 @@ fn m42_clip_and_floor_stages_delegate_to_q31_kernels() {
 /// `energyShift` discipline owned by the mirror's orchestration. A
 /// skipped or doubled `apply_pcm_floor` call shifts every subsequent
 /// window's floor.
+///
+/// **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+/// statement in the project conversation, recorded per the OD-4 precedent;
+/// this row also falsifies the OD-6 request §4.2 "stays green / bit-exact"
+/// prediction — see the OD-6 falsification addendum).** Law at this site:
+/// with zero thresholds the floor term wins; the Q31 kernel stores the
+/// truncated image `shift_int(pcm, −es)` (arithmetic shift) while the FPE
+/// floor computes `pcm_f·2^(∓es)` in f64 (bit-exact power-of-two scaling)
+/// and stores `fraction_to_stored` — round-to-nearest (half away from zero)
+/// at the single `05` §7 boundary where the Q31 kernel truncates. The f64
+/// scaling itself is bit-exact; the stored image differs by exactly +1 where
+/// `pcm mod 2^es ≥ 2^(es−1)`.
 #[test]
 fn m42_pcm_floor_energy_shift_accumulates_per_window() {
     let tables = tables_48k();
     let conf = &tables.short_cfg;
     let active = conf.sfb_active();
     let pcm = conf.pcm_quant_q31();
+    let pcm_f = conf.pcm_quant();
     for mdct_scale in [0i32, 2, -2] {
         let thr_in = (0..8).map(|_| vec![0i32; active]).collect();
         let energies = (0..8).map(|_| vec![0i32; active]).collect();
@@ -995,12 +1009,31 @@ fn m42_pcm_floor_energy_shift_accumulates_per_window() {
         for w in 0..8 {
             let es = (2 * mdct_scale + 16 * (w as i32 + 1)).min(31);
             for b in 0..active {
-                let want = shift_int(pcm[b], -es);
+                // Old assertion value, retained verbatim:
+                //   let want = shift_int(pcm[b], -es);
+                // M5 law: FPE floor image = round(pcm·2^(−es)) at the §7
+                // boundary (es > 0 on every window of this sweep).
+                let want = fraction_to_stored(pcm_f[b] * 2f64.powi(-es));
+                let want_q = shift_int(pcm[b], -es);
                 assert_eq!(
                     thr[w][b], want,
-                    "w{w} b{b}: floor accumulation (m={mdct_scale}, es={es})"
+                    "w{w} b{b}: floor accumulation (m={mdct_scale}, es={es}) — FPE round vs Q31 shift"
+                );
+                let d = thr[w][b] as i64 - want_q as i64;
+                assert!(
+                    (0..=1).contains(&d),
+                    "w{w} b{b}: delta {d} vs Q31 shift outside the recorded law [0, +1]"
                 );
             }
+        }
+        // Recorded realization of the falsified §4.2 row (pinned; was 337):
+        // w0 b0 (m=0, es=16): 22_135_176/2^16 = 337.756 → FPE round = 338,
+        // Q31 shift = 337.
+        if mdct_scale == 0 {
+            assert_eq!(
+                thr[0][0], 338,
+                "w0 b0 m=0 es=16: recorded M5 value round(22135176/2^16)=round(337.756)=338 (old 337)"
+            );
         }
     }
 }
@@ -1086,9 +1119,39 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
     let clip = clip_cap(conf.clip_energy_q31(), mdct_scale, false);
     let es = (2 * mdct_scale + 16).min(31);
     // Post-floor values for the constant above-cap input (LFE oracle).
+    //
+    // **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+    // statement in the project conversation, recorded per the OD-4
+    // precedent).** Law at this site: the clip is uncapped here (m = 0 long
+    // ⇒ `cap = i32::MAX`), so the stored value passes the floor as `T_f/16`
+    // against the Q31 `clip >> 4`; the FPE floor computes
+    // `max(T_f/16, pcm_f·2^(−es))` in f64 and stores `fraction_to_stored` —
+    // round-to-nearest at the single `05` §7 boundary where the Q31 kernel
+    // truncates (`>> THR_SHIFTBITS`). `i32::MAX mod 16 = 15 ≥ 8`, so every
+    // band sits exactly +1 above the Q31 image: 134_217_728 vs 134_217_727.
+    //
+    // Old computation, retained verbatim:
+    //   let post_floor: Vec<i32> = (0..active)
+    //       .map(|b| (clip >> 4).max(shift_int(pcm[b], -es)))
+    //       .collect();
+    let pcm_f = conf.pcm_quant();
     let post_floor: Vec<i32> = (0..active)
-        .map(|b| (clip >> 4).max(shift_int(pcm[b], -es)))
+        .map(|b| {
+            fraction_to_stored(
+                (clip as f64 / 2_147_483_648.0 / 16.0).max(pcm_f[b] * 2f64.powi(-es)),
+            )
+        })
         .collect();
+    // Recorded realization (pinned; old value 134_217_727 on every band):
+    assert!(
+        post_floor.iter().all(|&v| v == 134_217_728),
+        "post-floor hand law: round(MAX/16) = 134_217_728 on every band (old 134_217_727)"
+    );
+    // The Q31 image the old assertion pinned (old value, kept executable):
+    assert!(
+        (0..active).all(|b| (clip >> 4).max(shift_int(pcm[b], -es)) == 134_217_727),
+        "Q31 image (old pinned value) is 134_217_727 on every band"
+    );
     // Seed: small previous thresholds (100 per band) so the Long/Start
     // clamp cap is hand-derivable: cap = (MAX_INCREASE >> 1) * 100 = 100,
     // and (c >> 17) > 100 for the post-floor values, so the clamped value

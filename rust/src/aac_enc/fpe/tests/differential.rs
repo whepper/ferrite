@@ -237,6 +237,17 @@ fn fpe31r1_full_corpus_energy_audit() {
     total.print_summary("full differential corpus");
     total.assert_clean("full differential corpus");
 
+    // M5 known-divergence classification (owner movement disposition,
+    // 2026-12-01, OD-4-precedent record; audit.rs test-only surface): exactly
+    // the 12 recorded rows (6 value + 6 Ld; 3 frames × 2 channels, report
+    // §5.8) are classified; the gate stays active for every other row.
+    assert_eq!(
+        total.known_divergences.len(),
+        12,
+        "exactly the 12 recorded M5 known-divergence rows classified \
+         (6 value + 6 Ld); any other divergence still fails assert_clean"
+    );
+
     // Coverage floors: every vector class and every identity gate must have
     // been exercised, and the expected sentinel classes must be present.
     assert!(total.long_rescale.count > 0, "long rescale coverage");
