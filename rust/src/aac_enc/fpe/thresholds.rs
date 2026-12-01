@@ -4,9 +4,10 @@
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
 //! FPE float threshold chain — M4.1 threshold initialization, M4.2
 //! advance-stage composite orchestration mirror, M4.3 clip cap, M4.4
-//! threshold spreading and M4.5 spread energy implemented. M4.4 swapped
-//! the threshold-spreading kernel; M4.5 swapped the spread-energy call
-//! site; the PCM floor and pre-echo control remain Q31-delegated (M5/M6).
+//! threshold spreading, M4.5 spread energy and M5 PCM floor implemented.
+//! M4.4 swapped the threshold-spreading kernel; M4.5 swapped the
+//! spread-energy call site; M5 swapped the PCM-floor call site; the
+//! pre-echo control remains Q31-delegated (M6).
 //!
 //! **M4.1 (FPE-4.1a):** [`init_threshold_f`] replaces the Q31
 //! `fmult(E_st, C_RATIO_Q31)` at the rescale site with the native f64
@@ -22,10 +23,9 @@
 //! control with the STOP-before/START-after resets and `set_enabled(true)`
 //! → spread-energy copy + spreading — while the value stages that have
 //! not yet been migrated still delegate to the unchanged Q31 kernels
-//! (`thresholds::apply_pcm_floor`,
-//! `thresholds::PreEchoState`). M4 plan §3.2/§6; M4.3 swapped the clip
+//! (`thresholds::PreEchoState`). M4 plan §3.2/§6; M4.3 swapped the clip
 //! call site, M4.4 swapped the threshold-spreading call site, M4.5
-//! swapped the spread-energy call site, M5 swaps the PCM-floor call
+//! swapped the spread-energy call site, M5 swapped the PCM-floor call
 //! site and M6 the pre-echo state type, one call site each.
 //!
 //! **M4.3 (FPE-4.1b):** [`clip_cap_f`] is the FPE-native clip cap
@@ -60,6 +60,25 @@
 //! M4.5 numerical difference, bounded by the retained derived spread
 //! envelope and to be dispositioned with the M4.7 chain terms.
 //!
+//! **M5 (FPE-5.1, PCM floor):** the mirror's PCM-floor stage no longer
+//! delegates to the Q31 `apply_pcm_floor`: each stored post-spreading
+//! threshold is restarted as its exact fraction image (`05` §1.3), the
+//! `energyShift` accumulator keeps its exact integer semantics inside the
+//! float kernel [`apply_pcm_floor_f`] (start `2·m`, `+= PCM_QUANT_THR_SCALE`
+//! per window, the `min(31, …)` caps and sign branches of `05` §6.4), and
+//! the floor value is computed in f64 from the **tabulated**
+//! [`SfbConfig::pcm_quant`] fractions with exact power-of-two scaling
+//! (`2f64.powi`, as in [`clip_cap_f`]): `T_f[b] = max(T_f[b]/16.0,
+//! pcm_f[b]·2^(∓es))`, then a single `05` §7 boundary per band
+//! ([`super::output::fraction_to_stored`]). The fraction `/16.0` keeps the
+//! sub-LSB bits the C `>> THR_SHIFTBITS` truncates, so a band whose stored
+//! threshold is `≥ 8 (mod 16)` reads `round(st/16) = (st>>4) + 1` — one
+//! stored LSB above the Q31 `>> 4`; the floor term's round-to-nearest at
+//! the boundary can add another +1 against the Q31 arithmetic-shift floor
+//! — the documented and characterized M5 numerical difference, bounded by
+//! the retained `q31_tol` gate. The Q31 kernel itself is unchanged and
+//! remains the production default, as do the Q31 composite and `sfb.rs`.
+//!
 //! Planned content (roadmap `09`, one kernel group per milestone, each
 //! gated by the Q31↔FPE differential harness):
 //!
@@ -73,12 +92,12 @@
 //!   the absence). **M4.1 swapped the init kernel; M4.2 added the
 //!   orchestration mirror; M4.3 swapped the clip kernel; M4.4 swapped the
 //!   threshold-spreading kernel; M4.5 swapped the spread-energy call
-//!   site.**
+//!   site; M5 swapped the PCM-floor call site.**
 //! - **M5 (FPE-5.1):** float PCM quantization floor with the accumulating
 //!   per-window `energyShift` (start 2m, +16/window, cap 31, sign
-//!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4).
-//!   The PCM floor is FDK's absolute floor; no ATH table is invented
-//!   (`docs/fpe/03` §4.5).
+//!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4) —
+//!   implemented as [`apply_pcm_floor_f`]. The PCM floor is FDK's
+//!   absolute floor; no ATH table is invented (`docs/fpe/03` §4.5).
 //!
 //! Upstream: `psy_main.cpp:702-703/926-939/955-971/1009-1017`,
 //! `spreading.cpp:105-125`. Q31 mirrors (read-only):
@@ -88,7 +107,7 @@ use super::constants::{C_RATIO_F, MAXVAL_F};
 use super::output::fraction_to_stored;
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::SfbConfig;
-use crate::aac_enc::thresholds::{apply_pcm_floor, PreEchoState, THR_SHIFTBITS};
+use crate::aac_enc::thresholds::{PreEchoState, PCM_QUANT_THR_SCALE, THR_SHIFTBITS};
 
 /// Float threshold initialization (`docs/fpe/05` §6.3; FPE-4.1a).
 ///
@@ -203,6 +222,64 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
     }
 }
 
+/// FPE-native PCM quantization floor (M5, FPE-5.1; `docs/fpe/05` §6.4) —
+/// the float image of the Q31
+/// [`crate::aac_enc::thresholds::apply_pcm_floor`] (read-only; the Q31
+/// kernel, the Q31 composite and `sfb.rs` remain the production default
+/// and numerical reference).
+///
+/// **Fraction restart:** each stored post-spreading threshold is read as
+/// its exact Q31 fraction image (`05` §1.3; every `i32` is exact in f64
+/// and the `/2^31` exponent shift rounds nowhere) — not re-derived in
+/// float. **Floor law:** the accumulating per-channel `energy_shift` is
+/// owned by the mirror exactly as in the Q31 composite (start `2·m`) and
+/// keeps its exact integer semantics inside this float kernel — the same
+/// `+= PCM_QUANT_THR_SCALE` per window, the same `min(31, …)` caps at the
+/// same points and the same sign branches (`05` §6.4) — while the floor
+/// **value** is computed in f64 from the tabulated fraction accessor
+/// [`SfbConfig::pcm_quant`] (never recomputed in float):
+///
+/// ```text
+/// es += PCM_QUANT_THR_SCALE
+/// if es >= 0 { es = min(31, es); floor_f = pcm_f[b]·2^(−es) }
+/// else       { es = min(31, −es); floor_f = pcm_f[b]·2^(+es) }
+/// T_f[b] = max(T_f[b]/16.0, floor_f)
+/// stored[b] = fraction_to_stored(T_f[b])   // single §7 boundary per band
+/// ```
+///
+/// The `2f64.powi` scaling is bit-exact for every reachable integer
+/// shift, as in [`clip_cap_f`]. The fraction `/16.0` keeps the sub-LSB
+/// bits the C `>> THR_SHIFTBITS` truncates: where the stored threshold's
+/// value mod 16 is ≥ 8, `round(st/16) = (st>>4) + 1` — the documented ≤
+/// +1 stored-LSB difference at the single `05` §7 boundary (e.g. 52010 →
+/// 3250.625 → FPE 3251 vs Q31 3250); the floor term's round-to-nearest
+/// can add another +1 against the Q31 arithmetic-shift floor.
+/// **Full-window iteration preserved:** the kernel runs over the whole `thr`
+/// slice (inactive tail included), zipped against the pcm table exactly
+/// as the Q31 kernel does — the inactive tail stays floor-driven exactly
+/// as in Q31.
+///
+/// Upstream: `psy_main.cpp:955-971`. Q31 mirror (read-only):
+/// [`crate::aac_enc::thresholds::apply_pcm_floor`].
+pub(super) fn apply_pcm_floor_f(thr: &mut [i32], pcm_f: &[f64], energy_shift: &mut i32) {
+    *energy_shift += PCM_QUANT_THR_SCALE;
+    let floor_scale = if *energy_shift >= 0 {
+        *energy_shift = (*energy_shift).min(31);
+        2f64.powi(-*energy_shift)
+    } else {
+        *energy_shift = (-*energy_shift).min(31);
+        2f64.powi(*energy_shift)
+    };
+    for (t, &p) in thr.iter_mut().zip(pcm_f.iter()) {
+        // Fraction restart (`05` §1.3): the stored post-spreading
+        // threshold is read as its exact Q31 fraction image.
+        let t_f = *t as f64 / 2_147_483_648.0;
+        // Floor law (`05` §6.4): the /16.0 keeps the sub-LSB bits the C
+        // >>THR_SHIFTBITS truncates; single §7 boundary per band out.
+        *t = fraction_to_stored((t_f / 16.0).max(p * floor_scale));
+    }
+}
+
 /// FPE-owned threshold-advance composite mirror (M4.2 seam stage, A-13
 /// disposition; M4 plan §3.2/§6, `docs/fpe/05` §6.3/§6.4).
 ///
@@ -219,15 +296,17 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// ([`spreading_max_f`] with the per-window fraction restart and the `05`
 /// §7 boundary round). **M4.5 owns the spread-energy stage** (the same
 /// fraction-restart → float kernel → boundary law on the stored energy
-/// lane, with the tabulated `mask_factors_spr()` factors). **The
-/// remaining value stages delegate to the unchanged Q31 kernels**: the
-/// PCM floor (`thresholds::apply_pcm_floor`, whose `energyShift`
-/// accumulation lives here exactly as in the Q31 composite) and the
-/// pre-echo control
+/// lane, with the tabulated `mask_factors_spr()` factors). **M5 owns the
+/// PCM-floor stage** ([`apply_pcm_floor_f`]: per-window fraction restart
+/// from the post-spreading stored lane, the float floor law on the
+/// tabulated `pcm_quant()` fractions, the exact integer `energyShift`
+/// accumulation — which lives here exactly as in the Q31 composite —
+/// and the single `05` §7 boundary per band). **The remaining value
+/// stage delegates to the unchanged Q31 kernel**: the pre-echo control
 /// (`thresholds::PreEchoState::{control, reset_for_transition,
-/// set_enabled}`). No other arithmetic is introduced or altered; later
-/// milestones replace single call sites here (M5 PCM floor,
-/// M6 pre-echo state type), one call site each.
+/// set_enabled}`). No other arithmetic is introduced or altered; the
+/// next milestone replaces a single call site here (M6 pre-echo state
+/// type), one call site each.
 ///
 /// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
 /// [`crate::aac_enc::psy::advance_thresholds`].
@@ -276,7 +355,18 @@ pub(super) fn advance_thresholds(
         for (b, t) in thr[w][..active].iter_mut().enumerate() {
             *t = fraction_to_stored(buf[b]);
         }
-        apply_pcm_floor(&mut thr[w], conf.pcm_quant_q31(), &mut energy_shift);
+        // M5 PCM-floor stage (FPE-5.1, `05` §6.4): fraction restart from
+        // the post-spreading stored lane (exact image, §1.3), the float
+        // floor law on the tabulated `pcm_quant()` fractions with the
+        // exact integer `energyShift` semantics (owned above exactly as in
+        // the Q31 composite), single `05` §7 boundary per band. The
+        // fraction /16.0 keeps the sub-LSB bits the C >>THR_SHIFTBITS
+        // truncates, so a band with stored value mod 16 ≥ 8 can sit one
+        // stored LSB above the Q31 `>> 4` — the documented M5 rounding
+        // difference.
+        #[cfg(test)]
+        test_hooks::record_pcm_floor_f_call();
+        apply_pcm_floor_f(&mut thr[w], conf.pcm_quant(), &mut energy_shift);
         if !is_lfe {
             if seq == WindowSequence::Stop {
                 preecho.reset_for_transition(active);
@@ -310,7 +400,8 @@ pub(super) fn advance_thresholds(
 }
 
 /// Test-only dispatch evidence (M4.2 advance mirror, M4.3 clip kernel,
-/// M4.4 spreading kernel; production never reads this).
+/// M4.4 spreading kernel, M4.5 spread-energy lane, M5 PCM-floor lane;
+/// production never reads this).
 #[cfg(test)]
 pub(super) mod test_hooks {
     use std::cell::Cell;
@@ -348,6 +439,12 @@ pub(super) mod test_hooks {
         /// (once per window). Same thread-local discipline as
         /// `ADVANCE_MIRROR_CALLS`; production never reads this.
         static SPREADING_F_SPR_CALLS: Cell<u64> = const { Cell::new(0) };
+
+        /// Number of times the mirror's **PCM-floor call site** (M5 lane)
+        /// entered [`super::apply_pcm_floor_f`] on this thread (once per
+        /// window). Same thread-local discipline as `ADVANCE_MIRROR_CALLS`;
+        /// production never reads this.
+        static PCM_FLOOR_F_CALLS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn record_advance_call() {
@@ -384,5 +481,14 @@ pub(super) mod test_hooks {
     /// Take (and reset) the per-thread spread-energy-lane call count.
     pub(crate) fn take_spreading_f_spr_calls() -> u64 {
         SPREADING_F_SPR_CALLS.take()
+    }
+
+    pub(crate) fn record_pcm_floor_f_call() {
+        PCM_FLOOR_F_CALLS.set(PCM_FLOOR_F_CALLS.get() + 1);
+    }
+
+    /// Take (and reset) the per-thread PCM-floor-lane call count.
+    pub(crate) fn take_pcm_floor_f_calls() -> u64 {
+        PCM_FLOOR_F_CALLS.take()
     }
 }
