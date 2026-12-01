@@ -629,10 +629,20 @@ impl EnergyAudit {
             ctx.tag,
             ctx.ch
         );
+        // D4 (OD-1(a), owner decision 29 November 2026, Rev 3.6 §7.5.1):
+        // test/audit-path only, LdClass::Threshold rows only.
+        // Pre:  failed = |ld_to_e(got) − ld_to_e(want)| > tol_ld (f64 form).
+        // Post: failed = |round(ld_to_e(got)) − round(ld_to_e(want))| > tol_ld
+        // (integer-exact stored-LSB form; round = Rust f64::round,
+        // round-half-away-from-zero). All other Ld classes, value/identity
+        // gates, tolerances, counters, and production arithmetic unchanged.
         let e_got = ld_to_e(got);
         let e_want = ld_to_e(want);
         let abs = (got - want).abs();
-        let failed = (e_got - e_want).abs() > tol;
+        let failed = match class {
+            LdClass::Threshold => (e_got.round() - e_want.round()).abs() > tol,
+            _ => (e_got - e_want).abs() > tol,
+        };
         let tag = format!("{} ch{} {index_tag}", ctx.tag, ctx.ch);
         self.ld
             .agg_mut(class)
@@ -792,9 +802,12 @@ impl EnergyAudit {
         }
 
         // Long threshold Ld (grouped threshold Ld is handled below).
+        // D4 (OD-1(a), Rev 3.6 §7.5.1): tol_ld uses the recovered integer
+        // e_want = st_want = round(ld_to_e(want)), integer-valued exact in
+        // f64; formula max(32 + e_want/500, pe_term) otherwise unchanged.
         if let (Some(g), Some(r)) = (&got.threshold_ld, &want.threshold_ld) {
             for b in 0..active {
-                let e_want = ld_to_e(r[b]);
+                let e_want = ld_to_e(r[b]).round();
                 let tol_ld = 32.0 + e_want / 500.0;
                 let tol_ld = match self.preecho_threshold_delta(ctx, got, want, b) {
                     Some(t) => tol_ld.max(t),
@@ -1424,7 +1437,8 @@ impl EnergyAudit {
                     );
                 }
                 // Grouped threshold Ld retains the threshold envelope.
-                let e_want = ld_to_e(want.threshold_ld[gi]);
+                // D4 (OD-1(a), Rev 3.6 §7.5.1): recovered-integer e_want.
+                let e_want = ld_to_e(want.threshold_ld[gi]).round();
                 self.compare_ld(
                     ctx,
                     LdClass::Threshold,

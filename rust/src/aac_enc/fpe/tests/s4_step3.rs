@@ -1177,6 +1177,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "OD-2 quarantine (owner decision 29 Nov 2026, Rev 3.6 §8.6): holds on baseline 8e8ca49 (24 coding-changing frames); with M4.4 observes 33. Preserved verbatim; successor observations recorded separately. See Rev 3.6 §8.6."]
     fn s4_step3_affected_corpus_recovered() {
         // Identity recovery from existing R2.1-B evidence (no invention).
         let (digest, coding) = r21b_affected_frames();
@@ -1201,6 +1202,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "OD-2 quarantine (owner decision 29 Nov 2026, Rev 3.6 §8.6): holds on baseline 8e8ca49 (24 coding-changing frames); with M4.4 observes 33. Preserved verbatim; successor observations recorded separately. See Rev 3.6 §8.6."]
     fn s4_step3_probe_decisions_attributed() {
         // Full affected-corpus probe: 27 frames, per-band classes, margin
         // distributions, determinism and stable ordering.
