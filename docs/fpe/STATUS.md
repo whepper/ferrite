@@ -1,6 +1,6 @@
 # FPE Project Status
 
-**Status date:** 2026-11-30
+**Status date:** 2026-12-01
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
@@ -12,13 +12,13 @@
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
 - **PR #16 registration:** merged into `main` at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6.
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
-- **Next task:** prepare a bounded OD-4 owner decision package covering the remaining implementation-time obligations; no implementation or implementation-time execution before separate explicit OD-4 authorization.
+- **Next task:** complete the read-only WP0 baseline/evidence preflight, then present the exact implementation baseline for explicit owner sign-off; no implementation before a separate effective OD-4 authorization.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
 ## M4.4 evidence work plan
 
-A proposed planning-only work plan is registered at [assessment/M4.4-evidence-work-plan.md](assessment/M4.4-evidence-work-plan.md). It decomposes the outstanding obligations into WP0–WP9, with dependencies, exact deliverables, and stop conditions. The highest-risk OD-1 obligations (full-domain exact recovery and the separate ≤2 ULP claim) are front-loaded before any implementation authorization request. This plan is not a specification amendment, does not close any gate, and does not authorize implementation. **OD-4 remains withheld; Q31 remains the production default; M4.3 remains the last accepted milestone.**
+A proposed planning-only work plan is registered at [assessment/M4.4-evidence-work-plan.md](assessment/M4.4-evidence-work-plan.md). It decomposes the outstanding obligations into WP0–WP9, with dependencies, exact deliverables, and stop conditions. WP1/WP2 have been reconciled against the accepted full-domain WP2 evidence; no third exhaustive run is required absent a demonstrated evidence defect. The next prerequisite is the read-only WP0 baseline/evidence preflight. A bounded OD-4 authorization request is drafted at [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md); it recommends deferring effective authorization until WP0 identifies the exact implementation baseline and the owner explicitly accepts it. The plan and request do not close any gate or authorize implementation. **OD-4 remains withheld; Q31 remains the production default; M4.3 remains the last accepted milestone.**
 
 ## Private FPE Workbench
 
@@ -138,6 +138,7 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **WP2 mathematical review:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/reviews/M4.4-WP2-independent-mathematical-review.md), not included in the public Ferrite tree. Its PASS WITH FINDINGS verdict applies to the Rev 2 D1/D2 clarification proposal only.
 - **WP2 exhaustive completion report:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/assessment/M4.4-WP2-completion-report.md), not included in the public Ferrite tree. Its evidence is accepted for continued use with the limitations recorded in the owner-decision record and public addendum.
 - **WP1 evidence reconciliation:** [assessment/M4.4-WP1-evidence-reconciliation.md](assessment/M4.4-WP1-evidence-reconciliation.md) reconciles the accepted WP2 full-domain exhaustive evidence against Rev 3.6 §7.5.2/§7.5.3 and the evidence work plan (documentation-only; no gate closed, no authorization granted).
+- **OD-4 authorization request:** [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) is a draft owner-decision package proposing a bounded WP3–WP7 scope, exclusions, stop rules, and WP0 preconditions. It is not an authorization; WP0 remains pending because the exact `shiny-moon` worktree locator and approved implementation baseline have not been established in this handover.
 - Existing Rev 3.4 remediation and earlier review records remain historical records. Review verdicts and evidence acceptance do not close numerical or implementation-validation gates.
 
 ### Remaining gates and authorization
