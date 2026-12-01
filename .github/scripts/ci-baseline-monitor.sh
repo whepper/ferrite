@@ -89,6 +89,24 @@ failure_signature_matches() {
 # current test sources. A source change that moves or changes one of these
 # assertions intentionally falls through to UNEXPECTED EXECUTION ERROR until
 # the signature is reviewed.
+#
+# Signature review, 1 December 2026 - M4.4 downstream movement (PR #22): the
+# owner-accepted M4.4 float threshold-spreading kernel moved the OBSERVED
+# (left) values of five signatures below. Mechanism: the kernel's documented
+# threshold-lane movement (realized maximum <= 1 stored LSB per band, as
+# asserted by the M4.4 mirror-matrix test) propagates into downstream IS/MS
+# band decisions and flips near-boundary decisions between the FPE float
+# path and the Q31 reference. This is the downstream-movement limitation the
+# owner acceptance (docs/fpe/assessment/M4.4-owner-acceptance-2026-12-01.md,
+# Gate 4 corpus-widening evidence) accepted for M4.4; it is not a new defect.
+# Only the observed left values were re-recorded from execution at the
+# accepted merge tree; the values are identical on aarch64 and x86-64 (plain
+# and AVX2 builds) and deterministic across repeat runs (verified twice per
+# tree). The PINNED (right) values - the historical R2.1-B expectations -
+# are NOT rebaselined; no test, assertion, tolerance, pin, gating step, or
+# CI skip rule is touched. Attribution: reverting only the M4.4 spreading
+# call site (back to Q31 delegation) restores every pre-M4.4 signature
+# exactly (scratch-verified 2026-12-01).
 known_failure_signature() {
     local test_name=$1
     local log=$2
@@ -97,12 +115,12 @@ known_failure_signature() {
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3463:9' \
-                'agreeing frames' 357 365
+                'agreeing frames' 348 365
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4037:9' \
-                'evidence population' 129 30
+                'evidence population' 149 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned')
             failure_signature_matches "$log" "$test_name" \
@@ -112,17 +130,17 @@ known_failure_signature() {
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3500:9' \
-                'evidence population' 129 30
+                'evidence population' 149 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4079:9' \
-                'evidence population' 129 30
+                'evidence population' 149 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3688:9' \
-                'exactly one unsupported finding (F-01)' 36 1
+                'exactly one unsupported finding (F-01)' 37 1
             ;;
         'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate')
             failure_signature_matches "$log" "$test_name" \
