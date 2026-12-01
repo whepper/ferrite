@@ -1100,8 +1100,15 @@ fn m44_dispatch_mirror_case_b_single_step() {
 
 /// §5.7 **Case C** (short, `active = 13`, seed `x[12] = 1008`) through the
 /// production mirror: band 11 post-floor **63** (FPE) vs **62** (Q31);
-/// band 10's +1 is masked by the floor (5 both) — asserted so the floor
-/// interaction is explicit.
+/// pre-M5 band 10's +1 was masked by the floor (5 both).
+///
+/// **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+/// statement in the project conversation, recorded per the OD-4
+/// precedent).** Law at this site: band 10's post-spreading stored value has
+/// `st mod 16 ≥ 8`, so the Q31 `>> 4` truncates to 5 while the FPE floor's
+/// `fraction_to_stored(st/16)` rounds to nearest — **6** — at the single
+/// `05` §7 boundary (Q31 truncation vs FPE round). Old assertion, retained
+/// verbatim: `assert_eq!(tf[0][10], 5, "Case C band 10 masked by the floor (FPE)");`
 #[test]
 fn m44_dispatch_mirror_case_c_short() {
     let cfg = SfbConfig::new(48000, BlockKind::Short, 96000, 19293, true, true).unwrap();
@@ -1111,8 +1118,15 @@ fn m44_dispatch_mirror_case_c_short() {
     let (tf, tq, _, _) = run_both_engines(&cfg, 13, 4, true, WindowSequence::Short, 1, &seed, true);
     assert_eq!(tf[0][11], 63, "Case C FPE band 11 post-floor");
     assert_eq!(tq[0][11], 62, "Case C Q31 band 11 post-floor");
-    assert_eq!(tf[0][10], 5, "Case C band 10 masked by the floor (FPE)");
-    assert_eq!(tq[0][10], 5, "Case C band 10 masked by the floor (Q31)");
+    assert_eq!(
+        tf[0][10], 6,
+        "Case C band 10 FPE: round(st/16) at the §7 boundary, st mod 16 >= 8 (old 5)"
+    );
+    assert_eq!(
+        tq[0][10], 5,
+        "Case C band 10 Q31: st>>4 truncation (unchanged)"
+    );
+    assert_eq!(tf[0][10] - tq[0][10], 1, "Case C band 10: exactly +1");
     assert_eq!(tf[0][12], 63);
     assert_eq!(tq[0][12], 63);
 }
@@ -1222,23 +1236,51 @@ fn m44_mirror_mask_direction_asymmetric_exact_stored() {
 
     let (tf, tq, _, _) =
         run_both_engines(&cfg, active, 4, false, WindowSequence::Long, 1, &seed, true);
-    // Post-floor (>>4) exact stored values from the hand law:
-    // band 18: 833>>4   = 52      band 21: 308204>>4 = 19262
-    // band 19: 52010>>4 = 3250    band 22: 45925>>4  = 2870
-    // band 20: seed     = 125000  band 23: 7020>>4   = 438
+    // Post-floor exact stored values from the hand law.
+    //
+    // **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+    // statement in the project conversation, recorded per the OD-4
+    // precedent).** Law at this site: Q31 truncation vs FPE round at the
+    // single `05` §7 boundary — the FPE floor stores `round(st/16)` where
+    // Q31 stores `st >> 4`, so a band with `st mod 16 ≥ 8` sits exactly +1
+    // above the Q31 image: 52010/16 = 3250.625 → 3251 (old 3250),
+    // 308204/16 = 19262.75 → 19263 (old 19262), 7020/16 = 438.75 → 439
+    // (old 438); bands with `st mod 16 < 8` are unchanged (833/16 = 52.0625
+    // → 52, 2_000_000/16 = 125_000 exactly, 45925/16 = 2870.3125 → 2870).
+    //
+    // Old hand law and old assertion, retained verbatim:
+    //   // Post-floor (>>4) exact stored values from the hand law:
+    //   // band 18: 833>>4   = 52      band 21: 308204>>4 = 19262
+    //   // band 19: 52010>>4 = 3250    band 22: 45925>>4  = 2870
+    //   // band 20: seed     = 125000  band 23: 7020>>4   = 438
+    //   assert_eq!(
+    //       tf[0][18..=23],
+    //       [52, 3250, 125_000, 19_262, 2870, 438],
+    //       "direction-asymmetric stored thresholds through the production mirror"
+    //   );
     assert_eq!(
         tf[0][18..=23],
-        [52, 3250, 125_000, 19_262, 2870, 438],
-        "direction-asymmetric stored thresholds through the production mirror"
+        [52, 3_251, 125_000, 19_263, 2_870, 439],
+        "direction-asymmetric stored thresholds through the production mirror \
+         (FPE round(st/16) at the §7 boundary)"
     );
-    // The FPE chain deltas are ≤ 5 LSB pre-floor and are masked by >>4 here,
-    // so this pattern is *not* Q31-discriminating — that is Case A/B/C's
-    // job above. Assert it explicitly so the two tests' roles stay distinct.
-    assert_eq!(
-        tf[0][18..=23],
-        tq[0][18..=23],
-        "this pattern isolates factor order, not the floor/round difference"
-    );
+    // Per-band FPE−Q31 deltas: +1 exactly on the `st mod 16 ≥ 8` bands
+    // (19, 21, 23), 0 elsewhere.
+    //
+    // Old assertion, retained verbatim:
+    //   assert_eq!(
+    //       tf[0][18..=23],
+    //       tq[0][18..=23],
+    //       "this pattern isolates factor order, not the floor/round difference"
+    //   );
+    for (i, b) in (18..=23usize).enumerate() {
+        let want_d = [0i64, 1, 0, 1, 0, 1][i];
+        assert_eq!(
+            tf[0][b] as i64 - tq[0][b] as i64,
+            want_d,
+            "band {b}: FPE−Q31 = {want_d} per the §7 round-vs-shift law"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1342,19 +1384,33 @@ impl ClassStats {
 ///
 /// | class | cases | realized max abs Δ | positive bands | negative bands | census [0, 1..=2, 3..=5, 6..=10, >10] |
 /// |---|---|---|---|---|---|
-/// | LFE (pure spreading) | 3,840 | **1 LSB** | 3,228 | 0 | `[217092, 3228, 0, 0, 0]` |
-/// | non-LFE (after pre-echo) | 3,840 | **1 LSB** | 2,303 | 0 | `[218017, 2303, 0, 0, 0]` |
+/// | LFE (pure spreading) | 3,840 | **1 LSB** (unchanged) | pre-M5 3,228 → M5 **88,428** | 0 | pre-M5 `[217092, 3228, 0, 0, 0]` → M5 `[131892, 88428, 0, 0, 0]` |
+/// | non-LFE (after pre-echo) | 3,840 | pre-M5 **1 LSB** → M5 **2 LSB** | pre-M5 2,303 → M5 **90,798** | 0 | pre-M5 `[218017, 2303, 0, 0, 0]` → M5 `[129522, 90798, 0, 0, 0]` |
 ///
-/// A 1-LSB post-floor maximum is the expected scale: the §6.2 structural
-/// bound is ~12.2 LSB *pre-floor* at 48 kHz long, and the delegated `>>4`
-/// PCM floor divides it, so no chain term larger than 1 survives into the
-/// stored lane. The pre-floor chain structure is asserted exactly by the
-/// §5.3/§5.4 kernel cases and by the §5.7 A/B/C mirror cases instead.
+/// A 1-LSB post-floor maximum was the pre-M5 expected scale: the §6.2
+/// structural bound is ~12.2 LSB *pre-floor* at 48 kHz long, and the
+/// delegated `>>4` PCM floor divided it, so no chain term larger than 1
+/// survived into the stored lane. **M5 re-record (owner movement
+/// disposition, 2026-12-01 — explicit owner statement in the project
+/// conversation, recorded per the OD-4 precedent; re-characterized in place
+/// per the M4.5 precedent):** the float floor stores `round(max(T_f/16,
+/// pcm_f·2^(∓es)))` at the single `05` §7 boundary where the Q31 `>>4`
+/// truncated, so an M4.4 pre-floor +1 now survives into the stored lane:
+/// the non-LFE realized maximum grows **1 → 2 LSB** (at `48000 Long a45
+/// Long m0 decreasing ramp v1`, census `[129522, 90798, 0, 0, 0]`) and the
+/// LFE maximum stays at 1 LSB with its census shifted into the 1..=2 bucket.
+/// Old values are retained in this table. The pre-floor chain structure is
+/// asserted exactly by the §5.3/§5.4 kernel cases and by the §5.7 A/B/C
+/// mirror cases instead.
+// Bounds deliberately unchanged by the M5 re-record (no tripwire widening):
+// both stay at 2, so the non-LFE recorded maximum now sits exactly at its
+// bound and any drift beyond +2 fails both assertions below.
 const REALIZED_MAX_BOUND_MARGIN: i64 = 1;
 const REALIZED_LFE_BOUND: i64 = 1 + REALIZED_MAX_BOUND_MARGIN;
 const REALIZED_NON_LFE_BOUND: i64 = 1 + REALIZED_MAX_BOUND_MARGIN;
 const REALIZED_LFE_RECORDED: i64 = 1;
-const REALIZED_NON_LFE_RECORDED: i64 = 1;
+// Old recorded value, retained verbatim: const REALIZED_NON_LFE_RECORDED: i64 = 1;
+const REALIZED_NON_LFE_RECORDED: i64 = 2;
 
 /// **§8.3 mirror characterization matrix** (Gate 10 H-1: the previous
 /// version used one config, one `active`, two sequences and three seeds and

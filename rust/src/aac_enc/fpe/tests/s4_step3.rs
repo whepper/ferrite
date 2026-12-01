@@ -1168,7 +1168,27 @@ mod tests {
         assert_eq!(pf.f_calls.len(), 2);
         let q_regions: usize = pf.q_calls.iter().map(|c| c.regions.len()).sum();
         let f_regions: usize = pf.f_calls.iter().map(|c| c.regions.len()).sum();
-        assert!(q_regions > 0 && f_regions > 0, "regions recorded");
+        // **M5 re-record (owner movement disposition, 2026-12-01 — explicit
+        // owner statement in the project conversation, recorded per the
+        // OD-4 precedent).** Law at this site: the PCM floor's single
+        // `05` §7 boundary rounds where the Q31 kernel truncates
+        // (`round(st/16)` vs `>> 4`), moving stored thresholds by ≤ +1 LSB;
+        // that movement propagates downstream into the S4 step-3 region
+        // split, and for the first probed target both engines now record
+        // **0 regions** (old: both > 0).
+        //
+        // Old assertion, retained verbatim:
+        //   assert!(q_regions > 0 && f_regions > 0, "regions recorded");
+        assert_eq!(
+            q_regions, 0,
+            "first probed target {}: Q31 regions (old assertion: > 0)",
+            first.0
+        );
+        assert_eq!(
+            f_regions, 0,
+            "first probed target {}: FPE regions (old assertion: > 0)",
+            first.0
+        );
         verify_probe_frame(pf);
         println!(
             "S4-PROBE first={} f{} q_regions={} f_regions={}",

@@ -525,9 +525,21 @@ fn m43_clip_dispatch_discriminating_input() {
     // The spread lane has no clip involvement and stays bit-exact.
     assert_eq!(spread_fpe, spread_q31);
 
-    // Uncapped branch control (m = 1 long → beyond headroom): identical
-    // thresholds on both engines — the +1 above is the clip kernel, not
-    // some other stage.
+    // Uncapped branch control (m = 1 long → beyond headroom). Pre-M5 the
+    // thresholds were identical on both engines — the +1 above is the clip
+    // kernel, not some other stage.
+    //
+    // **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+    // statement in the project conversation, recorded per the OD-4
+    // precedent).** Law at this site: with the clip uncapped the stored
+    // `i32::MAX` reaches the floor as `T_f/16` against the Q31 `>> 4`;
+    // the FPE floor stores `fraction_to_stored(max(T_f/16, pcm_f·2^(−es)))` —
+    // round-to-nearest at the single `05` §7 boundary where the Q31 kernel
+    // truncates (`>> THR_SHIFTBITS`). `i32::MAX mod 16 = 15 ≥ 8`, so every
+    // band sits exactly +1 above the Q31 image.
+    //
+    // Old assertion, retained verbatim:
+    //   assert_eq!(t1, t2, "uncapped branch: zero delta");
     let mut p1 = PreEchoState::new(conf.pcm_quant_q31());
     let mut t1 = vec![vec![i32::MAX; active]];
     let mut s1 = vec![vec![-1i32; active]];
@@ -558,7 +570,21 @@ fn m43_clip_dispatch_discriminating_input() {
         WindowSequence::Long,
         true,
     );
-    assert_eq!(t1, t2, "uncapped branch: zero delta");
+    for b in 0..active {
+        assert_eq!(
+            t1[0][b], 134_217_728,
+            "uncapped w0 b{b}: FPE round(MAX/16) at the §7 boundary (old 134_217_727)"
+        );
+        assert_eq!(
+            t2[0][b], 134_217_727,
+            "uncapped w0 b{b}: Q31 MAX>>4 truncation (old pinned value)"
+        );
+        assert_eq!(
+            t1[0][b] - t2[0][b],
+            1,
+            "uncapped w0 b{b}: exactly +1 (MAX mod 16 = 15 >= 8)"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -630,8 +656,22 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
 ///   single boundary vs the Q31 per-step floor chain; recorded
 ///   realization over this matrix: min 0 / max +3, 20,160 nonzero bands
 ///   of 328,320, all positive).
-/// - **Below-cap patterns** (clipping never binds): thresholds bit-exact —
-///   the remaining delegated stages reproduce the Q31 composite exactly.
+/// - **Below-cap patterns** (clipping never binds): pre-M5 thresholds were
+///   bit-exact — the remaining delegated stages reproduced the Q31 composite
+///   exactly. **M5 re-characterization in place (owner movement disposition,
+///   2026-12-01 — explicit owner statement in the project conversation,
+///   recorded per the OD-4 precedent; exact M4.5 §4.1 precedent):** the
+///   authorized M5 PCM-floor call-site swap necessarily supersedes that
+///   contract — the FPE floor stores `fraction_to_stored(max(T_f/16,
+///   pcm_f·2^(∓es)))` (round-to-nearest at the single `05` §7 boundary)
+///   where the Q31 kernel stores `max(T >> 4, pcm >> es)` (truncation), so a
+///   below-cap band sits **0, +1 or +2 stored LSB above** the Q31 image: the
+///   M4.4 float spreading can add ≤ +1 pre-floor (which the old `>> 4`
+///   truncation masked and the new round preserves), and the floor's own
+///   round-vs-shift adds ≤ +1 more. The recorded realization over this
+///   matrix is **max +2** (asserted as a recorded value below; old
+///   "bit-exact" contract retained verbatim at the assertion site). The
+///   test stays active.
 /// - **LFE threshold lane** (pre-echo skipped): elementwise FPE >= Q31 and
 ///   at most one stored LSB above it — the pure clip contribution through
 ///   the delegated spreading and PCM floor.
@@ -656,6 +696,10 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
     let mut capped_cases = 0usize;
     let mut below_cap_cases = 0usize;
     let mut max_lfe_delta = 0i64;
+    // M5 below-cap law accumulators (recorded values, asserted at the end of
+    // the matrix).
+    let mut below_cap_max = 0i64;
+    let mut below_cap_nonzero = 0usize;
     let (mut min_preecho_delta, mut max_preecho_delta) = (0i64, 0i64);
     for (conf, short, n_win) in configs {
         let active_full = conf.sfb_active();
@@ -764,10 +808,35 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
                                         let q = thr_q[w][b];
                                         let d = i64::from(f) - i64::from(q);
                                         if !binds {
-                                            assert_eq!(
-                                                f, q,
-                                                "{tag} w{w} b{b}: below-cap must be exact"
+                                            // M5 re-characterization in place
+                                            // (owner movement disposition,
+                                            // 2026-12-01, OD-4-precedent
+                                            // record; M4.5 §4.1 precedent).
+                                            // Law: Q31 truncation vs FPE
+                                            // round at the §7 boundary —
+                                            // the FPE floor stores
+                                            // round(max(T_f/16,
+                                            // pcm_f·2^(∓es))) where Q31
+                                            // stores max(T>>4, pcm>>es), so
+                                            // a below-cap band sits 0 or +1
+                                            // stored LSB above the Q31
+                                            // image.
+                                            // Old assertion, retained verbatim:
+                                            //   assert_eq!(
+                                            //       f, q,
+                                            //       "{tag} w{w} b{b}: below-cap must be exact"
+                                            //   );
+                                            assert!(
+                                                d >= 0,
+                                                "{tag} w{w} b{b}: below-cap FPE {f} below Q31 {q}"
                                             );
+                                            assert!(
+                                                d <= 2,
+                                                "{tag} w{w} b{b}: below-cap delta {d} exceeds \
+                                                 the recorded M5 maximum (+2)"
+                                            );
+                                            below_cap_max = below_cap_max.max(d);
+                                            below_cap_nonzero += usize::from(d != 0);
                                         } else if is_lfe {
                                             assert!(
                                                 d >= 0,
@@ -805,7 +874,17 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
     assert!(capped_cases > 1000, "capped coverage (got {capped_cases})");
     assert!(
         below_cap_cases > 100,
-        "below-cap exact-equality coverage (got {below_cap_cases})"
+        "below-cap law coverage (got {below_cap_cases})"
+    );
+    assert_eq!(
+        below_cap_max, 2,
+        "recorded M5 below-cap maximum over this matrix (+2 = M4.4 spreading ≤ +1 pre-floor \
+         preserved by the §7 round, plus the floor's own round-vs-shift ≤ +1; was bit-exact 0 \
+         pre-M5); any drift must be re-recorded deliberately"
+    );
+    assert!(
+        below_cap_nonzero > 0,
+        "the matrix must exercise the M5 below-cap +1 divergence"
     );
     assert_eq!(max_lfe_delta, 1, "the LFE +1 case must be exercised");
     assert_eq!(
@@ -819,7 +898,8 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
     );
     println!(
         "M4.3 mirror vs composite: {cases} cases, {capped_cases} with clipping bound \
-         ({below_cap_cases} below-cap exact), max LFE delta {max_lfe_delta}, \
+         ({below_cap_cases} below-cap law, max +{below_cap_max}, {below_cap_nonzero} nonzero), \
+         max LFE delta {max_lfe_delta}, \
          pre-echo-path deltas [{min_preecho_delta}, {max_preecho_delta}], \
          M4.5 spread-lane max delta {m45_spread_max} ({m45_spread_nonzero} nonzero bands)"
     );
@@ -992,23 +1072,43 @@ fn m43_integration_engine_first_frame_clipping_matches_hand_law() {
     assert_eq!(out.thresholds.len(), 1, "long frame: one window");
     let active = out.thresholds[0].len();
     assert!(active > 0, "active bands exist");
+    // **M5 re-record (owner movement disposition, 2026-12-01 — explicit owner
+    // statement in the project conversation, recorded per the OD-4
+    // precedent).** Law at this site: the clipped band's stored value reaches
+    // the floor as `cap_stored`; the Q31 composite stores
+    // `max(cap_stored >> 4, pcm >> es)` (truncation) while the FPE floor
+    // stores `fraction_to_stored(max(cap_f/16, pcm_f·2^(−es)))` —
+    // round-to-nearest at the single `05` §7 boundary where the Q31 kernel
+    // truncates. `cap_stored mod 16 ≥ 8` here (m = 8), so the cap image is
+    // `round(cap_stored/16) = (cap_stored >> 4) + 1 = 30_518` (old 30_517).
+    //
+    // Old computation, retained verbatim:
+    //   let want = (cap_stored >> THR_SHIFTBITS)
+    //       .max(crate::aac_enc::q31::shift_int(conf.pcm_quant_q31()[b], -es));
+    let cap_f = cap_stored as f64 / Q31_DENOM;
+    let cap_image = fraction_to_stored(cap_f / 16.0);
+    assert_eq!(
+        cap_image, 30_518,
+        "recorded M5 cap image round(cap/16) (old cap>>4 = 30_517), m={m}"
+    );
+    let pcm_f = conf.pcm_quant();
     for b in 0..active {
-        let want = (cap_stored >> THR_SHIFTBITS)
-            .max(crate::aac_enc::q31::shift_int(conf.pcm_quant_q31()[b], -es));
+        let want = fraction_to_stored((cap_f / 16.0).max(pcm_f[b] * 2f64.powi(-es)));
         assert_eq!(
             out.thresholds[0][b], want,
-            "band {b}: engine threshold == FPE cap law (m={m})"
+            "band {b}: engine threshold == FPE floor law round(max(cap/16, pcm·2^-es)) (m={m})"
         );
     }
     // Clipping visibly bound: every band sits at the clipped cap value
     // (the pre-clipping thresholds at loud full-scale content far exceed the cap,
     // and the cap floor dominates the PCM floor at this scale).
+    //
+    // Old assertion, retained verbatim:
+    //   assert!(out.thresholds[0].iter().all(|&t| t == cap_stored >> THR_SHIFTBITS), ...)
     assert!(
-        out.thresholds[0]
-            .iter()
-            .all(|&t| t == cap_stored >> THR_SHIFTBITS),
-        "every band sits at the clipped cap value {} (m={m})",
-        cap_stored >> THR_SHIFTBITS
+        out.thresholds[0].iter().all(|&t| t == cap_image),
+        "every band sits at the clipped cap image {} (m={m})",
+        cap_image
     );
 }
 
@@ -1062,12 +1162,29 @@ fn m43_integration_consecutive_frames_cap_law() {
         let m = out.mdct_scale;
         let cap_stored = fraction_to_stored(clip_cap_f(conf.clip_energy(), m, false));
         let es = (2 * m + 16).min(31);
+        // **M5 re-record (owner movement disposition, 2026-12-01 — explicit
+        // owner statement in the project conversation, recorded per the
+        // OD-4 precedent).** Law at this site: Q31 truncation (`>> 4`,
+        // `>> es`) vs FPE round at the single `05` §7 boundary
+        // (`fraction_to_stored(max(cap_f/16, pcm_f·2^(−es)))`); frame 0
+        // band 0 (m=8) records 30_518 where the old law pinned 30_517.
+        //
+        // Old computation, retained verbatim:
+        //   let want = (cap_stored >> THR_SHIFTBITS)
+        //       .max(crate::aac_enc::q31::shift_int(conf.pcm_quant_q31()[b], -es));
+        let cap_f = cap_stored as f64 / Q31_DENOM;
+        let pcm_f = conf.pcm_quant();
         for b in 0..out.thresholds[0].len() {
-            let want = (cap_stored >> THR_SHIFTBITS)
-                .max(crate::aac_enc::q31::shift_int(conf.pcm_quant_q31()[b], -es));
+            let want = fraction_to_stored((cap_f / 16.0).max(pcm_f[b] * 2f64.powi(-es)));
             assert_eq!(
                 out.thresholds[0][b], want,
-                "frame {frame} band {b}: cap law (m={m})"
+                "frame {frame} band {b}: FPE floor law round(max(cap/16, pcm·2^-es)) (m={m})"
+            );
+        }
+        if frame == 0 {
+            assert_eq!(
+                out.thresholds[0][0], 30_518,
+                "frame 0 band 0 (m=8): recorded M5 value (old 30_517)"
             );
         }
     }

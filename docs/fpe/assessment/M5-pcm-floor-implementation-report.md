@@ -277,3 +277,63 @@ deferred. OD-6 authorized only the M5 call-site swap; this report is
 implementation evidence only — it closes no gate, grants no acceptance, and
 authorizes nothing beyond M5. M4.6 and M6+ remain unauthorized pending
 explicit owner decisions.
+
+---
+
+## 9. Remediation — owner movement disposition of the §5 stop-condition findings (1 December 2026)
+
+**Disposition record.** The §5 findings were presented for owner disposition with old and new values and no edits. The owner **granted the movement disposition by explicit owner statement in the project conversation on 1 December 2026** (same authority mechanism as OD-4, OD-5, OD-6 and S1–S5; recorded here per the OD-4 precedent, which records conversation grants in STATUS.md/INDEX.md and the implementation report). The disposition authorizes exactly the re-recording of the recorded §5 movement surfaces per the recorded M5 law, with the M4.4-Addendum-2/M4.5/PR-#23 routes: old values and old assertions retained verbatim at each site, the law stated at each site, no quarantine body, pinned right value, or tolerance touched, Q31 still the production default. The OD-6 request's §4.2 falsified row (m4_2) is recorded in the dated [falsification addendum](M5-OD6-request-falsification-addendum-2026-12-01.md); the request file itself is preserved byte-for-byte.
+
+**Recorded M5 law** (stated at every re-recorded site): the FPE floor stores `fraction_to_stored(max(T_f/16, pcm_f·2^(∓es)))` — round-to-nearest (half away from zero) at the single `05` §7 boundary — where the Q31 kernel truncates (`>> THR_SHIFTBITS` / arithmetic-shift floor). Per band the delta is exactly **+1 where the winning term's stored fraction is ≥ 0.5** (`st mod 16 ≥ 8` for the `/16` term; `pcm mod 2^es ≥ 2^(es−1)` for the floor term) and 0 otherwise; the M4.4 pre-floor +1 can additionally survive the round into the stored lane (matrix maxima 1→2 LSB).
+
+### 9.1 What was re-recorded (13 moved tests + monitor + audit rows)
+
+Test re-records (old assertion/value retained verbatim in a comment at each site; law stated at each site):
+
+1. `m4_1_threshold_init::float_init_all_zero_path_is_unchanged` — the FPE≡Q31 equality assertions on `thresholds`/`nm1` replaced with the per-band documented law (`round(pcm/2^16)` vs `pcm>>16`, delta ∈ [0,+1], +1 exactly where `pcm mod 2^16 ≥ 2^15`); recorded FPE image pinned per band (337→338, 675→676, 1688→1689, 2026→2027; exact multiples unchanged).
+2. `m4_2_advance_mirror::m42_pcm_floor_energy_shift_accumulates_per_window` — floor-accumulation `want` re-recorded to the FPE law `fraction_to_stored(pcm_f·2^(−es))` with the Q31 `shift_int` image kept as the delta reference; falsified §4.2 row pinned 337→**338** (22_135_176/2^16 = 337.756 → round 338).
+3. `m4_2_advance_mirror::m42_preecho_discipline_stop_before_start_after_and_set_enabled` — `post_floor` re-recorded to the FPE floor law; pinned 134_217_727→**134_217_728** (round(MAX/16), MAX mod 16 = 15).
+4. `m4_3_clip_cap::m43_clip_dispatch_discriminating_input` — uncapped-branch zero-delta assertion replaced with the per-band law; pinned 134_217_727→**134_217_728**.
+5. `m4_3_clip_cap::m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded` — matrix below-cap "bit-exact" contract re-characterized **in place** per the M4.5 precedent to the recorded M5 law (0 ≤ d ≤ 2: M4.4 pre-floor +1 preserved by the §7 round plus the floor's own ≤ +1); recorded realization **max +2** (39,069 nonzero bands) pinned; pre-echo tripwire ±4 and LFE ≤ 1 unchanged and still holding.
+6. `m4_3_clip_cap::m43_integration_engine_first_frame_clipping_matches_hand_law` — hand law re-recorded to `fraction_to_stored(max(cap_f/16, pcm_f·2^(−es)))`; cap image pinned 30_517→**30_518**.
+7. `m4_3_clip_cap::m43_integration_consecutive_frames_cap_law` — same law per frame; frame 0 band 0 pinned 30_517→**30_518**.
+8. `m4_4_threshold_spreading::m44_dispatch_mirror_case_c_short` — Case C band 10 pinned 5→**6** (round(st/16), st mod 16 ≥ 8).
+9. `m4_4_threshold_spreading::m44_mirror_mask_direction_asymmetric_exact_stored` — exact stored array pinned `[52,3250,125000,19262,2870,438]`→`[52,3251,125000,19263,2870,439]` with per-band FPE−Q31 deltas `[0,+1,0,+1,0,+1]` asserted.
+10. `m4_4_threshold_spreading::m44_mirror_characterization_matrix_realized_maxima` — non-LFE recorded realized maximum pinned **1→2 LSB** (at `48000 Long a45 Long m0 decreasing ramp v1`, census `[129522, 90798, 0, 0, 0]`); bounds deliberately unchanged (no tripwire widening); LFE stays 1 LSB (census `[131892, 88428, 0, 0, 0]`).
+11. `s4_step3::tests::s4_step3_probe_records_step3_decisions` — `regions recorded` assertion re-recorded: first probed target now records **q_regions = 0, f_regions = 0** (old: both > 0), pinned exactly.
+12–13. `differential::fpe31r1_full_corpus_energy_audit` and `differential::real_music_and_speech` — via the audit known-divergence classification (below).
+
+Monitor (PR #23 precedent): the six `r21b_p0b_*` observed (left) signatures in `.github/scripts/ci-baseline-monitor.sh` re-recorded (348→156, 149→3128, 3140→3128, 149→3128, 149→3128, 37→1328); pinned right values untouched; old signatures retained in an adjacent comment block above the table **and** in the table's git history, exactly as PR #23 did; `g1_probe_corpus_aggregate` (47/3) unchanged; 22-rule CI skip list unchanged.
+
+Audit (test-only surface, additive): a minimal exact-match known-divergence classification was added to `tests/audit.rs` — `KNOWN_M5_VALUE_DIVERGENCES` (6 rows) and `KNOWN_M5_LD_DIVERGENCES` (6 rows) listing old (Q31) and new (FPE) values for the 3 frames × 2 channels of §5.8; a failing row is diverted only on an exact (tag, field, index, got, want) / (tag, class, rounded-energy pair) match into `EnergyAudit::known_divergences` (reported in `print_summary`, merged, and pinned `== 12` in the corpus test). `q31_tol`/`tol_ld` untouched and still applied; the gate stays active for every other row and frame.
+
+### 9.2 Mutation-check results (pins non-vacuous)
+
+Every re-recorded pin was perturbed by ±1 in a scratch copy and re-run; each must fail:
+
+| Pin | Perturbation | Result |
+|---|---|---|
+| m4_1 recorded FPE array (338…) | first element 338→339 | FAILED (caught) |
+| m4_2 floor w0 b0 m=0 es=16 | 338→339 | FAILED (caught) |
+| m4_2 preecho post_floor | 134_217_728→134_217_729 | FAILED (caught) |
+| m4_3 dispatch uncapped t1 | 134_217_728→134_217_729 | FAILED (caught) |
+| m4_3 matrix below_cap_max | recorded 2→3 | FAILED (caught) |
+| m4_3 first-frame cap_image | 30_518→30_519 | FAILED (caught) |
+| m4_3 consecutive frame0 band0 | 30_518→30_519 | FAILED (caught) |
+| m4_4 Case C band 10 | 6→7 | FAILED (caught) |
+| m4_4 mask-direction array | 3_251→3_252 | FAILED (caught) |
+| m4_4 matrix non-LFE recorded | 2→3 | FAILED (caught) |
+| s4_step3 q_regions | 0→1 | FAILED (caught) |
+| audit known-table value row | got 163→164 | corpus audit FAILED (caught) |
+| audit known-table Ld row | e_got 27_904→27_905 | corpus audit FAILED (caught) |
+| monitor signature `agreeing frames` | 156→157 | monitor exit 1, UNEXPECTED EXECUTION ERROR (caught) |
+
+**14/14 caught, 0 not caught.** Scratch copies only; the working tree was restored byte-for-byte after each perturbation (verified by re-running the focused suite green afterwards).
+
+### 9.3 Post-remediation validation (reference platform aarch64-apple-darwin, Rust/Cargo 1.99.1)
+
+Focused `cargo test --locked --lib aac_enc::fpe::` → **367 / 7 / 10** (the same 7 pre-existing R2.2 pins; the 13 moved tests re-recorded green). Tier-A (exact `ci.yml` 22-rule skip invocation, `--locked --lib`) → **745 / 0 / 12** GREEN, 22 skipped. m4_4 **34/34**, m4_5 **10/10** (`N_new` stays 10), m4_3 **16/16**, m4_2 **4 passed / 5 ignored**, production_baseline **2/2**, `#[ignore]` unchanged at **10**, CI skips unchanged at **22**, baseline monitor all **7** signatures classified (exit 0, no unclassified rows). `cargo build --locked` and `--no-default-features` green; `git diff --check` clean; `rust/tools/check-licensing.sh` OK.
+
+### 9.4 Boundary (unchanged)
+
+The remediation is test/monitor/documentation-only: no production file, Q31 kernel, quarantine body, pinned right value, tolerance, gate, or CI rule changed; Q31 remains the production default and numerical reference. M5 acceptance and independent review remain deferred to the post-M6 bundle; no gate is closed and no acceptance is claimed; M4.6 and M6+ remain unauthorized.
