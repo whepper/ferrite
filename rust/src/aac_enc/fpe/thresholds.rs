@@ -3,9 +3,10 @@
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-11-16.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
 //! FPE float threshold chain — M4.1 threshold initialization, M4.2
-//! advance-stage composite orchestration mirror, M4.3 clip cap, and M4.4
-//! threshold spreading implemented. M4.4 swapped the threshold-spreading
-//! kernel; spread-energy remains Q31-delegated.
+//! advance-stage composite orchestration mirror, M4.3 clip cap, M4.4
+//! threshold spreading and M4.5 spread energy implemented. M4.4 swapped
+//! the threshold-spreading kernel; M4.5 swapped the spread-energy call
+//! site; the PCM floor and pre-echo control remain Q31-delegated (M5/M6).
 //!
 //! **M4.1 (FPE-4.1a):** [`init_threshold_f`] replaces the Q31
 //! `fmult(E_st, C_RATIO_Q31)` at the rescale site with the native f64
@@ -23,9 +24,9 @@
 //! not yet been migrated still delegate to the unchanged Q31 kernels
 //! (`thresholds::apply_pcm_floor`,
 //! `thresholds::PreEchoState`). M4 plan §3.2/§6; M4.3 swapped the clip
-//! call site, M4.4 swapped the threshold-spreading call site, M4.5 swaps
-//! the spread-energy call site, M5 the PCM-floor
-//! call site and M6 the pre-echo state type, one call site each.
+//! call site, M4.4 swapped the threshold-spreading call site, M4.5
+//! swapped the spread-energy call site, M5 swaps the PCM-floor call
+//! site and M6 the pre-echo state type, one call site each.
 //!
 //! **M4.3 (FPE-4.1b):** [`clip_cap_f`] is the FPE-native clip cap
 //! (`docs/fpe/05` §6.3) and the mirror's clip stage uses it: the stored
@@ -40,6 +41,25 @@
 //! difference, bounded by the retained `q31_tol` gate and the M4.7
 //! envelope to come.
 //!
+//! **M4.5 (FPE-4.2a, spread energy):** the mirror's spread-energy stage
+//! no longer delegates to the Q31 `spreading_max` with the stored `spr`
+//! factors: the stored per-window energies are restarted as their
+//! exact fraction image (`05` §1.3; every `i32` is exact in f64 and the
+//! `/2^31` exponent shift rounds nowhere; `05` §6.4 `S_f[b] = E_f[b]`),
+//! spread with the existing float kernel [`spreading_max_f`] consuming
+//! the **tabulated** float `spr` factors
+//! ([`SfbConfig::mask_factors_spr`], never recomputed in float), and
+//! re-quantized at the single `05` §7 boundary
+//! ([`super::output::fraction_to_stored`], round-to-nearest,
+//! saturating) per band — the Q31 `spreading_max` delegation is removed
+//! from the FPE path (the Q31 kernel itself is unchanged and remains the
+//! production default, as do the Q31 composite and `sfb.rs`). An
+//! envelope term that is not an exact integer can sit one stored LSB
+//! above the Q31 arithmetic-shift chain (round-to-nearest at the
+//! boundary, no in-kernel rounding) — the documented and characterized
+//! M4.5 numerical difference, bounded by the retained derived spread
+//! envelope and to be dispositioned with the M4.7 chain terms.
+//!
 //! Planned content (roadmap `09`, one kernel group per milestone, each
 //! gated by the Q31↔FPE differential harness):
 //!
@@ -52,7 +72,8 @@
 //!   implemented (PNS-gated upstream, absent in Ferrite; FPE-4.3 asserts
 //!   the absence). **M4.1 swapped the init kernel; M4.2 added the
 //!   orchestration mirror; M4.3 swapped the clip kernel; M4.4 swapped the
-//!   threshold-spreading kernel; spread-energy remains Q31-delegated.**
+//!   threshold-spreading kernel; M4.5 swapped the spread-energy call
+//!   site.**
 //! - **M5 (FPE-5.1):** float PCM quantization floor with the accumulating
 //!   per-window `energyShift` (start 2m, +16/window, cap 31, sign
 //!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4).
@@ -67,7 +88,7 @@ use super::constants::{C_RATIO_F, MAXVAL_F};
 use super::output::fraction_to_stored;
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::SfbConfig;
-use crate::aac_enc::thresholds::{apply_pcm_floor, spreading_max, PreEchoState, THR_SHIFTBITS};
+use crate::aac_enc::thresholds::{apply_pcm_floor, PreEchoState, THR_SHIFTBITS};
 
 /// Float threshold initialization (`docs/fpe/05` §6.3; FPE-4.1a).
 ///
@@ -165,9 +186,10 @@ pub(super) fn clip_cap_f(clip_f: f64, mdct_scale: i32, short_window: bool) -> f6
 /// `docs/fpe/05` §6.4). Identical traversal to the Q31
 /// `thresholds::spreading_max`; f64 multiplies with the tabulated fraction
 /// factors; no rounding inside the kernel (boundary round at the call site).
+/// Since M4.5 the kernel serves both float spread lanes of the mirror
+/// (thresholds and spread energy); dispatch evidence is recorded at the
+/// two call sites, not in the kernel.
 pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mut [f64]) {
-    #[cfg(test)]
-    test_hooks::record_spreading_f_call();
     debug_assert!(n >= 1 && mask_lo.len() >= n && mask_hi.len() >= n && x.len() >= n);
     let mut d = x[0];
     for i in 1..n {
@@ -195,14 +217,16 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// ([`clip_cap_f`] with the per-band fraction restart and the `05` §7
 /// boundary round). **M4.4 owns the threshold-spreading stage**
 /// ([`spreading_max_f`] with the per-window fraction restart and the `05`
-/// §7 boundary round). **The remaining value stages delegate to the
-/// unchanged Q31 kernels**: the PCM floor
-/// (`thresholds::apply_pcm_floor`, whose `energyShift` accumulation
-/// lives here exactly as in the Q31 composite), the pre-echo control
+/// §7 boundary round). **M4.5 owns the spread-energy stage** (the same
+/// fraction-restart → float kernel → boundary law on the stored energy
+/// lane, with the tabulated `mask_factors_spr()` factors). **The
+/// remaining value stages delegate to the unchanged Q31 kernels**: the
+/// PCM floor (`thresholds::apply_pcm_floor`, whose `energyShift`
+/// accumulation lives here exactly as in the Q31 composite) and the
+/// pre-echo control
 /// (`thresholds::PreEchoState::{control, reset_for_transition,
-/// set_enabled}`) and the spread-energy copy + spreading. No other
-/// arithmetic is introduced or altered; later milestones replace single
-/// call sites here (M4.5 spread energy, M5 PCM floor,
+/// set_enabled}`). No other arithmetic is introduced or altered; later
+/// milestones replace single call sites here (M5 PCM floor,
 /// M6 pre-echo state type), one call site each.
 ///
 /// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
@@ -223,7 +247,7 @@ pub(super) fn advance_thresholds(
     #[cfg(test)]
     test_hooks::record_advance_call();
     let (mask_hi, mask_lo) = conf.mask_factors();
-    let (spr_hi, spr_lo) = conf.mask_factors_spr_q31();
+    let (spr_hi_f, spr_lo_f) = conf.mask_factors_spr();
     let cap_f = clip_cap_f(conf.clip_energy(), mdct_scale, short_window);
     let mut energy_shift = 2 * mdct_scale;
     for w in 0..thr.len() {
@@ -242,6 +266,8 @@ pub(super) fn advance_thresholds(
         // M4.4 threshold-spreading stage (FPE-4.2a, `05` §6.4): fraction restart
         // from the post-clip stored lane (exact image, §5.1.4), f64 two-pass
         // envelope with tabulated factors, single `05` §7 boundary per band.
+        #[cfg(test)]
+        test_hooks::record_spreading_f_call();
         let mut buf = [0f64; 64];
         for (b, &t) in thr[w][..active].iter().enumerate() {
             buf[b] = t as f64 / 2_147_483_648.0;
@@ -261,8 +287,25 @@ pub(super) fn advance_thresholds(
                 preecho.reset_for_transition(active);
             }
         }
-        spread[w][..active].copy_from_slice(&energies[w][..active]);
-        spreading_max(active, spr_lo, spr_hi, &mut spread[w]);
+        // M4.5 spread-energy stage (FPE-4.2a, `05` §6.4): fraction restart
+        // from the stored energy lane — the stored per-window energies are
+        // read as their exact Q31 fraction image (`05` §1.3; every i32 is
+        // exact in f64 and the /2^31 exponent shift rounds nowhere;
+        // `05` §6.4 `S_f[b] = E_f[b]`, not a re-derived float energy) —
+        // f64 two-pass envelope with the tabulated spr factors, single
+        // `05` §7 boundary per band. An envelope term that is not an exact
+        // integer can sit one stored LSB above the Q31 arithmetic-shift
+        // chain — the documented M4.5 rounding difference.
+        let mut spr_buf = [0f64; 64];
+        for (b, &e) in energies[w][..active].iter().enumerate() {
+            spr_buf[b] = e as f64 / 2_147_483_648.0;
+        }
+        #[cfg(test)]
+        test_hooks::record_spreading_f_spr_call();
+        spreading_max_f(active, spr_lo_f, spr_hi_f, &mut spr_buf[..active]);
+        for (b, s) in spread[w][..active].iter_mut().enumerate() {
+            *s = fraction_to_stored(spr_buf[b]);
+        }
     }
 }
 
@@ -289,11 +332,22 @@ pub(super) mod test_hooks {
         /// discipline as `ADVANCE_MIRROR_CALLS`.
         static CLIP_F_CALLS: Cell<u64> = const { Cell::new(0) };
 
-        /// Number of times the FPE-native [`super::spreading_max_f`] kernel
-        /// was entered on this thread (M4.4 dispatch evidence; the mirror
-        /// calls it exactly once per window). Same thread-local discipline
-        /// as `ADVANCE_MIRROR_CALLS`.
+        /// Number of times the mirror's **threshold-spreading call site**
+        /// (M4.4 lane) entered [`super::spreading_max_f`] on this thread.
+        /// Since the M4.5 lane split the recording happens at the two
+        /// call sites of the mirror — once per window each — so this
+        /// counter keeps its M4.4 meaning (one threshold-window call per
+        /// window) and the spread-energy lane is counted separately by
+        /// `SPREADING_F_SPR_CALLS`. Same thread-local discipline as
+        /// `ADVANCE_MIRROR_CALLS`. No production observability is added:
+        /// the counter exists only under `cfg(test)`.
         static SPREADING_F_CALLS: Cell<u64> = const { Cell::new(0) };
+
+        /// Number of times the mirror's **spread-energy call site**
+        /// (M4.5 lane) entered [`super::spreading_max_f`] on this thread
+        /// (once per window). Same thread-local discipline as
+        /// `ADVANCE_MIRROR_CALLS`; production never reads this.
+        static SPREADING_F_SPR_CALLS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn record_advance_call() {
@@ -321,5 +375,14 @@ pub(super) mod test_hooks {
     /// Take (and reset) the per-thread FPE spreading-kernel call count.
     pub(crate) fn take_spreading_f_calls() -> u64 {
         SPREADING_F_CALLS.take()
+    }
+
+    pub(crate) fn record_spreading_f_spr_call() {
+        SPREADING_F_SPR_CALLS.set(SPREADING_F_SPR_CALLS.get() + 1);
+    }
+
+    /// Take (and reset) the per-thread spread-energy-lane call count.
+    pub(crate) fn take_spreading_f_spr_calls() -> u64 {
+        SPREADING_F_SPR_CALLS.take()
     }
 }

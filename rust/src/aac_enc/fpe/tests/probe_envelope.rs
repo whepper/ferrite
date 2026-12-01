@@ -1025,6 +1025,27 @@ fn g1_probe_corpus_aggregate() {
 /// corpus maximum, the prescribed-frame (non-tail) maximum, and the
 /// finding-band maximum. All three must be supported and passing; their
 /// exact terms are printed as `G1-MAX` evidence.
+///
+/// **Re-recorded 1 December 2026 (documented, owner-dispositioned OD-5
+/// scope extension — not a silent rebaseline):** the overall and
+/// prescribed maxima moved with the authorized M4.5 spread-energy
+/// call-site swap (`fpe::thresholds::advance_thresholds`, float spread
+/// lane since M4.5). Pre-swap pins (M4.4 baseline, `main @ f5dc6a9`):
+/// overall `probe-quiet-48k` f12 ch0 w0 b15 delta 15 util 0.118164
+/// (a threshold-attributed row whose rescale row shared the maximum);
+/// prescribed `probe-quiet-48k` f11 ch0 w0 b33 delta 4 util 0.079051.
+/// Post-swap both maxima are the `Spread`-kind row `probe-narrow-48k`
+/// f11 ch0 w0 b44 (got 14, want 8, delta 6, tol 37, util 0.162162 —
+/// audit-clean, within tolerance): the float spread lane's MAXVAL-chain
+/// rounding law is now the corpus utilisation maximum, so the
+/// "rescale row shares the maximum" attribution of the pre-swap
+/// overall row no longer applies — the rescale row at the same band is
+/// asserted present and strictly below the new maximum instead. The
+/// finding-band maximum pin is unchanged by the swap (verified). The
+/// old pinned values are retained here and in the M4.5 implementation
+/// report; disposition follows the established review path (PR #23
+/// classification pattern), with independent review deferred to the
+/// post-M6 bundle per OD-5.
 #[test]
 fn g1_maximum_rows() {
     fn tag_frame(row: &BandRow) -> u32 {
@@ -1068,19 +1089,33 @@ fn g1_maximum_rows() {
         overall.tol,
         overall.util
     );
-    assert_eq!(tag_material(overall), "probe-quiet-48k");
-    assert_eq!(tag_frame(overall), 12);
-    assert_eq!((overall.ch, overall.w, overall.b), (0, 0, 15));
-    assert_eq!(overall.delta, 15);
-    assert!((overall.util - 0.118164).abs() < 1e-6, "overall max util");
-    // The rescale row at the same band shares the maximum: the spread
-    // bound propagates the rescale bound unchanged at this band, so the
-    // "long rescale" attribution in the report is exact.
-    let orow = find_rows(&total, "probe-quiet-48k", 12, EnergyKind::Rescale, 0, 0, 15);
+    assert_eq!(tag_material(overall), "probe-narrow-48k");
+    assert_eq!(tag_frame(overall), 11);
+    assert_eq!(overall.kind, EnergyKind::Spread, "M4.5 spread-lane row");
+    assert_eq!((overall.ch, overall.w, overall.b), (0, 0, 44));
+    assert_eq!(overall.delta, 6);
+    assert!((overall.util - 0.162162).abs() < 1e-6, "overall max util");
+    // The rescale row at the same band is present and strictly below the
+    // new maximum: since M4.5 the overall maximum is the Spread-kind row
+    // (float spread-lane rounding chain), so the pre-swap
+    // "rescale row shares the maximum" attribution (probe-quiet-48k f12
+    // b15, util 0.118164) no longer applies — re-recorded, see the test
+    // doc comment and the M4.5 implementation report.
+    let orow = find_rows(
+        &total,
+        "probe-narrow-48k",
+        11,
+        EnergyKind::Rescale,
+        0,
+        0,
+        44,
+    );
     assert_eq!(orow.len(), 1, "overall-max rescale row present");
     assert!(
-        (orow[0].util - overall.util).abs() < 1e-12,
-        "rescale row shares the overall max util"
+        orow[0].util < overall.util,
+        "rescale row ({}) sits below the M4.5 spread-lane maximum ({})",
+        orow[0].util,
+        overall.util
     );
     // Prescribed-frame maximum (12 signal frames; tail f12/f13 excluded).
     let prescribed: Vec<&BandRow> = supported
@@ -1105,16 +1140,32 @@ fn g1_maximum_rows() {
         pmax.tol,
         pmax.util
     );
-    assert_eq!(tag_material(pmax), "probe-quiet-48k");
+    assert_eq!(tag_material(pmax), "probe-narrow-48k");
     assert_eq!(tag_frame(pmax), 11);
-    assert_eq!((pmax.ch, pmax.w, pmax.b), (0, 0, 33));
-    assert_eq!(pmax.delta, 4);
-    assert!((pmax.util - 0.079051).abs() < 1e-6, "prescribed max util");
-    let prow = find_rows(&total, "probe-quiet-48k", 11, EnergyKind::Rescale, 0, 0, 33);
+    assert_eq!(pmax.kind, EnergyKind::Spread, "M4.5 spread-lane row");
+    assert_eq!((pmax.ch, pmax.w, pmax.b), (0, 0, 44));
+    assert_eq!(pmax.delta, 6);
+    assert!((pmax.util - 0.162162).abs() < 1e-6, "prescribed max util");
+    // The prescribed-frame maximum coincides with the overall maximum
+    // post-swap (both at f11, inside the prescribed range); its rescale
+    // row is asserted present and strictly below it, as for the overall
+    // row above (re-recorded — pre-swap pin: probe-quiet-48k f11 b33,
+    // delta 4, util 0.079051, rescale row sharing the maximum).
+    let prow = find_rows(
+        &total,
+        "probe-narrow-48k",
+        11,
+        EnergyKind::Rescale,
+        0,
+        0,
+        44,
+    );
     assert_eq!(prow.len(), 1, "prescribed-max rescale row present");
     assert!(
-        (prow[0].util - pmax.util).abs() < 1e-12,
-        "rescale row shares the prescribed max util"
+        prow[0].util < pmax.util,
+        "rescale row ({}) sits below the M4.5 spread-lane maximum ({})",
+        prow[0].util,
+        pmax.util
     );
     // Finding-band maximum over the 28 adjudicated bands.
     let mut fmax: Option<&BandRow> = None;

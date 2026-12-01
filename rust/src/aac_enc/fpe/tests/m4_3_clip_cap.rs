@@ -34,7 +34,10 @@
 //!   pattern matrix the FPE mirror is compared with the Q31 composite on
 //!   identical state — exact equality when no band is capped, elementwise
 //!   `0/+1` at the clip stage for LFE, measured deltas elsewhere; the
-//!   spread lane (no clip involvement) must stay bit-exact everywhere.
+//!   spread lane (no clip involvement) is characterized under the M4.5
+//!   law since the M4.5 spread-energy call-site swap (1 December 2026,
+//!   owner-dispositioned OD-5 scope extension): FPE at or above the Q31
+//!   floor chain, recorded maximum +3 stored LSB over the matrix.
 //! - **Integration**: engine-level mono/stereo/LFE paths, active/inactive
 //!   bands, first-frame-after-init clipping, consecutive frames, hand-law
 //!   verification of capped frames, and the existing differential
@@ -619,8 +622,14 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
 /// The mirror vs the Q31 composite on identical state over the
 /// window/sequence/LFE/scale/pattern matrix, under the M4.3 law:
 ///
-/// - **Spread lane** (no clip involvement): bit-exact everywhere — the
-///   delegated spread stages are unchanged on identical inputs.
+/// - **Spread lane** (no clip involvement): characterized under the M4.5
+///   law since the M4.5 spread-energy call-site swap (fraction restart of
+///   the stored energies, f64 envelope with the tabulated spr factors, one
+///   `05` §7 boundary per band) — elementwise FPE ≥ Q31 and at most the
+///   recorded maximum +3 stored LSB above it (round-to-nearest at the
+///   single boundary vs the Q31 per-step floor chain; recorded
+///   realization over this matrix: min 0 / max +3, 20,160 nonzero bands
+///   of 328,320, all positive).
 /// - **Below-cap patterns** (clipping never binds): thresholds bit-exact —
 ///   the remaining delegated stages reproduce the Q31 composite exactly.
 /// - **LFE threshold lane** (pre-echo skipped): elementwise FPE >= Q31 and
@@ -635,6 +644,10 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
 #[test]
 fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
     let tables = tables_48k();
+    // M4.5 spread-lane characterization accumulators (recorded values,
+    // asserted at the end of the matrix).
+    let mut m45_spread_max = 0i64;
+    let mut m45_spread_nonzero = 0usize;
     let configs: [(&crate::aac_enc::sfb::SfbConfig, bool, usize); 2] =
         [(&tables.long_cfg, false, 1), (&tables.short_cfg, true, 8)];
     // m sampling: every branch class and both range extremes.
@@ -704,9 +717,44 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
                                     is_lfe,
                                 );
                                 cases += 1;
-                                // Spread lane: bit-exact (identical inputs,
-                                // no clip involvement).
-                                assert_eq!(spread_m, spread_q, "{tag}: spread lane");
+                                // Spread lane (M4.5 law — re-characterized 1
+                                // December 2026 under the owner-dispositioned
+                                // OD-5 scope extension, replacing the M4.3
+                                // "bit-exact everywhere" contract that the
+                                // authorized M4.5 spread-energy call-site
+                                // swap necessarily supersedes): the
+                                // mirror's spread-energy stage is
+                                // FPE-native since M4.5 — fraction restart
+                                // of the stored energies, f64 envelope
+                                // with the tabulated spr factors, one
+                                // `05` §7 boundary per band. With no
+                                // in-kernel rounding the float lane sits
+                                // at or above the Q31 per-step floor chain
+                                // and never below it; the recorded
+                                // realization over this matrix (5,760
+                                // cases, 328,320 band comparisons) is
+                                // min 0 / max +3 stored LSB, all deltas
+                                // non-negative. The maximum is asserted
+                                // as a recorded value so any drift must be
+                                // re-recorded deliberately.
+                                for w in 0..n_win {
+                                    for b in 0..active {
+                                        let f = spread_m[w][b];
+                                        let q = spread_q[w][b];
+                                        let ds = i64::from(f) - i64::from(q);
+                                        assert!(
+                                            ds >= 0,
+                                            "{tag} w{w} b{b}: spread lane FPE {f} below Q31 {q}"
+                                        );
+                                        assert!(
+                                            ds <= 3,
+                                            "{tag} w{w} b{b}: spread lane delta {ds} exceeds \
+                                             the recorded M4.5 maximum (+3)"
+                                        );
+                                        m45_spread_max = m45_spread_max.max(ds);
+                                        m45_spread_nonzero += usize::from(ds != 0);
+                                    }
+                                }
                                 // Threshold lane.
                                 let cap_q = clip_cap(conf.clip_energy_q31(), m, short);
                                 let binds = thr_in.iter().any(|w| w.iter().any(|&t| t > cap_q));
@@ -753,11 +801,6 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
             }
         }
     }
-    println!(
-        "M4.3 mirror vs composite: {cases} cases, {capped_cases} with clipping bound \
-         ({below_cap_cases} below-cap exact), max LFE delta {max_lfe_delta}, \
-         pre-echo-path deltas [{min_preecho_delta}, {max_preecho_delta}]"
-    );
     assert!(cases > 4000, "matrix size (got {cases})");
     assert!(capped_cases > 1000, "capped coverage (got {capped_cases})");
     assert!(
@@ -765,6 +808,21 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
         "below-cap exact-equality coverage (got {below_cap_cases})"
     );
     assert_eq!(max_lfe_delta, 1, "the LFE +1 case must be exercised");
+    assert_eq!(
+        m45_spread_max, 3,
+        "recorded M4.5 spread-lane maximum over this matrix (+3); \
+         any drift must be re-recorded deliberately"
+    );
+    assert!(
+        m45_spread_nonzero > 0,
+        "the matrix must exercise the M4.5 spread-lane divergence"
+    );
+    println!(
+        "M4.3 mirror vs composite: {cases} cases, {capped_cases} with clipping bound \
+         ({below_cap_cases} below-cap exact), max LFE delta {max_lfe_delta}, \
+         pre-echo-path deltas [{min_preecho_delta}, {max_preecho_delta}], \
+         M4.5 spread-lane max delta {m45_spread_max} ({m45_spread_nonzero} nonzero bands)"
+    );
 }
 
 /// The clip stage touches only the active region. Bands beyond `active`

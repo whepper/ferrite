@@ -125,11 +125,12 @@ remains the production default; M4.5 and later remain NOT authorized.
 historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
 provenance for those earlier activities, not the current repository HEAD.
 
-## M4.5 — OD-5 bounded authorization request (pending)
+## M4.5 — OD-5 bounded authorization (spread-energy call site)
 
 | Artifact | Path | Status / authority |
 |---|---|---|
-| M4.5 OD-5 authorization request (spread-energy call site) | [assessment/M4.5-OD5-authorization-request-2026-12-01.md](assessment/M4.5-OD5-authorization-request-2026-12-01.md) | **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** — bounded request (OD-4 precedent, proportionate) to swap only the spread-energy call site in `fpe::thresholds::advance_thresholds` to the float lane (tabulated `SfbConfig::mask_factors_spr()`, existing `spreading_max_f` kernel, stored-energy fraction image in, single `fraction_to_stored` boundary out); production allowlist is `rust/src/aac_enc/fpe/thresholds.rs` only, plus an additive new `m4_5_spread_energy.rs` test suite. Acceptance and review deferred to the post-M6 bundle per the owner's direction. Registration changes no milestone, gate, or authorization: M4.5 remains NOT authorized until an explicit OD-5 owner decision; Q31 remains the production default. Baseline `main @ f5dc6a9`. |
+| M4.5 OD-5 authorization request (spread-energy call site) | [assessment/M4.5-OD5-authorization-request-2026-12-01.md](assessment/M4.5-OD5-authorization-request-2026-12-01.md) | **DRAFT — OWNER DECISION REQUEST; GRANTED SUBSEQUENTLY** — bounded request (OD-4 precedent, proportionate) to swap only the spread-energy call site in `fpe::thresholds::advance_thresholds` to the float lane (tabulated `SfbConfig::mask_factors_spr()`, existing `spreading_max_f` kernel, stored-energy fraction image in, single `fraction_to_stored` boundary out); production allowlist is `rust/src/aac_enc/fpe/thresholds.rs` only, plus an additive new `m4_5_spread_energy.rs` test suite. Acceptance and review deferred to the post-M6 bundle per the owner's direction. Baseline `main @ f5dc6a9`. **OD-5 was subsequently granted 1 December 2026 by explicit owner statement in the project conversation (bounded by this request); see [STATUS.md](STATUS.md) and the [M4.5 implementation report](assessment/M4.5-spread-energy-implementation-report.md). The request document is preserved unmodified.** |
+| M4.5 spread-energy implementation report | [assessment/M4.5-spread-energy-implementation-report.md](assessment/M4.5-spread-energy-implementation-report.md) | **IMPLEMENTATION EVIDENCE — NOT ACCEPTANCE** — the bounded OD-5 swap executed from `main @ 59dc95e` (PR #25 merge, the registered request): focused **357/7/10** (347 + `N_new`=10, the same 7 pre-existing pins), Tier-A **735/0/12 GREEN** (725 + 10), M4.4 suite 34/34, m4_3 16/16, production_baseline 2/2, CI skips unchanged at 22, `#[ignore]` unchanged at 10, baseline monitor all 7 classified. Records the §4 stop condition (the request's predicted counts were not simultaneously satisfiable with its allowlist) and the owner-dispositioned test-only scope extension: the `m4_3_clip_cap` characterization matrix's spread-lane contract re-characterized in place to the recorded M4.5 law (FPE ≥ Q31, realized max +3 stored LSB over 5,760 cases, test stays active 16/16), and the `g1_maximum_rows` corpus maximum-utilisation evidence row documented re-record (probe-quiet-48k f12 b15 delta 15 util 0.118164 → probe-narrow-48k f11 Spread-kind b44 delta 6 util 0.162162, audit-clean; old values retained verbatim in the test; no tolerance or CI-skip change; PR #23 classification pattern). **Acceptance and independent review are deferred to the post-M6 bundle; no gate is closed and no acceptance is claimed.** Q31 remains the production default. |
 
 **Authorization boundary:** Q31 remains the production default; **M4.4 is the
 last accepted milestone** (ACCEPT WITH DOCUMENTED LIMITATIONS, owner decision
@@ -137,9 +138,12 @@ last accepted milestone** (ACCEPT WITH DOCUMENTED LIMITATIONS, owner decision
 the implementation was authorized by OD-4 (granted 1 Dec 2026, bounded by PR #18 +
 Rev 3.6) and is IMPLEMENTATION COMPLETE. The acceptance closes Gate 4, Gate 5, and
 Gate 10 for M4.4 on the recorded evidence and **closes and authorizes nothing
-beyond M4.4**. M4.5 and later remain outside the authorized scope; the pending
-[M4.5 OD-5 request](assessment/M4.5-OD5-authorization-request-2026-12-01.md) above is a
-draft request only and does not alter this boundary.
+beyond M4.4**. **M4.5 implementation was authorized separately by OD-5**
+(granted 1 December 2026 by explicit owner statement in the project conversation,
+bounded by the merged [request](assessment/M4.5-OD5-authorization-request-2026-12-01.md))
+and has been executed; **M4.5 acceptance and independent review are deferred to
+the post-M6 bundle** — no M4.5 gate is closed. M5 and later remain outside the
+authorized scope pending explicit owner decisions.
 
 ## Canonical structure for new M4 artifacts
 

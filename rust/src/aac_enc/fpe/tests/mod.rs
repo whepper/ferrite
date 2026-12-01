@@ -49,6 +49,7 @@ mod m4_1_threshold_init;
 mod m4_2_advance_mirror;
 mod m4_3_clip_cap;
 mod m4_4_threshold_spreading;
+mod m4_5_spread_energy;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
