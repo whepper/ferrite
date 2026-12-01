@@ -78,6 +78,152 @@ impl LdClass {
     }
 }
 
+// ---------------------------------------------------------------------------
+// M5 known-divergence classification (test-only surface)
+// ---------------------------------------------------------------------------
+//
+// Owner movement disposition, 2026-12-01 — explicit owner statement in the
+// project conversation, recorded per the OD-4 precedent (see the M5
+// implementation report remediation section and docs/fpe/STATUS.md). The
+// authorized M5 PCM-floor call-site swap moves 12 corpus-audit rows beyond
+// the retained `q31_tol` (6 value rows + 6 threshold-Ld rows; 3 frames × 2
+// channels, report §5.8). They are classified here as an explicit
+// known-divergence list, old (Q31) and new (FPE) values both recorded.
+//
+// The gate stays fully active: a row is diverted only on an EXACT match of
+// (tag, field, index, got, want) — value rows — or (tag, class, rounded
+// energy pair) — Ld rows — so every other row, frame, channel and value
+// still fails `assert_clean`. `q31_tol` / `tol_ld` are not touched: the
+// tolerance is still computed, recorded and applied; only the exact-match
+// failing rows are classified. No production code reads any of this.
+
+/// One known M5 value divergence: `tag`/`field`/`index` identify the row,
+/// `got` is the FPE (new) value, `want` the Q31 (old) value.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct KnownM5ValueDivergence {
+    pub tag: &'static str,
+    pub field: &'static str,
+    pub index: usize,
+    pub got: i32,
+    pub want: i32,
+}
+
+/// One known M5 threshold-Ld divergence: `tag` identifies the row,
+/// `e_got`/`e_want` are the rounded stored-energy images (D4 form) of the
+/// FPE (new) / Q31 (old) Ld values.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct KnownM5LdDivergence {
+    pub tag: &'static str,
+    pub e_got: i64,
+    pub e_want: i64,
+}
+
+/// The 6 value rows (3 frames × 2 channels; got = FPE post-M5, want = Q31
+/// pre-M5; tol = retained `q31_tol` shown for the record):
+/// - `speech-clean-stereo f72 threshold[13]`: 128 → 163 (Δ35, tol 32.256)
+/// - `speech-clean-stereo f421 threshold[13]`: 32 → 72 (Δ40, tol 32.064)
+/// - `speech-pauses-stereo f252 threshold[9]`: 27776 → 27904 (Δ128, tol 87.552)
+pub(super) const KNOWN_M5_VALUE_DIVERGENCES: &[KnownM5ValueDivergence] = &[
+    KnownM5ValueDivergence {
+        tag: "speech-clean-stereo f72 ch0",
+        field: "threshold",
+        index: 13,
+        got: 163,
+        want: 128,
+    },
+    KnownM5ValueDivergence {
+        tag: "speech-clean-stereo f72 ch1",
+        field: "threshold",
+        index: 13,
+        got: 163,
+        want: 128,
+    },
+    KnownM5ValueDivergence {
+        tag: "speech-clean-stereo f421 ch0",
+        field: "threshold",
+        index: 13,
+        got: 72,
+        want: 32,
+    },
+    KnownM5ValueDivergence {
+        tag: "speech-clean-stereo f421 ch1",
+        field: "threshold",
+        index: 13,
+        got: 72,
+        want: 32,
+    },
+    KnownM5ValueDivergence {
+        tag: "speech-pauses-stereo f252 ch0",
+        field: "threshold",
+        index: 9,
+        got: 27_904,
+        want: 27_776,
+    },
+    KnownM5ValueDivergence {
+        tag: "speech-pauses-stereo f252 ch1",
+        field: "threshold",
+        index: 9,
+        got: 27_904,
+        want: 27_776,
+    },
+];
+
+/// The 6 matching threshold-Ld rows (|ΔLd| 0.0001–0.0183), keyed by tag and
+/// the rounded stored-energy pair (E got vs E want):
+/// - `speech-clean-stereo f72 threshold-ld b13`: E 163 vs 128
+/// - `speech-clean-stereo f421 threshold-ld b13`: E 72 vs 32
+/// - `speech-pauses-stereo f252 threshold-ld b9`: E 27904 vs 27776
+pub(super) const KNOWN_M5_LD_DIVERGENCES: &[KnownM5LdDivergence] = &[
+    KnownM5LdDivergence {
+        tag: "speech-clean-stereo f72 ch0 threshold-ld b13",
+        e_got: 163,
+        e_want: 128,
+    },
+    KnownM5LdDivergence {
+        tag: "speech-clean-stereo f72 ch1 threshold-ld b13",
+        e_got: 163,
+        e_want: 128,
+    },
+    KnownM5LdDivergence {
+        tag: "speech-clean-stereo f421 ch0 threshold-ld b13",
+        e_got: 72,
+        e_want: 32,
+    },
+    KnownM5LdDivergence {
+        tag: "speech-clean-stereo f421 ch1 threshold-ld b13",
+        e_got: 72,
+        e_want: 32,
+    },
+    KnownM5LdDivergence {
+        tag: "speech-pauses-stereo f252 ch0 threshold-ld b9",
+        e_got: 27_904,
+        e_want: 27_776,
+    },
+    KnownM5LdDivergence {
+        tag: "speech-pauses-stereo f252 ch1 threshold-ld b9",
+        e_got: 27_904,
+        e_want: 27_776,
+    },
+];
+
+fn known_m5_value_divergence(
+    tag: &str,
+    field: &'static str,
+    index: usize,
+    got: i32,
+    want: i32,
+) -> bool {
+    KNOWN_M5_VALUE_DIVERGENCES.iter().any(|k| {
+        k.tag == tag && k.field == field && k.index == index && k.got == got && k.want == want
+    })
+}
+
+fn known_m5_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> bool {
+    KNOWN_M5_LD_DIVERGENCES
+        .iter()
+        .any(|k| k.tag == tag && k.e_got == e_got && k.e_want == e_want)
+}
+
 /// Aggregated measured deviations for one energy vector class.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct EnergyAgg {
@@ -376,6 +522,11 @@ pub(super) struct EnergyAudit {
     pub rows: Vec<BandRow>,
     pub failures: Vec<EnergyFailure>,
     pub value_failures: Vec<ValueFailure>,
+    /// M5 known divergences classified out of the failure lists (exact-match
+    /// only; see `KNOWN_M5_VALUE_DIVERGENCES`/`KNOWN_M5_LD_DIVERGENCES`).
+    /// Reported, never hidden; `assert_clean` still fails on every
+    /// non-classified row.
+    pub known_divergences: Vec<String>,
     pub unsupported: Vec<String>,
     pub ld: LdAudit,
     pub identity: IdentityAudit,
@@ -603,14 +754,25 @@ impl EnergyAudit {
             ctx.ch
         );
         if (got as i64 - want as i64).abs() as f64 > tol {
-            self.value_failures.push(ValueFailure {
-                tag: format!("{} ch{}", ctx.tag, ctx.ch),
-                field,
-                index,
-                got,
-                want,
-                tol,
-            });
+            let tag = format!("{} ch{}", ctx.tag, ctx.ch);
+            if known_m5_value_divergence(&tag, field, index, got, want) {
+                // M5 known divergence: exact-match classification only; the
+                // tolerance above was still computed from the retained
+                // `q31_tol` and applied. Every other row still fails.
+                self.known_divergences.push(format!(
+                    "VALUE {tag} {field}[{index}]: got {got} want {want} tol {tol} \
+                     (known M5 divergence, owner movement disposition 2026-12-01)"
+                ));
+            } else {
+                self.value_failures.push(ValueFailure {
+                    tag,
+                    field,
+                    index,
+                    got,
+                    want,
+                    tol,
+                });
+            }
         }
     }
 
@@ -657,16 +819,31 @@ impl EnergyAudit {
             .agg_mut(class)
             .record(abs, got, want, tag.clone(), failed);
         if failed {
-            self.ld.failures.push(LdFailure {
-                tag,
-                class,
-                got,
-                want,
-                e_got,
-                e_want,
-                tol,
-                abs_delta: abs,
-            });
+            if class == LdClass::Threshold
+                && known_m5_ld_divergence(&tag, e_got.round() as i64, e_want.round() as i64)
+            {
+                // M5 known divergence: exact-match classification only; the
+                // D4 integer-exact comparison and `tol_ld` above are
+                // unchanged and still applied. Every other row still fails.
+                self.known_divergences.push(format!(
+                    "LD {tag} {}: got {got} want {want} (E {:.0} vs {:.0}, tol {tol}, |ΔLd| {abs}) \
+                     (known M5 divergence, owner movement disposition 2026-12-01)",
+                    class.name(),
+                    e_got,
+                    e_want,
+                ));
+            } else {
+                self.ld.failures.push(LdFailure {
+                    tag,
+                    class,
+                    got,
+                    want,
+                    e_got,
+                    e_want,
+                    tol,
+                    abs_delta: abs,
+                });
+            }
         }
     }
 
@@ -1472,6 +1649,8 @@ impl EnergyAudit {
         self.failures.extend(other.failures.iter().cloned());
         self.value_failures
             .extend(other.value_failures.iter().cloned());
+        self.known_divergences
+            .extend(other.known_divergences.iter().cloned());
         self.unsupported.extend(other.unsupported.iter().cloned());
         merge_ld(&mut self.ld.window_energy, &other.ld.window_energy);
         merge_ld(&mut self.ld.grouped_energy, &other.ld.grouped_energy);
@@ -1748,6 +1927,13 @@ impl EnergyAudit {
             self.identity.failure_count(),
             self.unsupported.len()
         );
+        println!(
+            "  known M5 divergences classified (exact-match only; gate active elsewhere): {}",
+            self.known_divergences.len()
+        );
+        for k in &self.known_divergences {
+            println!("    {k}");
+        }
     }
 
     /// Fail loudly after collecting every failure for the stream/corpus.
