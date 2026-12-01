@@ -168,7 +168,21 @@ The owner approved the proposed Rev 2 OD dispositions:
   347/7/10; Tier-A 718/0/12 → 725/0/12; M1–M4 mutation re-test). **The owner
   has accepted the Gate 10 remediation evidence.** That acceptance closes no
   gate: Gate 5 and Gate 10 remain open/OUTSTANDING and M4.4 owner acceptance
-  remains PENDING.
+  remains PENDING. A closing independent review by a different model family
+  than the implementer and first reviewer — [Gate 10 closing review, 1 Dec
+  2026](assessment/M4.4-Gate10-closing-review-independent-model-2026-12-01.md)
+  (independent AI model review; not human or organizational approval; not
+  owner acceptance) — re-verified the bundle adversarially at `f3d3e18`:
+  production kernel PASS; all four first-review mutations re-run and caught
+  (M1 29/5 with value-level failures, M2 29/5, M3 31/3, M4 31/3); all count
+  identities and both WP4b audits reproduced (347/7/10, 725/0/12, 16/16, 2/2;
+  17/48/17, max |Δ|=512, utilisation 1.000000); Gate 4 and Gate 5 conditions
+  demonstrably satisfied on the recorded evidence (Gate 4 subject to owner
+  disposition of the accepted-WP2-evidence limitations). Its findings: no
+  BLOCKER/HIGH; one new MEDIUM documentation finding (a fourth defective
+  printed hash string in the corpus-identity proposal, not consumed by either
+  audit) plus carried LOW/INFO residuals. It closes no gate and changes no
+  status.
 - **OD-4:** GRANTED 1 December 2026 by explicit owner statement in the project
   conversation, bounded by PR #18 + Rev 3.6; the authorized M4.4
   implementation was executed from `main @ 95c79de`. OD-4 was an
