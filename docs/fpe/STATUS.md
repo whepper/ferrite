@@ -12,7 +12,7 @@
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
 - **PR #16 registration:** merged into `main` at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6.
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
-- **Next task:** execute planning-only WP0 preflight and numerical feasibility planning per [M4.4 evidence work plan](assessment/M4.4-evidence-work-plan.md); no implementation.
+- **Next task:** prepare a bounded OD-4 owner decision package covering the remaining implementation-time obligations; no implementation or implementation-time execution before separate explicit OD-4 authorization.
 - **M4.4 implementation:** **NOT AUTHORIZED.**
 - **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
 
@@ -137,15 +137,13 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **Records submitted by PR #16:** Rev 3.6, the 30 November owner-decision record, and the WP2 completion-report addendum. The addendum corrects the historical D3 authorization claim while preserving the original WP2 completion report byte-for-byte.
 - **WP2 mathematical review:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/reviews/M4.4-WP2-independent-mathematical-review.md), not included in the public Ferrite tree. Its PASS WITH FINDINGS verdict applies to the Rev 2 D1/D2 clarification proposal only.
 - **WP2 exhaustive completion report:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/assessment/M4.4-WP2-completion-report.md), not included in the public Ferrite tree. Its evidence is accepted for continued use with the limitations recorded in the owner-decision record and public addendum.
+- **WP1 evidence reconciliation:** [assessment/M4.4-WP1-evidence-reconciliation.md](assessment/M4.4-WP1-evidence-reconciliation.md) reconciles the accepted WP2 full-domain exhaustive evidence against Rev 3.6 §7.5.2/§7.5.3 and the evidence work plan (documentation-only; no gate closed, no authorization granted).
 - Existing Rev 3.4 remediation and earlier review records remain historical records. Review verdicts and evidence acceptance do not close numerical or implementation-validation gates.
 
 ### Remaining gates and authorization
 
-- **Gate 4 / OD-1:** full-domain recovery-invariant demonstration over
-  `D = 0..=2^31−1`; numerical-accuracy demonstration under the Rev 3.6
-  D1/D2 criterion (end-to-end error `|ld_to_e(ld(st)) − st|` within the §7.5.3(a) cap `2^−16` for `st ≥ 1`, exact `0.25` at `st = 0`);
-  both affected corpus-audit reruns (OD-1 condition 4 open); no-masking/boundary probes (condition 5 open); D4 record (condition 6 open); no-widening (condition 7 open). OD-1 conditions 4–7 remain open. WP2 evidence accepted for continued use with limitations; Gate 4 remains unpassed. If any
-  condition cannot be demonstrated, retain the blocker and escalate.
+- **Gate 4 / OD-1:** the full-domain recovery invariant and Rev 3.6 D1/D2 numerical-accuracy criterion are supported by the accepted WP2 exhaustive evidence, with the limitations recorded in the WP1 reconciliation report (reference-platform-only validity; re-implementation rather than production instrumentation; A1–A6 analytical assumptions). These computations are not outstanding for lack of execution. **Gate 4 remains unpassed** because OD-1 conditions 4–7 remain open: both affected corpus-audit reruns (condition 4); no-masking/boundary probes against the authorized OD-1 diff (condition 5); D4 record (condition 6); and no-widening proof (condition 7). Those implementation-time obligations remain OD-4-gated. If any condition cannot be demonstrated, retain the blocker and escalate.
+
 - **Gate 8 / OD-2:** apply the seven-test quarantine with original assertions
   and historical expectations preserved verbatim; report exact test-count and
   CI-skip changes; re-verify the failure set at implementation time. OD-2 condition 6 remains open.
