@@ -181,3 +181,15 @@ review. Objective quality metrics are supplementary, never the primary gate.
 Line numbers refer to Ferrite HEAD `a2c1d53` and upstream tree `3878c45a`
 unless stated otherwise. Upstream citations use the `cpp/…` paths of that
 tree (recoverable via `git show 3878c45a:cpp/…`).
+
+## M4.4 implementation note (append-only, 1 December 2026)
+
+OD-4 granted 1 Dec 2026 (bounded by PR #18 + Rev 3.6). M4.4 threshold
+spreading implemented from `main @ 95c79de` (rust identical to approved
+baseline `8e8ca49`): `spreading_max_f` in `fpe/thresholds.rs`, OD-1(a)
+comparison in `audit.rs`, WP3 probes + kernel/dispatch/integration suite
+in `tests/m4_4_threshold_spreading.rs` (27 tests), OD-2 seven-test
+quarantine. Focused 340/7/10, Tier-A 718/0/12 GREEN. WP4b BLOCKED on
+corpus-identity; Gate 10 outstanding; acceptance PENDING. Full record:
+[assessment/M4.4-threshold-spreading-implementation-report.md](assessment/M4.4-threshold-spreading-implementation-report.md).
+Q31 remains default; M4.3 remains last accepted milestone.

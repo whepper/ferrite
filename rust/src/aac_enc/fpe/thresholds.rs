@@ -2,8 +2,10 @@
 //! Codec Library for Android. Modifications and Rust implementation copyright
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-11-16.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
-//! FPE float threshold chain — M4.1 threshold initialization and M4.2
-//! advance-stage composite orchestration mirror implemented.
+//! FPE float threshold chain — M4.1 threshold initialization, M4.2
+//! advance-stage composite orchestration mirror, M4.3 clip cap, and M4.4
+//! threshold spreading implemented. M4.4 swapped the threshold-spreading
+//! kernel; spread-energy remains Q31-delegated.
 //!
 //! **M4.1 (FPE-4.1a):** [`init_threshold_f`] replaces the Q31
 //! `fmult(E_st, C_RATIO_Q31)` at the rescale site with the native f64
@@ -19,9 +21,10 @@
 //! control with the STOP-before/START-after resets and `set_enabled(true)`
 //! → spread-energy copy + spreading — while the value stages that have
 //! not yet been migrated still delegate to the unchanged Q31 kernels
-//! (`thresholds::spreading_max`, `thresholds::apply_pcm_floor`,
+//! (`thresholds::apply_pcm_floor`,
 //! `thresholds::PreEchoState`). M4 plan §3.2/§6; M4.3 swapped the clip
-//! call site, M4.4/M4.5 swap the spreading call sites, M5 the PCM-floor
+//! call site, M4.4 swapped the threshold-spreading call site, M4.5 swaps
+//! the spread-energy call site, M5 the PCM-floor
 //! call site and M6 the pre-echo state type, one call site each.
 //!
 //! **M4.3 (FPE-4.1b):** [`clip_cap_f`] is the FPE-native clip cap
@@ -48,8 +51,8 @@
 //!   recomputed in float — `docs/fpe/03` §4.3). Tonality is not
 //!   implemented (PNS-gated upstream, absent in Ferrite; FPE-4.3 asserts
 //!   the absence). **M4.1 swapped the init kernel; M4.2 added the
-//!   orchestration mirror; M4.3 swapped the clip kernel; both spreadings
-//!   remain Q31-delegated until their stages.**
+//!   orchestration mirror; M4.3 swapped the clip kernel; M4.4 swapped the
+//!   threshold-spreading kernel; spread-energy remains Q31-delegated.**
 //! - **M5 (FPE-5.1):** float PCM quantization floor with the accumulating
 //!   per-window `energyShift` (start 2m, +16/window, cap 31, sign
 //!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4).
@@ -158,6 +161,26 @@ pub(super) fn clip_cap_f(clip_f: f64, mdct_scale: i32, short_window: bool) -> f6
     }
 }
 
+/// FPE-native two-pass max-envelope threshold spreading (M4.4, FPE-4.2a;
+/// `docs/fpe/05` §6.4). Identical traversal to the Q31
+/// `thresholds::spreading_max`; f64 multiplies with the tabulated fraction
+/// factors; no rounding inside the kernel (boundary round at the call site).
+pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mut [f64]) {
+    #[cfg(test)]
+    test_hooks::record_spreading_f_call();
+    debug_assert!(n >= 1 && mask_lo.len() >= n && mask_hi.len() >= n && x.len() >= n);
+    let mut d = x[0];
+    for i in 1..n {
+        d = x[i].max(mask_hi[i] * d);
+        x[i] = d;
+    }
+    d = x[n - 1];
+    for i in (0..n - 1).rev() {
+        d = x[i].max(mask_lo[i] * d);
+        x[i] = d;
+    }
+}
+
 /// FPE-owned threshold-advance composite mirror (M4.2 seam stage, A-13
 /// disposition; M4 plan §3.2/§6, `docs/fpe/05` §6.3/§6.4).
 ///
@@ -170,16 +193,17 @@ pub(super) fn clip_cap_f(clip_f: f64, mdct_scale: i32, short_window: bool) -> f6
 /// pre-echo STOP-before/START-after reset discipline with
 /// `set_enabled(true)` between them. **M4.3 owns the clip stage**
 /// ([`clip_cap_f`] with the per-band fraction restart and the `05` §7
-/// boundary round). **The remaining value stages delegate to the
-/// unchanged Q31 kernels**: threshold spreading
-/// (`thresholds::spreading_max`), the PCM floor
+/// boundary round). **M4.4 owns the threshold-spreading stage**
+/// ([`spreading_max_f`] with the per-window fraction restart and the `05`
+/// §7 boundary round). **The remaining value stages delegate to the
+/// unchanged Q31 kernels**: the PCM floor
 /// (`thresholds::apply_pcm_floor`, whose `energyShift` accumulation
 /// lives here exactly as in the Q31 composite), the pre-echo control
 /// (`thresholds::PreEchoState::{control, reset_for_transition,
 /// set_enabled}`) and the spread-energy copy + spreading. No other
 /// arithmetic is introduced or altered; later milestones replace single
-/// call sites here (M4.4 spreading, M4.5 spread energy, M5 PCM floor,
-/// M6 pre-echo state).
+/// call sites here (M4.5 spread energy, M5 PCM floor,
+/// M6 pre-echo state type), one call site each.
 ///
 /// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
 /// [`crate::aac_enc::psy::advance_thresholds`].
@@ -198,7 +222,7 @@ pub(super) fn advance_thresholds(
 ) {
     #[cfg(test)]
     test_hooks::record_advance_call();
-    let (mask_hi, mask_lo) = conf.mask_factors_q31();
+    let (mask_hi, mask_lo) = conf.mask_factors();
     let (spr_hi, spr_lo) = conf.mask_factors_spr_q31();
     let cap_f = clip_cap_f(conf.clip_energy(), mdct_scale, short_window);
     let mut energy_shift = 2 * mdct_scale;
@@ -215,7 +239,17 @@ pub(super) fn advance_thresholds(
             let t_f = *t as f64 / 2_147_483_648.0;
             *t = fraction_to_stored(t_f.min(cap_f));
         }
-        spreading_max(active, mask_lo, mask_hi, &mut thr[w]);
+        // M4.4 threshold-spreading stage (FPE-4.2a, `05` §6.4): fraction restart
+        // from the post-clip stored lane (exact image, §5.1.4), f64 two-pass
+        // envelope with tabulated factors, single `05` §7 boundary per band.
+        let mut buf = [0f64; 64];
+        for (b, &t) in thr[w][..active].iter().enumerate() {
+            buf[b] = t as f64 / 2_147_483_648.0;
+        }
+        spreading_max_f(active, mask_lo, mask_hi, &mut buf[..active]);
+        for (b, t) in thr[w][..active].iter_mut().enumerate() {
+            *t = fraction_to_stored(buf[b]);
+        }
         apply_pcm_floor(&mut thr[w], conf.pcm_quant_q31(), &mut energy_shift);
         if !is_lfe {
             if seq == WindowSequence::Stop {
@@ -232,8 +266,8 @@ pub(super) fn advance_thresholds(
     }
 }
 
-/// Test-only dispatch evidence (M4.2 advance mirror, M4.3 clip kernel;
-/// production never reads this).
+/// Test-only dispatch evidence (M4.2 advance mirror, M4.3 clip kernel,
+/// M4.4 spreading kernel; production never reads this).
 #[cfg(test)]
 pub(super) mod test_hooks {
     use std::cell::Cell;
@@ -254,6 +288,12 @@ pub(super) mod test_hooks {
         /// calls it exactly once per channel frame). Same thread-local
         /// discipline as `ADVANCE_MIRROR_CALLS`.
         static CLIP_F_CALLS: Cell<u64> = const { Cell::new(0) };
+
+        /// Number of times the FPE-native [`super::spreading_max_f`] kernel
+        /// was entered on this thread (M4.4 dispatch evidence; the mirror
+        /// calls it exactly once per window). Same thread-local discipline
+        /// as `ADVANCE_MIRROR_CALLS`.
+        static SPREADING_F_CALLS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn record_advance_call() {
@@ -272,5 +312,14 @@ pub(super) mod test_hooks {
     /// Take (and reset) the per-thread FPE clip-kernel call count.
     pub(crate) fn take_clip_f_calls() -> u64 {
         CLIP_F_CALLS.take()
+    }
+
+    pub(crate) fn record_spreading_f_call() {
+        SPREADING_F_CALLS.set(SPREADING_F_CALLS.get() + 1);
+    }
+
+    /// Take (and reset) the per-thread FPE spreading-kernel call count.
+    pub(crate) fn take_spreading_f_calls() -> u64 {
+        SPREADING_F_CALLS.take()
     }
 }

@@ -644,6 +644,7 @@ fn m42_psy_boundary_corpus_pins() {
 /// convention; frame counts and total ADTS byte lengths are pinned on
 /// every target.
 #[test]
+#[ignore = "OD-2 quarantine (owner decision 29 Nov 2026, Rev 3.6 §8.6): ADTS byte-baseline pins hold on baseline 8e8ca49; M4.4 threshold spreading moves downstream digests (e.g. sweep-stereo). Preserved verbatim; successor observations recorded separately. See Rev 3.6 §8.6."]
 fn m42_adts_corpus_pins() {
     for (name, _stem, sr, ch, _bytes, _hash) in ADTS_CORPUS {
         let (frames, bytes, digest) = encode_fpe_adts(name, sr, VbrMode::Vbr5);
@@ -1011,6 +1012,7 @@ fn m42_pcm_floor_energy_shift_accumulates_per_window() {
 /// raw energies: the spreading really ran, on the copied energies, over
 /// the poisoned scratch).
 #[test]
+#[ignore = "OD-2 quarantine (owner decision 29 Nov 2026, Rev 3.6 §8.6): holds on baseline 8e8ca49 where the mirror delegates threshold spreading to Q31 spreading_max; M4.4 legitimately falsifies it (short-window post-floor +1 LSB, e.g. Q31 2726853/31249998 vs FPE 2726854/31249999). Preserved verbatim; successor observations recorded separately, not as replacements. See Rev 3.6 §8.6."]
 fn m42_spreading_stages_delegate_to_q31_spreading_max() {
     let tables = tables_48k();
     for (conf, short, n_win) in [

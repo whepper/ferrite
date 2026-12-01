@@ -8,17 +8,17 @@
 
 - **Production/default engine:** Q31 remains the production default and numerical reference.
 - **FPE:** Incremental implementation/migration; no default-engine promotion.
-- **Last accepted milestone:** M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS.
+- **Last accepted milestone:** M4.4 — ACCEPT WITH DOCUMENTED LIMITATIONS (owner decision of 1 December 2026; [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)). M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS — is the preceding accepted milestone.
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
 - **PR #16 registration:** merged into `main` at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6.
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
-- **Next task:** owner review of the bounded OD-4 authorization request using the WP0 PASS WITH FINDINGS result and the explicitly approved implementation baseline; no implementation before a separate explicit OD-4 authorization.
-- **M4.4 implementation:** **NOT AUTHORIZED.**
-- **M4.5 and later:** Not authorized by the M4.3 acceptance or the M4.4 OD-1/OD-2 decisions.
+- **Next task:** the owner's direction on M4.5 and later. The M4.4 owner acceptance (WP9) was granted 1 December 2026 and closes and authorizes nothing beyond M4.4; no M4.5-or-later work is authorized until the owner says so.
+- **M4.4 implementation:** IMPLEMENTATION COMPLETE and **OWNER ACCEPTED 1 December 2026 — ACCEPT WITH DOCUMENTED LIMITATIONS** (see the [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)). OD-4 was granted 1 Dec 2026 (bounded by PR #18 + Rev 3.6); validation executed after the test-only Gate 10 remediation: focused **347/7/10** (the same 7 pre-existing pins; re-executed by the recording agent at the F-C1-cleanup baseline), Tier-A **725/0/12 GREEN** (12 ignored, 22 CI skips), M4.4 suite **34 tests**, m4_3 16/16, production_baseline 2/2. Gate 10 remediation evidence was accepted by the owner (implementation report [Addendum 2](assessment/M4.4-threshold-spreading-implementation-report.md)); WP4b reruns executed green 1 Dec 2026 under the [S1–S5 corpus-identity owner decision](assessment/M4.4-WP4b-corpus-identity-owner-decision-2026-12-01.md) ([completion report](assessment/M4.4-WP4b-completion-report-2026-12-01.md)); the [Gate 10 closing review](assessment/M4.4-Gate10-closing-review-independent-model-2026-12-01.md) (independent AI model review by a different model family) re-verified the bundle. **Gate 4 CLOSED, Gate 5 CLOSED, Gate 10 SATISFIED on the recorded evidence** (both Gate 10 reviews are AI model reviews — not human or organizational approval; the owner consciously accepted that standard). The F-C1 cleanup (correction-record extension per closing-review finding F-C1; corrected census 14 of 19 / five) immediately precedes the acceptance record. Documented limitations are carried in the acceptance record and remain open.
+- **M4.5 and later:** Not authorized by the M4.3 acceptance, the M4.4 OD-1/OD-2 decisions, OD-4, or the M4.4 owner acceptance — the acceptance authorizes nothing beyond M4.4.
 
 ## M4.4 evidence work plan
 
-A proposed planning-only work plan is registered at [assessment/M4.4-evidence-work-plan.md](assessment/M4.4-evidence-work-plan.md). It decomposes the outstanding obligations into WP0–WP9, with dependencies, exact deliverables, and stop conditions. WP1/WP2 have been reconciled against the accepted full-domain WP2 evidence; no third exhaustive run is required absent a demonstrated evidence defect. **WP0 is complete with verdict PASS WITH FINDINGS.** The owner-approved M4.4 implementation baseline is `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`, anchored to accepted M4.3 implementation commit `ab3b64471d35322a8340581f8f843b502241bc8a`; both have identical full-tree hash `7da58ed300a79cc4010345ba80a86bae6d5f14a6`. See [the WP0 owner decision](assessment/M4.4-WP0-implementation-baseline-owner-decision-2026-12-01.md). The bounded OD-4 authorization request is updated at [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) for owner review. WP0 findings remain documented; this baseline decision does not close any gate or authorize implementation. **OD-4 remains withheld; Q31 remains the production default; M4.3 remains the last accepted milestone.**
+A proposed planning-only work plan is registered at [assessment/M4.4-evidence-work-plan.md](assessment/M4.4-evidence-work-plan.md). It decomposes the outstanding obligations into WP0–WP9, with dependencies, exact deliverables, and stop conditions. WP1/WP2 have been reconciled against the accepted full-domain WP2 evidence; no third exhaustive run is required absent a demonstrated evidence defect. **WP0 is complete with verdict PASS WITH FINDINGS.** The owner-approved M4.4 implementation baseline is `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`, anchored to accepted M4.3 implementation commit `ab3b64471d35322a8340581f8f843b502241bc8a`; both have identical full-tree hash `7da58ed300a79cc4010345ba80a86bae6d5f14a6`. See [the WP0 owner decision](assessment/M4.4-WP0-implementation-baseline-owner-decision-2026-12-01.md). The bounded OD-4 authorization request is at [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md). **OD-4 was granted 1 December 2026 by explicit owner statement in the project conversation (bounded by PR #18 + Rev 3.6); implementation executed from `main @ 95c79de` (docs-only descendant, `rust/` identical to the approved baseline).** WP4a (OD-1 comparison) and WP3 (no-masking/boundary probes) executed; WP4b corpus reruns executed green on 1 Dec 2026 under the [S1–S5 corpus-identity owner decision](assessment/M4.4-WP4b-corpus-identity-owner-decision-2026-12-01.md) ([completion report](assessment/M4.4-WP4b-completion-report-2026-12-01.md); proposal at [assessment/M4.4-WP4b-corpus-identity-proposal.md](assessment/M4.4-WP4b-corpus-identity-proposal.md)); kernel implemented per Rev 3.6 §§4.1–4.2/10.1 with OD-2 quarantine; focused 347/7/10 and Tier-A 725/0/12 GREEN executed (`N_new` = 34 after the test-only Gate 10 remediation). Implementation report: [assessment/M4.4-threshold-spreading-implementation-report.md](assessment/M4.4-threshold-spreading-implementation-report.md). The independent [Gate 10 review](assessment/M4.4-Gate10-independent-review-mistral-vibe-2026-12-01.md) is complete (production kernel PASS WITH FINDINGS; evidence bundle NOT READY FOR ACCEPTANCE as then submitted); its findings were remediated test-only in Addendum 2 and **the owner accepted that remediation evidence**. WP0 findings retained. **Resolution (owner decision, 1 December 2026 — [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)): Gate 4 CLOSED, Gate 5 CLOSED, Gate 10 SATISFIED on the recorded evidence; M4.4 ACCEPT WITH DOCUMENTED LIMITATIONS.** The closing-review finding F-C1 (fourth defective printed hash string; corrected census 14 of 19 / five) was remediated documentation-only in the owner-directed F-C1 cleanup immediately preceding the acceptance record. **Q31 remains the production default; M4.4 is now the last accepted milestone; the acceptance closes and authorizes nothing beyond M4.4, and M4.5 and later remain unauthorized.**
 
 ## Private FPE Workbench
 
@@ -34,7 +34,7 @@ The repositories have separate authority:
 
 For future worktree synchronization, inspect full Git status and target-commit path collisions first. Preserve and hash-verify colliding untracked artifacts in the private workbench before checkout; never force, reset, clean, delete, rename, or overwrite them. Retain temporary backups until post-sync verification is complete.
 
-This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone; M4.4 implementation remains NOT AUTHORIZED; OD-4 remains withheld.**
+This repository separation does not alter milestone status or authorization. **Q31 remains the production default. OD-4 implementation authorization was granted 1 December 2026 (bounded by PR #18 + Rev 3.6) and the M4.4 implementation has been executed; M4.4 was subsequently OWNER ACCEPTED 1 December 2026 — ACCEPT WITH DOCUMENTED LIMITATIONS ([owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md); Gate 4 CLOSED, Gate 5 CLOSED, Gate 10 SATISFIED on the recorded evidence). M4.4 is the last accepted milestone; the acceptance closes and authorizes nothing beyond M4.4.**
 
 ## Latest worktree synchronization
 
@@ -55,12 +55,13 @@ This records the local handover report; the stash exists in the user's local clo
 | M4.1 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-1-owner-decision.md](assessment/m4-1-owner-decision.md) | Does not authorize M4.2 or later stages by itself. |
 | M4.2 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-2-owner-acceptance.md](assessment/m4-2-owner-acceptance.md) | Does not authorize later stages by itself. |
 | M4.3 | ACCEPT WITH DOCUMENTED LIMITATIONS | [m4-3-owner-acceptance.md](assessment/m4-3-owner-acceptance.md) | Explicitly does not authorize M4.4 or later stages. |
+| M4.4 | ACCEPT WITH DOCUMENTED LIMITATIONS | [M4.4-owner-acceptance-2026-12-01.md](assessment/M4.4-owner-acceptance-2026-12-01.md) | Explicitly does not authorize M4.5 or later stages; Q31 remains the production default; closes and authorizes nothing beyond M4.4. |
 
 ## M4.4 — current state (Rev 3.6 registered by PR #16, 1 December 2026)
 
-**Registration:** Rev 3.6 is the registered M4.4 specification following the merge of PR #16 at `7c705d1796b7530433cde74b94fa513d18b1d9fc`. Rev 3.4 remains preserved byte-for-byte as its predecessor. The outstanding numerical, test, and configuration evidence gates remain open.
+**Registration:** Rev 3.6 is the registered M4.4 specification following the merge of PR #16 at `7c705d1796b7530433cde74b94fa513d18b1d9fc`. Rev 3.4 remains preserved byte-for-byte as its predecessor. The outstanding numerical, test, and configuration evidence gates remain open. *(Registration-time wording, preserved: those gates were subsequently resolved by the owner acceptance of 1 December 2026 — see the [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md) and the resolution note under "Remaining gates and authorization".)*
 
-**Implementation authorization:** **WITHHELD.** Registration does not authorize implementation.
+**Implementation authorization:** **GRANTED 1 December 2026** — OD-4 was granted by explicit owner statement in the project conversation, bounded by PR #18 + Rev 3.6, and the authorized implementation was executed from `main @ 95c79de` (see [the implementation report](assessment/M4.4-threshold-spreading-implementation-report.md)). Registration itself does not authorize implementation; the separate OD-4 owner decision did. **Owner acceptance was subsequently GRANTED 1 December 2026 — ACCEPT WITH DOCUMENTED LIMITATIONS** ([owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)).
 
 ### Owner decisions already made
 
@@ -122,7 +123,10 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **Rev 3.3 remediation report:** SHA-256
   `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873` (public tracked file; archived local original: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`).
 - **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
-  artifact. Their conditions remain binding. OD-4 remains withheld.
+  artifact. Their conditions remain binding. OD-4 was subsequently granted
+  1 December 2026 (bounded by PR #18 + Rev 3.6); the authorized implementation
+  was executed. The owner accepted M4.4 with documented limitations on
+  1 December 2026 ([owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)).
 - **Registration baseline:** the Rev 3.2/3.3 candidate/evidence registration
   was based on
   `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Rev 3.4
@@ -138,26 +142,59 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **WP2 mathematical review:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/reviews/M4.4-WP2-independent-mathematical-review.md), not included in the public Ferrite tree. Its PASS WITH FINDINGS verdict applies to the Rev 2 D1/D2 clarification proposal only.
 - **WP2 exhaustive completion report:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/assessment/M4.4-WP2-completion-report.md), not included in the public Ferrite tree. Its evidence is accepted for continued use with the limitations recorded in the owner-decision record and public addendum.
 - **WP1 evidence reconciliation:** [assessment/M4.4-WP1-evidence-reconciliation.md](assessment/M4.4-WP1-evidence-reconciliation.md) reconciles the accepted WP2 full-domain exhaustive evidence against Rev 3.6 §7.5.2/§7.5.3 and the evidence work plan (documentation-only; no gate closed, no authorization granted).
-- **OD-4 authorization request:** [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) is a draft owner-decision package proposing a bounded WP3–WP7 scope, exclusions, and stop rules. WP0 is complete with PASS WITH FINDINGS, and the owner has approved implementation baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (see the WP0 owner-decision record). The request remains a request only; OD-4 is withheld and M4.4 implementation is NOT AUTHORIZED.
+- **OD-4 authorization request:** [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) is a draft owner-decision package proposing a bounded WP3–WP7 scope, exclusions, and stop rules. WP0 is complete with PASS WITH FINDINGS, and the owner has approved implementation baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (see the WP0 owner-decision record). The request remains a request only and did not itself authorize implementation; OD-4 was subsequently granted 1 December 2026 by explicit owner statement in the project conversation (bounded by PR #18 + Rev 3.6) and the bounded implementation was executed (see the implementation report).
 - Existing Rev 3.4 remediation and earlier review records remain historical records. Review verdicts and evidence acceptance do not close numerical or implementation-validation gates.
 
 ### Remaining gates and authorization
 
-- **Gate 4 / OD-1:** the full-domain recovery invariant and Rev 3.6 D1/D2 numerical-accuracy criterion are supported by the accepted WP2 exhaustive evidence, with the limitations recorded in the WP1 reconciliation report (reference-platform-only validity; re-implementation rather than production instrumentation; A1–A6 analytical assumptions). These computations are not outstanding for lack of execution. **Gate 4 remains unpassed** because OD-1 conditions 4–7 remain open: both affected corpus-audit reruns (condition 4); no-masking/boundary probes against the authorized OD-1 diff (condition 5); D4 record (condition 6); and no-widening proof (condition 7). Those implementation-time obligations remain OD-4-gated. If any condition cannot be demonstrated, retain the blocker and escalate.
+**RESOLVED 1 December 2026 by the [owner acceptance decision](assessment/M4.4-owner-acceptance-2026-12-01.md): Gate 4 CLOSED on the recorded evidence (OD-1 conditions 4–7 demonstrated), Gate 5 CLOSED (D4 value-discriminating post-remediation, verified independently in both Gate 10 reviews), Gate 10 SATISFIED by two independent AI model reviews dated 1 December 2026 (first review Mistral-family, closing review a different model family; both are AI model reviews — not human or organizational approval; the owner consciously accepted that standard). M4.4: ACCEPT WITH DOCUMENTED LIMITATIONS, with the limitations listed in the acceptance record carried verbatim from the evidence records. The bullets below are preserved as the historical record of each gate's state at acceptance time.**
+
+- **Gate 4 / OD-1:** the full-domain recovery invariant and Rev 3.6 D1/D2 numerical-accuracy criterion are supported by the accepted WP2 exhaustive evidence, with the limitations recorded in the WP1 reconciliation report (reference-platform-only validity; re-implementation rather than production instrumentation; A1–A6 analytical assumptions). These computations are not outstanding for lack of execution. **Gate 4 remains unpassed** pending the owner's disposition: OD-1 condition 4 — both affected corpus-audit reruns (WP4b) — is **satisfied on executed evidence**. The corpus-identity prerequisite was specified in [assessment/M4.4-WP4b-corpus-identity-proposal.md](assessment/M4.4-WP4b-corpus-identity-proposal.md) (SHA-256 `8efb68f0f2de0ee2338f7558251d3fcc1ada22368c6b15880de3aa170c61624e`) and signed off (S1–S5, 1 December 2026; [owner decision](assessment/M4.4-WP4b-corpus-identity-owner-decision-2026-12-01.md)); both reruns then executed green on 1 December 2026 — zero threshold-Ld failures, widening counters pre-echo 17 / propagated-bound 48 / outside `q31_tol` 17, max delta 512 LSB, max utilisation 1.000000 — as recorded in the [completion report](assessment/M4.4-WP4b-completion-report-2026-12-01.md). Manifest findings F-WP4b-1 (three defective hash strings in the proposal; the files are byte-identical by git blob, so a documentation defect rather than corpus drift) and F-WP4b-2 (`audit.rs` hash superseded by the test-only `9dd9e034` change) are disclosed there; neither alters the audited inputs. **OD-1 conditions 5 (no-masking/boundary probes against the authorized OD-1 diff) and 6 (D4 record) are now demonstrated post-remediation.** The independent [Gate 10 review](assessment/M4.4-Gate10-independent-review-mistral-vibe-2026-12-01.md) showed the originally executed condition-5 probes did not constrain `EnergyAudit::compare_ld` (finding H-4: green with the OD-1 diff reverted or the boundary operator flipped) and that the condition-6/D4 dispatch assertion was vacuous (finding B-1); after the test-only remediation recorded in **Addendum 2** of the [implementation report](assessment/M4.4-threshold-spreading-implementation-report.md) (§§A2.1–A2.2), re-running the review's four mutations M1–M4 shows the condition-5 probes failing under both the operator flip (`>` → `>=`) and the revert to the pre-OD f64 form (3 tests each, previously 0), and the condition-6/D4 dispatch assertions failing **on values, not call counters**, under the Q31-delegation mutation (M1: `Case B … left: 2, right: 3`, `Case C … left: 62, right: 63`). The fourth probe is mutation-immune by arithmetic for a non-integer tolerance, asserted in-test and recorded as a residual limitation (A2.5). OD-1 condition 7 (no-widening proof) remains demonstrated in the executed bundle. Demonstrating conditions 5 and 6 does not close Gate 4, and neither does the completed condition-4 rerun evidence: closure is the owner's disposition on that evidence. If any condition cannot be demonstrated, retain the blocker and escalate.
 
 - **Gate 8 / OD-2:** apply the seven-test quarantine with original assertions
   and historical expectations preserved verbatim; report exact test-count and
   CI-skip changes; re-verify the failure set at implementation time. OD-2 condition 6 remains open.
 - **OD-3:** complete the all-production-sample-rate and all-production-
   bandwidth K12 sweep and all other implementation-time re-verification. OD-3 remains open.
-- **Gate 10:** implementation-time independent numerical review of the actual
-  implementation/evidence bundle remains required before owner acceptance. Gate 10 remains outstanding.
-- **OD-4:** separate explicit owner authorization against the completed M4.3
-  evidence remains required before any M4.4 implementation task. OD-4 remains withheld.
+- **Gate 5:** after the test-only remediation in Addendum 2 the dispatch
+  evidence executes in the M4.4 suite — D1 window multipliers (mono/stereo,
+  long/short), D2 (Q31 path never enters the float kernel), D4 (case B/C
+  post-floor values), D5 (spread lane bit-exact with threshold-window counters
+  only) and the executable part of D6 (Q31 kernels carry no FPE
+  instrumentation). A2.1 records exactly what each test asserts. Gate 5
+  closure remained an owner disposition; **Gate 5 was CLOSED by the owner
+  acceptance of 1 December 2026** on this evidence.
+- **Gate 10:** the independent numerical review of the implementation/evidence
+  bundle has been executed — [Gate 10 review, 1 Dec 2026](assessment/M4.4-Gate10-independent-review-mistral-vibe-2026-12-01.md),
+  verdict production kernel PASS WITH FINDINGS, evidence bundle NOT READY FOR
+  ACCEPTANCE as then submitted (B-1 BLOCKER, H-1–H-7 HIGH). The findings were
+  remediated test-only and recorded in Addendum 2 of the implementation report
+  (7 tests added, 5 rewritten; suite 27 → 34 tests; focused 340/7/10 →
+  347/7/10; Tier-A 718/0/12 → 725/0/12; M1–M4 mutation re-test). **The owner
+  has accepted the Gate 10 remediation evidence.** A closing independent review by a different model family
+  than the implementer and first reviewer — [Gate 10 closing review, 1 Dec
+  2026](assessment/M4.4-Gate10-closing-review-independent-model-2026-12-01.md)
+  (independent AI model review; not human or organizational approval; not
+  owner acceptance) — re-verified the bundle adversarially at `f3d3e18`:
+  production kernel PASS; all four first-review mutations re-run and caught
+  (M1 29/5 with value-level failures, M2 29/5, M3 31/3, M4 31/3); all count
+  identities and both WP4b audits reproduced (347/7/10, 725/0/12, 16/16, 2/2;
+  17/48/17, max |Δ|=512, utilisation 1.000000); Gate 4 and Gate 5 conditions
+  demonstrably satisfied on the recorded evidence (Gate 4 subject to owner
+  disposition of the accepted-WP2-evidence limitations). Its findings: no
+  BLOCKER/HIGH; one new MEDIUM documentation finding (a fourth defective
+  printed hash string in the corpus-identity proposal, not consumed by either
+  audit) plus carried LOW/INFO residuals. It closes no gate and changes no
+  status. **Gate 10 was SATISFIED by these two independent AI model reviews
+  under the owner acceptance of 1 December 2026; both reviews are AI model
+  reviews, and the owner consciously accepted that standard.**
+- **OD-4:** GRANTED 1 December 2026 by explicit owner statement in the project
+  conversation, bounded by PR #18 + Rev 3.6; the authorized M4.4
+  implementation was executed from `main @ 95c79de`. OD-4 was an
+  implementation authorization only — not owner acceptance, and it closes no gate.
 
-**No implementation work is authorized by this registration. PR #16 registered Rev 3.6; registration does not grant implementation authorization.** Q31 remains
-the production default. M4.3 remains the last accepted milestone. M4.4 implementation remains **NOT AUTHORIZED**. M4.5 and
-later remain unauthorized. WP2 evidence acceptance does not close gates and is not implementation authorization.
+**The PR #16 registration did not itself authorize implementation work; registration does not grant implementation authorization. The separate OD-4 owner decision of 1 December 2026 did, and that bounded implementation has been executed.** Q31 remains
+the production default and numerical reference. **M4.4 is the last accepted milestone: the owner acceptance (WP9) was GRANTED 1 December 2026 — ACCEPT WITH DOCUMENTED LIMITATIONS** ([owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)): Gate 4 CLOSED, Gate 5 CLOSED, Gate 10 SATISFIED on the recorded evidence, with the documented limitations carried in that record. **The acceptance does not close or authorize anything beyond M4.4: M4.5 and later remain NOT authorized; it does not promote the FPE engine and changes no default.** WP2 evidence acceptance does not close gates and is not implementation authorization.
 
 ## Rules for the next agent
 

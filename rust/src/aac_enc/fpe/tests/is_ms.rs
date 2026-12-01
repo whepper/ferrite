@@ -4128,6 +4128,7 @@ mod gate_tests {
     }
 
     #[test]
+    #[ignore = "OD-2 quarantine (owner decision 29 Nov 2026, Rev 3.6 §8.6): holds on baseline 8e8ca49 (36 unsupported rows); with M4.4 observes 37 (added MS-flip row downstream of threshold movement). Preserved verbatim; successor observations recorded separately. See Rev 3.6 §8.6."]
     fn r21b_a6_unsupported_enumeration() {
         // A6 diagnostic (test-only, additive): enumerate every
         // `DomainUnsupported` observation without changing encoder output or
