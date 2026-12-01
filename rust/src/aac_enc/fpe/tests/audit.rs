@@ -614,7 +614,16 @@ impl EnergyAudit {
         }
     }
 
-    fn compare_ld(
+    /// Threshold/value Ld comparison at one audited call site.
+    ///
+    /// Exposed to the sibling M4.4 suite as `pub(super)` so the Rev 3.6
+    /// §7.5.4 item-2 boundary probes can drive **this** decision path
+    /// (`LdClass::Threshold` and its OD-1 arm) instead of a test-local copy
+    /// of the predicate: a probe built on a copy keeps passing when the
+    /// audited arm is reverted or its operator changed (Gate 10 review
+    /// H-4). Visibility only — the comparison, its class gate, its
+    /// tolerance and its recording are unchanged.
+    pub(super) fn compare_ld(
         &mut self,
         ctx: &ChannelEnergyCtx<'_>,
         class: LdClass,
