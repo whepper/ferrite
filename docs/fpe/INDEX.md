@@ -125,13 +125,21 @@ remains the production default; M4.5 and later remain NOT authorized.
 historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
 provenance for those earlier activities, not the current repository HEAD.
 
+## M4.5 — OD-5 bounded authorization request (pending)
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| M4.5 OD-5 authorization request (spread-energy call site) | [assessment/M4.5-OD5-authorization-request-2026-12-01.md](assessment/M4.5-OD5-authorization-request-2026-12-01.md) | **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** — bounded request (OD-4 precedent, proportionate) to swap only the spread-energy call site in `fpe::thresholds::advance_thresholds` to the float lane (tabulated `SfbConfig::mask_factors_spr()`, existing `spreading_max_f` kernel, stored-energy fraction image in, single `fraction_to_stored` boundary out); production allowlist is `rust/src/aac_enc/fpe/thresholds.rs` only, plus an additive new `m4_5_spread_energy.rs` test suite. Acceptance and review deferred to the post-M6 bundle per the owner's direction. Registration changes no milestone, gate, or authorization: M4.5 remains NOT authorized until an explicit OD-5 owner decision; Q31 remains the production default. Baseline `main @ f5dc6a9`. |
+
 **Authorization boundary:** Q31 remains the production default; **M4.4 is the
 last accepted milestone** (ACCEPT WITH DOCUMENTED LIMITATIONS, owner decision
 1 December 2026 — [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md));
 the implementation was authorized by OD-4 (granted 1 Dec 2026, bounded by PR #18 +
 Rev 3.6) and is IMPLEMENTATION COMPLETE. The acceptance closes Gate 4, Gate 5, and
 Gate 10 for M4.4 on the recorded evidence and **closes and authorizes nothing
-beyond M4.4**. M4.5 and later remain outside the authorized scope.
+beyond M4.4**. M4.5 and later remain outside the authorized scope; the pending
+[M4.5 OD-5 request](assessment/M4.5-OD5-authorization-request-2026-12-01.md) above is a
+draft request only and does not alter this boundary.
 
 ## Canonical structure for new M4 artifacts
 
