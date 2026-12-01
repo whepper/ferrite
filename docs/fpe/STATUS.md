@@ -34,7 +34,7 @@ The repositories have separate authority:
 
 For future worktree synchronization, inspect full Git status and target-commit path collisions first. Preserve and hash-verify colliding untracked artifacts in the private workbench before checkout; never force, reset, clean, delete, rename, or overwrite them. Retain temporary backups until post-sync verification is complete.
 
-This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone; M4.4 implementation remains NOT AUTHORIZED; OD-4 remains withheld.**
+This repository separation does not alter milestone status or authorization. **Q31 remains the production default; M4.3 remains the last accepted milestone. OD-4 implementation authorization was granted 1 December 2026 (bounded by PR #18 + Rev 3.6) and the M4.4 implementation has been executed; owner acceptance is NOT granted, Gate 4 condition 4 (WP4b corpus reruns) remains BLOCKED on the corpus-identity prerequisite, and Gate 10 remains OUTSTANDING.**
 
 ## Latest worktree synchronization
 
@@ -60,7 +60,7 @@ This records the local handover report; the stash exists in the user's local clo
 
 **Registration:** Rev 3.6 is the registered M4.4 specification following the merge of PR #16 at `7c705d1796b7530433cde74b94fa513d18b1d9fc`. Rev 3.4 remains preserved byte-for-byte as its predecessor. The outstanding numerical, test, and configuration evidence gates remain open.
 
-**Implementation authorization:** **WITHHELD.** Registration does not authorize implementation.
+**Implementation authorization:** **GRANTED 1 December 2026** — OD-4 was granted by explicit owner statement in the project conversation, bounded by PR #18 + Rev 3.6, and the authorized implementation was executed from `main @ 95c79de` (see [the implementation report](assessment/M4.4-threshold-spreading-implementation-report.md)). Registration itself does not authorize implementation; the separate OD-4 owner decision did. Owner acceptance is NOT granted.
 
 ### Owner decisions already made
 
@@ -122,7 +122,9 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **Rev 3.3 remediation report:** SHA-256
   `c7eba4367232199c526e2410441029ce19b8c9f2ba7008cf3ad073359c7b4873` (public tracked file; archived local original: `82a74be241c963b3a2a1c85990f919cb138197a1bbcd572df3a8a3ad7e0ba6c5`).
 - **Owner decisions:** OD-1 and OD-2 are recorded in the preserved owner-decision
-  artifact. Their conditions remain binding. OD-4 remains withheld.
+  artifact. Their conditions remain binding. OD-4 was subsequently granted
+  1 December 2026 (bounded by PR #18 + Rev 3.6); the authorized implementation
+  was executed; owner acceptance is NOT granted.
 - **Registration baseline:** the Rev 3.2/3.3 candidate/evidence registration
   was based on
   `main @ 8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1` (PR #11 merge). Rev 3.4
@@ -138,12 +140,12 @@ The owner approved the proposed Rev 2 OD dispositions:
 - **WP2 mathematical review:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/reviews/M4.4-WP2-independent-mathematical-review.md), not included in the public Ferrite tree. Its PASS WITH FINDINGS verdict applies to the Rev 2 D1/D2 clarification proposal only.
 - **WP2 exhaustive completion report:** retained in the [private workbench archive](https://github.com/whepper/ferrite-fpe-workbench/blob/f1d43a892daee0448ea116f6b487ad9ba3a36aa1/artifacts/docs/fpe/assessment/M4.4-WP2-completion-report.md), not included in the public Ferrite tree. Its evidence is accepted for continued use with the limitations recorded in the owner-decision record and public addendum.
 - **WP1 evidence reconciliation:** [assessment/M4.4-WP1-evidence-reconciliation.md](assessment/M4.4-WP1-evidence-reconciliation.md) reconciles the accepted WP2 full-domain exhaustive evidence against Rev 3.6 §7.5.2/§7.5.3 and the evidence work plan (documentation-only; no gate closed, no authorization granted).
-- **OD-4 authorization request:** [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) is a draft owner-decision package proposing a bounded WP3–WP7 scope, exclusions, and stop rules. WP0 is complete with PASS WITH FINDINGS, and the owner has approved implementation baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (see the WP0 owner-decision record). The request remains a request only; OD-4 is withheld and M4.4 implementation is NOT AUTHORIZED.
+- **OD-4 authorization request:** [assessment/M4.4-OD4-authorization-request.md](assessment/M4.4-OD4-authorization-request.md) is a draft owner-decision package proposing a bounded WP3–WP7 scope, exclusions, and stop rules. WP0 is complete with PASS WITH FINDINGS, and the owner has approved implementation baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (see the WP0 owner-decision record). The request remains a request only and did not itself authorize implementation; OD-4 was subsequently granted 1 December 2026 by explicit owner statement in the project conversation (bounded by PR #18 + Rev 3.6) and the bounded implementation was executed (see the implementation report).
 - Existing Rev 3.4 remediation and earlier review records remain historical records. Review verdicts and evidence acceptance do not close numerical or implementation-validation gates.
 
 ### Remaining gates and authorization
 
-- **Gate 4 / OD-1:** the full-domain recovery invariant and Rev 3.6 D1/D2 numerical-accuracy criterion are supported by the accepted WP2 exhaustive evidence, with the limitations recorded in the WP1 reconciliation report (reference-platform-only validity; re-implementation rather than production instrumentation; A1–A6 analytical assumptions). These computations are not outstanding for lack of execution. **Gate 4 remains unpassed** because OD-1 conditions 4–7 remain open: both affected corpus-audit reruns (condition 4); no-masking/boundary probes against the authorized OD-1 diff (condition 5); D4 record (condition 6); and no-widening proof (condition 7). Those implementation-time obligations remain OD-4-gated. If any condition cannot be demonstrated, retain the blocker and escalate.
+- **Gate 4 / OD-1:** the full-domain recovery invariant and Rev 3.6 D1/D2 numerical-accuracy criterion are supported by the accepted WP2 exhaustive evidence, with the limitations recorded in the WP1 reconciliation report (reference-platform-only validity; re-implementation rather than production instrumentation; A1–A6 analytical assumptions). These computations are not outstanding for lack of execution. **Gate 4 remains unpassed** because OD-1 condition 4 — both affected corpus-audit reruns (WP4b) — remains BLOCKED on the unresolved corpus-identity prerequisite. OD-1 conditions 5 (no-masking/boundary probes against the authorized OD-1 diff), 6 (D4 record), and 7 (no-widening proof) are demonstrated in the executed implementation bundle; see [the implementation report](assessment/M4.4-threshold-spreading-implementation-report.md) §§3 and 6. If any condition cannot be demonstrated, retain the blocker and escalate.
 
 - **Gate 8 / OD-2:** apply the seven-test quarantine with original assertions
   and historical expectations preserved verbatim; report exact test-count and
@@ -152,11 +154,13 @@ The owner approved the proposed Rev 2 OD dispositions:
   bandwidth K12 sweep and all other implementation-time re-verification. OD-3 remains open.
 - **Gate 10:** implementation-time independent numerical review of the actual
   implementation/evidence bundle remains required before owner acceptance. Gate 10 remains outstanding.
-- **OD-4:** separate explicit owner authorization against the completed M4.3
-  evidence remains required before any M4.4 implementation task. OD-4 remains withheld.
+- **OD-4:** GRANTED 1 December 2026 by explicit owner statement in the project
+  conversation, bounded by PR #18 + Rev 3.6; the authorized M4.4
+  implementation was executed from `main @ 95c79de`. OD-4 was an
+  implementation authorization only — not owner acceptance, and it closes no gate.
 
-**No implementation work is authorized by this registration. PR #16 registered Rev 3.6; registration does not grant implementation authorization.** Q31 remains
-the production default. M4.3 remains the last accepted milestone. M4.4 implementation remains **NOT AUTHORIZED**. M4.5 and
+**The PR #16 registration did not itself authorize implementation work; registration does not grant implementation authorization. The separate OD-4 owner decision of 1 December 2026 did, and that bounded implementation has been executed.** Q31 remains
+the production default. M4.3 remains the last accepted milestone. M4.4 implementation is complete but owner acceptance is **NOT granted**: Gate 4 condition 4 (WP4b corpus reruns) remains BLOCKED on the corpus-identity prerequisite and Gate 10 remains OUTSTANDING. M4.5 and
 later remain unauthorized. WP2 evidence acceptance does not close gates and is not implementation authorization.
 
 ## Rules for the next agent
