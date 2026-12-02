@@ -396,7 +396,7 @@ version it used**.
 | Artifact | Path | Status | SHA-256 |
 |---|---|---|---|
 | OD-12 decision record | [assessment/FPE-default-promotion-decision-2026-12-02.md](assessment/FPE-default-promotion-decision-2026-12-02.md) | **OWNER DECIDED (OD-12)** | `b3c60185ba81a34722e4ad32d86b654367774d847eed5d749207ef9c5296e740` |
-| OD-12 implementation report | [assessment/FPE-default-promotion-implementation-report-2026-12-02.md](assessment/FPE-default-promotion-implementation-report-2026-12-02.md) | **IMPLEMENTATION EVIDENCE — NOT ACCEPTANCE; one open monitor disposition** | `d821b5cb59e94152a1337d6b87eb013312e68a798ae2436540cf8a165598b400` |
+| OD-12 implementation report | [assessment/FPE-default-promotion-implementation-report-2026-12-02.md](assessment/FPE-default-promotion-implementation-report-2026-12-02.md) | **IMPLEMENTATION EVIDENCE — NOT ACCEPTANCE; monitor disposition CLOSED by OD-13** | `d821b5cb59e94152a1337d6b87eb013312e68a798ae2436540cf8a165598b400` |
 | Default-engine user documentation | [../../rust/docs/default-engine.md](../../rust/docs/default-engine.md) | **IMPLEMENTATION DOCUMENTATION** | `071590825e253cc5f2e665b8e96d9b8b5ced0555b3b135a48e37d8038660d4ae` |
 
 Implementation executed on `feat/fpe-default-promotion` from
@@ -405,10 +405,52 @@ Implementation executed on `feat/fpe-default-promotion` from
 byte-identical pins**, all milestone suites green, `aac-convert` green, decode
 validation green on the pinned independent decoder. The promotion carries a
 **deferred listening limitation** under the pre-registered OD-11 protocol (key
-sealed; no trials run). One item remains open: the R2.2 baseline monitor exits 1
-solely because six pinned panic **line numbers** in `fpe/tests/is_ms.rs` shifted
-by +4; assertion values are unchanged and the monitor file was not edited
-(outside the authorized scope) — see the implementation report §6.1.
+sealed; no trials run). The one item it left open — the R2.2 baseline monitor
+exiting 1 solely because six pinned panic **line numbers** in
+`fpe/tests/is_ms.rs` shifted by +4, assertion values unchanged, monitor file not
+edited (outside the authorized scope, implementation report §6.1) — was
+**CLOSED by OD-13 on 2 December 2026** (`6634e58`; see the OD-13 section below).
+
+## R2.2 baseline monitor pin re-record — OD-13 (registered 2 December 2026)
+
+**OD-13 was granted 2 December 2026 by explicit owner statement in the project
+conversation (owner: Jeroen Steenvoorde; recorded per the OD-4 precedent).** It
+authorizes the re-record of the six pinned panic **locations** in
+`.github/scripts/ci-baseline-monitor.sh` that the OD-12 lane-naming edits moved
+by +4 source lines, and it ratifies the OD-12 split default design and the six
+test-only lane-naming edits in `rust/src/aac_enc/fpe/tests/is_ms.rs`. It is the
+disposition of the single item OD-12 left open.
+
+| Artifact | Path | Status | SHA-256 |
+|---|---|---|---|
+| OD-13 decision record | [assessment/FPE-monitor-pin-re-record-decision-2026-12-02.md](assessment/FPE-monitor-pin-re-record-decision-2026-12-02.md) | **OWNER DECIDED (OD-13)** | `42de5543663e8a753c926c9b1e2b7271df6a9d67779a339ab52423ea6107ca90` |
+
+Executed on `feat/fpe-default-promotion` in `6634e58` (parent `5f9f63a`): the six
+locations 3463/3500/3688/3966/4037/4079 became 3467/3504/3692/3970/4041/4083.
+**Every assertion value is unchanged** — `agreeing frames` 152/365,
+`evidence population` 3138/30 ×3, `sine-stereo: FPE ADTS byte length` 3162/3147
+(`f_len`=3162, `f_hash`=0x0b7a13e695cf6832), `exactly one unsupported finding
+(F-01)` 1330/1 — and `probe_envelope.rs:982:5` (47/3) is untouched. The old
+locations are retained verbatim in the script's history block (PR #23
+precedent). No pin, tolerance, gate, CI skip rule, quarantine, test, or workflow
+changed; the 22-rule `ci.yml` skip block is byte-for-byte unchanged.
+
+Validation: the monitor reproduced the defect before the change (6
+`UNEXPECTED EXECUTION ERROR` verdicts, exit 1, actual panics at exactly the +4
+locations) and classifies **7/7 with exit 0** after it; focused **381/7/10**
+unchanged; Tier-A **761/0/12** with the unchanged 22-skip invocation; `git diff
+--check`, `check-licensing.sh`, and `shellcheck` clean. PR #37 at head `6634e58`
+is green on every check including both baseline-monitor steps
+(`Build and self-contained tests (Rust 1.99.1)` and `Native AVX2 correctness`);
+the only red check is the known informational `Clippy (informational,
+non-gating)`. **OD-13 closes no gate, authorizes no release, and authorizes no
+merge** (the owner merges); the OD-12 implementation report remains a historical
+record and is not edited.
+
+Companion, outside OD-13's pin scope: `80f27fb` re-aligns the oracle of
+`.github/scripts/tests/ci-baseline-monitor-classifier-test.sh`, which was last
+aligned before M4.4 (pre-M4.4 observed values) and had 6 of 35 checks failing
+independently of this re-record. Test-only; result 35/35 green.
 
 ## Rules for the next agent
 
