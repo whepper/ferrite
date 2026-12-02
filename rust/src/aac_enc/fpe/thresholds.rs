@@ -299,6 +299,14 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// Upstream: `psy_main.cpp:955-971`. Q31 mirror (read-only):
 /// [`crate::aac_enc::thresholds::apply_pcm_floor`].
 pub(super) fn apply_pcm_floor_f(thr: &mut [i32], pcm_f: &[f64], energy_shift: &mut i32) {
+    // Note (Phase A.2): this kernel zips `thr` against `pcm_f` and processes
+    // min(len) bands, exactly as the Q31 `apply_pcm_floor` does. There is no
+    // length invariant to assert here — a shorter pcm table (or a longer thr
+    // lane) simply floors fewer bands in both engines identically, so no
+    // divergence is introduced. The production call site in
+    // `advance_thresholds` passes `thr[w]` (length `active`) against
+    // `conf.pcm_quant()` (length `sfb_count`), with `active <= sfb_count`
+    // by construction (`active` comes from `conf.sfb_active()`).
     *energy_shift += PCM_QUANT_THR_SCALE;
     let floor_scale = if *energy_shift >= 0 {
         *energy_shift = (*energy_shift).min(31);
@@ -351,6 +359,13 @@ impl FpePreEchoState {
     /// fractions, control enabled. `pcm_f_long` is the tabulated
     /// [`SfbConfig::pcm_quant`] long table (fraction, already `/2^31`).
     pub(super) fn new(pcm_f_long: &[f64]) -> Self {
+        // Invariant (Phase A.2): the pcm floor table must fit in the fixed
+        // 51-element (MAX_SFB) history; Q31 uses the same bound.
+        debug_assert!(
+            pcm_f_long.len() <= 51,
+            "FPE M6: pcm_f_long length {} exceeds MAX_SFB 51",
+            pcm_f_long.len()
+        );
         let mut prev_f = vec![0f64; 51];
         prev_f[..pcm_f_long.len()].copy_from_slice(pcm_f_long);
         Self {
@@ -365,6 +380,19 @@ impl FpePreEchoState {
     /// every memorized image is the fraction image of a stored i32, so this
     /// round trip is lossless).
     pub(super) fn from_stored(preecho: &PreEchoState) -> Self {
+        // Invariant (M6 lockstep sync, see the plan Phase A.1): every value
+        // memorized into `prev_f` must be the exact fraction image of a stored
+        // i32, so the Q31 holder and the float holder round-trip losslessly.
+        // `from_stored` is the only entry point that converts stored -> float,
+        // so verify the round trip here in debug builds.
+        for &v in preecho.prev() {
+            let f = v as f64 / 2_147_483_648.0;
+            debug_assert!(
+                (f * 2_147_483_648.0 - v as f64).abs() < 0.5,
+                "FPE M6 lockstep: stored value {v} does not round-trip through \
+                 the fraction image ({f})"
+            );
+        }
         Self {
             prev_f: preecho
                 .prev()
@@ -403,6 +431,13 @@ impl FpePreEchoState {
     /// +1 stored LSB above the Q31 image — the documented M6 numerical
     /// difference (no bit-exactness is claimed there).
     pub(super) fn control(&mut self, thr: &mut [i32], mdct_scale: i32) {
+        // Note (Phase A.1): this kernel zips `prev_f` against `thr` and
+        // processes min(len) bands, exactly as the Q31 `PreEchoState::control`
+        // does. There is no length invariant to assert — callers (including
+        // tests) may pass thr slices larger than the 51-element history; the
+        // excess bands are simply not memorized in either engine. The
+        // round-trip invariant for memorized values is checked in
+        // `from_stored` instead.
         if !self.enabled {
             // Memorize only (Q31 disabled path): prev_f[..thr.len()] = T_f.
             for (p, &t) in self.prev_f.iter_mut().zip(thr.iter()) {

@@ -460,3 +460,8 @@ independently of this re-record. Test-only; result 35/35 green.
 4. Do not claim the spec is ready, the gates are passed, or M4.4 is authorized until the corresponding evidence and owner decisions exist.
 5. The production default is **FPE** (OD-12, 2 December 2026). Keep **Q31** in the tree, fully functional, byte-identical, and as the selectable **numerical reference**; do not rebaseline its recorded pins or comparisons without an explicit owner disposition.
 6. Do not claim the listening phase is complete or that perceptual equivalence is established: it remains open under the pre-registered OD-11 protocol with the key sealed.
+
+## Phase A/B hardening (3 December 2026)
+
+- **OD-14 (Phase A) GRANTED and IMPLEMENTED.** Debug-only assertions in `rust/src/aac_enc/fpe/thresholds.rs`: round-trip check in `FpePreEchoState::from_stored`, size check in `FpePreEchoState::new`. The `apply_pcm_floor_f` and `control` length asserts were removed after validation (false positives — zip truncation matches Q31). Phase A.3 (M6 holder re-type) deferred to M7. Validation on the merged FPE-default baseline: focused 381/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. No behavior change.
+- **OD-15 (Phase B SIMD) GRANTED — OUTCOME: NOT LANDED.** NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Option 1 (SIMD-multiply + scalar-sum) measured 1.10–1.18× slower at typical band widths, so it was not landed either. Landed instead: bit-identical `pow2` exponent-bit construction in `energy.rs`. No pin/harness/tolerance change.
