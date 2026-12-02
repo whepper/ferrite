@@ -85,8 +85,10 @@ it must not silently change the existing `i16` contract.
 - one embedded JPEG or PNG cover image;
 - generated ReplayGain 2.0 and `iTunNORM` atoms;
 - `iTunSMPB` gapless signalling;
-- a `©too` encoder identification with the value `Ferrite <version>`, built
-  from Cargo package metadata and written to every M4A output.
+- a `©too` encoder identification with the value `Ferrite <version>
+  (<engine>)` — the crate version from Cargo package metadata plus the lane
+  actually used (`FPE` or `Q31`) — written to every M4A output; ADTS has no
+  metadata container and reports the identity only in the tool's output.
 
 Behavior:
 

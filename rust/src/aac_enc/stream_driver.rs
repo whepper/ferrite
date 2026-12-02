@@ -948,6 +948,13 @@ impl StreamEncoder {
     }
 
     /// Test/gated streaming encoder with an explicit VBR profile.
+    ///
+    /// Keeps the Q31 reference lane: this crate-internal constructor is the
+    /// reference arm of the in-binary Q31↔FPE differential and gate corpora,
+    /// so the OD-12 production-default promotion must not silently convert it
+    /// into an FPE arm. Production selection goes through
+    /// [`Encoder`](crate::aac_enc::encoder::Encoder), which honours
+    /// [`EncoderConfig`] and therefore defaults to FPE.
     pub(crate) fn with_mode(sample_rate: u32, channels: usize, vbr_mode: VbrMode) -> Self {
         let cfg = EncoderConfig::new_with_mode(
             sample_rate,
@@ -956,7 +963,8 @@ impl StreamEncoder {
             TransportType::Adts,
             vbr_mode,
         )
-        .expect("supported rate/channels");
+        .expect("supported rate/channels")
+        .with_psy_engine(PsyEngineKind::Q31);
         Self::with_config(cfg)
     }
 
@@ -8660,7 +8668,8 @@ mod fpe_seam_tests {
     #[test]
     fn default_selection_is_q31_and_allocates_q31_state_only() {
         for (sr, ch) in [(48000u32, 2usize), (48000, 1), (44100, 2)] {
-            // Every existing constructor path defaults to Q31.
+            // The crate-internal harness constructor keeps the Q31 reference
+            // lane so the differential/gate corpus stays a Q31 comparison.
             let enc = StreamEncoder::new(sr, ch);
             assert_eq!(enc.psy_engine(), PsyEngineKind::Q31, "new {sr}/{ch}");
             assert_eq!(enc.psy_ch.len(), ch);
@@ -8674,11 +8683,11 @@ mod fpe_seam_tests {
             );
             assert_eq!(
                 enc.psy_engine(),
-                PsyEngineKind::Q31,
+                PsyEngineKind::Fpe,
                 "with_config {sr}/{ch}"
             );
-            assert_eq!(enc.psy_ch.len(), ch);
-            assert!(enc.fpe_ch.is_empty());
+            assert_eq!(enc.fpe_ch.len(), ch);
+            assert!(enc.psy_ch.is_empty());
         }
     }
 

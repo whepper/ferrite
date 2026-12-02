@@ -42,6 +42,8 @@ mod output;
 mod parallel;
 pub mod progress;
 
+pub use meta::{encoder_identification, engine_label};
+
 use std::error::Error as StdError;
 use std::fmt;
 use std::fs;
@@ -49,7 +51,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ferrite_aac::aac_enc::config::{
-    ConfigError, EncoderConfig, TransportType, VbrMode, FRAME_LENGTH,
+    ConfigError, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
 };
 use ferrite_aac::aac_enc::encoder::{AdtsError, AdtsFrame, EncodeError, Encoder};
 use shiguredo_mp4::mux::MuxError;
@@ -479,7 +481,16 @@ pub fn convert_file_with_format_vbr(
     vbr_mode: VbrMode,
 ) -> Result<ConversionSummary, ConvertError> {
     convert_inner(
-        input, output, format, None, true, true, None, None, vbr_mode,
+        input,
+        output,
+        format,
+        None,
+        true,
+        true,
+        None,
+        None,
+        vbr_mode,
+        PsyEngineKind::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -541,6 +552,7 @@ pub fn convert_file_with_format_and_tags_vbr(
         None,
         loudness.as_ref(),
         vbr_mode,
+        PsyEngineKind::default(),
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -576,8 +588,11 @@ pub fn convert_file_with_format_tags_and_cover_art(
 /// Convert one FLAC file with explicit cover-art control and VBR profile.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art`], except
-/// `vbr_mode` selects VBR-1 through VBR-6.
-#[allow(clippy::too_many_arguments)]
+/// `vbr_mode` selects VBR-1 through VBR-6. The psychoacoustic engine is
+/// [`PsyEngineKind::default`] (the FPE production default since the OD-12
+/// promotion); use
+/// [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`] to select
+/// the lane explicitly.
 pub fn convert_file_with_format_tags_and_cover_art_vbr(
     input: &Path,
     output: &Path,
@@ -585,6 +600,37 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr(
     write_tags: bool,
     cover_art: CoverArtMode,
     vbr_mode: VbrMode,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_format_tags_and_cover_art_vbr_and_engine(
+        input,
+        output,
+        format,
+        write_tags,
+        cover_art,
+        vbr_mode,
+        PsyEngineKind::default(),
+    )
+}
+
+/// Convert one FLAC file with explicit cover-art control, VBR profile, and
+/// psychoacoustic engine.
+///
+/// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr`], except
+/// `engine` selects the encoder lane explicitly: [`PsyEngineKind::Fpe`] (the
+/// production default) or [`PsyEngineKind::Q31`] (the numerical reference).
+/// The selected lane is recorded in the M4A `©too` encoder identification atom
+/// as `<crate version> (<engine>)` and reported by the CLI summary; ADTS has no
+/// metadata container, so ADTS output carries the identity only in the tool's
+/// own output.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
+    input: &Path,
+    output: &Path,
+    format: OutputFormat,
+    write_tags: bool,
+    cover_art: CoverArtMode,
+    vbr_mode: VbrMode,
+    engine: PsyEngineKind,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
     let interesting = matches!(format, OutputFormat::M4a) && write_tags;
     let extract = interesting && cover_art.extracts();
@@ -681,6 +727,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr(
         conversion_cover,
         loudness.as_ref(),
         vbr_mode,
+        engine,
     )?;
     let mut reports = Vec::new();
     if let Some((file_name, bytes)) = external {
@@ -709,6 +756,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
+    engine: PsyEngineKind,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
     if matches!(format, OutputFormat::M4a) && write_tags {
         debug_assert!(
@@ -726,6 +774,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         resolved_cover,
         loudness,
         vbr_mode,
+        engine,
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -771,6 +820,7 @@ pub fn convert_file_m4a_experiment(
         None,
         loudness.as_ref(),
         VbrMode::Vbr6,
+        PsyEngineKind::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -786,6 +836,7 @@ fn convert_inner(
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
+    engine: PsyEngineKind,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
     let paths = output::resolve_paths(input, output)?;
     let mut source = flac::FlacSource::open(&paths.input)?;
@@ -799,7 +850,8 @@ fn convert_inner(
         TransportType::Adts,
         vbr_mode,
     )
-    .map_err(ConvertError::EncoderConfig)?;
+    .map_err(ConvertError::EncoderConfig)?
+    .with_psy_engine(engine);
     let mut encoder = Encoder::new(config).map_err(ConvertError::Encoder)?;
     let mut sink = Sink::create(format, &paths.output, properties, config)?;
 
@@ -910,7 +962,7 @@ fn convert_inner(
     // of the generated file. It is inserted before user atoms so it cannot be
     // displaced by any source-derived metadata, and ADTS writes none.
     if is_m4a {
-        tag_ilst.insert(0, meta::encoder_identification_atom()?);
+        tag_ilst.insert(0, meta::encoder_identification_atom(engine)?);
     }
     if let Some(precomputed) = loudness {
         debug_assert!(

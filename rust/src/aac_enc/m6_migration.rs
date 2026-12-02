@@ -15,7 +15,9 @@
 
 #[cfg(test)]
 mod m6_tests {
-    use super::super::config::{EncoderConfig, TransportType, VbrMode, FRAME_LENGTH};
+    use super::super::config::{
+        EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+    };
     use super::super::encoder::Encoder;
     use super::super::stream_driver::{m52_write_adts_stream, M52_FIXTURES, M55_FIXTURES};
     use super::super::testdata;
@@ -49,7 +51,9 @@ mod m6_tests {
                 interleaved.extend(pcm.iter().map(|chan| chan[i]));
             }
             // VBR-5 regression: driver path uses VBR-5 explicitly, so the
-            // public leg must too (default is VBR-6).
+            // public leg must too (default is VBR-6). The driver path is the
+            // Q31 reference arm, and the public default is FPE since the OD-12
+            // promotion, so the lane is named explicitly on both legs.
             let cfg = EncoderConfig::new_with_mode(
                 sr,
                 ch as u32,
@@ -57,7 +61,8 @@ mod m6_tests {
                 TransportType::Adts,
                 VbrMode::Vbr5,
             )
-            .unwrap_or_else(|e| panic!("{stem}: config rejected: {e:?}"));
+            .unwrap_or_else(|e| panic!("{stem}: config rejected: {e:?}"))
+            .with_psy_engine(PsyEngineKind::Q31);
             let mut enc = Encoder::new(cfg).unwrap_or_else(|e| panic!("{stem}: API refused: {e}"));
             let mut api_bytes = Vec::with_capacity(driver_bytes.len());
             let mut idx = 0u32;

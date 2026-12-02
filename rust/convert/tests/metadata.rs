@@ -14,20 +14,26 @@ use std::process::Command;
 
 use aac_convert::batch::{execute_plan_with_tags, plan_batch, BatchFileOutcome};
 use aac_convert::{
-    convert_file, convert_file_with_format, convert_file_with_format_and_tags, OutputFormat,
+    convert_file, convert_file_with_format, convert_file_with_format_and_tags,
+    convert_file_with_format_tags_and_cover_art_vbr_and_engine, CoverArtMode, OutputFormat,
 };
 use common::{
     fixture, mp4_ilst_children, mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, parse_adts,
     parse_mp4, temp_output_files, TempDir,
 };
+use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_aac-convert")
 }
 
 /// The encoder identification written to every M4A output.
+///
+/// `<crate version> (<engine>)`: the lane is named because the encoder and its
+/// psychoacoustic engine both identify the file. These conversions take the
+/// library default, which is FPE since the OD-12 promotion.
 fn encoder_identification() -> String {
-    format!("Ferrite {}", env!("CARGO_PKG_VERSION"))
+    format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
 }
 
 fn run_cli(args: &[&str]) -> std::process::Output {
@@ -972,4 +978,35 @@ fn ffprobe_reads_core_tags() {
         "{}",
         String::from_utf8_lossy(&decode.stdout)
     );
+}
+
+/// OD-12 promotion (2 December 2026): the written identification names the
+/// crate version *and* the lane actually used, for both engines — not just
+/// "Ferrite".
+#[test]
+fn encoder_identification_names_the_lane_actually_used() {
+    for (engine, label) in [(PsyEngineKind::Fpe, "FPE"), (PsyEngineKind::Q31, "Q31")] {
+        let directory = TempDir::new(&format!("meta-engine-{label}"));
+        let output = directory.join("out.m4a");
+        convert_file_with_format_tags_and_cover_art_vbr_and_engine(
+            &fixture("stereo-48k-16.flac"),
+            &output,
+            OutputFormat::M4a,
+            true,
+            CoverArtMode::Embedded,
+            VbrMode::Vbr6,
+            engine,
+        )
+        .unwrap();
+
+        let bytes = fs::read(&output).unwrap();
+        let root = parse_mp4(&bytes);
+        let list = root.require("udta").require("meta").require("ilst");
+        let want = format!("Ferrite {} ({label})", env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            mp4_ilst_text(&bytes, list, b"\xa9too"),
+            vec![want],
+            "{label}: the ©too atom must name the engine and the crate version"
+        );
+    }
 }

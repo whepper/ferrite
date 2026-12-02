@@ -161,6 +161,29 @@ failure_signature_matches() {
 # assertion, tolerance, pin, gating step, or CI skip rule is touched; the
 # 22-rule skip list is unchanged. Q31 remains the production default and
 # numerical reference.
+#
+# Signature review, 2 December 2026 - OD-13 pin re-record (LINE NUMBERS ONLY;
+# OD-13 granted 2 December 2026 by explicit owner statement in the project
+# conversation, recorded per the OD-4 precedent, together with the owner's
+# ratification of the OD-12 split default and of the six test-only lane
+# naming edits in src/aac_enc/fpe/tests/is_ms.rs): those six test-only edits
+# name their representation lane explicitly, adding four source lines above
+# each affected assertion. No assertion, value, tolerance, pin, gating step,
+# or CI skip rule changed, so only the six recorded panic LOCATIONS were
+# re-recorded from execution on this tree. Old -> new locations, retained
+# here as the adjacent history block (the old values also remain in this
+# file's git history, exactly as PR #23 did); every observed (left) and
+# pinned (right) value is unchanged:
+#   r21b_p0b_aggregates_are_pinned:            is_ms.rs:3463:9 -> 3467:9 ('agreeing frames' 152/365)
+#   r21b_p0b_canonical_evidence_is_emitted:    is_ms.rs:4037:9 -> 4041:9 ('evidence population' 3138/30)
+#   r21b_p0b_byte_baseline_is_pinned:          is_ms.rs:3966:13 -> 3970:13 ('sine-stereo: FPE ADTS byte length' 3162/3147; observed f_len=3162 f_hash=0x0b7a13e695cf6832)
+#   r21b_p0b_per_finding_evidence_is_complete_and_traceable: is_ms.rs:3500:9 -> 3504:9 ('evidence population' 3138/30)
+#   r21b_p0b_stable_identifiers_are_unique_and_deterministic: is_ms.rs:4079:9 -> 4083:9 ('evidence population' 3138/30)
+#   r21b_p0b_unsupported_frame_is_explicit:    is_ms.rs:3688:9 -> 3692:9 ('exactly one unsupported finding (F-01)' 1330/1)
+#   (g1_probe_corpus_aggregate is unchanged: probe_envelope.rs:982:5, 47/3.)
+# The monitor classifies all 7/7 signatures and exits 0 on this tree. The
+# production default is FPE (OD-12); Q31 remains the selectable numerical
+# reference.
 known_failure_signature() {
     local test_name=$1
     local log=$2
@@ -168,32 +191,32 @@ known_failure_signature() {
     case "$test_name" in
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:3463:9' \
+                'src/aac_enc/fpe/tests/is_ms.rs:3467:9' \
                 'agreeing frames' 152 365
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:4037:9' \
+                'src/aac_enc/fpe/tests/is_ms.rs:4041:9' \
                 'evidence population' 3138 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:3966:13' \
+                'src/aac_enc/fpe/tests/is_ms.rs:3970:13' \
                 'sine-stereo: FPE ADTS byte length' 3162 3147
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:3500:9' \
+                'src/aac_enc/fpe/tests/is_ms.rs:3504:9' \
                 'evidence population' 3138 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:4079:9' \
+                'src/aac_enc/fpe/tests/is_ms.rs:4083:9' \
                 'evidence population' 3138 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit')
             failure_signature_matches "$log" "$test_name" \
-                'src/aac_enc/fpe/tests/is_ms.rs:3688:9' \
+                'src/aac_enc/fpe/tests/is_ms.rs:3692:9' \
                 'exactly one unsupported finding (F-01)' 1330 1
             ;;
         'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate')

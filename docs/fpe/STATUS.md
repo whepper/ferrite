@@ -4,11 +4,16 @@
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
+> **Default-engine amendment (2 December 2026, OD-12):** the current authority statement is the bullet list below. **Every earlier passage in this file that says "Q31 remains the production default" describes the pre-OD-12 state and is retained as historical record; those statements are SUPERSEDED by OD-12.** The same applies to `docs/fpe/06-encoder-integration.md` (carrying its own amendment banner) and to any acceptance or authorization record written before 2 December 2026. Nothing else in those records is amended.
+
 ## Overall state
 
-- **Production/default engine:** Q31 remains the production default and numerical reference.
-- **FPE:** Incremental implementation/migration; no default-engine promotion.
-- **Last accepted milestone:** M4.4 — ACCEPT WITH DOCUMENTED LIMITATIONS (owner decision of 1 December 2026; [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)). M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS — is the preceding accepted milestone.
+- **Production/default engine:** **FPE is the production default** — the floating-point psychoacoustic engine, promoted by the owner's **OD-12** decision of **2 December 2026** ([OD-12 decision record](assessment/FPE-default-promotion-decision-2026-12-02.md); implementation and validation in the [promotion implementation report](assessment/FPE-default-promotion-implementation-report-2026-12-02.md)). **Q31 remains in the tree, fully functional, byte-identical, and is the selectable numerical reference.**
+- **Engine selection:** both engines are explicitly selectable end to end — `EncoderConfig::with_psy_engine(PsyEngineKind::{Fpe,Q31})` in the library (honoured by `Encoder::new`), and `--engine fpe|q31` in `aac-convert`. `EncoderConfig`'s default constructors resolve to FPE; the crate-internal `StreamEncoder::new`/`with_mode` constructors keep the Q31 lane as the reference arm of the in-binary differential corpus.
+- **Encoder identification:** every M4A output records `©too` = `Ferrite <crate version> (<engine>)` (e.g. `Ferrite 0.4.0 (FPE)`), version from `env!("CARGO_PKG_VERSION")`, engine = the lane actually used. **ADTS has no metadata container**, so ADTS output carries the identity only in the tool's summary output.
+- **Deferred listening confirmation:** the promotion is **not listening-confirmed**. The post-M6 listening phase remains **open** under the **pre-registered OD-11 protocol** ([protocol](evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md)); the code→lane key stays sealed at SHA-256 `de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9`; no trials have been run and no results exist.
+- **Post-M6 bundle acceptance state:** M4.5, M5 and M6 are **ACCEPTED ON THE BUNDLE EVIDENCE** (post-M6 independent review of 2 December 2026: M4.5 ACCEPT, M5 ACCEPT, M6 ACCEPT WITH OBSERVATIONS; OD-8/OD-9 dispositions recorded) **with the documented listening limitation carried under OD-11** — acceptance on objective/gate evidence is not a perceptual claim.
+- **Last accepted milestone:** M4.4 — ACCEPT WITH DOCUMENTED LIMITATIONS (owner decision of 1 December 2026; [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)); with the bundle acceptance above, M4.5/M5/M6 are likewise accepted. M4.3 — ACCEPT WITH DOCUMENTED LIMITATIONS — is the preceding pre-bundle milestone.
 - **Last known M4.3 integration commit:** `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4` (historical M4.3 merge commit).
 - **PR #16 registration:** merged into `main` at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6.
 - **M4.4 candidate/evidence registration:** PR #11, merge commit `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`.
@@ -380,15 +385,83 @@ The owner approved the proposed Rev 2 OD dispositions:
 **The PR #16 registration did not itself authorize implementation work; registration does not grant implementation authorization. The separate OD-4 owner decision of 1 December 2026 did, and that bounded implementation has been executed.** Q31 remains
 the production default and numerical reference. **M4.4 is the last accepted milestone: the owner acceptance (WP9) was GRANTED 1 December 2026 — ACCEPT WITH DOCUMENTED LIMITATIONS** ([owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md)): Gate 4 CLOSED, Gate 5 CLOSED, Gate 10 SATISFIED on the recorded evidence, with the documented limitations carried in that record. **The acceptance does not close or authorize anything beyond M4.4: M4.5 and later remain NOT authorized; it does not promote the FPE engine and changes no default.** WP2 evidence acceptance does not close gates and is not implementation authorization.
 
+## FPE default promotion — OD-12 (registered 2 December 2026)
+
+**OD-12 was granted 2 December 2026 by explicit owner statement in the project
+conversation (owner: Jeroen Steenvoorde; recorded per the OD-4 precedent).**
+Promotion scope: FPE becomes the production default, **both engines remain
+explicitly selectable**, and the encoder tool identifies **the engine and the
+version it used**.
+
+| Artifact | Path | Status | SHA-256 |
+|---|---|---|---|
+| OD-12 decision record | [assessment/FPE-default-promotion-decision-2026-12-02.md](assessment/FPE-default-promotion-decision-2026-12-02.md) | **OWNER DECIDED (OD-12)** | `b3c60185ba81a34722e4ad32d86b654367774d847eed5d749207ef9c5296e740` |
+| OD-12 implementation report | [assessment/FPE-default-promotion-implementation-report-2026-12-02.md](assessment/FPE-default-promotion-implementation-report-2026-12-02.md) | **IMPLEMENTATION EVIDENCE — NOT ACCEPTANCE; monitor disposition CLOSED by OD-13** | `d821b5cb59e94152a1337d6b87eb013312e68a798ae2436540cf8a165598b400` |
+| Default-engine user documentation | [../../rust/docs/default-engine.md](../../rust/docs/default-engine.md) | **IMPLEMENTATION DOCUMENTATION** | `071590825e253cc5f2e665b8e96d9b8b5ced0555b3b135a48e37d8038660d4ae` |
+
+Implementation executed on `feat/fpe-default-promotion` from
+`origin/main @ 0f5dce34e300412702c284d8335e37fb220d5b30`. Validation: focused
+**381/7/10** (unchanged), Tier-A **761/0/12**, `production_baseline` **2/2 with
+byte-identical pins**, all milestone suites green, `aac-convert` green, decode
+validation green on the pinned independent decoder. The promotion carries a
+**deferred listening limitation** under the pre-registered OD-11 protocol (key
+sealed; no trials run). The one item it left open — the R2.2 baseline monitor
+exiting 1 solely because six pinned panic **line numbers** in
+`fpe/tests/is_ms.rs` shifted by +4, assertion values unchanged, monitor file not
+edited (outside the authorized scope, implementation report §6.1) — was
+**CLOSED by OD-13 on 2 December 2026** (`6634e58`; see the OD-13 section below).
+
+## R2.2 baseline monitor pin re-record — OD-13 (registered 2 December 2026)
+
+**OD-13 was granted 2 December 2026 by explicit owner statement in the project
+conversation (owner: Jeroen Steenvoorde; recorded per the OD-4 precedent).** It
+authorizes the re-record of the six pinned panic **locations** in
+`.github/scripts/ci-baseline-monitor.sh` that the OD-12 lane-naming edits moved
+by +4 source lines, and it ratifies the OD-12 split default design and the six
+test-only lane-naming edits in `rust/src/aac_enc/fpe/tests/is_ms.rs`. It is the
+disposition of the single item OD-12 left open.
+
+| Artifact | Path | Status | SHA-256 |
+|---|---|---|---|
+| OD-13 decision record | [assessment/FPE-monitor-pin-re-record-decision-2026-12-02.md](assessment/FPE-monitor-pin-re-record-decision-2026-12-02.md) | **OWNER DECIDED (OD-13)** | `42de5543663e8a753c926c9b1e2b7271df6a9d67779a339ab52423ea6107ca90` |
+
+Executed on `feat/fpe-default-promotion` in `6634e58` (parent `5f9f63a`): the six
+locations 3463/3500/3688/3966/4037/4079 became 3467/3504/3692/3970/4041/4083.
+**Every assertion value is unchanged** — `agreeing frames` 152/365,
+`evidence population` 3138/30 ×3, `sine-stereo: FPE ADTS byte length` 3162/3147
+(`f_len`=3162, `f_hash`=0x0b7a13e695cf6832), `exactly one unsupported finding
+(F-01)` 1330/1 — and `probe_envelope.rs:982:5` (47/3) is untouched. The old
+locations are retained verbatim in the script's history block (PR #23
+precedent). No pin, tolerance, gate, CI skip rule, quarantine, test, or workflow
+changed; the 22-rule `ci.yml` skip block is byte-for-byte unchanged.
+
+Validation: the monitor reproduced the defect before the change (6
+`UNEXPECTED EXECUTION ERROR` verdicts, exit 1, actual panics at exactly the +4
+locations) and classifies **7/7 with exit 0** after it; focused **381/7/10**
+unchanged; Tier-A **761/0/12** with the unchanged 22-skip invocation; `git diff
+--check`, `check-licensing.sh`, and `shellcheck` clean. PR #37 at head `6634e58`
+is green on every check including both baseline-monitor steps
+(`Build and self-contained tests (Rust 1.99.1)` and `Native AVX2 correctness`);
+the only red check is the known informational `Clippy (informational,
+non-gating)`. **OD-13 closes no gate, authorizes no release, and authorizes no
+merge** (the owner merges); the OD-12 implementation report remains a historical
+record and is not edited.
+
+Companion, outside OD-13's pin scope: `80f27fb` re-aligns the oracle of
+`.github/scripts/tests/ci-baseline-monitor-classifier-test.sh`, which was last
+aligned before M4.4 (pre-M4.4 observed values) and had 6 of 35 checks failing
+independently of this re-record. Test-only; result 35/35 green.
+
 ## Rules for the next agent
 
 1. Read [INDEX.md](INDEX.md) and this file before searching.
 2. Do not search broadly across unrelated worktrees or session history. Start with the exact `shiny-moon` worktree locator from the local handover; if that locator is unavailable, ask for it.
 3. Do not modify source, tests, CI, pins, manifests, dependencies, or production behavior during specification/evidence reconciliation.
 4. Do not claim the spec is ready, the gates are passed, or M4.4 is authorized until the corresponding evidence and owner decisions exist.
-5. Keep Q31 as the production default.
+5. The production default is **FPE** (OD-12, 2 December 2026). Keep **Q31** in the tree, fully functional, byte-identical, and as the selectable **numerical reference**; do not rebaseline its recorded pins or comparisons without an explicit owner disposition.
+6. Do not claim the listening phase is complete or that perceptual equivalence is established: it remains open under the pre-registered OD-11 protocol with the key sealed.
 
 ## Phase A/B hardening (3 December 2026)
 
-- **OD-14 (Phase A) GRANTED and IMPLEMENTED.** Debug-only assertions in `rust/src/aac_enc/fpe/thresholds.rs`: round-trip check in `FpePreEchoState::from_stored`, size check in `FpePreEchoState::new`. The `apply_pcm_floor_f` and `control` length asserts were removed after validation (false positives — zip truncation matches Q31). Phase A.3 (M6 holder re-type) deferred to M7. Validation: focused 385/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. No behavior change.
-- **OD-15 (Phase B SIMD) GRANTED — OUTCOME: NOT LANDED.** NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Stop condition triggered. Two follow-up options documented (numerically-identical SIMD; owner-authorized tolerance relaxation). No pin/harness/tolerance change.
+- **OD-14 (Phase A) GRANTED and IMPLEMENTED.** Debug-only assertions in `rust/src/aac_enc/fpe/thresholds.rs`: round-trip check in `FpePreEchoState::from_stored`, size check in `FpePreEchoState::new`. The `apply_pcm_floor_f` and `control` length asserts were removed after validation (false positives — zip truncation matches Q31). Phase A.3 (M6 holder re-type) deferred to M7. Validation on the merged FPE-default baseline: focused 381/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. No behavior change.
+- **OD-15 (Phase B SIMD) GRANTED — OUTCOME: NOT LANDED.** NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Option 1 (SIMD-multiply + scalar-sum) measured 1.10–1.18× slower at typical band widths, so it was not landed either. Landed instead: bit-identical `pow2` exponent-bit construction in `energy.rs`. No pin/harness/tolerance change.

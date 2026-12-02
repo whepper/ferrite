@@ -3,7 +3,7 @@
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-10-26.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
 //! Production single-threaded AAC-LC VBR encoder API (VBR-1 through VBR-6,
-//! default VBR-6).
+//! default VBR-6; FPE psychoacoustic engine by default, Q31 selectable).
 //!
 //! Owned, pull-style `Encoder` over the existing encoding pipeline. No
 //! numerical behavior is changed here: `push`/`flush` drive the same
@@ -14,6 +14,10 @@
 //! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x VBR ADTS.
 //! Anything else is rejected at construction. VBR-6 (Ferrite, 20 kHz) is the
 //! default; VBR-5 remains available explicitly as the upstream baseline.
+//!
+//! Psychoacoustic engine: [`EncoderConfig::with_psy_engine`] selects the lane
+//! and [`Encoder::new`] preserves it, so the OD-12 default (FPE) and the
+//! selectable Q31 numerical reference are both reachable through this API.
 //!
 //! M7.6 adds two non-behavioral accessors: [`AdtsFrame::raw_payload`] (a
 //! borrowed view of the AAC access unit with the ADTS header removed) and
@@ -294,10 +298,12 @@ impl Encoder {
         }
         // Re-validate through the constructor (infallible given the screen
         // above, but the constructor owns the truth about validity);
-        // preserve the selected VBR profile.
+        // preserve the selected VBR profile and the selected psychoacoustic
+        // engine, so explicit `with_psy_engine` reaches the production path.
         let cfg =
             EncoderConfig::new_with_mode(sr, ch, config.frame_length(), tp, config.vbr_mode())
-                .map_err(EncodeError::Config)?;
+                .map_err(EncodeError::Config)?
+                .with_psy_engine(config.psy_engine());
         Ok(Self {
             feeder: PcmFeeder::new(cfg),
             inner: StreamEncoder::with_config(cfg),
@@ -460,7 +466,7 @@ fn map_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aac_enc::config::TransportType;
+    use crate::aac_enc::config::{PsyEngineKind, TransportType};
 
     fn mono48() -> EncoderConfig {
         EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap()
@@ -1133,5 +1139,56 @@ mod tests {
         assert_eq!(t5.long_cfg.allow_is(), t6.long_cfg.allow_is());
         assert_eq!(t5.tns_long.max_order, t6.tns_long.max_order);
         assert_eq!(t5.tns_long.coef_res, t6.tns_long.coef_res);
+    }
+
+    /// Encode one PCM buffer through the production `Encoder` with `config`.
+    fn encode_all(config: EncoderConfig, interleaved: &[i16]) -> Vec<u8> {
+        let mut enc = Encoder::new(config).expect("encoder");
+        let mut out = Vec::new();
+        for frame in enc.push(interleaved).expect("push") {
+            assert_adts(&frame);
+            out.extend_from_slice(&frame.bytes);
+        }
+        for frame in enc.flush().expect("flush") {
+            assert_adts(&frame);
+            out.extend_from_slice(&frame.bytes);
+        }
+        assert!(enc.is_finished());
+        out
+    }
+
+    /// OD-12 promotion (2 December 2026): the production default is FPE, and
+    /// both lanes stay explicitly selectable end to end through `Encoder`.
+    ///
+    /// The test is behavioural on purpose: `Encoder::new` used to rebuild its
+    /// config from the constructor default, which discarded the caller's
+    /// `with_psy_engine` choice. Comparing bytes proves the selected lane
+    /// actually reaches the encoder, not just the config struct.
+    #[test]
+    fn default_engine_is_fpe_and_both_lanes_are_explicitly_selectable() {
+        let pcm = crate::aac_enc::testdata::fixture_samples("sine-stereo");
+        assert_eq!(pcm.len(), 2, "sine-stereo is stereo");
+        let mut interleaved = Vec::with_capacity(pcm[0].len() * 2);
+        for (i, _) in pcm[0].iter().enumerate() {
+            interleaved.extend(pcm.iter().map(|channel| channel[i]));
+        }
+
+        let base = stereo48();
+        let default = encode_all(base, &interleaved);
+        let explicit_fpe = encode_all(base.with_psy_engine(PsyEngineKind::Fpe), &interleaved);
+        let explicit_q31 = encode_all(base.with_psy_engine(PsyEngineKind::Q31), &interleaved);
+
+        assert_eq!(
+            default, explicit_fpe,
+            "the default configuration must resolve to the FPE lane"
+        );
+        assert_ne!(
+            default, explicit_q31,
+            "explicit Q31 must select the other lane, not the default"
+        );
+        assert_ne!(
+            explicit_fpe, explicit_q31,
+            "the two lanes must remain distinguishable"
+        );
     }
 }
