@@ -87,7 +87,7 @@ A proposed planning-only work plan is registered at [assessment/M4.4-evidence-wo
   threshold max |Δ| = 512 LSB, widenings 48 propagated-bound / 130 outside `q31_tol`
   alone / 150 pre-echo, max utilisation 3.506268.
 - **Deliverables:** the registered report [evidence/post-m6/FPE-OD10-objective-metrics-report-2026-12-02.md](evidence/post-m6/FPE-OD10-objective-metrics-report-2026-12-02.md)
-  (SHA-256 `b30230e02e3ad2ffa8c7e52f8b73cf8a497eadaddf992b0d792c7b584ef88b40`) and the
+  (SHA-256 `fb89555cd30477bb23724d1b252cba0e516e00992b2037090d35669d3e2534a8`) and the
   private workbench batch 4 (`archive/od10-post-m6-metrics-2026-12-02`) with the raw
   CSV/JSON of both runs, the harness source, the audit logs and `MANIFEST-sha256.txt`.
 - **Observed baseline condition (out of scope, reported not touched):**

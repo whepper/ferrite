@@ -15,6 +15,7 @@ closure, not implementation authorization, and not an engine promotion.**
 | Evidence archive | private workbench `whepper/ferrite-fpe-workbench`, branch `archive/od10-post-m6-metrics-2026-12-02`, batch `artifacts/evidence/2026-12-02-od10-post-m6-metrics/` |
 | Runs | 2 complete executions of the full matrix; 0 hash differences, 0 metric differences |
 | Engine defaults | **Q31 remains the production default and numerical reference.** Nothing in this report changes a default. |
+| Revision | **Rev 2, 2026-12-02** — two measurement-description corrections, no measurement change: the §6.5 mechanism-census row now states the audited split (120 identical-input + 18 compound shift-branch rows) and the §5.3 segmental-SNR clamp note now gives the measured clamp census (it previously carried a placeholder figure). Rev 1 SHA-256 `b30230e02e3ad2ffa8c7e52f8b73cf8a497eadaddf992b0d792c7b584ef88b40`; every number in the results tables is unchanged. |
 
 ---
 
@@ -265,8 +266,9 @@ samples scores < 0 dB), and then confirmed across the matrix:
 - **Segmental SNR** = 10·log10 per 1024-sample segment per channel, reported as the
   **mean, median and minimum over finite segments**; the conventional `[−10, +35] dB`
   clamp is also recorded (`segsnr_mean_clamped_db`, clamp counts) but the unclamped
-  statistics are the informative ones here, since 86 of 92 segments on some items sit
-  above the 35 dB clamp.
+  statistics are the informative ones here: 208 of the 324 cells clamp at least one
+  segment at the 35 dB bound, `sine-stereo` clamps all 90 of its segments at VBR-5, and
+  the largest count is 692 of 934 segments (`speech-clean-stereo` VBR-6, FPE lane).
 - **Encode wall-clock**: median of 5 warmed runs on the same machine, single process,
   the two runs executed sequentially so the matrix never competes with itself.
 
@@ -490,7 +492,7 @@ Parsing the harness's own printed rows gives exactly the documented census:
 | row kind | threshold value | 21 |
 | stage | `threshold` / `threshold-ld` | 21 / 121 |
 | mechanism | M5 movement disposition | 4 |
-| mechanism | M6 shift-branch flip (19 identical-input + compound rows) | 138 |
+| mechanism | M6 shift-branch flip — 120 identical-input rows + 18 compound rows (M5-floor input + M6-flip output) | 138 |
 
 `M5 4 + M6 138 = 142` matches the recorded census in
 [M6 report §10](../../assessment/M6-preecho-state-implementation-report-2026-12-02.md)
