@@ -387,3 +387,8 @@ the production default and numerical reference. **M4.4 is the last accepted mile
 3. Do not modify source, tests, CI, pins, manifests, dependencies, or production behavior during specification/evidence reconciliation.
 4. Do not claim the spec is ready, the gates are passed, or M4.4 is authorized until the corresponding evidence and owner decisions exist.
 5. Keep Q31 as the production default.
+
+## Phase A/B hardening (3 December 2026)
+
+- **OD-14 (Phase A) GRANTED and IMPLEMENTED.** Debug-only assertions in `rust/src/aac_enc/fpe/thresholds.rs`: round-trip check in `FpePreEchoState::from_stored`, size check in `FpePreEchoState::new`. The `apply_pcm_floor_f` and `control` length asserts were removed after validation (false positives — zip truncation matches Q31). Phase A.3 (M6 holder re-type) deferred to M7. Validation: focused 385/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. No behavior change.
+- **OD-15 (Phase B SIMD) GRANTED — OUTCOME: NOT LANDED.** NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Stop condition triggered. Two follow-up options documented (numerically-identical SIMD; owner-authorized tolerance relaxation). No pin/harness/tolerance change.

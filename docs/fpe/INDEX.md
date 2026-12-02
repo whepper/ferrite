@@ -121,6 +121,19 @@ remains the production default; M4.5 and later remain NOT authorized.
 | Rev 3.2 remediation report | [Assessment](assessment/M4.4-rev3.2-remediation-report.md) | Historical change/provenance record. SHA-256: `a6f35f3dea9f6f6e143318a74b5fc169d3b5f34e80314f7c20bdd6a68fdf486a`. |
 | Rev 3.2 contradiction closure matrix | [Assessment](assessment/M4.4-rev3.2-contradiction-closure-matrix.md) | Historical C1–C4/A1–A4 closure record; not owner acceptance. SHA-256: `2438dba0ac310cb9e304f529ab883d17441eb37b0fa75087173fb24860a1232e`. |
 
+## Cross-cutting — FPE optimization and hardening plan (2026-12-03)
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| FPE optimization and hardening plan | [Assessment](assessment/FPE-optimization-and-hardening-plan-2026-12-03.md) | **PROPOSED — PLANNING ONLY** — five phases (A: hardening debug-only assertions; B: SIMD energy loops; C: boundary consolidation; D: graceful `fraction_to_stored`; A.3: M6 holder re-type deferred to M7). Not an authorization, not an acceptance record, not a gate closure. Each phase requires its own numbered OD before implementation. M7+ remain unauthorized. |
+
+## Cross-cutting — FPE Phase A/B execution (2026-12-03)
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| OD-14 (Phase A hardening) | [Assessment](assessment/FPE-phase-a-hardening-decision-2026-12-03.md) | **GRANTED 3 Dec 2026** — debug-only assertions in `thresholds.rs` (A.1 round-trip in `from_stored`; A.2 length/size in `new`). Phase A.3 (M6 holder re-type) deferred to M7. Implemented: `from_stored` round-trip `debug_assert!` + `new` size `debug_assert!`; `apply_pcm_floor_f` and `control` length asserts removed after validation (false positives — zip truncation matches Q31). Validation: focused 385/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. |
+| OD-15 (Phase B SIMD) | [Assessment](assessment/FPE-phase-b-simd-attempt-2026-12-03.md) | **GRANTED 3 Dec 2026 — OUTCOME: NOT LANDED** — NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Stop condition triggered. Two follow-up options documented (numerically-identical SIMD, or owner-authorized tolerance relaxation). |
+
 **Registration baseline (Rev 3.6 / PR #16):** the M4.4 candidate/evidence registration was merged in PR #11 at `8c3aaab346ce8dd98963e42e5a858a64dfc1cbd1`. Rev 3.4 was registered in PR #15 at `3e0c0d06eb19b020c19e0f708c5c7084154b6182`; PR #16 is based on that public baseline. PR #16 merged at `7c705d1796b7530433cde74b94fa513d18b1d9fc`, registering Rev 3.6. Rev 3.4 remains preserved byte-for-byte as the predecessor. The Rev 3.2/3.3 analytical and review records retain their
 historical baseline `8e8ca4941011c06d793f013ac8fd95a74f6cb2a4`; this is
 provenance for those earlier activities, not the current repository HEAD.
