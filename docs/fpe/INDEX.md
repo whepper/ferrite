@@ -33,7 +33,7 @@ Use the private workbench for historical drafts and original candidate files, re
 
 The workbench currently records the original M4.4 planning/review artifacts separately from the versions registered in this repository. Consult its manifest for exact hashes and relationships; do not substitute one version for another.
 
-**This archive does not change M4.4 authority:** Q31 remains the production default, **M4.4 is the last accepted milestone (owner acceptance, 1 December 2026 — [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md); the earlier *M4.3 remains the last accepted milestone* wording is SUPERSEDED by that acceptance)**, and M4.4 authority is governed solely by the owner decisions recorded in this index: OD-4 was granted 1 December 2026 (bounded by PR #18 + Rev 3.6) and the bounded implementation was executed — see [STATUS.md](STATUS.md). (Corrected 1 December 2026 from the earlier *M4.4 implementation remains NOT AUTHORIZED* wording — residual of Gate 10 review finding M-2.)
+**This archive does not change M4.4 authority:** ~~Q31 remains the production default~~ — **SUPERSEDED 2 December 2026 by OD-12: FPE is the production default and Q31 is the selectable numerical reference** (see the OD-12 section below), **M4.4 is the last accepted milestone (owner acceptance, 1 December 2026 — [owner acceptance record](assessment/M4.4-owner-acceptance-2026-12-01.md); the earlier *M4.3 remains the last accepted milestone* wording is SUPERSEDED by that acceptance)**, and M4.4 authority is governed solely by the owner decisions recorded in this index: OD-4 was granted 1 December 2026 (bounded by PR #18 + Rev 3.6) and the bounded implementation was executed — see [STATUS.md](STATUS.md). (Corrected 1 December 2026 from the earlier *M4.4 implementation remains NOT AUTHORIZED* wording — residual of Gate 10 review finding M-2.)
 
 ## Tracked FPE planning package
 
@@ -218,6 +218,31 @@ milestone, and does not promote the FPE engine.
 |---|---|---|
 | FPE vs Q31 controlled listening test protocol (OD-11) | [evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md](evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md) | **PRE-REGISTERED 2026-12-02 — PREPARATION ONLY; NO TRIALS RUN, NO RESULTS EXIST OR ANALYZED** — ABX, double-blind, FPE vs Q31 at identical settings through the production `Encoder` path; six conditions chosen from the OD-10 matrix (C1/C2 the two largest \|ΔSNR\| at their operating point, C3/C4 the most typical music/speech items at the mid VBR-3 point, C5 the 192 kbps stereo class at VBR-6, C6 the 40 kbps stereo point at VBR-1), each with item, rate, channels and VBR point stated explicitly; 16 trials per condition per listener with randomized order and randomized X, files identified only by opaque codes; sealed code→lane key whose SHA-256 `de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9` is published before any trial and revealed only after all trials are submitted; pre-registered success criterion (per-listener binomial p < 0.05 at ≥ 13/16 correct, pooled across listeners by Fisher's method, equivalence claim requires pooled p > 0.05 AND no listener distinguishing any condition; both outcomes stated as findings either way). SHA-256: `b046468d2412d9ce19359598b5f5dc35e9bb797864cca3665cf91176b9297662`. |
 | OD-11 preparation archive | [Private workbench, batch 5](https://github.com/whepper/ferrite-fpe-workbench/tree/archive/od11-post-m6-listening-prep-2026-12-02/artifacts/evidence/2026-12-02-od11-post-m6-listening-prep) | **PRIVATE ARCHIVE — protocol, encode harness + two byte-identical runs (all 12 cells hash-match the OD-10 runs, 24/24 comparisons), ABX file sets with SHA-256 manifests, sealed key, offline player + selftest log, blank results template, env** — branch `archive/od11-post-m6-listening-prep-2026-12-02` (workbench batch 5; base batch-4 tip `0723011`). The protocol copy there is byte-identical to the registered copy above (same SHA-256). Not part of the public tree. |
+
+## FPE default promotion — OD-12 (2 December 2026)
+
+**OD-12 was granted 2 December 2026 by explicit owner statement in the project
+conversation** (owner: Jeroen Steenvoorde; recorded per the OD-4 precedent). It
+promotes **FPE to the production default**, keeps **both engines explicitly
+selectable**, and requires the encoder tool to identify **the engine and the
+version** it used. The post-M6 listening confirmation is carried as a **deferred
+limitation** under the **pre-registered OD-11 protocol** (key sealed); it is not
+closed, waived, or reinterpreted by OD-12.
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| OD-12 default-promotion decision record | [assessment/FPE-default-promotion-decision-2026-12-02.md](assessment/FPE-default-promotion-decision-2026-12-02.md) | **OWNER DECIDED (OD-12, 2 December 2026)** — records the decision and its authority, the evidence basis (OD-10 objective metrics: 162 matched FPE/Q31 operating points, SNR median Δ 0.000 dB, bitrate median −0.074 %, encode time +1.60 % median; two independent AI-model review verdicts accepted as the review standard by the owner on 1 December 2026), the deferred-listening limitation under OD-11 with the sealed key hash, the promotion scope, and the PART 0 inventory findings. Not a listening result, closes no gate, authorizes no release. Baseline `origin/main @ 0f5dce34e300412702c284d8335e37fb220d5b30`. SHA-256: `b3c60185ba81a34722e4ad32d86b654367774d847eed5d749207ef9c5296e740`. |
+| OD-12 promotion implementation report | [assessment/FPE-default-promotion-implementation-report-2026-12-02.md](assessment/FPE-default-promotion-implementation-report-2026-12-02.md) | **IMPLEMENTATION EVIDENCE — NOT ACCEPTANCE; ONE OPEN DISPOSITION** — the exact diff, the inventory, prediction-versus-observation, the recorded design choice (split default: production `EncoderConfig`/`Encoder` default FPE, crate-internal `StreamEncoder::new`/`with_mode` keep the Q31 reference lane), and the movement findings. Validation: focused **381/7/10** (unchanged, same 7 pre-existing pins), Tier-A **761/0/12** (759 + `N_new`=2), `production_baseline` **2/2 with byte-identical pins**, m2 8/8, m4_1 8/8, m4_2 4/4 (5 ignored), m4_3 16/16, m4_4 34/34, m4_5 10/10, m5 10/10, m6 14/14, `aac-convert` 13/13 binaries, `production_api` 6/6, doc tests 19/19, decode validation 3/3 + evidence OK on the pinned `aac-dec` (`598356be…`). **Open disposition:** the R2.2 baseline monitor exits 1 because its six pinned panic *line numbers* in `fpe/tests/is_ms.rs` shifted by +4 when the harness named its lane explicitly; every assertion value is unchanged and matches the recorded classification, and the monitor file was **not** edited (outside the authorized scope). SHA-256: `d821b5cb59e94152a1337d6b87eb013312e68a798ae2436540cf8a165598b400`. |
+| Default-engine user documentation | [../../rust/docs/default-engine.md](../../rust/docs/default-engine.md) | **IMPLEMENTATION DOCUMENTATION** — user-facing statement of the FPE default, the explicit selection of both engines (`--engine fpe\|q31`), the `Ferrite <version> (<engine>)` identification, the ADTS no-container limitation, and the OD-11 deferred-listening limitation with the sealed key hash. SHA-256: `071590825e253cc5f2e665b8e96d9b8b5ced0555b3b135a48e37d8038660d4ae`. |
+
+**Authority boundary:** OD-12 changes the production default and the encoder
+identification only. Q31 remains in the tree, fully functional, byte-identical,
+and the numerical reference; **no pin, tolerance, gate, CI skip rule, monitor
+classification or quarantine was rebaselined**. The listening phase remains
+**open** under the pre-registered OD-11 protocol with the code→lane key sealed
+(SHA-256 `de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9`);
+no trials have been run and no results exist. OD-12 authorizes no release, no
+version bump, no merge, and no change to M4.6 or M7+.
 
 ## Canonical structure for new M4 artifacts
 
