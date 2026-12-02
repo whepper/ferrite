@@ -285,3 +285,123 @@ commit on top of `f9ca4589` (production swap + new suite + registration + the th
 documentation deliverables: this report, the `STATUS.md` OD-7/M6 record, the `INDEX.md`
 registration). No other commits; nothing merged; the owner merges only after independent
 verification.
+
+---
+
+## 10. Remediation — owner OD-8 disposition of the §5 stop-condition findings (2 December 2026)
+
+**Disposition record.** The §5 findings and the §2.1 wiring deviation were presented for owner
+disposition with old and new values and **no edits made at presentation**. The owner **granted the
+OD-8 disposition by explicit owner statement in the project conversation on 2 December 2026**
+(owner: Jeroen Steenvoorde; same authority mechanism as OD-4, OD-5, OD-6, OD-7 and S1–S5; recorded
+here per the OD-4 precedent, which records conversation grants in the implementation report,
+STATUS.md and INDEX.md): the **wiring interpretation is accepted** — the
+`advance_thresholds` parameter keeps the Q31 `PreEchoState` holder type; the float value lane runs
+via `preecho_control_f` with lockstep holder sync, per the M4 plan §4 row 10 ("Delegated inside
+the mirror (M6 floats state); `FpeChannel.preecho` keeps the Q31 type") — and the **movement is
+accepted as the documented M6 law** (§5/§7). The OD-7 request's §2.1 parameter-re-type wording,
+which is unimplementable within the §2.3 one-file allowlist (cargo-check evidence in §2.1), is
+recorded in the dated [wiring-interpretation addendum](M6-OD7-request-wiring-interpretation-addendum-2026-12-02.md);
+the request file itself is preserved byte-for-byte.
+
+**Recorded M6 law** (stated at every classified row below; verified per row by direct kernel
+instrumentation of `preecho_control_f` in a scratch build — the FPE `05` §6.5 kernel and the Q31
+kernel were replayed on the identical input and holder state, and **every** classified row is a
+DIRECT law divergence at its own band and frame): the `m_nm1` shift branch compares
+`T_f·2^(−(scaling+1)) > cap_f` **exactly in f64** where the Q31 kernel compares the
+arithmetic-shift-truncated `shift_int(T, −(scaling+1)) > cap`; where the exact value exceeds the
+truncated one, the FPE lane takes the branch and stores `cap_f·2^(scaling+1)` (then the
+`MIN_REMAINING_F` floor clamp at the single `05` §7 boundary) while the Q31 lane keeps `T`. The
+realized rows are all shift-branch flips at two scalings:
+
+- **scaling 6** (`m − m_nm1 = −3`, bound `2^7 = 128` stored LSB): the 19 value rows and their 19
+  paired threshold-Ld rows — e.g. `onset-stereo f48 b5`: T = 7350, memorized prev = 57 → FPE
+  57·2^7 = **7296** vs Q31 keeps 7350 (audit row 7296 vs 7349); `fpe-pow2-boundary-stereo f48 b5`:
+  38·2^7 = **4864** vs 4932; `fpe-near-silence-ramp-stereo f48 b5`: 37·2^7 = **4736** vs 4798;
+  `speech-clean-stereo f163 b33/b34, f197 b35, f430 b35/b36`: prev = 0 → FPE 0 then the floor clamp
+  `round(T·MIN_REMAINING_F)` → **1/0/1/1/0** vs 114/39/51/92/36.
+- **scaling 18** (`m = 0`, `m_nm1 = 9`, `cap = prev = 0`, bound `2^19`): the 100 Ld-only rows on
+  **zero-energy frames** (the value gate is not evaluated on the zero-element path) —
+  `click-mono f25 b31–b44` (14), `stepdown-stereo f25 b32–b44` (26), `sine-stereo-44100 f45
+  b32–b46` (30), `onset-stereo-44100 f45 b32–b46` (30): FPE takes the branch
+  (2702/2^19 > 0), stores 0, then the floor clamp `round(2702·MIN_REMAINING_F)` = **27** where the
+  Q31 lane keeps T = **2702** (audit row 27 vs 2702, tol 37.404).
+
+No classified row is a `05` §7 round-vs-truncate stored-image delta: those deltas (+1/+2 stored
+LSB) all stay within the retained tolerances at this baseline.
+
+### 10.1 What was re-recorded (classification + monitor; test/monitor/docs-only)
+
+1. **Audit classification** (test-only surface, additive; the M5 mechanism extended in
+   `tests/audit.rs`): `KNOWN_M6_VALUE_DIVERGENCES` (19 rows) and `KNOWN_M6_LD_DIVERGENCES`
+   (119 rows), each row listing got (FPE) / want (Q31) with the retained tolerance recorded in the
+   row comments and the per-row mechanism (`mech`) string, exactly as recorded above. A failing
+   row is diverted only on an exact (tag, field, index, got, want) — value rows — or (tag, rounded
+   stored-energy pair) — Ld rows — match into `EnergyAudit::known_divergences` (reported in
+   `print_summary`, never hidden). `q31_tol`/`tol_ld` are untouched and still computed, recorded
+   and applied; the gate stays active for every other row, frame and channel. The
+   `threshold_q31_failures` reporting counter ("thresholds outside `q31_tol` alone") now excludes
+   exact-match classified rows — those rows are reported through `known_divergences` instead —
+   so consumers of the shared audit stay consistent; every unclassified row still counts.
+2. **Per-test classified counts pinned** (`assert_known_divergences` in `tests/differential.rs`):
+   the corpus test pins **M5 = 4, M6 = 138, total = 142** (the M5 census re-recorded: at the M6
+   baseline **8 of the 12 M5 rows moved back within `q31_tol`** under the M6 pre-echo law — the
+   M5 table itself is unchanged and still exact-matches the 4 still-diverging
+   `speech-pauses-stereo f252` rows; the old `== 12` assertion is retained verbatim in the
+   comment); per stream: speech-clean **20**, stepdown **26**, click **14** (per run),
+   sine-44100 **30** + onset-44100 **30**, onset **4**, sine **4**, near-silence **4**, pow2
+   **4**, mixed **2**, all other streams **0** (speech-pauses carries the 4 M5 rows).
+3. **The moved `m2_stages::representation_lane_exact_and_observable_across_transitions`,
+   `m4_1_threshold_init::float_init_multi_frame_state_propagation`,
+   `m4_2_advance_mirror::m42_dispatch_multi_frame_accounting_and_state_equivalence` and
+   `m4_3_clip_cap::m43_integration_multi_frame_differential_and_clip_accounting` tests go green
+   through the shared classification alone** — no edit to any of those four test files.
+4. **Monitor** (PR #23/#28 precedent): the six `r21b_p0b_*` observed (left) signatures in
+   `.github/scripts/ci-baseline-monitor.sh` re-recorded — `agreeing frames` **156→152**,
+   `evidence population` **3128→3138** (three signatures), `sine-stereo: FPE ADTS byte length`
+   **3128→3162** (the byte-length row carries `f_len=3162 f_hash=0x0b7a13e695cf6832`), and
+   `exactly one unsupported finding (F-01)` **1328→1330**; the pinned (right) values are
+   untouched; the old values are retained in the adjacent history block (and in the table's git
+   history); `g1_probe_corpus_aggregate` is unchanged (47/3, classified); the 22-rule CI skip
+   list is unchanged.
+
+### 10.2 Mutation-check results (rows non-vacuous)
+
+Every classified row and every re-recorded signature was perturbed by +1 and re-run; each must
+fail (per-row attribution: rows were perturbed one fixture group at a time and each perturbed
+row's tag was required to appear in the covering test's `assert_clean` failure output; scratch
+copies only, restored byte-for-byte afterwards, re-verified green):
+
+| Perturbation | Result |
+|---|---|
+| all 19 M6 value rows (`got` +1) | 19/19 caught (covering test FAILED, every row listed) |
+| all 119 M6 Ld rows (`e_got` +1) | 119/119 caught (covering test FAILED, every row listed) |
+| monitor `agreeing frames` 152→153 | monitor exit 1, UNEXPECTED EXECUTION ERROR (caught) |
+| monitor `evidence population` 3138→3139 (×3 signatures) | 3× caught |
+| monitor byte length 3162→3163 | caught |
+| monitor unsupported finding 1330→1331 | caught |
+
+**144/144 caught, 0 not caught.**
+
+### 10.3 Post-remediation validation (reference platform aarch64-apple-darwin, Rust/Cargo 1.99.1)
+
+Focused `cargo test --locked --lib aac_enc::fpe::` → **381 / 7 / 10** (the same 7 pre-existing
+R2.2 baseline pins; the 15 moved tests re-recorded green — `N_new` stays **14**). Tier-A (the
+exact `ci.yml` 22-skip invocation, `--locked --lib`) → **759 / 0 / 12 GREEN**, 22 skipped. m4_4
+**34/34**, m4_5 **10/10**, m5 **10/10**, m4_3 **16/16**, m4_2 **4 passed / 5 ignored**, m2_stages
+green (**8 passed**), production_baseline **2/2**, `#[ignore]` unchanged at **10**, CI skips
+unchanged at **22**, baseline monitor all **7** tests classified (exit 0, no unclassified rows,
+`g1_probe_corpus_aggregate` still EXPECTED BASELINE FAILURE 47/3). `cargo build --locked` and
+`--no-default-features` green; `git diff --check` clean; `rustfmt --check` clean on the
+changed files; `rust/tools/check-licensing.sh` OK.
+
+### 10.4 Boundary (unchanged)
+
+The remediation is test/monitor/documentation-only: no production file, Q31 kernel, quarantine
+body, pinned right value, tolerance, gate, or CI rule changed; Q31 remains the production default
+and numerical reference. M6 acceptance and independent review remain deferred to the post-M6
+bundle; no gate is closed and no acceptance is claimed; M4.6 (doc/test only) and M7+ remain
+unauthorized. §9's "single implementation commit" statement described the pre-remediation branch
+state and is **superseded on this single point**: the branch now carries this remediation as a
+second commit on top of the implementation commit (the full commit list is stated in §9's
+register — `STATUS.md` and the PR #32 body).

@@ -224,6 +224,990 @@ fn known_m5_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> bool {
         .any(|k| k.tag == tag && k.e_got == e_got && k.e_want == e_want)
 }
 
+// ---------------------------------------------------------------------------
+// M6 known-divergence classification (test-only surface; OD-8, 2026-12-02)
+// ---------------------------------------------------------------------------
+//
+// Owner movement disposition (OD-8), 2026-12-02 — explicit owner statement in
+// the project conversation (owner: Jeroen Steenvoorde), recorded per the
+// OD-4 precedent (see the M6 implementation report remediation section,
+// docs/fpe/STATUS.md and the OD-7 wiring-interpretation addendum). The
+// OD-7-authorized M6 pre-echo call-site swap moves 138 corpus-audit rows
+// beyond the retained `q31_tol`/`tol_ld` (19 value rows + 119 threshold-Ld
+// rows; M6 implementation report §5.1). They are classified here as an
+// explicit known-divergence list, old (Q31) and new (FPE) values both
+// recorded, exactly the M5 mechanism.
+//
+// Documented M6 law at every row (verified per row by direct kernel
+// instrumentation of `preecho_control_f`: the FPE `05` §6.5 kernel and the
+// Q31 kernel were replayed on the identical input and state, and every row
+// below is a DIRECT divergence at its own band/frame): the `m_nm1` shift
+// branch compares `T·2^-(scaling+1) > cap` exactly in f64 where the Q31
+// kernel compares the arithmetic-shift-truncated `T >> (scaling+1) > cap`;
+// where the exact value exceeds the truncated one, the FPE lane takes the
+// branch and stores `cap·2^(scaling+1)` (then the `MIN_REMAINING_F` floor
+// clamp at the single `05` §7 boundary) while the Q31 lane keeps `T`. The
+// realized rows are all flips at scaling 6 (m - m_nm1 = -3, bound 2^7 =
+// 128 stored LSB; the 19 value rows and their 19 paired threshold-Ld rows)
+// and scaling 18 (m = 0, m_nm1 = 9, cap = prev = 0, bound 2^19; the 100
+// Ld-only rows on zero-energy frames, where the FPE floor clamp
+// round(T·MIN_REMAINING_F) yields 27 where the Q31 lane keeps T = 2702 —
+// the value gate is not evaluated on the zero-element path). No row in
+// this table is a §7 round-vs-truncate stored-image delta: those deltas
+// (+1/+2 stored LSB) all stay within the retained tolerances.
+//
+// The gate stays fully active: a row is diverted only on an EXACT match of
+// (tag, field, index, got, want) — value rows — or (tag, rounded energy
+// pair) — Ld rows — so every other row, frame, channel and value still
+// fails `assert_clean`. `q31_tol` / `tol_ld` are not touched: the
+// tolerance is still computed, recorded and applied; only the exact-match
+// failing rows are classified. No production code reads any of this.
+
+/// One known M6 value divergence: `tag`/`field`/`index` identify the row,
+/// `got` is the FPE (new) value, `want` the Q31 (old) value, `mech` the
+/// recorded mechanism (documented M6 law) at that row.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct KnownM6ValueDivergence {
+    pub tag: &'static str,
+    pub field: &'static str,
+    pub index: usize,
+    pub got: i32,
+    pub want: i32,
+    pub mech: &'static str,
+}
+
+/// One known M6 threshold-Ld divergence: `tag` identifies the row,
+/// `e_got`/`e_want` are the rounded stored-energy images (D4 form) of the
+/// FPE (new) / Q31 (old) Ld values, `mech` the recorded mechanism.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct KnownM6LdDivergence {
+    pub tag: &'static str,
+    pub e_got: i64,
+    pub e_want: i64,
+    pub mech: &'static str,
+}
+/// The 19 value rows (got = FPE post-M6, want = Q31; tol = the
+/// retained `q31_tol`/derived bound recorded at the failing row):
+pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
+    // fpe-near-silence-ramp-stereo f48 threshold[5]: 4736 vs 4798 (tol 41.6)
+    KnownM6ValueDivergence {
+        tag: "fpe-near-silence-ramp-stereo f48 ch0",
+        field: "threshold",
+        index: 5,
+        got: 4736,
+        want: 4798,
+        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+    },
+    KnownM6ValueDivergence {
+        tag: "fpe-near-silence-ramp-stereo f48 ch1",
+        field: "threshold",
+        index: 5,
+        got: 4736,
+        want: 4798,
+        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+    },
+    // sine-stereo f48 threshold[5]: 7296 vs 7349 (tol 46.7)
+    KnownM6ValueDivergence {
+        tag: "sine-stereo f48 ch0",
+        field: "threshold",
+        index: 5,
+        got: 7296,
+        want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    KnownM6ValueDivergence {
+        tag: "sine-stereo f48 ch1",
+        field: "threshold",
+        index: 5,
+        got: 7296,
+        want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // onset-stereo f48 threshold[5]: 7296 vs 7349 (tol 46.7)
+    KnownM6ValueDivergence {
+        tag: "onset-stereo f48 ch0",
+        field: "threshold",
+        index: 5,
+        got: 7296,
+        want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    KnownM6ValueDivergence {
+        tag: "onset-stereo f48 ch1",
+        field: "threshold",
+        index: 5,
+        got: 7296,
+        want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // fpe-pow2-boundary-stereo f48 threshold[5]: 4864 vs 4932 (tol 41.9)
+    KnownM6ValueDivergence {
+        tag: "fpe-pow2-boundary-stereo f48 ch0",
+        field: "threshold",
+        index: 5,
+        got: 4864,
+        want: 4932,
+        mech: "shift-branch flip, scaling 6 (m=8, m_nm1=11, prev=38): FPE takes the branch (4932/2^7 = 38.53 > 38) and stores 38*2^7 = 4864; Q31 truncated compare (4932>>7 = 38, not > 38) keeps T = 4932",
+    },
+    KnownM6ValueDivergence {
+        tag: "fpe-pow2-boundary-stereo f48 ch1",
+        field: "threshold",
+        index: 5,
+        got: 4864,
+        want: 4932,
+        mech: "shift-branch flip, scaling 6 (m=8, m_nm1=11, prev=38): FPE takes the branch (4932/2^7 = 38.53 > 38) and stores 38*2^7 = 4864; Q31 truncated compare (4932>>7 = 38, not > 38) keeps T = 4932",
+    },
+    // fpe-mixed-pair-stereo f48 threshold[5]: 7296 vs 7349 (tol 46.7)
+    KnownM6ValueDivergence {
+        tag: "fpe-mixed-pair-stereo f48 ch0",
+        field: "threshold",
+        index: 5,
+        got: 7296,
+        want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // speech-clean-stereo f163 threshold[33]: 1 vs 114 (tol 32.2)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f163 ch0",
+        field: "threshold",
+        index: 33,
+        got: 1,
+        want: 114,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (114/2^7 = 0.89 > 0), stores 0, then the floor clamp round(114*MIN_REMAINING_F) = 1; Q31 truncated compare (114>>7 = 0, not > 0) keeps T = 114",
+    },
+    // speech-clean-stereo f163 threshold[34]: 0 vs 39 (tol 32.1)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f163 ch0",
+        field: "threshold",
+        index: 34,
+        got: 0,
+        want: 39,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (39/2^7 = 0.30 > 0), stores 0, then the floor clamp round(39*MIN_REMAINING_F) = 0; Q31 truncated compare (39>>7 = 0, not > 0) keeps T = 39",
+    },
+    // speech-clean-stereo f163 threshold[33]: 1 vs 114 (tol 32.2)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f163 ch1",
+        field: "threshold",
+        index: 33,
+        got: 1,
+        want: 114,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (114/2^7 = 0.89 > 0), stores 0, then the floor clamp round(114*MIN_REMAINING_F) = 1; Q31 truncated compare (114>>7 = 0, not > 0) keeps T = 114",
+    },
+    // speech-clean-stereo f163 threshold[34]: 0 vs 39 (tol 32.1)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f163 ch1",
+        field: "threshold",
+        index: 34,
+        got: 0,
+        want: 39,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (39/2^7 = 0.30 > 0), stores 0, then the floor clamp round(39*MIN_REMAINING_F) = 0; Q31 truncated compare (39>>7 = 0, not > 0) keeps T = 39",
+    },
+    // speech-clean-stereo f197 threshold[35]: 1 vs 51 (tol 32.1)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f197 ch0",
+        field: "threshold",
+        index: 35,
+        got: 1,
+        want: 51,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (51/2^7 = 0.40 > 0), stores 0, then the floor clamp round(51*MIN_REMAINING_F) = 1; Q31 truncated compare (51>>7 = 0, not > 0) keeps T = 51",
+    },
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f197 ch1",
+        field: "threshold",
+        index: 35,
+        got: 1,
+        want: 51,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (51/2^7 = 0.40 > 0), stores 0, then the floor clamp round(51*MIN_REMAINING_F) = 1; Q31 truncated compare (51>>7 = 0, not > 0) keeps T = 51",
+    },
+    // speech-clean-stereo f430 threshold[35]: 1 vs 92 (tol 32.2)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f430 ch0",
+        field: "threshold",
+        index: 35,
+        got: 1,
+        want: 92,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (92/2^7 = 0.72 > 0), stores 0, then the floor clamp round(92*MIN_REMAINING_F) = 1; Q31 truncated compare (92>>7 = 0, not > 0) keeps T = 92",
+    },
+    // speech-clean-stereo f430 threshold[36]: 0 vs 36 (tol 32.1)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f430 ch0",
+        field: "threshold",
+        index: 36,
+        got: 0,
+        want: 36,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+    },
+    // speech-clean-stereo f430 threshold[35]: 1 vs 92 (tol 32.2)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f430 ch1",
+        field: "threshold",
+        index: 35,
+        got: 1,
+        want: 92,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (92/2^7 = 0.72 > 0), stores 0, then the floor clamp round(92*MIN_REMAINING_F) = 1; Q31 truncated compare (92>>7 = 0, not > 0) keeps T = 92",
+    },
+    // speech-clean-stereo f430 threshold[36]: 0 vs 36 (tol 32.1)
+    KnownM6ValueDivergence {
+        tag: "speech-clean-stereo f430 ch1",
+        field: "threshold",
+        index: 36,
+        got: 0,
+        want: 36,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+    },
+];
+/// The 119 threshold-Ld rows (E got vs E want = the rounded
+/// stored-energy images of the FPE/Q31 Ld values):
+pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
+    // fpe-near-silence-ramp-stereo f48: E 4736 vs 4798 (tol 41.6)
+    KnownM6LdDivergence {
+        tag: "fpe-near-silence-ramp-stereo f48 ch0 threshold-ld b5",
+        e_got: 4736,
+        e_want: 4798,
+        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+    },
+    KnownM6LdDivergence {
+        tag: "fpe-near-silence-ramp-stereo f48 ch1 threshold-ld b5",
+        e_got: 4736,
+        e_want: 4798,
+        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+    },
+    // sine-stereo f48: E 7296 vs 7349 (tol 46.7)
+    KnownM6LdDivergence {
+        tag: "sine-stereo f48 ch0 threshold-ld b5",
+        e_got: 7296,
+        e_want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo f48 ch1 threshold-ld b5",
+        e_got: 7296,
+        e_want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // onset-stereo f48: E 7296 vs 7349 (tol 46.7)
+    KnownM6LdDivergence {
+        tag: "onset-stereo f48 ch0 threshold-ld b5",
+        e_got: 7296,
+        e_want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo f48 ch1 threshold-ld b5",
+        e_got: 7296,
+        e_want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // stepdown-stereo f25: E 27 vs 2702 (tol 37.4)
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch0 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "stepdown-stereo f25 ch1 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    // click-mono f25: E 27 vs 2702 (tol 37.4)
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b31",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "click-mono f25 ch0 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    // fpe-pow2-boundary-stereo f48: E 4864 vs 4932 (tol 41.9)
+    KnownM6LdDivergence {
+        tag: "fpe-pow2-boundary-stereo f48 ch0 threshold-ld b5",
+        e_got: 4864,
+        e_want: 4932,
+        mech: "shift-branch flip, scaling 6 (m=8, m_nm1=11, prev=38): FPE takes the branch (4932/2^7 = 38.53 > 38) and stores 38*2^7 = 4864; Q31 truncated compare (4932>>7 = 38, not > 38) keeps T = 4932",
+    },
+    KnownM6LdDivergence {
+        tag: "fpe-pow2-boundary-stereo f48 ch1 threshold-ld b5",
+        e_got: 4864,
+        e_want: 4932,
+        mech: "shift-branch flip, scaling 6 (m=8, m_nm1=11, prev=38): FPE takes the branch (4932/2^7 = 38.53 > 38) and stores 38*2^7 = 4864; Q31 truncated compare (4932>>7 = 38, not > 38) keeps T = 4932",
+    },
+    // fpe-mixed-pair-stereo f48: E 7296 vs 7349 (tol 46.7)
+    KnownM6LdDivergence {
+        tag: "fpe-mixed-pair-stereo f48 ch0 threshold-ld b5",
+        e_got: 7296,
+        e_want: 7349,
+        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+    },
+    // sine-stereo-44100 f45: E 27 vs 2702 (tol 37.4)
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b45",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch0 threshold-ld b46",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b45",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "sine-stereo-44100 f45 ch1 threshold-ld b46",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    // onset-stereo-44100 f45: E 27 vs 2702 (tol 37.4)
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b45",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch0 threshold-ld b46",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b32",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b33",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b34",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b35",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b36",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b37",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b38",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b39",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b40",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b41",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b42",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b43",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b44",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b45",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    KnownM6LdDivergence {
+        tag: "onset-stereo-44100 f45 ch1 threshold-ld b46",
+        e_got: 27,
+        e_want: 2702,
+        mech: "shift-branch flip, scaling 18 (m=0, m_nm1=9, prev=0; zero-energy frame, so the value gate is not evaluated): FPE takes the branch (2702/2^19 = 0.0052 > 0), stores 0, then the floor clamp round(2702*MIN_REMAINING_F) = 27; Q31 truncated compare (2702>>19 = 0, not > 0) keeps T = 2702",
+    },
+    // speech-clean-stereo f163: E 1 vs 114 (tol 32.2)
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f163 ch0 threshold-ld b33",
+        e_got: 1,
+        e_want: 114,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (114/2^7 = 0.89 > 0), stores 0, then the floor clamp round(114*MIN_REMAINING_F) = 1; Q31 truncated compare (114>>7 = 0, not > 0) keeps T = 114",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f163 ch0 threshold-ld b34",
+        e_got: 0,
+        e_want: 39,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (39/2^7 = 0.30 > 0), stores 0, then the floor clamp round(39*MIN_REMAINING_F) = 0; Q31 truncated compare (39>>7 = 0, not > 0) keeps T = 39",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f163 ch1 threshold-ld b33",
+        e_got: 1,
+        e_want: 114,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (114/2^7 = 0.89 > 0), stores 0, then the floor clamp round(114*MIN_REMAINING_F) = 1; Q31 truncated compare (114>>7 = 0, not > 0) keeps T = 114",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f163 ch1 threshold-ld b34",
+        e_got: 0,
+        e_want: 39,
+        mech: "shift-branch flip, scaling 6 (m=5, m_nm1=8, prev=0): FPE takes the branch (39/2^7 = 0.30 > 0), stores 0, then the floor clamp round(39*MIN_REMAINING_F) = 0; Q31 truncated compare (39>>7 = 0, not > 0) keeps T = 39",
+    },
+    // speech-clean-stereo f197: E 1 vs 51 (tol 32.1)
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f197 ch0 threshold-ld b35",
+        e_got: 1,
+        e_want: 51,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (51/2^7 = 0.40 > 0), stores 0, then the floor clamp round(51*MIN_REMAINING_F) = 1; Q31 truncated compare (51>>7 = 0, not > 0) keeps T = 51",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f197 ch1 threshold-ld b35",
+        e_got: 1,
+        e_want: 51,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (51/2^7 = 0.40 > 0), stores 0, then the floor clamp round(51*MIN_REMAINING_F) = 1; Q31 truncated compare (51>>7 = 0, not > 0) keeps T = 51",
+    },
+    // speech-clean-stereo f430: E 1 vs 92 (tol 32.2)
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f430 ch0 threshold-ld b35",
+        e_got: 1,
+        e_want: 92,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (92/2^7 = 0.72 > 0), stores 0, then the floor clamp round(92*MIN_REMAINING_F) = 1; Q31 truncated compare (92>>7 = 0, not > 0) keeps T = 92",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f430 ch0 threshold-ld b36",
+        e_got: 0,
+        e_want: 36,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f430 ch1 threshold-ld b35",
+        e_got: 1,
+        e_want: 92,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (92/2^7 = 0.72 > 0), stores 0, then the floor clamp round(92*MIN_REMAINING_F) = 1; Q31 truncated compare (92>>7 = 0, not > 0) keeps T = 92",
+    },
+    KnownM6LdDivergence {
+        tag: "speech-clean-stereo f430 ch1 threshold-ld b36",
+        e_got: 0,
+        e_want: 36,
+        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+    },
+];
+fn known_m6_value_divergence(
+    tag: &str,
+    field: &'static str,
+    index: usize,
+    got: i32,
+    want: i32,
+) -> Option<&'static str> {
+    KNOWN_M6_VALUE_DIVERGENCES
+        .iter()
+        .find(|k| {
+            k.tag == tag && k.field == field && k.index == index && k.got == got && k.want == want
+        })
+        .map(|k| k.mech)
+}
+
+fn known_m6_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> Option<&'static str> {
+    KNOWN_M6_LD_DIVERGENCES
+        .iter()
+        .find(|k| k.tag == tag && k.e_got == e_got && k.e_want == e_want)
+        .map(|k| k.mech)
+}
+
 /// Aggregated measured deviations for one energy vector class.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct EnergyAgg {
@@ -763,6 +1747,15 @@ impl EnergyAudit {
                     "VALUE {tag} {field}[{index}]: got {got} want {want} tol {tol} \
                      (known M5 divergence, owner movement disposition 2026-12-01)"
                 ));
+            } else if let Some(mech) = known_m6_value_divergence(&tag, field, index, got, want) {
+                // M6 known divergence: exact-match classification only
+                // (OD-8, 2026-12-02); the tolerance above was still computed
+                // from the retained `q31_tol`/derived bound and applied.
+                // Every other row still fails.
+                self.known_divergences.push(format!(
+                    "VALUE {tag} {field}[{index}]: got {got} want {want} tol {tol} \
+                     (known M6 divergence, owner movement disposition OD-8 2026-12-02; {mech})"
+                ));
             } else {
                 self.value_failures.push(ValueFailure {
                     tag,
@@ -832,6 +1825,33 @@ impl EnergyAudit {
                     e_got,
                     e_want,
                 ));
+            } else if class == LdClass::Threshold {
+                if let Some(mech) =
+                    known_m6_ld_divergence(&tag, e_got.round() as i64, e_want.round() as i64)
+                {
+                    // M6 known divergence: exact-match classification only
+                    // (OD-8, 2026-12-02); the D4 integer-exact comparison and
+                    // `tol_ld` above are unchanged and still applied. Every
+                    // other row still fails.
+                    self.known_divergences.push(format!(
+                        "LD {tag} {}: got {got} want {want} (E {:.0} vs {:.0}, tol {tol}, |ΔLd| {abs}) \
+                         (known M6 divergence, owner movement disposition OD-8 2026-12-02; {mech})",
+                        class.name(),
+                        e_got,
+                        e_want,
+                    ));
+                } else {
+                    self.ld.failures.push(LdFailure {
+                        tag,
+                        class,
+                        got,
+                        want,
+                        e_got,
+                        e_want,
+                        tol,
+                        abs_delta: abs,
+                    });
+                }
             } else {
                 self.ld.failures.push(LdFailure {
                     tag,
@@ -1117,7 +2137,30 @@ impl EnergyAudit {
                     }
                     None => tol_t,
                 };
-                if (got_t as i64 - want_t as i64).abs() as f64 > q_tol {
+                // Thresholds that would exceed the retained `q31_tol` alone
+                // (before the propagated/pre-echo derived bounds). Rows
+                // classified as known divergences (M5 2026-12-01 / M6 OD-8
+                // 2026-12-02, exact-match only) are reported through
+                // `known_divergences` instead of this counter; every other
+                // row still counts and still fails `assert_clean`.
+                let q31_tag = format!("{} ch{}", ctx.tag, ctx.ch);
+                if (got_t as i64 - want_t as i64).abs() as f64 > q_tol
+                    && !known_m5_value_divergence(
+                        &q31_tag,
+                        "threshold",
+                        w * active + b,
+                        got_t,
+                        want_t,
+                    )
+                    && known_m6_value_divergence(
+                        &q31_tag,
+                        "threshold",
+                        w * active + b,
+                        got_t,
+                        want_t,
+                    )
+                    .is_none()
+                {
                     self.threshold_q31_failures += 1;
                 }
                 let delta_t = (got_t as i64 - want_t as i64).abs();
@@ -1929,11 +2972,35 @@ impl EnergyAudit {
         );
         println!(
             "  known M5 divergences classified (exact-match only; gate active elsewhere): {}",
-            self.known_divergences.len()
+            self.m5_divergence_count()
+        );
+        println!(
+            "  known M6 divergences classified (exact-match only; OD-8 2026-12-02; \
+             gate active elsewhere): {}",
+            self.m6_divergence_count()
         );
         for k in &self.known_divergences {
             println!("    {k}");
         }
+    }
+
+    /// Count of M5-classified rows (exact-match known-divergence surface;
+    /// pinned by the differential corpus suite).
+    pub(super) fn m5_divergence_count(&self) -> usize {
+        self.known_divergences
+            .iter()
+            .filter(|k| k.contains("known M5 divergence"))
+            .count()
+    }
+
+    /// Count of M6-classified rows (owner movement disposition OD-8,
+    /// 2026-12-02; exact-match known-divergence surface, pinned per test by
+    /// the differential suites).
+    pub(super) fn m6_divergence_count(&self) -> usize {
+        self.known_divergences
+            .iter()
+            .filter(|k| k.contains("known M6 divergence"))
+            .count()
     }
 
     /// Fail loudly after collecting every failure for the stream/corpus.
