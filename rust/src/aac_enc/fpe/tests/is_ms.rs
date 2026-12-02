@@ -1644,7 +1644,11 @@ impl R21BHarness {
             TransportType::Adts,
         )
         .expect("harness cfg")
-        .with_vbr_mode(VbrMode::Vbr5);
+        .with_vbr_mode(VbrMode::Vbr5)
+        // Explicit Q31 reference arm: the production default is FPE since the
+        // OD-12 promotion, so the harness must name its reference lane rather
+        // than inherit it.
+        .with_psy_engine(PsyEngineKind::Q31);
         let f_cfg = q_cfg.with_psy_engine(PsyEngineKind::Fpe);
         let allow_is = tables_allow_is(sample_rate, channels);
         Self {

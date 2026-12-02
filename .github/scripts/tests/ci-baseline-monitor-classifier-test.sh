@@ -7,7 +7,9 @@
 # The fixtures below are minimal reproductions of Rust 1.99.1 libtest output.
 # Signature values are the real values captured from the current test suite
 # (debug and release agree) and are deliberately duplicated here as the test
-# oracle for the monitor's own signature table.
+# oracle for the monitor's own signature table. Re-align this oracle in the
+# same change that re-records a signature: a monitor pin re-record that leaves
+# it behind silently fails the 'known signature' checks.
 
 set -uo pipefail
 
@@ -41,12 +43,12 @@ assert_verdict() {
 
 # Test|panic location|assertion context|observed left|pinned right
 signatures=(
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned|src/aac_enc/fpe/tests/is_ms.rs:3463:9|agreeing frames|357|365'
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted|src/aac_enc/fpe/tests/is_ms.rs:4037:9|evidence population|129|30'
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned|src/aac_enc/fpe/tests/is_ms.rs:3966:13|sine-stereo: FPE ADTS byte length|3140|3147'
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable|src/aac_enc/fpe/tests/is_ms.rs:3500:9|evidence population|129|30'
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic|src/aac_enc/fpe/tests/is_ms.rs:4079:9|evidence population|129|30'
-    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit|src/aac_enc/fpe/tests/is_ms.rs:3688:9|exactly one unsupported finding (F-01)|36|1'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned|src/aac_enc/fpe/tests/is_ms.rs:3467:9|agreeing frames|152|365'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted|src/aac_enc/fpe/tests/is_ms.rs:4041:9|evidence population|3138|30'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned|src/aac_enc/fpe/tests/is_ms.rs:3970:13|sine-stereo: FPE ADTS byte length|3162|3147'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable|src/aac_enc/fpe/tests/is_ms.rs:3504:9|evidence population|3138|30'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic|src/aac_enc/fpe/tests/is_ms.rs:4083:9|evidence population|3138|30'
+    'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit|src/aac_enc/fpe/tests/is_ms.rs:3692:9|exactly one unsupported finding (F-01)|1330|1'
     'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate|src/aac_enc/fpe/tests/probe_envelope.rs:982:5|Class grouped-B count|47|3'
 )
 
@@ -111,7 +113,7 @@ done
 # 4: nonzero exit with an unrelated assertion context is not expected.
 test_name='aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned'
 write_failure_log "$failure_log" "$test_name" \
-    'src/aac_enc/fpe/tests/is_ms.rs:3463:9' 'unrelated assertion' 357 365
+    'src/aac_enc/fpe/tests/is_ms.rs:3467:9' 'unrelated assertion' 152 365
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$test_name" 101 "$failure_log")" \
     'unrelated assertion context'
@@ -120,14 +122,14 @@ assert_verdict "$EXECUTION_ERROR_VERDICT" \
 canonical='aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted'
 per_finding='aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable'
 write_failure_log "$failure_log" "$canonical" \
-    'src/aac_enc/fpe/tests/is_ms.rs:4037:9' 'evidence population' 129 30
+    'src/aac_enc/fpe/tests/is_ms.rs:4041:9' 'evidence population' 3138 30
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$per_finding" 101 "$failure_log")" \
     'same context/values under a different test'
 
 # 4c: the wrong source location is not the known signature.
 write_failure_log "$failure_log" "$test_name" \
-    'src/aac_enc/fpe/tests/is_ms.rs:9999:9' 'agreeing frames' 357 365
+    'src/aac_enc/fpe/tests/is_ms.rs:9999:9' 'agreeing frames' 152 365
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$test_name" 101 "$failure_log")" \
     'wrong panic location'
@@ -135,7 +137,7 @@ assert_verdict "$EXECUTION_ERROR_VERDICT" \
 # 4d: byte-baseline context is case/assertion specific, not just numbers.
 byte_test='aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned'
 write_failure_log "$failure_log" "$byte_test" \
-    'src/aac_enc/fpe/tests/is_ms.rs:3966:13' 'sine-stereo: Q31 ADTS byte length' 3140 3147
+    'src/aac_enc/fpe/tests/is_ms.rs:3970:13' 'sine-stereo: Q31 ADTS byte length' 3162 3147
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$byte_test" 101 "$failure_log")" \
     'wrong byte-baseline assertion context'
@@ -178,7 +180,7 @@ assert_verdict "$EXECUTION_ERROR_VERDICT" \
 
 # 9: multiple test results in one invocation are not expected.
 write_failure_log "$failure_log" "$test_name" \
-    'src/aac_enc/fpe/tests/is_ms.rs:3463:9' 'agreeing frames' 357 365
+    'src/aac_enc/fpe/tests/is_ms.rs:3467:9' 'agreeing frames' 152 365
 printf 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 690 filtered out; finished in 0.01s\n' \
     >>"$failure_log"
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
@@ -198,8 +200,8 @@ assert_verdict "$EXECUTION_ERROR_VERDICT" \
 
 # 9c: duplicate panic blocks are not expected.
 write_failure_log "$failure_log" "$test_name" \
-    'src/aac_enc/fpe/tests/is_ms.rs:3463:9' 'agreeing frames' 357 365
-printf "thread '%s' (12346) panicked at src/aac_enc/fpe/tests/is_ms.rs:3463:9:\n" "$test_name" \
+    'src/aac_enc/fpe/tests/is_ms.rs:3467:9' 'agreeing frames' 152 365
+printf "thread '%s' (12346) panicked at src/aac_enc/fpe/tests/is_ms.rs:3467:9:\n" "$test_name" \
     >>"$failure_log"
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$test_name" 101 "$failure_log")" \
@@ -207,7 +209,7 @@ assert_verdict "$EXECUTION_ERROR_VERDICT" \
 
 # 9d: exit status and harness status must agree.
 write_failure_log "$failure_log" "$test_name" \
-    'src/aac_enc/fpe/tests/is_ms.rs:3463:9' 'agreeing frames' 357 365
+    'src/aac_enc/fpe/tests/is_ms.rs:3467:9' 'agreeing frames' 152 365
 assert_verdict "$EXECUTION_ERROR_VERDICT" \
     "$(classify_log "$test_name" 0 "$failure_log")" \
     'failed test with zero exit status'

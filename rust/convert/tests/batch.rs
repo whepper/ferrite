@@ -1064,11 +1064,12 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
     );
     assert_eq!(
         // VBR-6 default (20 kHz): +2 bytes over the VBR-5 1959-byte baseline
-        // (+37 bytes over the pre-metadata baseline for `©too`), minus the
-        // 72-byte `free` placeholder dropped by fast-start relocation
+        // (+40 bytes over the pre-metadata baseline for the `©too` encoder
+        // identification, which names the version and the engine lane), minus
+        // the 72-byte `free` placeholder dropped by fast-start relocation
         // (ftyp/moov/mdat with no free box).
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1889 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1892 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1550,7 +1551,7 @@ fn cli_batch_verbose_reports_ignores_and_details() {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1889 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1892 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }
@@ -2087,7 +2088,7 @@ fn default_worker_count_is_available_parallelism_and_reported() {
     let lines = stdout_lines(&result);
     assert!(
         lines[0].starts_with(&format!(
-            "batch: 1 files, format M4A, VBR-6, recursive, {label}"
+            "batch: 1 files, format M4A, VBR-6, recursive, FPE, {label}"
         )),
         "{lines:?}"
     );

@@ -143,6 +143,7 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 | `--format m4a` | Write audio-only M4A. |
 | `--format adts` | Write an ADTS AAC stream. |
 | `--vbr 1..6` | Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default. |
+| `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
 | `--no-tags` | Omit user metadata from M4A. Encoder identification is retained. Accepted for ADTS as a no-op. |
 | `--cover-art embedded` | Embed selected cover art in the M4A (default). |
 | `--cover-art external` | Do not embed; write `cover.jpg`, `cover.png` or `cover.webp` beside the output. |
@@ -232,6 +233,7 @@ aac-convert --format adts "music/" "converted-adts/"
 | `--format m4a` | M4A output (the default). |
 | `--format adts` | ADTS output, using `.aac` filenames. |
 | `--vbr 1..6` | VBR profile (default: 6). |
+| `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). |
 | `--recursive` | Search subdirectories (the default). |
 | `--no-recursive` | Convert only files directly inside the input directory. |
 | `--dry-run` | Preview the planned conversions without writing files or decoding audio. |
@@ -374,7 +376,7 @@ An output root inside the input tree is allowed because generated `.m4a` and `.a
 
 M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output carries no tags.
 
-Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version>`. This identifies the encoder that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags.
+Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 0.4.0 (FPE)` or `Ferrite 0.4.0 (Q31)`. This identifies the encoder and the engine lane that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
 ### Text tags
 

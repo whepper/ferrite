@@ -78,13 +78,21 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1889 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth)
+converted input.flac -> output.m4a (14 AAC frames, 1892 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.4.0 (FPE))
 ```
 
 `--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
 default (VBR-5 with 20 kHz bandwidth). Invalid values fail with exit 2.
 See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/rust/docs/vbr-profiles.md) for the full table.
+
+`--engine` selects the psychoacoustic engine: `fpe` (the floating-point engine
+and the production default since the OD-12 promotion, 2 December 2026) or
+`q31` (the Q31 fixed-point engine, kept as the selectable numerical reference).
+Both engines are production-supported and the flag also accepts `--engine=fpe`.
+Invalid values fail with exit 2. See
+[default engine](../docs/default-engine.md) for the promotion record and the
+deferred listening-test limitation.
 
 `--no-tags` omits user metadata from M4A output (see Metadata); it is accepted
 for ADTS output as a no-op.
@@ -329,14 +337,17 @@ source FLAC file.
 
 | Encoder metadata | M4A atom | Value |
 |---|---|---|
-| Application identity | `©too` | `Ferrite <version>` |
+| Application and engine identity | `©too` | `Ferrite <version> (<engine>)` |
 
 `<version>` comes from Cargo package metadata (`CARGO_PKG_VERSION`); there is
-no separately maintained version constant. This atom is technical output
-metadata, not a copy of source tags: it is written for every M4A file,
-including with `--no-tags`, and no source Vorbis comment is mapped to `©too`,
-so a source `encoder` or `tool` tag can never overwrite or duplicate it. ADTS
-has no metadata container and never carries it.
+no separately maintained version constant. `<engine>` is the lane the file was
+actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
+`Ferrite 0.4.0 (FPE)` and never changes when the default does but the flag
+does. This atom is technical output metadata, not a copy of source tags: it is
+written for every M4A file, including with `--no-tags`, and no source Vorbis
+comment is mapped to `©too`, so a source `encoder` or `tool` tag can never
+overwrite or duplicate it. **ADTS has no metadata container and never carries
+it**: for `--format adts` the identity appears only in the tool's summary line.
 
 The source Vorbis-comment mapping is:
 

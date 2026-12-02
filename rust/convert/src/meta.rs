@@ -46,6 +46,8 @@ use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, RawValue, StandardVisualKey, Visual};
 
+use ferrite_aac::aac_enc::config::PsyEngineKind;
+
 use crate::gapless::boxed;
 use crate::ConvertError;
 
@@ -590,19 +592,36 @@ fn text_atom(name: &[u8; 4], value: &str) -> Result<Vec<u8>, ConvertError> {
 }
 
 /// Encoder identification atom for every M4A output: `©too` (Tool) with
-/// `Ferrite <version>`.
+/// `Ferrite <version> (<engine>)`.
 ///
 /// This is technical output metadata, not a copy of source tags: the value is
-/// built from Cargo package metadata (`CARGO_PKG_VERSION`) and is written by
-/// the muxing path for every M4A file, including `--no-tags`. Source Vorbis
-/// comments cannot produce this atom (no source key maps to `©too`), so a
-/// source `encoder`/`tool` tag can never overwrite it. ADTS has no metadata
-/// container and never carries it.
-pub(crate) fn encoder_identification_atom() -> Result<Vec<u8>, ConvertError> {
-    text_atom(
-        b"\xa9too",
-        &format!("Ferrite {}", env!("CARGO_PKG_VERSION")),
+/// built from Cargo package metadata (`CARGO_PKG_VERSION`) and the lane the
+/// caller actually encoded with, and is written by the muxing path for every
+/// M4A file, including `--no-tags`. Source Vorbis comments cannot produce this
+/// atom (no source key maps to `©too`), so a source `encoder`/`tool` tag can
+/// never overwrite it. ADTS has no metadata container and never carries it.
+pub(crate) fn encoder_identification_atom(engine: PsyEngineKind) -> Result<Vec<u8>, ConvertError> {
+    text_atom(b"\xa9too", &encoder_identification(engine))
+}
+
+/// The single encoder identity string: `Ferrite <version> (<engine>)`.
+///
+/// Shared by the M4A `©too` atom and the tool's summary output so both always
+/// report the same crate version and the lane actually used.
+pub fn encoder_identification(engine: PsyEngineKind) -> String {
+    format!(
+        "Ferrite {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        engine_label(engine)
     )
+}
+
+/// Short display label for the psychoacoustic lane in identification strings.
+pub fn engine_label(engine: PsyEngineKind) -> &'static str {
+    match engine {
+        PsyEngineKind::Fpe => "FPE",
+        PsyEngineKind::Q31 => "Q31",
+    }
 }
 
 /// One `trkn`/`disk` number-pair atom.

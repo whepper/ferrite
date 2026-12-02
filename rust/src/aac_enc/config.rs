@@ -451,25 +451,28 @@ impl VbrProfile {
 /// Psychoacoustic engine selection (FPE planning ADR-0001,
 /// `docs/fpe/06-encoder-integration.md` §1–§2).
 ///
-/// [`PsyEngineKind::Q31`] is the validated bit-faithful fixed-point engine
-/// and the **default**; [`PsyEngineKind::Fpe`] selects the floating-point
-/// psychoacoustic engine under `aac_enc::fpe` (M3/FPE-3.1: float rescale
-/// band energy; remaining value kernels still delegate to Q31). Runtime
-/// enum, not a Cargo feature, so both engines live in one binary for the
-/// in-binary Q31↔FPE differential harness.
+/// [`PsyEngineKind::Fpe`] is the floating-point psychoacoustic engine under
+/// `aac_enc::fpe` and the **production default** as of the OD-12 promotion
+/// (owner decision, 2 December 2026 — see
+/// `docs/fpe/assessment/FPE-default-promotion-decision-2026-12-02.md`).
+/// [`PsyEngineKind::Q31`] is the validated bit-faithful fixed-point engine and
+/// remains fully selectable as the **numerical reference**. Runtime enum, not
+/// a Cargo feature, so both engines live in one binary for the in-binary
+/// Q31↔FPE differential harness.
 ///
-/// **Unstable:** this knob is test-selectable from M1/M2; documented,
-/// stable public exposure happens at M8 after Stage-1 validation
-/// (`docs/fpe/06` §2). Making FPE the default is out of Stage 1.
+/// Selection is honoured end to end: [`EncoderConfig::new`] and
+/// [`EncoderConfig::new_with_mode`] start from the default, and
+/// [`EncoderConfig::with_psy_engine`] picks either lane explicitly while
+/// [`crate::aac_enc::encoder::Encoder::new`] preserves the caller's choice.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PsyEngineKind {
-    /// Validated Q31 fixed-point psychoacoustic engine (default).
+    /// Floating-point psychoacoustic engine (FPE) — production default.
     #[default]
-    Q31,
-    /// Floating-point psychoacoustic engine (FPE), independently
-    /// selectable for differential testing; never default in Stage 1.
     Fpe,
+    /// Validated Q31 fixed-point psychoacoustic engine (selectable
+    /// numerical reference).
+    Q31,
 }
 
 /// Validated encoder configuration for the AAC-LC VBR path.
@@ -487,8 +490,9 @@ pub struct EncoderConfig {
     frame_length: usize,
     transport: TransportType,
     vbr_mode: VbrMode,
-    /// Psychoacoustic engine selection (additive, default Q31; FPE
-    /// planning `docs/fpe/06` §2). Existing constructors are unchanged.
+    /// Psychoacoustic engine selection (additive; default is
+    /// [`PsyEngineKind::default`], FPE since the OD-12 promotion). Both lanes
+    /// remain explicitly selectable through [`Self::with_psy_engine`].
     psy_engine: PsyEngineKind,
 }
 
@@ -1040,28 +1044,54 @@ mod tests {
     }
 
     #[test]
-    fn psy_engine_defaults_to_q31_in_every_constructor() {
-        // FPE selection seam (docs/fpe/06 §2, roadmap M1 FPE-1.2): the
-        // additive knob defaults to Q31 everywhere; existing constructors
-        // are behaviourally unchanged.
-        assert_eq!(PsyEngineKind::default(), PsyEngineKind::Q31);
+    fn psy_engine_defaults_to_fpe_in_every_constructor() {
+        // OD-12 promotion (2 December 2026): FPE is the production default in
+        // every constructor; Q31 stays explicitly selectable.
+        assert_eq!(PsyEngineKind::default(), PsyEngineKind::Fpe);
         let new = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts).unwrap();
-        assert_eq!(new.psy_engine(), PsyEngineKind::Q31);
+        assert_eq!(new.psy_engine(), PsyEngineKind::Fpe);
         for mode in VbrMode::ALL {
             let cfg =
                 EncoderConfig::new_with_mode(48000, 2, FRAME_LENGTH, TransportType::Adts, mode)
                     .unwrap();
-            assert_eq!(cfg.psy_engine(), PsyEngineKind::Q31, "{mode}");
+            assert_eq!(cfg.psy_engine(), PsyEngineKind::Fpe, "{mode}");
         }
         assert_eq!(
             EncoderConfig::stereo_48k_adts().psy_engine(),
+            PsyEngineKind::Fpe
+        );
+    }
+
+    #[test]
+    fn explicit_q31_selection_still_resolves_in_every_constructor() {
+        // Both lanes remain explicitly selectable after the OD-12 promotion.
+        assert_eq!(PsyEngineKind::default(), PsyEngineKind::Fpe);
+        let q31 = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
+            .unwrap()
+            .with_psy_engine(PsyEngineKind::Q31);
+        assert_eq!(q31.psy_engine(), PsyEngineKind::Q31);
+        for mode in VbrMode::ALL {
+            let cfg =
+                EncoderConfig::new_with_mode(48000, 2, FRAME_LENGTH, TransportType::Adts, mode)
+                    .unwrap()
+                    .with_psy_engine(PsyEngineKind::Q31);
+            assert_eq!(cfg.psy_engine(), PsyEngineKind::Q31, "{mode}");
+        }
+        assert_eq!(
+            EncoderConfig::stereo_48k_adts()
+                .with_psy_engine(PsyEngineKind::Q31)
+                .psy_engine(),
             PsyEngineKind::Q31
         );
     }
 
     #[test]
     fn with_psy_engine_builder_selects_fpe_and_preserves_other_fields() {
-        let base = EncoderConfig::stereo_48k_adts().with_vbr_mode(VbrMode::Vbr5);
+        // Base is the Q31 reference lane selected explicitly, so the builder's
+        // FPE switch is observable now that FPE is the production default.
+        let base = EncoderConfig::stereo_48k_adts()
+            .with_vbr_mode(VbrMode::Vbr5)
+            .with_psy_engine(PsyEngineKind::Q31);
         let fpe = base.with_psy_engine(PsyEngineKind::Fpe);
         assert_eq!(fpe.psy_engine(), PsyEngineKind::Fpe);
         // Every other field is preserved (additive builder).

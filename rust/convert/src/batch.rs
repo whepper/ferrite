@@ -101,7 +101,7 @@ use crate::{
     convert_file_with_format_tags_and_loudness, AudioProperties, ConvertError, CoverArtMode,
     OutputFormat, ResolvedCover, TagDiagnostics,
 };
-use ferrite_aac::aac_enc::config::VbrMode;
+use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
 pub use crate::progress::BatchProgress;
 
@@ -420,6 +420,9 @@ pub struct BatchOptions {
     pub jobs: usize,
     /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
     pub vbr_mode: VbrMode,
+    /// Psychoacoustic engine for encoding (default [`PsyEngineKind::default`],
+    /// the FPE production default since the OD-12 promotion).
+    pub engine: PsyEngineKind,
 }
 
 impl Default for BatchOptions {
@@ -431,6 +434,7 @@ impl Default for BatchOptions {
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
+            engine: PsyEngineKind::default(),
         }
     }
 }
@@ -641,6 +645,7 @@ pub fn execute_plan_with_tags(
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
+            engine: PsyEngineKind::default(),
         },
     )
     .map(|execution| execution.outcome)
@@ -1244,6 +1249,7 @@ fn execute_entry(
         resolved_cover,
         loudness,
         options.vbr_mode,
+        options.engine,
     ) {
         Ok((summary, tags)) => BatchFileResult {
             relative_input: entry.relative_input.clone(),
