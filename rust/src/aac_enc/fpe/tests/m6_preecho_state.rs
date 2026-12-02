@@ -1214,6 +1214,22 @@ fn m6_characterization_matrix_frame_sweep_realized_maxima() {
         1,
         "{tag}: pinned boundary band {b}: documented delta +1 (round-to-nearest vs truncation), asserted as delta, not equality"
     );
+    // Post-M6 independent review OBSERVATION-2 (2026-12-02): the sweep's realized
+    // maximum was only printed, never bounded, so a regression pushing it above the
+    // documented 2 could pass unnoticed. The pre-remediation form, retained verbatim:
+    //     println!(
+    //         "M6 matrix: {cases_run} cases, coverage {coverage:?}, max round delta {max_round_delta}, flip cases {flip_cases}, max flip |Δ| {max_flip_delta}"
+    //     );
+    // The bound is now pinned at <= 2 — the documented cap/floor round-vs-truncate
+    // maximum (FPE >= Q31), matching the per-band assertion in
+    // `m6_clamp_law_against_q31_kernel_m_seed_sweep`. The realized value at this
+    // baseline is 2 over 960 cases, so the pin is tight.
+    assert!(
+        max_round_delta <= 2,
+        "M6 matrix: max round delta {max_round_delta} exceeds the pinned bound 2 \
+         (realized max at the post-M6 remediation baseline, 2026-12-02: 2 over 960 cases; \
+         coverage {coverage:?})"
+    );
     println!(
         "M6 matrix: {cases_run} cases, coverage {coverage:?}, max round delta {max_round_delta}, flip cases {flip_cases}, max flip |Δ| {max_flip_delta}"
     );

@@ -239,9 +239,17 @@ fn known_m5_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> bool {
 // recorded, exactly the M5 mechanism.
 //
 // Documented M6 law at every row (verified per row by direct kernel
-// instrumentation of `preecho_control_f`: the FPE `05` §6.5 kernel and the
-// Q31 kernel were replayed on the identical input and state, and every row
-// below is a DIRECT divergence at its own band/frame): the `m_nm1` shift
+// instrumentation of `preecho_control_f`). 120 of the 138 rows are DIRECT
+// identical-input divergences at their own band/frame: the FPE `05` §6.5
+// kernel and the Q31 kernel replayed on the identical input and state. The
+// remaining 18 rows (9 value + 9 threshold-Ld) are COMPOUND divergences, not
+// identical-input M6 flips: the pre-clamp input lane already carries the
+// documented M5 floor image difference (FPE input = Q31 input + 1 at the
+// `05` §7 boundary), and the M6 shift-branch flip then acts on the output.
+// Their mech strings state the audited T (the Q31 lane value) with the flip
+// arithmetic recomputed on it; each pre-correction string is retained
+// verbatim alongside (post-M6 independent review MAJOR-1, 2026-12-02). The
+// `m_nm1` shift
 // branch compares `T·2^-(scaling+1) > cap` exactly in f64 where the Q31
 // kernel compares the arithmetic-shift-truncated `T >> (scaling+1) > cap`;
 // where the exact value exceeds the truncated one, the FPE lane takes the
@@ -296,7 +304,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 4736,
         want: 4798,
-        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 4798; shift branch at scaling 6 (m=0, m_nm1=3, prev=37): FPE compares 4798/2^7 = 37.48 > 37 and stores 37*2^7 = 4736; Q31 truncated compare 4798>>7 = 37, not > 37, keeps T = 4798",
     },
     KnownM6ValueDivergence {
         tag: "fpe-near-silence-ramp-stereo f48 ch1",
@@ -304,7 +317,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 4736,
         want: 4798,
-        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 4798; shift branch at scaling 6 (m=0, m_nm1=3, prev=37): FPE compares 4798/2^7 = 37.48 > 37 and stores 37*2^7 = 4736; Q31 truncated compare 4798>>7 = 37, not > 37, keeps T = 4798",
     },
     // sine-stereo f48 threshold[5]: 7296 vs 7349 (tol 46.7)
     KnownM6ValueDivergence {
@@ -313,7 +331,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 7296,
         want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     KnownM6ValueDivergence {
         tag: "sine-stereo f48 ch1",
@@ -321,7 +344,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 7296,
         want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // onset-stereo f48 threshold[5]: 7296 vs 7349 (tol 46.7)
     KnownM6ValueDivergence {
@@ -330,7 +358,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 7296,
         want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     KnownM6ValueDivergence {
         tag: "onset-stereo f48 ch1",
@@ -338,7 +371,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 7296,
         want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // fpe-pow2-boundary-stereo f48 threshold[5]: 4864 vs 4932 (tol 41.9)
     KnownM6ValueDivergence {
@@ -364,7 +402,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 5,
         got: 7296,
         want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // speech-clean-stereo f163 threshold[33]: 1 vs 114 (tol 32.2)
     KnownM6ValueDivergence {
@@ -435,7 +478,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 36,
         got: 0,
         want: 36,
-        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 36; shift branch at scaling 6 (m=4, m_nm1=7, prev=0): FPE compares 36/2^7 = 0.28 > 0, stores 0, then the floor clamp round(36*MIN_REMAINING_F) = 0; Q31 truncated compare 36>>7 = 0, not > 0, keeps T = 36",
     },
     // speech-clean-stereo f430 threshold[35]: 1 vs 92 (tol 32.2)
     KnownM6ValueDivergence {
@@ -453,7 +501,12 @@ pub(super) const KNOWN_M6_VALUE_DIVERGENCES: &[KnownM6ValueDivergence] = &[
         index: 36,
         got: 0,
         want: 36,
-        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 36; shift branch at scaling 6 (m=4, m_nm1=7, prev=0): FPE compares 36/2^7 = 0.28 > 0, stores 0, then the floor clamp round(36*MIN_REMAINING_F) = 0; Q31 truncated compare 36>>7 = 0, not > 0, keeps T = 36",
     },
 ];
 /// The 119 threshold-Ld rows (E got vs E want = the rounded
@@ -464,39 +517,69 @@ pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
         tag: "fpe-near-silence-ramp-stereo f48 ch0 threshold-ld b5",
         e_got: 4736,
         e_want: 4798,
-        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 4798; shift branch at scaling 6 (m=0, m_nm1=3, prev=37): FPE compares 4798/2^7 = 37.48 > 37 and stores 37*2^7 = 4736; Q31 truncated compare 4798>>7 = 37, not > 37, keeps T = 4798",
     },
     KnownM6LdDivergence {
         tag: "fpe-near-silence-ramp-stereo f48 ch1 threshold-ld b5",
         e_got: 4736,
         e_want: 4798,
-        mech: "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=0, m_nm1=3, prev=37): FPE takes the branch (4799/2^7 = 37.49 > 37) and stores 37*2^7 = 4736; Q31 truncated compare (4799>>7 = 37, not > 37) keeps T = 4799"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 4798; shift branch at scaling 6 (m=0, m_nm1=3, prev=37): FPE compares 4798/2^7 = 37.48 > 37 and stores 37*2^7 = 4736; Q31 truncated compare 4798>>7 = 37, not > 37, keeps T = 4798",
     },
     // sine-stereo f48: E 7296 vs 7349 (tol 46.7)
     KnownM6LdDivergence {
         tag: "sine-stereo f48 ch0 threshold-ld b5",
         e_got: 7296,
         e_want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     KnownM6LdDivergence {
         tag: "sine-stereo f48 ch1 threshold-ld b5",
         e_got: 7296,
         e_want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // onset-stereo f48: E 7296 vs 7349 (tol 46.7)
     KnownM6LdDivergence {
         tag: "onset-stereo f48 ch0 threshold-ld b5",
         e_got: 7296,
         e_want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     KnownM6LdDivergence {
         tag: "onset-stereo f48 ch1 threshold-ld b5",
         e_got: 7296,
         e_want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // stepdown-stereo f25: E 27 vs 2702 (tol 37.4)
     KnownM6LdDivergence {
@@ -758,7 +841,12 @@ pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
         tag: "fpe-mixed-pair-stereo f48 ch0 threshold-ld b5",
         e_got: 7296,
         e_want: 7349,
-        mech: "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=7, m_nm1=10, prev=57): FPE takes the branch (7350/2^7 = 57.42 > 57) and stores 57*2^7 = 7296; Q31 truncated compare (7350>>7 = 57, not > 57) keeps T = 7350"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 7349; shift branch at scaling 6 (m=7, m_nm1=10, prev=57): FPE compares 7349/2^7 = 57.41 > 57 and stores 57*2^7 = 7296; Q31 truncated compare 7349>>7 = 57, not > 57, keeps T = 7349",
     },
     // sine-stereo-44100 f45: E 27 vs 2702 (tol 37.4)
     KnownM6LdDivergence {
@@ -1171,7 +1259,12 @@ pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
         tag: "speech-clean-stereo f430 ch0 threshold-ld b36",
         e_got: 0,
         e_want: 36,
-        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 36; shift branch at scaling 6 (m=4, m_nm1=7, prev=0): FPE compares 36/2^7 = 0.28 > 0, stores 0, then the floor clamp round(36*MIN_REMAINING_F) = 0; Q31 truncated compare 36>>7 = 0, not > 0, keeps T = 36",
     },
     KnownM6LdDivergence {
         tag: "speech-clean-stereo f430 ch1 threshold-ld b35",
@@ -1183,7 +1276,12 @@ pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
         tag: "speech-clean-stereo f430 ch1 threshold-ld b36",
         e_got: 0,
         e_want: 36,
-        mech: "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37",
+        // Pre-correction mechanism string, retained verbatim (post-M6 independent
+        // review MAJOR-1, 2026-12-02). It cited the FPE lane's own pre-clamp
+        // value - one above the audited T - as though the comparison had been
+        // made on identical input:
+        // "shift-branch flip, scaling 6 (m=4, m_nm1=7, prev=0): FPE takes the branch (37/2^7 = 0.29 > 0), stores 0, then the floor clamp round(37*MIN_REMAINING_F) = 0; Q31 truncated compare (37>>7 = 0, not > 0) keeps T = 37"
+        mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 36; shift branch at scaling 6 (m=4, m_nm1=7, prev=0): FPE compares 36/2^7 = 0.28 > 0, stores 0, then the floor clamp round(36*MIN_REMAINING_F) = 0; Q31 truncated compare 36>>7 = 0, not > 0, keeps T = 36",
     },
 ];
 fn known_m6_value_divergence(
