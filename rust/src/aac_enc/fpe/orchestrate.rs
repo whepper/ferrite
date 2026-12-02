@@ -679,25 +679,24 @@ pub(super) fn process_pair(
     // --- MS energies (stereo element-level, `psy.rs:1008-1057`,
     // psy_main:1021-1037). ---
     let ms_out = if stereo {
-        // Re-map Q with current exponents (post everything). Reused scratch
-        // (full overwrite by the mapper).
-        energy::map_spectrum_to_q31_into(spec_l, m_l, &mut ws.ql_full);
-        energy::map_spectrum_to_q31_into(
-            spec_r_opt.as_deref().expect("stereo spectrum"),
-            m_r,
-            &mut ws.qr_full,
-        );
+        // M7.1 (FPE-7.1): native-f64 MS energies (`05` §6.6) from the
+        // physical spectra and each channel's block exponent. The Q31
+        // remap (`map_spectrum_to_q31_into`) is no longer on this path —
+        // the float kernel consumes the f64 spectrum directly.
+        let spec_r_ms = spec_r_opt.as_deref().expect("stereo spectrum");
         let calc_ld = rseq != WindowSequence::Short;
         let mut mid = Vec::with_capacity(n_win_r);
         let mut side = Vec::with_capacity(n_win_r);
         for w in 0..n_win_r {
-            let (mi, si, mil, sil) = energy::calc_ms_energies(
-                &ws.ql_full[w * wlen_r..(w + 1) * wlen_r],
-                &ws.qr_full[w * wlen_r..(w + 1) * wlen_r],
-                &ws.maxsc_l[w],
-                &ws.maxsc_r[w],
+            let (mi, si, mil, sil) = fpe_energy::calc_ms_energies_f(
+                &spec_l[w * wlen_l..(w + 1) * wlen_l],
+                &spec_r_ms[w * wlen_r..(w + 1) * wlen_r],
                 conf_r.offsets(),
                 active_l,
+                m_l,
+                m_r,
+                &ws.maxsc_l[w],
+                &ws.maxsc_r[w],
                 calc_ld,
             );
             mid.push(mi);
