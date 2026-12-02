@@ -51,6 +51,7 @@ mod m4_3_clip_cap;
 mod m4_4_threshold_spreading;
 mod m4_5_spread_energy;
 mod m5_pcm_floor;
+mod m6_preecho_state;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
