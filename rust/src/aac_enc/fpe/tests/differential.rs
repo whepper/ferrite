@@ -22,6 +22,24 @@
 
 use super::*;
 
+/// Pin the exact known-divergence census for one audited stream (owner
+/// movement dispositions 2026-12-01 / OD-8 2026-12-02; `audit.rs`
+/// test-only exact-match classification surface, gate active for every
+/// other row). `m6` is the OD-8-classified M6 row count; `total` is the
+/// full known-divergence census (M5 + M6 rows) for the stream.
+fn assert_known_divergences(s: &DiffStream, name: &str, m6: usize, total: usize) {
+    assert_eq!(
+        s.audit.m6_divergence_count(),
+        m6,
+        "{name}: exact M6 classified-divergence count (OD-8 2026-12-02)"
+    );
+    assert_eq!(
+        s.audit.known_divergences.len(),
+        total,
+        "{name}: exact known-divergence census (M5 + M6 rows)"
+    );
+}
+
 #[test]
 fn fresh_fpe_state_init_matches_q31() {
     // R-08 init gate: FpeChannel::new mirrors PsyChannel::new exactly
@@ -46,6 +64,7 @@ fn onset_stereo_long_short_transitions_and_stale_ms_ld() {
     // STOP-before/START-after resets (disabled/memorize-only frames), and
     // the stale-on-short MS-Ld readout on f24.
     let s = DiffStream::run_checked("onset-stereo");
+    assert_known_divergences(&s, "onset-stereo", 4, 4);
     assert!(s.seen(WindowSequence::Long), "onset: long frames");
     assert!(s.seen(WindowSequence::Start), "onset: START transition");
     assert!(s.seen(WindowSequence::Short), "onset: short frames");
@@ -66,6 +85,7 @@ fn stepdown_stereo_offset_transition() {
     // Stepdown: full sine -> silence at 0.5 s. START f0, SHORT f1
     // (grouping [1,3,3,1]), STOP f2, then long decay into silence.
     let s = DiffStream::run_checked("stepdown-stereo");
+    assert_known_divergences(&s, "stepdown-stereo", 26, 26);
     assert!(s.seen(WindowSequence::Start), "stepdown: START");
     assert!(s.seen(WindowSequence::Short), "stepdown: SHORT");
     assert!(s.seen(WindowSequence::Stop), "stepdown: STOP");
@@ -79,12 +99,16 @@ fn mono_transients_click_impulse_edge() {
     // attack repeat). Mono element path: no right channel, no MS output.
     for name in ["click-mono", "impulse-mono", "edge-mono"] {
         let s = DiffStream::run_checked(name);
+        let expected = if name == "click-mono" { 14 } else { 0 };
+        assert_known_divergences(&s, name, expected, expected);
         assert!(s.seen(WindowSequence::Long), "{name}: long frames");
     }
     // The click and edge fixtures are transient-rich: short frames must
     // occur (committed seq vectors: click f1, edge f3/f4).
     for name in ["click-mono", "edge-mono"] {
         let s = DiffStream::run_checked(name);
+        let expected = if name == "click-mono" { 14 } else { 0 };
+        assert_known_divergences(&s, name, expected, expected);
         assert!(s.short_frames >= 1, "{name}: short coverage");
     }
 }
@@ -102,6 +126,8 @@ fn sustained_tonal_and_noise() {
         "tonal-noise-stereo",
     ] {
         let s = DiffStream::run_checked(name);
+        let expected = if name == "sine-stereo" { 4 } else { 0 };
+        assert_known_divergences(&s, name, expected, expected);
         assert!(s.seen(WindowSequence::Long), "{name}: long coverage");
     }
 }
@@ -112,12 +138,19 @@ fn silence_and_near_silence() {
     // PCM-floor-dominated low-level content.
     for name in ["silence-stereo", "fpe-allzero-stereo"] {
         let s = DiffStream::run_checked(name);
+        assert_known_divergences(&s, name, 0, 0);
         assert!(s.seen(WindowSequence::Long), "{name}: long");
         assert!(!s.seen(WindowSequence::Short), "{name}: no attacks");
         assert_eq!(s.short_frames, 0, "{name}: all-long");
     }
     for name in ["quiet-sine-stereo", "fpe-near-silence-ramp-stereo"] {
         let s = DiffStream::run_checked(name);
+        let expected = if name == "fpe-near-silence-ramp-stereo" {
+            4
+        } else {
+            0
+        };
+        assert_known_divergences(&s, name, expected, expected);
         assert!(s.seen(WindowSequence::Long), "{name}: long coverage");
     }
 }
@@ -144,6 +177,7 @@ fn pow2_boundary_energies() {
     // power-of-two boundaries pressure the integer clz headroom analysis
     // and rescale shift knife edges (representation lane must stay exact).
     let s = DiffStream::run_checked("fpe-pow2-boundary-stereo");
+    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 4, 4);
     assert!(s.seen(WindowSequence::Long), "pow2: long coverage");
 }
 
@@ -153,6 +187,7 @@ fn mixed_silent_active_pair() {
     // joint minSpecShift/finalShift/tnsSpecShift with an asymmetric pair,
     // one-sided MS energies, and transitions against a zero partner.
     let s = DiffStream::run_checked("fpe-mixed-pair-stereo");
+    assert_known_divergences(&s, "fpe-mixed-pair-stereo", 2, 2);
     assert!(s.seen(WindowSequence::Start), "mixed pair: START");
     assert!(s.seen(WindowSequence::Short), "mixed pair: SHORT");
     assert!(s.seen(WindowSequence::Stop), "mixed pair: STOP");
@@ -163,8 +198,10 @@ fn mixed_silent_active_pair() {
 fn rate_44100_sine_and_onset() {
     // The second validated sample rate (different SFB widths).
     let s = DiffStream::run_checked("sine-stereo-44100");
+    assert_known_divergences(&s, "sine-stereo-44100", 30, 30);
     assert!(s.seen(WindowSequence::Long), "sine-44100: long");
     let s = DiffStream::run_checked("onset-stereo-44100");
+    assert_known_divergences(&s, "onset-stereo-44100", 30, 30);
     assert!(s.seen(WindowSequence::Start), "onset-44100: START");
     assert!(s.seen(WindowSequence::Short), "onset-44100: SHORT");
     assert!(s.seen(WindowSequence::Stop), "onset-44100: STOP");
@@ -184,6 +221,23 @@ fn real_music_and_speech() {
         "music-eroica-stereo",
     ] {
         let s = DiffStream::run_checked(name);
+        match name {
+            "speech-clean-stereo" => {
+                // 20 M6 rows (10 value + 10 Ld; report §5.1); no M5 rows.
+                assert_known_divergences(&s, name, 20, 20);
+            }
+            "speech-pauses-stereo" => {
+                // 4 M5 rows still classified at the M6 baseline
+                // (speech-pauses f252 ch0/ch1, value + Ld); no M6 rows.
+                assert_known_divergences(&s, name, 0, 4);
+                assert_eq!(
+                    s.audit.m5_divergence_count(),
+                    4,
+                    "{name}: exact M5 classified-divergence census at the M6 baseline"
+                );
+            }
+            _ => assert_known_divergences(&s, name, 0, 0),
+        }
         assert!(s.seen(WindowSequence::Long), "{name}: long coverage");
     }
 }
@@ -237,15 +291,37 @@ fn fpe31r1_full_corpus_energy_audit() {
     total.print_summary("full differential corpus");
     total.assert_clean("full differential corpus");
 
-    // M5 known-divergence classification (owner movement disposition,
-    // 2026-12-01, OD-4-precedent record; audit.rs test-only surface): exactly
-    // the 12 recorded rows (6 value + 6 Ld; 3 frames × 2 channels, report
-    // §5.8) are classified; the gate stays active for every other row.
+    // M5/M6 known-divergence classification (owner movement dispositions
+    // 2026-12-01 / OD-8 2026-12-02, OD-4-precedent records; audit.rs
+    // test-only surface). Exactly the 12 M5 rows were classified at the M5
+    // remediation (old assertion, retained verbatim:
+    // `assert_eq!(total.known_divergences.len(), 12, "exactly the 12
+    // recorded M5 known-divergence rows classified (6 value + 6 Ld); any
+    // other divergence still fails assert_clean")`). At the M6 baseline 8
+    // of those 12 rows moved back within `q31_tol` under the M6 pre-echo
+    // law; the remaining 4 (speech-pauses-stereo f252 ch0/ch1, value + Ld)
+    // still fail and still match the M5 exact-match classification. The
+    // OD-7-authorized M6 swap adds exactly the 138 recorded M6 rows
+    // (19 value + 119 Ld, report §5.1); any other divergence still fails
+    // assert_clean.
+    assert_eq!(
+        total.m5_divergence_count(),
+        4,
+        "exactly the 4 still-diverging recorded M5 known-divergence rows classified \
+         (speech-pauses f252 ch0/ch1, value + Ld); any other divergence still fails \
+         assert_clean"
+    );
+    assert_eq!(
+        total.m6_divergence_count(),
+        138,
+        "exactly the 138 recorded M6 known-divergence rows classified (19 value + \
+         119 Ld); any other divergence still fails assert_clean"
+    );
     assert_eq!(
         total.known_divergences.len(),
-        12,
-        "exactly the 12 recorded M5 known-divergence rows classified \
-         (6 value + 6 Ld); any other divergence still fails assert_clean"
+        142,
+        "exactly the 12-row M5 census re-recorded at M6: 4 M5 rows still classified \
+         plus the 138 M6 rows"
     );
 
     // Coverage floors: every vector class and every identity gate must have
@@ -493,11 +569,13 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
 #[test]
 fn fpe31r1_near_silence_and_pow2_boundary_cases() {
     let s = DiffStream::run_checked("fpe-near-silence-ramp-stereo");
+    assert_known_divergences(&s, "fpe-near-silence-ramp-stereo", 4, 4);
     assert!(
         s.audit.sentinels.long_b + s.audit.sentinels.grouped_b > 0,
         "near-silence sentinel classes reported"
     );
     let s = DiffStream::run_checked("fpe-pow2-boundary-stereo");
+    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 4, 4);
     assert!(
         s.audit.long_rescale.count + s.audit.short_rescale.count > 0,
         "pow2 rescale coverage"
