@@ -1,5 +1,16 @@
 # 06 — Encoder Integration Design
 
+> **AMENDED 2026-12-02 by OD-12 (default promotion) — historical text retained.**
+> This design document is preserved as written on 2026-11-16, including its
+> statements that `PsyEngineKind` defaults to `Q31` (§Date line, §1, §2, §8
+> table, §9). Those statements described the M2–M7 pre-promotion state and are
+> **SUPERSEDED** by the owner's OD-12 promotion decision of 2 December 2026:
+> `PsyEngineKind` now defaults to `Fpe`, `Encoder::new` preserves the caller's
+> selection, and Q31 remains the selectable numerical reference. See
+> [FPE-default-promotion-decision-2026-12-02.md](assessment/FPE-default-promotion-decision-2026-12-02.md)
+> and [STATUS.md](STATUS.md). The listening confirmation deferred by that
+> decision remains open under the pre-registered OD-11 protocol.
+
 Date: 2026-11-16. Constraint: the same downstream components serve both
 engines; no second quantizer/scalefactor-coder/rate-controller/bitstream;
 VBR-1..6 behaviour unchanged; AAC-LC format and public interface unchanged

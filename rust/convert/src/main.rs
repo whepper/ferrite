@@ -9,10 +9,10 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{
-    convert_file_with_format_tags_and_cover_art_vbr, CoverArtAction, CoverArtMode, CoverArtReport,
-    OutputFormat,
+    convert_file_with_format_tags_and_cover_art_vbr_and_engine, encoder_identification,
+    engine_label, CoverArtAction, CoverArtMode, CoverArtReport, OutputFormat,
 };
-use ferrite_aac::aac_enc::config::VbrMode;
+use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
 mod cli_progress;
 
@@ -23,9 +23,11 @@ const APP_NAME: &str = "aac-convert";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
-Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--cover-art embedded|external|both] [--no-tags]
+Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+                   [--cover-art embedded|external|both] [--no-tags]
                    <input.flac> <output>
-       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--recursive|--no-recursive] [--dry-run]
+       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+                   [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
                    <input-dir> <output-root>
@@ -46,6 +48,14 @@ VBR profile:
   --vbr 1..6     Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are the
                  upstream FDK AAC profiles; VBR-6 is the Ferrite default
                  (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
+
+Psychoacoustic engine:
+  --engine fpe   Floating-point psychoacoustic engine (FPE) - default
+  --engine q31   Q31 fixed-point engine (selectable numerical reference)
+Both engines are production-supported. Every M4A file records the encoder
+identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
+independent of --no-tags. ADTS has no metadata container, so for ADTS output
+the identity appears only in this tool's summary line.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -147,6 +157,23 @@ fn parse_vbr(value: &OsStr) -> Result<VbrMode, CliError> {
     })
 }
 
+/// Parse `--engine fpe|q31`.
+///
+/// Both engines stay explicitly selectable; the omitted flag resolves to the
+/// library default, which is FPE since the OD-12 promotion.
+fn parse_engine(value: &OsStr) -> Result<PsyEngineKind, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--engine requires fpe or q31".into()))?;
+    match text.to_ascii_lowercase().as_str() {
+        "fpe" => Ok(PsyEngineKind::Fpe),
+        "q31" => Ok(PsyEngineKind::Q31),
+        other => Err(CliError::Usage(format!(
+            "invalid --engine value: {other} (expected fpe or q31)"
+        ))),
+    }
+}
+
 fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
     let text = value
         .to_str()
@@ -167,6 +194,7 @@ fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
 struct Cli {
     explicit_format: Option<OutputFormat>,
     vbr_mode: VbrMode,
+    engine: PsyEngineKind,
     recursive: Option<bool>,
     dry_run: bool,
     skip_existing: bool,
@@ -189,6 +217,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut no_tags = false;
     let mut cover_art = CoverArtMode::Embedded;
     let mut vbr_mode = VbrMode::Vbr6;
+    let mut engine = PsyEngineKind::default();
     let mut jobs = None;
     let mut verbose = false;
     let mut quiet = false;
@@ -281,6 +310,20 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     index += 1;
                     continue;
                 }
+                Some("--engine") => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or_else(|| CliError::Usage("--engine requires fpe or q31".into()))?;
+                    engine = parse_engine(value)?;
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--engine=") => {
+                    engine = parse_engine(OsStr::new(&value["--engine=".len()..]))?;
+                    index += 1;
+                    continue;
+                }
                 Some("--jobs") => {
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
@@ -329,6 +372,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     Ok(Some(Cli {
         explicit_format,
         vbr_mode,
+        engine,
         recursive,
         dry_run,
         skip_existing,
@@ -442,18 +486,20 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     let format = cli
         .explicit_format
         .unwrap_or_else(|| OutputFormat::from_output_path(&cli.output));
-    let (summary, diagnostics, cover_reports) = convert_file_with_format_tags_and_cover_art_vbr(
-        &cli.input,
-        &cli.output,
-        format,
-        !cli.no_tags,
-        cli.cover_art,
-        cli.vbr_mode,
-    )
-    .map_err(|error| CliError::Conversion {
-        input: cli.input.clone(),
-        error,
-    })?;
+    let (summary, diagnostics, cover_reports) =
+        convert_file_with_format_tags_and_cover_art_vbr_and_engine(
+            &cli.input,
+            &cli.output,
+            format,
+            !cli.no_tags,
+            cli.cover_art,
+            cli.vbr_mode,
+            cli.engine,
+        )
+        .map_err(|error| CliError::Conversion {
+            input: cli.input.clone(),
+            error,
+        })?;
     for warning in &diagnostics.warnings {
         eprintln!("warning: {}: {warning}", cli.input.display());
     }
@@ -467,7 +513,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         profile.stereo_total_bitrate()
     };
     println!(
-        "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth)",
+        "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth, encoder {})",
         cli.input.display(),
         cli.output.display(),
         summary.encoded_frames,
@@ -475,7 +521,8 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         format,
         cli.vbr_mode,
         nominal,
-        profile.bandwidth_hz()
+        profile.bandwidth_hz(),
+        encoder_identification(cli.engine)
     );
     Ok(())
 }
@@ -555,6 +602,7 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         cover_art: cli.cover_art,
         jobs,
         vbr_mode: cli.vbr_mode,
+        engine: cli.engine,
     };
 
     let start = std::time::Instant::now();
@@ -604,15 +652,16 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
     };
     if !cli.quiet {
         let workers = jobs_label(jobs);
+        let engine = engine_label(cli.engine);
         if cli.dry_run {
             println!(
-                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, dry-run, {workers}",
+                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}, dry-run, {workers}",
                 plan.entries.len(),
                 cli.vbr_mode,
             );
         } else {
             println!(
-                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {workers}",
+                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}, {workers}",
                 plan.entries.len(),
                 cli.vbr_mode,
             );

@@ -48,6 +48,7 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 |---|---|
 | Codec | AAC-LC |
 | Profiles | VBR-1 through VBR-6 (VBR-6 default) |
+| Psychoacoustic engine | FPE (floating-point, default) and Q31 (fixed-point, selectable numerical reference) |
 | Sample rates | 44.1 kHz and 48 kHz |
 | Channels | Mono and stereo |
 | PCM input | 16-bit signed PCM |
@@ -58,6 +59,8 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 Ferrite does not currently resample, downmix, or change channel layouts. Other sample rates, channel layouts, and input bit depths are rejected. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 is an additional Ferrite profile. See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
+
+The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. Every M4A file records `Ferrite <version> (<engine>)` in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol.
 
 ### Supported platforms
 
@@ -125,6 +128,9 @@ Useful options:
 ```sh
 # Select an encoder profile
 aac-convert --vbr 5 "track.flac" "track.m4a"
+
+# Select the Q31 fixed-point engine (FPE is the default)
+aac-convert --engine q31 "track.flac" "track.m4a"
 
 # Limit parallel workers
 aac-convert --jobs 4 "music/" "converted/"
