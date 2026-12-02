@@ -182,13 +182,42 @@ conflict presented to the owner rather than resolved.
 
 **OD-10 authorizes measurement and its archive, not acceptance.** The metrics phase's
 **objective** half is delivered by the report below; the **listening** phase remains
-outstanding. This section closes no gate, accepts no milestone, authorizes no
+outstanding. *(2 December 2026: the listening phase's **preparation** is now registered
+under OD-11 — see the phase-3 section below; no trials have been run.)* This section
+closes no gate, accepts no milestone, authorizes no
 implementation, and does not promote the FPE engine.
 
 | Artifact | Path | Status / authority |
 |---|---|---|
 | FPE vs Q31 objective metrics report (OD-10) | [evidence/post-m6/FPE-OD10-objective-metrics-report-2026-12-02.md](evidence/post-m6/FPE-OD10-objective-metrics-report-2026-12-02.md) | **EVIDENCE — OBJECTIVE MEASUREMENTS COMPLETE; NOT ACCEPTANCE, NOT A GATE CLOSURE, NOT IMPLEMENTATION AUTHORIZATION** — 162 matched FPE/Q31 operating points (27 differential-corpus items × 6 VBR points, mono/stereo × 44.1/48 kHz) through the production `Encoder` path with the independent `aac-dec` of the decode-validation job; two complete runs with **0 hash and 0 non-timing-metric differences**. Findings: FPE and Q31 are **statistically distinguishable and practically indistinguishable** on objective quality at matched settings — SNR FPE−Q31 median **0.000 dB**, mean −0.0043 dB (sd 0.240, n=150, Wilcoxon p=1.0e−2); segmental-SNR mean −0.021 dB; actual bitrate median **−0.032 kbps (−0.07 %)**, 90/162 smaller; encode wall-clock **+1.60 %** median (p=4e−15); 18/162 bitstreams byte-identical between lanes, 45/162 decode identically (incl. 27 with a different bitstream but identical decoded PCM, FPE never larger). Worst cases are item-localised and ≤1.25 dB in either direction and fall on the items carrying the audit harness's recorded threshold/Ld divergence (median \|ΔSNR\| 25× higher on those items), in both directions: the §7 round-vs-truncate law drives the net bitrate reduction, the M6 shift-branch-flip law drives the largest \|ΔSNR\| items. Audit harness (unmodified tests, same baseline): 2 662 frames, energy fail=0 in every class, Ld threshold n=237 641 with 121 failures all inside the classified surface, **142 classified divergence rows = M5 4 + M6 138** (21 value + 121 Ld), threshold max \|Δ\|=512 LSB, widenings 48 propagated-bound / 130 outside `q31_tol` alone / 150 pre-echo. Q31 remains the production default and numerical reference. **Rev 2** (2026-12-02) corrects two measurement-description statements only — the audited 120 identical-input / 18 compound shift-branch split, and the measured segmental-SNR clamp census — with every result, hash, metric and run file unchanged (Rev 1 was `b30230e02e3ad2ffa8c7e52f8b73cf8a497eadaddf992b0d792c7b584ef88b40`). SHA-256: `fb89555cd30477bb23724d1b252cba0e516e00992b2037090d35669d3e2534a8`. |
 | OD-10 evidence archive | [Private workbench, batch 4](https://github.com/whepper/ferrite-fpe-workbench/tree/archive/od10-post-m6-metrics-2026-12-02/artifacts/evidence/2026-12-02-od10-post-m6-metrics) | **PRIVATE ARCHIVE — raw CSV/JSON, harness source, audit logs, both runs, `MANIFEST-sha256.txt`** — branch `archive/od10-post-m6-metrics-2026-12-02` (workbench batch 4; base batch-3 tip `9c5ef52`). Contains the 324-row per-cell records of both runs, the 142 parsed audit-harness divergence rows, the harness (`path` dependency on a scratch copy of `rust/` whose only delta is one added line, `harness/ferrite-patch.diff`, recorded) and `env/environment.txt`. Recorded deviations: the ~19 MB of ADTS bitstreams and the 9 MB harness binary are identified by SHA-256 / build command rather than archived. The report is byte-identical to the registered copy above (same SHA-256); the registered copy is at the public path, where the report's relative links resolve. Not part of the public tree. |
+
+## Post-M6 bundle — phase 3 controlled listening test preparation (OD-11, 2 December 2026)
+
+**OD-11 was granted 2 December 2026 by explicit owner statement in the project
+conversation** (the owner's OD-11 tasking message: *"Post-M6 bundle phase 3, controlled
+listening test, preparation under OD-11 (granted in the project conversation; record it
+per the OD-4 precedent citing that explicit owner statement)"*), recorded per the
+**OD-4 precedent** — an explicit owner statement in the project conversation, bounded by
+the recorded scope, registered in this repository. The statement assigned **post-M6
+bundle phase 3 — controlled listening test, preparation only**, bounded by: the public
+repository read-only except this documentation registration (branch + pull request, not
+merged by the implementing agent); the preparation artifacts archived in the private
+workbench; **no listener trials run by the preparing agent and no listener results
+analyzed in the preparing session**; **Q31 remaining the production default**; no
+production, test, pin, monitor, tolerance or CI file touched; the four untracked WP1/WP2
+working reports untouched; no reset, clean, force-checkout or stash operation; and any
+conflict presented to the owner rather than resolved.
+
+**OD-11 authorizes preparation and its archive only — not acceptance, not a gate
+closure, not implementation authorization, and not a perceptual claim.** The listening
+phase's trials and analysis remain outstanding; this section closes no gate, accepts no
+milestone, and does not promote the FPE engine.
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| FPE vs Q31 controlled listening test protocol (OD-11) | [evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md](evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md) | **PRE-REGISTERED 2026-12-02 — PREPARATION ONLY; NO TRIALS RUN, NO RESULTS EXIST OR ANALYZED** — ABX, double-blind, FPE vs Q31 at identical settings through the production `Encoder` path; six conditions chosen from the OD-10 matrix (C1/C2 the two largest \|ΔSNR\| at their operating point, C3/C4 the most typical music/speech items at the mid VBR-3 point, C5 the 192 kbps stereo class at VBR-6, C6 the 40 kbps stereo point at VBR-1), each with item, rate, channels and VBR point stated explicitly; 16 trials per condition per listener with randomized order and randomized X, files identified only by opaque codes; sealed code→lane key whose SHA-256 `de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9` is published before any trial and revealed only after all trials are submitted; pre-registered success criterion (per-listener binomial p < 0.05 at ≥ 13/16 correct, pooled across listeners by Fisher's method, equivalence claim requires pooled p > 0.05 AND no listener distinguishing any condition; both outcomes stated as findings either way). SHA-256: `b046468d2412d9ce19359598b5f5dc35e9bb797864cca3665cf91176b9297662`. |
+| OD-11 preparation archive | [Private workbench, batch 5](https://github.com/whepper/ferrite-fpe-workbench/tree/archive/od11-post-m6-listening-prep-2026-12-02/artifacts/evidence/2026-12-02-od11-post-m6-listening-prep) | **PRIVATE ARCHIVE — protocol, encode harness + two byte-identical runs (all 12 cells hash-match the OD-10 runs, 24/24 comparisons), ABX file sets with SHA-256 manifests, sealed key, offline player + selftest log, blank results template, env** — branch `archive/od11-post-m6-listening-prep-2026-12-02` (workbench batch 5; base batch-4 tip `0723011`). The protocol copy there is byte-identical to the registered copy above (same SHA-256). Not part of the public tree. |
 
 ## Canonical structure for new M4 artifacts
 
