@@ -13,4 +13,10 @@
 1. Numerically-identical SIMD (SIMD multiply + scalar accumulation) — no gate change, partial speedup.
 2. Owner-authorized tolerance relaxation in `a4_precision_corpus` — gate change.
 
+**Option 1 measured (same date) — NOT WORTH LANDING.** Standalone micro-benchmark over the typical AAC band-width profile (51 bands, 888 lines, 2M iterations, `aarch64-apple-darwin`): scalar 247.6 ms; SIMD-multiply + scalar-sum 293.1 ms (1.18× slower); chunked SIMD reduction 286.9 ms (1.16× slower). `-C target-cpu=native` preserves the ordering (1.12× / 1.10× slower). Short band widths (4–32 lines) make SIMD overhead dominate; the scalar loop is already well optimized.
+
+**Landed instead (bit-identical, no gate change):** `pow2` in `energy.rs` now builds the normal power-of-two from its IEEE-754 exponent bits (`f64::from_bits(((exp + 1023) as u64) << 52)`) instead of `2f64.powi`. Identical values for `[-1022, 1023]`; removes a function call. Validated on the full differential harness (same 385/7/10; `a4_precision_corpus` green; `production_baseline` 2/2 byte-identical).
+
+**Conclusion:** the energy-loop SIMD lever is closed as measured-not-beneficial. The remaining real performance work is M7 (delete Q31 delegation).
+
 **Constraints honored:** no production_baseline pin movement; no harness/test weakening; no tolerance change; licensing check + `git diff --check` clean.

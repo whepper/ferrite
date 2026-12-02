@@ -61,6 +61,12 @@ Close the five open items identified in the review, in increasing order of risk,
   2. **Owner-authorized tolerance relaxation**: update `a4_precision_corpus`'s exact-equality to a ±1-LSB tolerance. This is a gate change and must not be done unilaterally.
 - Recommendation: pursue option 1 first (no gate change, partial speedup); option 2 only if the measured gain from option 1 is insufficient. The dominant perf lever (deleting Q31 delegation, Phase A.3 / M7) is unaffected.
 
+**B.4 Option 1 measured 2026-12-03 — NOT WORTH LANDING.**
+- Standalone micro-benchmark over the typical AAC band-width profile (51 bands, 888 lines, 2M iterations; `aarch64-apple-darwin`): scalar `+= x*x` 247.6 ms; SIMD-multiply + scalar-sum 293.1 ms (**1.18× slower**); chunked SIMD reduction 286.9 ms (**1.16× slower**). With `-C target-cpu=native` the same ordering holds (1.12× / 1.10× slower).
+- Reason: AAC band widths are short (mostly 4–32 lines), so SIMD setup/store/remainder overhead dominates; the scalar loop is already well optimized by LLVM.
+- **Landed instead (bit-identical, no gate change):** `pow2` in `energy.rs` now constructs the normal power-of-two directly from its IEEE-754 exponent bits (`f64::from_bits(((exp + 1023) as u64) << 52)`) instead of calling `2f64.powi`. Identical values across the whole `[-1022, 1023]` range; removes a function call. Validated on the full differential harness (same 385/7/10; `a4_precision_corpus` green; `production_baseline` 2/2 byte-identical).
+- **Conclusion:** the energy-loop SIMD lever is closed as measured-not-beneficial. The remaining real performance work is M7 (delete Q31 delegation), not micro-optimization of the energy sums.
+
 **B.3 Landing.**
 - Land only if B.2 passes. Update `docs/fpe/STATUS.md` with measured results.
 

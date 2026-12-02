@@ -73,13 +73,18 @@ use super::output::fraction_to_stored;
 /// Exact power-of-two scaling for the small exponents of the fraction
 /// domain. Every value produced here is a normal f64 power of two, so the
 /// multiplication in the kernels below is exact (`05` §1.4).
+///
+/// Phase B (bit-identical optimization): construct the IEEE-754 normal
+/// power-of-two directly from its exponent bits instead of calling
+/// `2f64.powi` — identical results for the whole `[-1022, 1023]` range
+/// (bias 1023, mantissa zero), no function call, no branch.
 #[inline]
 fn pow2(exp: i32) -> f64 {
     debug_assert!(
         (-1022..=1023).contains(&exp),
         "FPE energy: power-of-two exponent {exp} outside normal f64 range"
     );
-    2f64.powi(exp)
+    f64::from_bits(((exp + 1023) as u64) << 52)
 }
 
 /// Rescale-stage band energy in the FPE fraction domain (`docs/fpe/05` §6.1).
