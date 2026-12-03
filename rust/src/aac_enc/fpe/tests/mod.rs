@@ -56,6 +56,7 @@ mod m7_1_ms_energies;
 mod m7_2_grouping;
 mod m7_3_tns_integration;
 mod m7_4_output_ld;
+mod m8_numerical_safety;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
