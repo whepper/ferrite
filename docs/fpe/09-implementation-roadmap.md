@@ -6,6 +6,13 @@ architecture (`04`), translation spec (`05`), integration (`06`), validation
 reference functions so a coding model needs no architectural rediscovery.
 Delegation rules and report format: `11`.
 
+**Amendment (2026-12-03, OD-24):** the task text below is the historical
+roadmap (written 2026-11-16). OD-12 (2 December 2026) promoted **FPE to the
+production default**; Q31 remains the selectable numerical reference. Where
+this document says "default Q31" / "default still Q31" / "default Q31 (G9)",
+read "FPE default since OD-12; Q31 selectable reference". The historical text
+is retained unchanged for provenance.
+
 ## Incremental strategy (recommended)
 
 Build the FPE **orchestration + representation lane + pass-through assembly**

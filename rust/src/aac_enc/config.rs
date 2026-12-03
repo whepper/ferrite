@@ -561,8 +561,9 @@ impl EncoderConfig {
 
     /// Builder: return a copy with an explicit psychoacoustic engine
     /// (additive, mirrors [`EncoderConfig::with_vbr_mode`]; FPE planning
-    /// `docs/fpe/06` §2). Default remains Q31; FPE is independently
-    /// selectable for differential testing.
+    /// `docs/fpe/06` §2). The default is **FPE** (production default since
+    /// OD-12); Q31 remains independently selectable as the numerical
+    /// reference.
     ///
     /// **Unstable:** test-selectable from M1/M2; documented, stable public
     /// exposure happens at M8 after Stage-1 validation.
@@ -571,7 +572,8 @@ impl EncoderConfig {
         Self { psy_engine, ..self }
     }
 
-    /// Selected psychoacoustic engine (default Q31).
+    /// Selected psychoacoustic engine (default FPE since OD-12; Q31 is the
+    /// selectable numerical reference).
     ///
     /// **Unstable:** see [`EncoderConfig::with_psy_engine`].
     #[doc(hidden)]

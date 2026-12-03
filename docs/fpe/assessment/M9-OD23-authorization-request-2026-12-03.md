@@ -11,7 +11,7 @@ M9 is a measurement/audit/docs milestone (`09` §M9): no production change unles
 - **FPE-9.1 A/B performance** — FPE vs Q31 on the committed WAV fixtures at VBR-5/VBR-6, using the benchmark example with an engine selector; report paired encode-time deltas and the allocation notes.
 - **FPE-9.2 Final audit** — Q31 kernel history (only visibility/bit-identical edits), default engine (FPE per OD-12; Q31 selectable reference), no downstream/manifest/dependency change.
 - **FPE-9.3 Risk register** — update `10` with measured outcomes; close resolved risks.
-- **FPE-9.4 Independent review** — an independent AI model review of the M9 measurement/audit (the owner has substituted AI review for the listening trials; recorded as non-perceptual, non-acceptance).
+- **FPE-9.4 Independent review** — an independent AI model review of the M9 measurement/audit (the owner requested an AI review; the OD-11 listening trials are a separate track and remain outstanding; recorded as non-perceptual, non-acceptance).
 
 **Test/benchmark-only change:** add `AAC_WAV_ENGINE=fpe|q31` and `AAC_WAV_SKIP_PINS=1` to `rust/examples/aac_bench_wav.rs` (benchmark example, not production).
 
