@@ -58,8 +58,6 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 
 Ferrite does not currently resample, downmix, or change channel layouts. Other sample rates, channel layouts, and input bit depths are rejected. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
-**Library versus converter sample-rate handling.** `aac-convert` accepts only 44.1 kHz and 48 kHz and rejects every other rate. The lower-level `ferrite-aac` configuration (`EncoderConfig`, inherited from the FDK AAC configuration surface) is wider: it accepts twelve rates (8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200 and 96000 Hz), and the ADTS layer can signal them. Only 44.1 kHz and 48 kHz are validated and supported. The other ten rates are accepted by the library configuration but are untested, so treat any output at those rates as experimental.
-
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 is an additional Ferrite profile. See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
 The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. Every M4A file records `Ferrite <version> (<engine>)` in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol.
