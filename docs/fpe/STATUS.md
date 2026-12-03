@@ -466,6 +466,10 @@ independently of this re-record. Test-only; result 35/35 green.
 - **OD-14 (Phase A) GRANTED and IMPLEMENTED.** Debug-only assertions in `rust/src/aac_enc/fpe/thresholds.rs`: round-trip check in `FpePreEchoState::from_stored`, size check in `FpePreEchoState::new`. The `apply_pcm_floor_f` and `control` length asserts were removed after validation (false positives — zip truncation matches Q31). Phase A.3 (M6 holder re-type) deferred to M7. Validation on the merged FPE-default baseline: focused 381/7/10, Tier-A 761/0/12, production_baseline 2/2, licensing + diff-check clean. No behavior change.
 - **OD-15 (Phase B SIMD) GRANTED — OUTCOME: NOT LANDED.** NEON/AVX2 chunked-reduction `sumsq` wired into both energy kernels; reverted to scalar after `precision::a4_precision_corpus` failed (1 stored-LSB difference from summation order). Option 1 (SIMD-multiply + scalar-sum) measured 1.10–1.18× slower at typical band widths, so it was not landed either. Landed instead: bit-identical `pow2` exponent-bit construction in `energy.rs`. No pin/harness/tolerance change.
 
+## M7 — OD-16 authorization request (3 December 2026)
+
+- **REQUEST REGISTERED; OD-16 GRANTED FOR M7.1 ONLY.** [M7 OD-16 request](assessment/M7-OD16-authorization-request-2026-12-03.md) proposes the full-orchestration M7 scope (FPE-7.1 MS energies; FPE-7.2 grouping + grouped MS-Ld; FPE-7.3 TNS integration; FPE-7.4 output assembly), decomposed into four bounded sub-milestones per the one-call-site precedent. OD-16 was granted for **M7.1 float MS energies** only; M7.2–M7.4 remain unauthorized. Production allowlist for M7.1: `fpe/energy.rs`, `fpe/orchestrate.rs`; test-only `fpe/tests/`. Q31 remains the selectable numerical reference.
+
 ## M7.1 — OD-16 float MS energies (3 December 2026)
 
 - **OD-16 GRANTED for M7.1 only** by explicit owner statement in the project conversation (recorded per the OD-4 precedent; bounded by the [M7 OD-16 request](assessment/M7-OD16-authorization-request-2026-12-03.md), PR #39). Scope: float MS energies (`fpe::energy::calc_ms_energies_f`, `05` §6.6/§6.8) + call-site swap in `fpe/orchestrate.rs`; test-only `m7_1_ms_energies.rs`.
