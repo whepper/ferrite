@@ -16,7 +16,8 @@ Benchmark: `rust/examples/aac_bench_wav.rs` with the `AAC_WAV_ENGINE=fpe|q31` se
 
 - **H-1 finding confirmed:** the VBR-5 result is **not evidence-grade** — the sign flips with arm order, consistent with a cold-first-arm/thermal confound. The earlier report's VBR-5 +2.22 % was not reproduced and is **withdrawn**.
 - VBR-6 is stable at −0.73 % in both orders for this sample, but 5 items × 15 reps is still far below the `08` §3.2 fixed-sample design.
-- **G6 status: NOT EVALUATED** (not "inconclusive" — the formal §3.2 CI was not run). No G6 pass is claimed. The pre-M7 OD-10 baseline was +1.60 % over 162 operating points.
+- **Formal G6 (OD-25, separate pre-registered run):** see [`M9-G6-formal-result-2026-12-03.md`](M9-G6-formal-result-2026-12-03.md) — n=30 pre-registered pairs, **median −0.0486 %, 95 % CI [−0.5707 %, +0.1365 %] → G6 PASS** (upper bound ≤ +2 %). This supersedes the preliminary probe for the G6 decision.
+- **G6 status: PASS on the formal pre-registered run** (VBR-6 workload). The preliminary arm-order probe above is retained as the pilot/variability evidence; its VBR-5 +2.22 % estimate remains withdrawn.
 - The FPE output is not bit-identical to the Q31 arm (M4–M7 documented value differences), so encode-time comparisons include different decision paths — a throughput probe, not a like-for-like arithmetic comparison.
 
 ### Allocation audit (OD-24/M-2, coarse)
@@ -47,10 +48,14 @@ The FPE arm allocates ~2.6 % more calls and ~1.4–1.5 % more bytes than Q31 in 
 - R-01 (Q31 intact): retained, evidence = the audit above; only visibility/bit-identical edits.
 - R-06/R-07/R-09/R-10 (state/pair/grouping): retained, mitigated by the M5/M6/M7 suites and the differential harness.
 - R-11/R-12 (reference testing/validation): retained; Tier-B still BLOCKED; the table no longer claims G1–G5 pass.
-- R-13 (performance): **NOT EVALUATED**; the OD-24 re-measurement is recorded as a range, not a G6 result; attribution profiling not executed.
+- R-13 (performance): **G6 PASS** on the OD-25 formal pre-registered run (n=30, median −0.0486 %, 95 % CI [−0.5707 %, +0.1365 %]); attribution profiling remains not executed (residual).
 - R-14 (memory/allocation): retained, coarse allocator evidence added (+2.6 % calls, +1.4–1.5 % bytes).
 - R-19 (M2 pass-through): closed by M3+ (the value lane is float; the pass-through contract no longer applies).
 
+## 3a. C↔FPE Tier-B attempt (2026-12-03)
+
+Attempted per OD-25: `FDK_REF_DIR` is unset, no reference checkout is present in the documented locations, the repository has no `cpp/` tree, and `AAC_DEC_BIN` is unset. `run-reference-validation.sh` requires `--ref-dir`; without it Tier-B cannot run. **G1/G2 remain BLOCKED** — no pass is claimed. This is an environment/reference-availability limitation, not an implementation finding.
+
 ## 4. Boundary
 
-No production change. G6 is **not evaluated** (the formal §3.2 CI was not run); the earlier point estimates are superseded by the OD-24 re-measurement. The independent AI review is G8-partial, not acceptance. The OD-11 listening trials and owner acceptance remain outstanding.
+No production change. G6 PASS on the formal pre-registered run. C↔FPE Tier-B remains BLOCKED (reference unavailable). The independent AI review is G8-partial, not acceptance. The OD-11 listening trials and owner acceptance remain outstanding.
