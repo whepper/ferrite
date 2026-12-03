@@ -20,7 +20,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType, VbrMode, FRAME_LENGTH};
+use ferrite_aac::aac_enc::config::{
+    EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+};
 use ferrite_aac::aac_enc::encoder::Encoder;
 
 const CHUNK_FRAMES: usize = 8_000;
@@ -167,7 +169,7 @@ fn check_adts(bytes: &[u8], want_frames: usize, label: &str) {
     assert_eq!(frames, want_frames, "{label}: frame count");
 }
 
-fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
+fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins: bool) -> Run {
     let cfg = EncoderConfig::new(
         fixture.sample_rate,
         fixture.channels as u32,
@@ -175,7 +177,8 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
         TransportType::Adts,
     )
     .expect("benchmark config")
-    .with_vbr_mode(vbr);
+    .with_vbr_mode(vbr)
+    .with_psy_engine(engine);
     let t0 = Instant::now();
     let mut enc = Encoder::new(cfg).expect("Encoder::new");
     let init_ns = t0.elapsed().as_nanos();
@@ -201,11 +204,15 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
     let want_frames = (fixture.samples + ENCODER_DELAY).div_ceil(FRAME_LENGTH);
     check_adts(&out, want_frames, fixture.name);
     let hash = fnv1a64(&out);
-    if let Some(want) = fixture.expected_bytes {
-        assert_eq!(out.len(), want, "{}: byte total", fixture.name);
-    }
-    if let Some(want) = fixture.expected_hash {
-        assert_eq!(hash, want, "{}: ADTS hash", fixture.name);
+    // The committed pins are the FPE-default output (OD-12). For the Q31
+    // A/B arm, skip the assertions (the values are printed by the caller).
+    if engine == PsyEngineKind::Fpe && !skip_pins {
+        if let Some(want) = fixture.expected_bytes {
+            assert_eq!(out.len(), want, "{}: byte total", fixture.name);
+        }
+        if let Some(want) = fixture.expected_hash {
+            assert_eq!(hash, want, "{}: ADTS hash", fixture.name);
+        }
     }
     Run {
         init_ns,
@@ -257,6 +264,16 @@ fn parse_vbr(raw: Option<String>) -> Result<VbrMode, String> {
     }
 }
 
+/// Engine selector: `AAC_WAV_ENGINE=fpe|q31`. Unset defaults to FPE (the
+/// production default since OD-12); `q31` is the selectable reference arm.
+fn parse_engine(raw: Option<String>) -> Result<PsyEngineKind, String> {
+    match raw.as_deref() {
+        None | Some("fpe") => Ok(PsyEngineKind::Fpe),
+        Some("q31") => Ok(PsyEngineKind::Q31),
+        Some(other) => Err(format!("AAC_WAV_ENGINE must be fpe or q31 (got {other:?})")),
+    }
+}
+
 fn main() {
     let vbr = match parse_vbr(std::env::var("AAC_WAV_VBR").ok()) {
         Ok(mode) => mode,
@@ -274,6 +291,14 @@ fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
+    let skip_pins = std::env::var("AAC_WAV_SKIP_PINS").ok().as_deref() == Some("1");
+    let engine = match parse_engine(std::env::var("AAC_WAV_ENGINE").ok()) {
+        Ok(engine) => engine,
+        Err(msg) => {
+            eprintln!("aac_bench_wav: {msg}");
+            std::process::exit(2);
+        }
+    };
 
     let pins = match vbr {
         VbrMode::Vbr5 => &VBR5_PINS,
@@ -315,7 +340,7 @@ fn main() {
     fixtures.push(long);
 
     println!(
-        "WAVBENCH_CONFIG\tprofile={}\tarch={}\tos={}\treps={reps}\twarmups={warmups}\tfixtures={}\tvbr={vbr}",
+        "WAVBENCH_CONFIG\tprofile={}\tarch={}\tos={}\treps={reps}\twarmups={warmups}\tfixtures={}\tvbr={vbr}\tengine={engine:?}",
         if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -328,7 +353,7 @@ fn main() {
 
     for _ in 0..warmups {
         for f in &fixtures {
-            let _ = encode_once(f, vbr);
+            let _ = encode_once(f, vbr, engine, skip_pins);
         }
     }
 
@@ -336,7 +361,7 @@ fn main() {
     let mut derived: Option<(usize, u64)> = None;
     for rep in 0..reps {
         for (index, f) in fixtures.iter().enumerate() {
-            let run = encode_once(f, vbr);
+            let run = encode_once(f, vbr, engine, skip_pins);
             if f.expected_bytes.is_none() {
                 match derived {
                     None => derived = Some((run.bytes, run.hash)),

@@ -315,3 +315,23 @@ coverage claims:
 - Pure-float headroom decisions (would remove integer repr-lane work).
 - Any optimization that changes numerics or the model.
 - Multithreading (no demonstrated requirement; non-goal).
+## 8. M9 preliminary A/B measurement (2026-12-03)
+
+A benchmark-only engine selector (`AAC_WAV_ENGINE=fpe|q31`) was added to
+`rust/examples/aac_bench_wav.rs`. Preliminary paired medians on the committed
+48 kHz fixtures (5 rows, 15 reps, 2 warmups; `AAC_WAV_SKIP_PINS=1` for the FPE
+arm because the example's pins predate the OD-12 default flip):
+
+| VBR | paired median encode Δ (FPE vs Q31) |
+|---|---|
+| VBR-6 | −0.47 % |
+| VBR-5 | +2.22 % |
+
+The points disagree in sign and the per-fixture spread is ±2–4 %, consistent
+with noise at this sample size. The pre-M7 OD-10 baseline was +1.60 % median
+across 162 operating points. **This is not a G6 pass:** `08` §3.2's
+fixed-sample paired design with a predeclared N and the 95 % CI of the median
+was not executed. G6 remains **preliminary / inconclusive**; a formal run is
+an outstanding owner decision. The benchmark example's VBR pins are stale
+relative to the FPE default and should be refreshed in a follow-up
+(benchmark-only, not production).

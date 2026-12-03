@@ -503,3 +503,11 @@ independently of this re-record. Test-only; result 35/35 green.
 - **Independent review (2026-12-03):** [independent AI model review](assessment/M8-independent-review-2026-12-03.md) — **PASS WITH FINDINGS**, no BLOCKER, 2 HIGH (M7.1 call-site unguarded; M8 G3 overclaim), 6 MEDIUM, 7 LOW, 2 INFO. **Not human/organizational approval, not acceptance.**
 - **OD-22 remediation (test/docs only, granted 3 December 2026)** applied: H-1 test-only MS-lane dispatch counter asserted by the differential harness (a Q31 call-site revert now fails); M8 gate labels qualified; M8 property-test non-vacuity added; review artifact registered; M7.1 report header corrected; stale FPE module docs refreshed; M7.3 LFE/D-022 coverage recorded; M7.4 exact-floor case added.
 - **Boundary:** no production arithmetic/Q31/tolerance/pin/CI/monitor change. M9 and the OD-11 listening trials remain outstanding.
+
+## M9 — OD-23 performance evaluation and final audit (3 December 2026)
+
+- **OD-23 GRANTED (bounded)** by explicit owner statement in the project conversation ("Merged. Let's do M9"), recorded per the OD-4 precedent; bounded by the [M9 OD-23 request](assessment/M9-OD23-authorization-request-2026-12-03.md).
+- **A/B performance (preliminary, not formal G6):** benchmark-only `AAC_WAV_ENGINE=fpe|q31` selector added to `examples/aac_bench_wav.rs`; paired medians on 5 rows × 15 reps: **VBR-6 −0.47 %**, **VBR-5 +2.22 %** (per-fixture spread ±2–4 %). The pre-M7 OD-10 baseline was +1.60 % over 162 points. The `08` §3.2 fixed-sample 95 % CI was **not** executed; **G6 is preliminary/inconclusive**, not a pass.
+- **Final audit (FPE-9.2):** Q31 history over `energy.rs`/`thresholds.rs`/`tns.rs`/`psy.rs` shows only `pub(crate)` visibility (M7.2), the bit-identical TNS stack-array refactor (M7.3), and doc/const edits (OD-22); no Q31 arithmetic/representation change. FPE remains the production default (OD-12); Q31 is the selectable numerical reference; no downstream/manifest/dependency change.
+- **Risk register (`10`) updated:** R-19 CLOSED (M2 pass-through no longer applies); R-01 retained with positive evidence; R-06/R-07/R-09/R-10 retained/mitigated; R-11/R-12 retained/open (Tier-B BLOCKED).
+- **Boundary:** no production change; G6 not claimed; G8 remains partial (independent AI review, not acceptance). The OD-11 listening trials and owner acceptance remain outstanding.

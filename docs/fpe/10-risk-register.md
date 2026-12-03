@@ -44,3 +44,23 @@ measured outcomes.
   resolve at M0 before M8.
 - A-4 (f64 envelope): confirmed empirically at M3; if f32 were competitive it
   remains a Stage-2 question, not a Stage-1 change.
+## M9 measured outcomes (2026-12-03)
+
+- **R-01 (Q31 intact): RETAINED — evidence positive.** The M7/M8/M9 history audit over
+  `energy.rs`/`thresholds.rs`/`tns.rs`/`psy.rs` shows only `pub(crate)` visibility bumps
+  (M7.2), the bit-identical TNS stack-array refactor (M7.3), and doc/const edits (OD-22).
+  No Q31 arithmetic or representation change. `production_baseline` stays 2/2 byte-identical
+  on the internal Q31 reference path.
+- **R-06/R-07 (grouped stride / temporal state): RETAINED — mitigated.** M5/M6 suites and
+  the Q31↔FPE differential harness are green; grouped layout and pre-echo state are asserted
+  bit-identically where the spec requires it.
+- **R-09/R-10 (channel-pair / grouped MS-Ld exactness): RETAINED — mitigated.** M7.1 MS
+  energies and M7.2 grouped MS-Ld are covered by the new suites; grouped MS-Ld remains exact
+  `calc_ld_data`.
+- **R-11/R-12 (reference testing / C availability): RETAINED — open.** C↔FPE Tier-B remains
+  BLOCKED without the pinned C checkout/oracle/decoder; no pass is claimed.
+- **R-19 (M2 pass-through round-trip): CLOSED.** The M3+ value lane is float; the M2
+  pass-through contract no longer applies.
+- **G6 performance:** preliminary probe only (paired medians VBR-6 −0.47 %, VBR-5 +2.22 %,
+  n=5); the fixed-sample 95 % CI of `08` §3.2 was not executed at the predeclared N. **Not a
+  G6 pass.**
