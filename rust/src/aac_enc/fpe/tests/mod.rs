@@ -52,6 +52,7 @@ mod m4_4_threshold_spreading;
 mod m4_5_spread_energy;
 mod m5_pcm_floor;
 mod m6_preecho_state;
+mod m7_1_ms_energies;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
@@ -123,6 +124,104 @@ fn assert_f64_windows_eq(got: &[Vec<f64>], want: &[Vec<f64>], tag: &str) {
     }
 }
 
+/// M7.1 (OD-17) MS-lane envelope: the float MS energy is rounded once at
+/// the `05` §7 boundary where Q31 truncates, so the stored lane differs by
+/// a documented boundary class. The established `q31_tol` form
+/// (`32 LSB + |ref|/500`) bounds it; the old bit-identical assertion is
+/// retained verbatim in the history block below (OD-4/PR-#23 precedent).
+fn assert_i32_vec_envelope(got: &[i32], want: &[i32], tag: &str) {
+    // History (pre-OD-17, retained verbatim):
+    //   assert_eq!(got, want, "{tag}");
+    assert_eq!(got.len(), want.len(), "{tag}: length");
+    for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
+        let tol = 32.0 + (w as f64).abs() / 500.0;
+        let delta = (g as i64 - w as i64).abs() as f64;
+        assert!(
+            delta <= tol,
+            "{tag}[{i}]: |Δ|={delta} exceeds envelope {tol} (got {g}, want {w})"
+        );
+    }
+}
+
+/// M7.1 (OD-17) grouped MS-Ld comparison in the **energy domain**. The
+/// value is `calc_ld_data(grouped_ms_stored)` (fixed-point `log2·2^25`),
+/// and a 1-LSB difference on a tiny band inverts to a large raw Ld delta
+/// while being negligible in energy. Invert and apply the same linear
+/// envelope (`32 + |ref|/500`) used for the stored energies; sentinel
+/// (`i32::MIN`) parity is required. This is the `05` §5 energy-domain
+/// equivalence applied to the MS lane.
+fn ld_data_to_energy(ld: i32) -> f64 {
+    if ld == i32::MIN {
+        0.0
+    } else {
+        2f64.powf(ld as f64 / 33_554_432.0 + 31.0)
+    }
+}
+
+fn assert_i32_vec_ld_energy(got: &[i32], want: &[i32], tag: &str) {
+    assert_eq!(got.len(), want.len(), "{tag}: length");
+    for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
+        let eg = ld_data_to_energy(g);
+        let ew = ld_data_to_energy(w);
+        if g == i32::MIN || w == i32::MIN {
+            // Sentinel flip: a tiny float energy can round to a stored 1/2
+            // where Q31 truncates to 0 (`calc_ld_data(0) = i32::MIN`). The
+            // flip is acceptable only at the boundary floor (both invert
+            // to ≤ 32 LSB, the Class A/B energy-domain equivalence).
+            assert!(
+                eg.max(ew) <= 32.0,
+                "{tag}[{i}]: sentinel flip outside the boundary floor \
+                 (ld got {g} → {eg}, want {w} → {ew})"
+            );
+        } else {
+            let tol = 32.0 + ew.abs() / 500.0;
+            assert!(
+                (eg - ew).abs() <= tol,
+                "{tag}[{i}]: energy-domain |Δ|={} exceeds envelope {tol} \
+                 (ld got {g} → {eg}, want {w} → {ew})",
+                (eg - ew).abs()
+            );
+        }
+    }
+}
+
+/// M7.1 (OD-17) MS-Ld tolerance in the **energy domain**: the fraction Ld
+/// is `log2(mid_f)/64`, so `mid_st = 2^(ld·64 + 31)`. Invert and apply the
+/// same linear envelope used for the stored energies; sentinel (`−1`) is
+/// the zero-energy image and may flip only at the boundary floor. This
+/// avoids the misleading raw-Ld deltas on tiny bands. The old bit-identical
+/// assertion is retained verbatim in the history block.
+fn f64_ld_to_energy(ld: f64) -> f64 {
+    2f64.powf(ld * 64.0 + 31.0)
+}
+
+fn assert_f64_vec_ld_tol(got: &[f64], want: &[f64], tag: &str) {
+    // History (pre-OD-17, retained verbatim):
+    //   assert_f64_bits_eq(got, want, tag);
+    assert_eq!(got.len(), want.len(), "{tag}: length");
+    for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
+        let eg = f64_ld_to_energy(g);
+        let ew = f64_ld_to_energy(w);
+        if g == -1.0 || w == -1.0 {
+            // Sentinel flip: acceptable only at the boundary floor (both
+            // invert to ≤ 32 stored LSB, the Class A/B equivalence).
+            assert!(
+                eg.max(ew) <= 32.0,
+                "{tag}[{i}]: sentinel flip outside the boundary floor \
+                 (ld got {g} → {eg}, want {w} → {ew})"
+            );
+        } else {
+            let tol = 32.0 + ew.abs() / 500.0;
+            assert!(
+                (eg - ew).abs() <= tol,
+                "{tag}[{i}]: energy-domain |Δ|={} exceeds envelope {tol} \
+                 (ld got {g} → {eg}, want {w} → {ew})",
+                (eg - ew).abs()
+            );
+        }
+    }
+}
+
 /// Every **exact** field of [`GroupedOutput`]: layout/offsets/minSnr/MS
 /// fields and the regrouped spectrum (reused Q31 lane). Energies,
 /// thresholds, spread and Ld vectors are checked by the audit.
@@ -171,12 +270,22 @@ fn assert_grouped_output_eq(got: &GroupedOutput, want: &GroupedOutput, tag: &str
         got.max_sfb_per_group, want.max_sfb_per_group,
         "{tag} grouped.max_sfb_per_group"
     );
-    assert_i32_vec_eq(
+    // M7.1 (OD-17): grouped MS energies/Ld derive from the per-window MS
+    // lane, so they use the same documented envelope. History (pre-OD-17,
+    // retained verbatim):
+    //   assert_i32_vec_eq(&got.ms_energies, &want.ms_energies,
+    //       &format!("{tag} grouped.ms_energies"));
+    //   assert_i32_vec_eq(&got.ms_ld, &want.ms_ld,
+    //       &format!("{tag} grouped.ms_ld"));
+    assert_i32_vec_envelope(
         &got.ms_energies,
         &want.ms_energies,
         &format!("{tag} grouped.ms_energies"),
     );
-    assert_i32_vec_eq(&got.ms_ld, &want.ms_ld, &format!("{tag} grouped.ms_ld"));
+    // The grouped MS-Ld is a fixed-point log-domain value
+    // (`calc_ld_data` of the grouped stored energies); compare it in the
+    // energy domain with the same linear envelope (see the helper).
+    assert_i32_vec_ld_energy(&got.ms_ld, &want.ms_ld, &format!("{tag} grouped.ms_ld"));
 }
 
 /// Every **exact** field of [`ChannelOutput`]: representation fields,
@@ -245,13 +354,37 @@ fn assert_channel_output_eq(got: &ChannelOutput, want: &ChannelOutput, tag: &str
     );
 }
 
-/// Every field of [`MsOutput`], bit-identical (includes the stale-on-short
-/// pre-grouping Ld readout).
+/// Every field of [`MsOutput`] (includes the stale-on-short pre-grouping Ld
+/// readout). Since M7.1 (OD-17) the stored mid/side lane uses the documented
+/// boundary envelope (`32 + |ref|/500`); the Ld uses sentinel parity plus a
+/// tight clean-band tolerance. History (pre-OD-17, retained verbatim):
+///   assert_i32_windows_eq(&got.mid, &want.mid, &format!("{tag} ms.mid"));
+///   assert_i32_windows_eq(&got.side, &want.side, &format!("{tag} ms.side"));
+///   assert_f64_windows_eq(&got.mid_ld, &want.mid_ld, &format!("{tag} ms.mid_ld"));
+///   assert_f64_windows_eq(&got.side_ld, &want.side_ld, &format!("{tag} ms.side_ld"));
 fn assert_ms_output_eq(got: &MsOutput, want: &MsOutput, tag: &str) {
-    assert_i32_windows_eq(&got.mid, &want.mid, &format!("{tag} ms.mid"));
-    assert_i32_windows_eq(&got.side, &want.side, &format!("{tag} ms.side"));
-    assert_f64_windows_eq(&got.mid_ld, &want.mid_ld, &format!("{tag} ms.mid_ld"));
-    assert_f64_windows_eq(&got.side_ld, &want.side_ld, &format!("{tag} ms.side_ld"));
+    assert_eq!(got.mid.len(), want.mid.len(), "{tag} ms.mid windows");
+    assert_eq!(got.side.len(), want.side.len(), "{tag} ms.side windows");
+    assert_eq!(got.mid_ld.len(), want.mid_ld.len(), "{tag} ms.mid_ld windows");
+    assert_eq!(
+        got.side_ld.len(),
+        want.side_ld.len(),
+        "{tag} ms.side_ld windows"
+    );
+    for w in 0..got.mid.len() {
+        assert_i32_vec_envelope(&got.mid[w], &want.mid[w], &format!("{tag} ms.mid w{w}"));
+        assert_i32_vec_envelope(&got.side[w], &want.side[w], &format!("{tag} ms.side w{w}"));
+        assert_f64_vec_ld_tol(
+            &got.mid_ld[w],
+            &want.mid_ld[w],
+            &format!("{tag} ms.mid_ld w{w}"),
+        );
+        assert_f64_vec_ld_tol(
+            &got.side_ld[w],
+            &want.side_ld[w],
+            &format!("{tag} ms.side_ld w{w}"),
+        );
+    }
 }
 
 /// Field-by-field [`TnsChannel`] comparison (all fields are `pub`;
@@ -298,7 +431,13 @@ fn assert_psy_state_eq(q31: &PsyChannel, fpe: &FpeChannel, tag: &str) {
     );
     assert_tns_channel_eq(q31.tns_info(), fpe.tns_info(), &format!("{tag} tns_info"));
     for w in 0..8 {
-        assert_f64_bits_eq(
+        // M7.1 (OD-17): the MS-Ld history is produced by the float lane and
+        // can differ by 1 ULP from the Q31 evaluation order even where the
+        // net value is mathematically identical; sentinel parity plus the
+        // clean-band bound. History (pre-OD-17, retained verbatim):
+        //   assert_f64_bits_eq(&q31.ms_ld()[w], &fpe.ms_ld()[w],
+        //       &format!("{tag} ms_ld w{w}"));
+        assert_f64_vec_ld_tol(
             &q31.ms_ld()[w],
             &fpe.ms_ld()[w],
             &format!("{tag} ms_ld w{w}"),

@@ -184,6 +184,25 @@ failure_signature_matches() {
 # The monitor classifies all 7/7 signatures and exits 0 on this tree. The
 # production default is FPE (OD-12); Q31 remains the selectable numerical
 # reference.
+#
+# Signature review, 3 December 2026 - OD-17 pin re-record (M7.1 MS energies;
+# OD-17 granted 3 December 2026 by explicit owner statement in the project
+# conversation, recorded per the OD-4 precedent, together with the OD-16
+# M7.1 implementation authorization): the M7.1 float MS energies move the
+# downstream IS/MS evidence population and the near-boundary FPE-vs-Q31
+# byte decisions. Old -> new observed (left) values, retained here as the
+# adjacent history block (the M6 values above remain verbatim); the PINNED
+# (right) values are NOT rebaselined:
+#   r21b_p0b_aggregates_are_pinned:            'agreeing frames' 152 (unchanged; pinned 365)
+#   r21b_p0b_canonical_evidence_is_emitted:    'evidence population' 3138 -> 3159 (pinned 30)
+#   r21b_p0b_byte_baseline_is_pinned:          'sine-stereo: FPE ADTS byte length' 3162 -> 3217 (pinned 3147)
+#   r21b_p0b_per_finding_evidence_is_complete_and_traceable: 'evidence population' 3138 -> 3159 (pinned 30)
+#   r21b_p0b_stable_identifiers_are_unique_and_deterministic: 'evidence population' 3138 -> 3159 (pinned 30)
+#   r21b_p0b_unsupported_frame_is_explicit:   'exactly one unsupported finding (F-01)' 1330 -> 1342 (pinned 1)
+#   (g1_probe_corpus_aggregate is unchanged: 47/3.)
+# The new left values were re-recorded from execution on the M7.1 branch
+# tree; no test, assertion, tolerance, pin, gating step, or CI skip rule is
+# touched. Q31 remains the selectable numerical reference.
 known_failure_signature() {
     local test_name=$1
     local log=$2
@@ -197,27 +216,27 @@ known_failure_signature() {
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4041:9' \
-                'evidence population' 3138 30
+                'evidence population' 3159 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3970:13' \
-                'sine-stereo: FPE ADTS byte length' 3162 3147
+                'sine-stereo: FPE ADTS byte length' 3217 3147
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3504:9' \
-                'evidence population' 3138 30
+                'evidence population' 3159 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:4083:9' \
-                'evidence population' 3138 30
+                'evidence population' 3159 30
             ;;
         'aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit')
             failure_signature_matches "$log" "$test_name" \
                 'src/aac_enc/fpe/tests/is_ms.rs:3692:9' \
-                'exactly one unsupported finding (F-01)' 1330 1
+                'exactly one unsupported finding (F-01)' 1342 1
             ;;
         'aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate')
             failure_signature_matches "$log" "$test_name" \

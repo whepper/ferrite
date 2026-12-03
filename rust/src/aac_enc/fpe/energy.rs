@@ -68,6 +68,7 @@
 //! Upstream: `band_nrg.cpp:140-184/192-256/264-288/296-361`. Q31 mirrors
 //! (read-only): `energy.rs:161/249/215/321`.
 
+use super::constants::MAXVAL_F;
 use super::output::fraction_to_stored;
 
 /// Exact power-of-two scaling for the small exponents of the fraction
@@ -279,6 +280,97 @@ pub(super) fn tns_recompute_energy_into(
         energies_stored[b] = fraction_to_stored(e_shifted_f);
         ld[b] = v;
     }
+}
+
+/// Float MS energies (`docs/fpe/05` §6.6, M7.1 / FPE-7.1).
+///
+/// Native-f64 mirror of [`crate::aac_enc::energy::calc_ms_energies`]:
+///
+/// ```text
+/// x_f_l[j]  = spec_l[j]·2^(−m_l)          x_f_r[j] = spec_r[j]·2^(−m_r)
+/// mid_f[b]  = Σ_j ((x_f_l[j] + x_f_r[j]) / 2)²     // /4 convention
+/// side_f[b] = Σ_j ((x_f_l[j] − x_f_r[j]) / 2)²
+/// mid_st    = fraction_to_stored(min(mid_f, MAXVAL_F))
+/// side_st   = fraction_to_stored(min(side_f, MAXVAL_F))
+/// ```
+///
+/// The per-band `minScale` headroom scaffolding of the Q31 kernel cancels in
+/// the net value (it is only a representation normalization); the float form
+/// needs only each channel's block exponent. The `/4` factor is the
+/// documented net convention of `(L±R)²` (`03` §4.12). `calc_ld` preserves
+/// the long-fresh / short-stale discipline; the Ld convention is `05` §6.8:
+/// `log2(mid_f)/64`, sentinel `≤0 → −1`, guarded `−scale/64` correction
+/// where `scale = max(2·(min(maxScale_l,maxScale_r) − 4), 0)`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn calc_ms_energies_f(
+    spec_l: &[f64],
+    spec_r: &[f64],
+    offsets: &[u16],
+    active: usize,
+    mdct_scale_l: i32,
+    mdct_scale_r: i32,
+    max_sc_l: &[i32],
+    max_sc_r: &[i32],
+    calc_ld: bool,
+) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
+    debug_assert!(active < offsets.len(), "FPE MS energy: active bands");
+    debug_assert!(max_sc_l.len() >= active, "FPE MS energy: maxScale_l length");
+    debug_assert!(max_sc_r.len() >= active, "FPE MS energy: maxScale_r length");
+    debug_assert!(
+        (offsets.get(active).copied().unwrap_or(0) as usize) <= spec_l.len(),
+        "FPE MS energy: offsets inside left spectrum"
+    );
+    debug_assert!(
+        (offsets.get(active).copied().unwrap_or(0) as usize) <= spec_r.len(),
+        "FPE MS energy: offsets inside right spectrum"
+    );
+
+    // Each channel's block exponent: x_f = spec·2^(−m) is the fraction
+    // spectrum consumed by the §6.6 formula.
+    let scale_l = pow2(-mdct_scale_l);
+    let scale_r = pow2(-mdct_scale_r);
+    let mut mid = vec![0i32; active];
+    let mut side = vec![0i32; active];
+    let mut mid_ld = vec![-1.0f64; active];
+    let mut side_ld = vec![-1.0f64; active];
+    for b in 0..active {
+        let mut m_real = 0.0f64;
+        let mut s_real = 0.0f64;
+        for j in offsets[b] as usize..offsets[b + 1] as usize {
+            let xl = spec_l[j] * scale_l;
+            let xr = spec_r[j] * scale_r;
+            let half_sum = 0.5 * (xl + xr);
+            let half_diff = 0.5 * (xl - xr);
+            m_real += half_sum * half_sum;
+            s_real += half_diff * half_diff;
+        }
+        // Cap at MAXVAL_f mirrors the Q31 `fMin(Nrg, MAX>>1)<<1`
+        // (unreachable for real signals; boundary clamp guards).
+        let mid_f = m_real.min(MAXVAL_F);
+        let side_f = s_real.min(MAXVAL_F);
+        mid[b] = fraction_to_stored(mid_f);
+        side[b] = fraction_to_stored(side_f);
+        if calc_ld {
+            // `05` §6.8 MS Ld (long, fresh): base from the **net** fraction
+            // energy, sentinel `≤0 → −1`, no sentinel lift. The Q31 kernel's
+            // `−scale/64` correction cancels here: its base is the pre-shift
+            // (headroom-restored) fraction, while `mid_f`/`side_f` above are
+            // already the net `E·2^(−2m)` values, so `log2(net)/64` is the
+            // final Ld. (`max_sc_l/r` are retained in the signature for the
+            // call-site contract and future representation work; they are
+            // not consumed by the net Ld.)
+            let f = |v: f64| {
+                if v <= 0.0 {
+                    -1.0
+                } else {
+                    v.log2() / 64.0
+                }
+            };
+            mid_ld[b] = f(mid_f);
+            side_ld[b] = f(side_f);
+        }
+    }
+    (mid, side, mid_ld, side_ld)
 }
 
 /// Q31-fraction log2 of a positive fraction energy (`log2(v_f)/64`), the
