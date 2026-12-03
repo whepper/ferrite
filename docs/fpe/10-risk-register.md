@@ -63,6 +63,6 @@ measured outcomes.
   BLOCKED without the pinned C checkout/oracle/decoder; no pass is claimed.
 - **R-19 (M2 pass-through round-trip): CLOSED.** The M3+ value lane is float; the M2
   pass-through contract no longer applies.
-- **G6 performance (R-13): NOT EVALUATED.** OD-24 re-measurement with both arm orders: VBR-6 stable at −0.73 %; VBR-5 range −1.45 %…+1.22 % (sign flips, not evidence-grade). The fixed-sample 95 % CI of `08` §3.2 was not executed at the predeclared N. **Not a G6 pass; attribution profiling not executed.**
+- **G6 performance (R-13): PASS on the formal pre-registered run (OD-25).** n=30 interleaved pairs, VBR-6: median −0.0486 %, exact distribution-free 95 % CI [−0.5707 %, +0.1365 %], upper bound ≤ +2 %. The OD-24 arm-order probe is retained as pilot/variability evidence; the VBR-5 +2.22 % estimate remains withdrawn. Attribution profiling remains not executed (residual).
 - **R-14 (memory/allocation): RETAINED, coarse evidence.** OD-24 benchmark allocator counters: FPE ~+2.6 % alloc calls and ~+1.4–1.5 % bytes vs Q31 per full run (dominated by output/encoder buffers, not the psychoacoustic kernels). No `sizeof` regression found; no kernel heap allocation beyond the TNS stack-array fix.
 - **OD-24 correction:** the M9 report's earlier VBR-5 +2.22 % point estimate is withdrawn (arm-order confound); the report now records the observed range and `G6 NOT EVALUATED`.

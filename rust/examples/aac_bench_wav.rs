@@ -21,6 +21,8 @@
 //   AAC_WAV_SKIP_PINS  1 = skip the committed Q31 pin assertions (used for the
 //                      FPE arm, whose output intentionally differs; the FPE
 //                      production pins live in production_baseline)
+//   AAC_WAV_INTERLEAVE 1 = G6 paired mode: run both engines per pair in a
+//                      balanced order and print WAVBENCH_PAIR rows
 //
 // The committed pins in this example are the **Q31** outputs; they predate the
 // OD-12 FPE default. The example asserts them for the Q31 arm only.
@@ -336,6 +338,7 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
     let skip_pins = std::env::var("AAC_WAV_SKIP_PINS").ok().as_deref() == Some("1");
+    let interleave = std::env::var("AAC_WAV_INTERLEAVE").ok().as_deref() == Some("1");
     let engine = match parse_engine(std::env::var("AAC_WAV_ENGINE").ok()) {
         Ok(engine) => engine,
         Err(msg) => {
@@ -399,6 +402,40 @@ fn main() {
         for f in &fixtures {
             let _ = encode_once(f, vbr, engine, skip_pins);
         }
+    }
+
+    if interleave {
+        // G6 paired mode (OD-25): run both engines per pair in a balanced,
+        // deterministic order (alternating by rep+fixture) and print one
+        // WAVBENCH_PAIR row per analyzed pair. `pairs` repetitions × fixtures;
+        // the analysis is a single predeclared-sample computation over these
+        // rows (no optional stopping).
+        for rep in 0..reps {
+            for (index, f) in fixtures.iter().enumerate() {
+                let fpe_first = (rep + index) % 2 == 0;
+                let (fpe, q31) = if fpe_first {
+                    let a = encode_once(f, vbr, PsyEngineKind::Fpe, skip_pins);
+                    let b = encode_once(f, vbr, PsyEngineKind::Q31, skip_pins);
+                    (a, b)
+                } else {
+                    let b = encode_once(f, vbr, PsyEngineKind::Q31, skip_pins);
+                    let a = encode_once(f, vbr, PsyEngineKind::Fpe, skip_pins);
+                    (a, b)
+                };
+                println!(
+                    "WAVBENCH_PAIR\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    f.name,
+                    rep,
+                    u8::from(fpe_first),
+                    fpe.encode_ns,
+                    q31.encode_ns,
+                    fpe.alloc_calls,
+                    q31.alloc_calls
+                );
+            }
+        }
+        println!("WAVBENCH_DONE");
+        return;
     }
 
     let mut rows: Vec<(usize, usize, Run)> = Vec::new();
