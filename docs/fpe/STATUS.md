@@ -481,3 +481,10 @@ independently of this re-record. Test-only; result 35/35 green.
 - **OD-18 GRANTED for M7.2 only** by explicit owner statement in the project conversation ("Let's move to M7.2"), recorded per the OD-4 precedent; bounded by the [M7.2 OD-18 request](assessment/M7.2-OD18-authorization-request-2026-12-03.md). Scope: `fpe/output.rs` owns the assembly flow, reusing the exact integer regroup (`psy::group_short_channel`) and `calc_ld_data`; **bit-identical by construction**.
 - **IMPLEMENTATION COMPLETE — no movement.** New suite 3/3 (short/long assembly bit-identical to `psy::finish_channel`, grouped offsets/MS-Ld exact); focused **390/7/10** (the same 7 pre-existing red tests), Tier-A **770/0/12**, R2.2 monitor **7/7 exit 0**, `production_baseline` 2/2 byte-identical.
 - **Deferred:** grouped-Ld float formula `log2(E_f)/64` (needs a parallel float energy through TNS; separate OD). M7.3 (TNS integration) and M7.4 remain unauthorized; Q31 remains the selectable numerical reference.
+
+## M7.3 — OD-19 TNS integration (3 December 2026)
+
+- **OD-19 GRANTED for M7.3 only** by explicit owner statement in the project conversation ("Let's move to M7.3!"), recorded per the OD-4 precedent; bounded by the [M7.3 OD-19 request](assessment/M7.3-OD19-authorization-request-2026-12-03.md).
+- **Finding:** the TNS value lane was already integrated at M7.2 (detect on Q31 representation, sync, active-OR, f64 encode/filter, float energy recompute from M3, integer overflow rescale, LFE/D-022 early-outs). No value-arithmetic change was needed.
+- **IMPLEMENTATION COMPLETE — no movement.** Bit-identical allocation removal in `tns::encode`/`parcor_to_lpc` (stack `[f64; 12]` instead of per-filter `Vec<f64>`). New suite 3/3; focused **393/7/10**, Tier-A **773/0/12**, R2.2 monitor **7/7 exit 0**, `production_baseline` 2/2 byte-identical.
+- **Deferred:** the redundant short-path Q31 energy recompute (FPE-specific variant; separate OD); the long-path Q31 recompute stays for `shiftBits` (ADR-0005). M7.4 remains unauthorized; Q31 remains the selectable numerical reference.
