@@ -53,6 +53,7 @@ mod m4_5_spread_energy;
 mod m5_pcm_floor;
 mod m6_preecho_state;
 mod m7_1_ms_energies;
+mod m7_2_grouping;
 mod precision;
 mod probe_envelope;
 mod r22_capture;

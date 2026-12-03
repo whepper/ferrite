@@ -1296,7 +1296,7 @@ pub(crate) fn advance_thresholds(
 /// until computed). Returns grouped (energies, thresholds, spread, ms,
 /// minsnr, offsets, max_sfb, regrouped spectrum).
 #[allow(clippy::too_many_arguments)]
-fn group_short_channel(
+pub(crate) fn group_short_channel(
     spectrum: &[f64],
     thr: &[Vec<i32>],
     en: &[Vec<i32>],
@@ -1529,7 +1529,7 @@ pub(crate) fn finish_channel(
 /// Log-domain of stored ints with the grouped-output floor rule.
 /// NOTE: grouped/longout Ld in C comes from `LdDataVector` (fLog2 Taylor);
 /// the float `log2/64` used here differs by ~1e-9, covered by tolerance.
-fn grouped_ld(stored: &[i32]) -> Vec<f64> {
+pub(crate) fn grouped_ld(stored: &[i32]) -> Vec<f64> {
     stored
         .iter()
         .map(|&v| {
@@ -1543,7 +1543,7 @@ fn grouped_ld(stored: &[i32]) -> Vec<f64> {
 }
 
 /// Threshold Ld with the `-33/64` floor (`psy_main.cpp:1071-1075`).
-fn grouped_ld_clamped(stored: &[i32]) -> Vec<f64> {
+pub(crate) fn grouped_ld_clamped(stored: &[i32]) -> Vec<f64> {
     grouped_ld(stored)
         .into_iter()
         .map(|v| v.max(super::sfb::THRESHOLD_LD_FLOOR))
