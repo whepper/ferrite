@@ -1,0 +1,58 @@
+# Tier-B OD-26 harness — S2 stage result and oracle tag→stage mapping (2026-12-03)
+
+**Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
+
+**Authorization:** OD-26, granted 3 December 2026 by explicit owner statement in the project conversation ("I follow your recommendations"), recorded per the OD-4 precedent, bounded by the merged [OD-26 request](../assessment/TierB-OD26-authorization-request-2026-12-03.md). IS-probe disposition: **(b)** (owner-approved skip disposition, default per request §4). Option B (containerized re-run) deferred per request §3.
+
+**Baseline:** `main @ 3ce7f19` (PR #49 merge, the OD-26 registration). Reference: `whepper/fdk-aac-reference` at pinned `f14ad40a574a4132df947d15e9fb14bee91cc8a5`, verified by `rust/tools/check-reference.sh` (reference checkout OK). Environment: x86_64-unknown-linux-gnu, cmake 3.31.6, g++ 14.2.0 (the reference-platform Tier-B run of 3 December 2026 was aarch64-apple-darwin; see §5 for the platform difference this run recorded).
+
+## 1. Oracle tag→stage mapping (the OD-26 §1.1 deliverable)
+
+Verified against `tools/enc-oracle/enc_oracle.cpp` at the pinned commit, with empirical confirmation through the comparisons below:
+
+| Oracle tag | C stage / provenance | Ferrite counterpart | Domain |
+|---|---|---|---|
+| `THR` / `THR0`…`THR7` | `st[c].thrU.Long` / `.Short[w]`, dumped **after** the complete psy chain (post `PreEchoControl` + `SpreadingMax`) — the post-advance psy threshold | FPE `advance_thresholds` stored thresholds (`t_stored`) | linear stored i32 |
+| `NRG`/`NRGLD`, `SPREAD`, `NM1`/`NM1STATE` | post-rescale band energies, spread energy, pre-echo memorization state (same PSY block) | FPE energy/spread/pre-echo outputs | linear/Ld |
+| `PTHLD` | `s1thrLd[c]` — the threshold Ld the C S1 functions consumed (psy output in Ld) | `pe.threshold_ld` (the S1/S2 threshold input; `r22.s1.thresholds`) | Ld |
+| `WTHLD` | `s1qoc.sfbThresholdLdData` | **identical to `PTHLD` in this oracle** — the legacy encoder does not re-weight the threshold Ld (only energies are weighted, `SENL`→`WENLD`); verified vector-by-vector in the `S1FRAME` blocks | Ld |
+| `WENLD`/`FF`/`ENFAC` | weighted energy Ld / form factor / enFac (S1 outputs) | `pe.weighted_energy_ld` / `c.ff` / `pe.enfac_ld` | Ld |
+| `THREXP`/`MINSNR0`/`SPREAD0` | S2 **inputs**: `CalcInvLdData(thr>>2)` probe, pre-adjust minSnr, pre-adjust spread — the values entering `FDKaacEnc_AdjustThresholds` (`adj_thr.cpp:2869-2899` VBR branch) | `s2.thr_exp` / `min_snr0` / `spread0` | Ld / Ld / linear |
+| `THRV`/`MINSNR1`/`SPREAD1` | S2 **outputs**: post-adjust threshold Ld, post-avoid-hole minSnr, post-adjust spread | `s2.threshold_ld` / `s2.min_snr_ld` / `s2.spread` | Ld / Ld / linear |
+| `S3Q`/`S4Q`/`S5QMAX`/`S6FINAL`/`S8FINAL` | S3–S8 stage blocks (`QuantizeSpectrum`, `EstimateScaleFactors`, `dynBitCount`, QC gain loop, encode half) | S3–S8 comparisons — **not yet implemented** (the next OD-26 unit) | mixed |
+
+**Correction to the provisioning result's wording:** `THR0`/`THR1` and "PSY THR" are not different stages — `THR%d` is the per-window short form of the same `st[c].thrU` vector printed in the PSY block (long blocks print it as `THR `). The earlier failed `ms_cap.t_l` comparison was psy-domain vs `PTHLD`/`WTHLD` (the S1-consumed Ld copy), which the mapping above now separates explicitly.
+
+## 2. Harness additions (test-only; the OD-26 §1.2–§1.3 deliverable)
+
+- `fpe/tests/m9_tierb_fpe.rs::tierb_fpe_s2_threshold_adjustment_sine_f5` — C↔FPE S2 comparison on `m2-sine-stereo-48k` frame 5 under the **documented `tol_C_FPE = q31_tol + Q_b + T_b + 1.5` envelope** (`05` §9.5), computed per band from the actual mapped spectrum and representation state via the existing test-only `band_envelope` (`05` §9.2). Ld vectors compare by energy-domain inversion (`05` §9.3); unsupported envelope domains are recorded, never counted as passing. Opt-in via `PHASE1_ORACLE_DIR`; **SKIP ≠ PASS** (`TIERB_SKIP` marker, exit classification by the driver).
+- `fpe/tests/m9_tierb_fpe.rs::tierb_q31_s2_control_sine_f5` — the C↔**Q31** control arm on the same oracle block, attributing each C↔FPE finding to FPE-specific vs engine-independent.
+- `rust/tools/run-reference-validation.sh` — the Tier-B inventory now includes the three `m9_tierb_fpe` tests (the S1 arm was previously absent from the inventory). No production, pin, tolerance, monitor, or CI-skip change; the standard CI matrix is untouched.
+
+## 3. Results (`m2-sine-stereo-48k`, frame 5, LONG, VBR-5, stereo)
+
+- **Within envelope (asserted):** `PTHLD` (S1/S2 threshold input), `THREXP` (except the classified band, below), `MINSNR0`, `SPREAD0`, `SPREAD1`, `MINSNR1` and `THRV` on all bands not affected by avoid-hole divergence. Q31 control: `thr_exp` **bit-exact** against the oracle (max |Δ| = 0 both channels).
+- **Classified findings (recorded, not counted as passing, awaiting owner disposition):**
+  1. **KNOWN-DIVERGENCE, FPE-specific (documented M5 PCM-floor law):** ch0/ch1 `THREXP` band 8, util 31.11 of `tol_C_FPE`. The C threshold sits at the exact `05` §7 floor (linear 0.25, stored 0) while FPE stores 1.0 — the documented M5 rounding law; `CalcInvLdData(thr>>2)`'s quarter-log transform amplifies the sub-LSB difference beyond the energy-derived envelope. Mechanism verified per row (C value at the 0.25 floor, |Δ| ≤ 1 stored LSB). The Q31 control arm confirms the flip is FPE-specific (Q31 `thr_exp` exact).
+  2. **DECISION-FLIP, engine-independent (C↔Ferrite, not FPE-specific):** ch1 band 16 — C raises minSnr in avoid-hole (−136367900 → −10802114); neither Ferrite engine raises it (FPE and Q31 both leave −136396319). Recorded as a C↔Ferrite downstream-decision difference in the validated C↔Q31 domain, present identically in both engines.
+  3. **AVOID-HOLE-AFFECTED magnitude rows, FPE-vs-C on raised bands:** ch0 bands 4/14/16 and ch1 band 16 (`MINSNR1` utils 190–463). The raise magnitudes derive from the peak/valley state, which the M5-floor law's THREXP amplification can perturb; `05` §9.6 places S2 avoid-hole downstream decision safety outside the value envelope. Recorded for triage.
+  4. **Unsupported envelope bands:** 6 comparisons at band 10 (`reshift_overflow`, `scale_b = −6` with nonzero raw energy — the `05` §9.2 supported-domain detector). Recorded, not counted as passing.
+- Driver verdict with the new arms: **15 passed / 2 skipped / 1 failed of 18 selected** (§5).
+
+## 4. Stop-condition finding recorded (per OD-26 §5)
+
+No tolerance was widened; no pin was added. All findings above are recorded with mechanisms and await owner disposition.
+
+## 5. Platform finding (x86_64-unknown-linux-gnu; pre-existing, outside OD-26 scope)
+
+- `phase1i_multitone_f5_tier_b` **FAILS** on this platform (MS mask mismatch vs the oracle), deterministically across oracle-dump regenerations. The oracle's decision lines (`MSD`) are run-to-run deterministic; the S1 `SPEC` dump carries documented uninitialized-scratch garbage (inactive-band positions contain pointer-fragment values, run-to-run variable). The 3 December 2026 reference-platform run (aarch64-apple-darwin) recorded 13 pass / 2 skip / 0 fail; this run records 15 / 2 / 1 (the +3 are the new arms, all passing). Attribution between oracle-dump platform dependence and Rust-side platform divergence (the C7 cross-platform determinism concern) cannot be settled from this environment alone — the owner's dump is not in the workbench (documents only). **Recorded for owner triage; not caused or changed by OD-26.**
+- Q31-arm deltas observed in the control run (recorded, no action): `min_snr0` vs `MINSNR0` max |Δ| 176463 (engine-independent, identical in FPE — a C↔Ferrite table-derivation difference); Q31 `THRV` ch0 max |Δ| 4115593 (within the C↔Q31 validated difference domain).
+
+## 6. What remains for G1/G2
+
+1. S3–S8 stage comparisons (`S3Q`/`S4Q`/`S5QMAX`/`S6FINAL`/`S8FINAL` blocks) on the full `07` §6 corpus, following this unit's pattern (envelope + classification + Q31 control arm).
+2. Extend the S2 comparison beyond the sine fixture to the full corpus (mono and short-window frames included).
+3. Owner disposition of the recorded findings (§3) and the multitone platform finding (§5).
+4. IS-probe inputs remain absent (disposition (b)); the driver correctly reports INCOMPLETE on the Q31 Tier-B clause.
+
+**G1/G2 status: PARTIAL (S1 confirmed; S2 first fixture within envelope with classified findings). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
