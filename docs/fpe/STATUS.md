@@ -488,3 +488,10 @@ independently of this re-record. Test-only; result 35/35 green.
 - **Finding:** the TNS value lane was already integrated at M7.2 (detect on Q31 representation, sync, active-OR, f64 encode/filter, float energy recompute from M3, integer overflow rescale, LFE/D-022 early-outs). No value-arithmetic change was needed.
 - **IMPLEMENTATION COMPLETE — no movement.** Bit-identical allocation removal in `tns::encode`/`parcor_to_lpc` (stack `[f64; 12]` instead of per-filter `Vec<f64>`). New suite 3/3; focused **393/7/10**, Tier-A **773/0/12**, R2.2 monitor **7/7 exit 0**, `production_baseline` 2/2 byte-identical.
 - **Deferred:** the redundant short-path Q31 energy recompute (FPE-specific variant; separate OD); the long-path Q31 recompute stays for `shiftBits` (ADR-0005). M7.4 remains unauthorized; Q31 remains the selectable numerical reference.
+
+## M7.4 — OD-20 output Ld formulas / assembly verification (3 December 2026)
+
+- **OD-20 GRANTED for M7.4 only** by explicit owner statement in the project conversation ("Let's move to M7.4"), recorded per the OD-4 precedent; bounded by the [M7.4 OD-20 request](assessment/M7.4-OD20-authorization-request-2026-12-03.md).
+- **Finding:** the `05` §6.8 Ld conventions (grouped energy `log2(E_f)/64` with `≤0 → −1`; threshold Ld with the `−33/64` floor) and the §6.7 integer regroup are already implemented by `psy::grouped_ld`/`grouped_ld_clamped` + M7.2 assembly. M7.4 is **verification only**; no production change. Pre-quantization float Ld (parallel float lane through TNS/thresholds) is explicitly out of scope and not recommended.
+- **IMPLEMENTATION COMPLETE — verification.** New suite 4/4; focused **397/7/10**, Tier-A **777/0/12**, R2.2 monitor **7/7 exit 0**, `production_baseline` 2/2 byte-identical.
+- **M7 orchestration value lane complete** (M7.1 MS energies, M7.2 grouping/assembly, M7.3 TNS integration, M7.4 output Ld verification). The representation lane remains Q31 by design (ADR-0005). Next: M8 (full differential validation, public API) and the OD-11 listening phase; M8 remains unauthorized.
