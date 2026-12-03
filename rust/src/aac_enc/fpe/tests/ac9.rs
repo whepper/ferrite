@@ -679,8 +679,8 @@ fn print_is_margin_frame_into(
                         for j in rec.start..rec.end {
                             let d = (shift_int(op.spec_l[j], s0) >> 1)
                                 .wrapping_sub(shift_int(op.spec_r[j], s0) >> 1);
-                            replay_ed = replay_ed
-                                .wrapping_add(fmult_div2(d, d) >> (rec.mdct_spec_sf - 1));
+                            replay_ed =
+                                replay_ed.wrapping_add(fmult_div2(d, d) >> (rec.mdct_spec_sf - 1));
                         }
                         assert_eq!(
                             replay_ed, ed,
@@ -693,8 +693,8 @@ fn print_is_margin_frame_into(
                         for j in rec.start..rec.end {
                             let s = (shift_int(op.spec_l[j], s0) >> 1)
                                 .wrapping_add(shift_int(op.spec_r[j], s0) >> 1);
-                            replay_es = replay_es
-                                .wrapping_add(fmult_div2(s, s) >> (rec.mdct_spec_sf - 1));
+                            replay_es =
+                                replay_es.wrapping_add(fmult_div2(s, s) >> (rec.mdct_spec_sf - 1));
                         }
                         assert_eq!(
                             replay_es, es,
@@ -2644,41 +2644,40 @@ fn collect_s6(crash: &is_ms::Ac9CrashRecord) -> Vec<ExactMargin> {
             } else {
                 for (ri, reduce) in pass_reduces.iter().enumerate() {
                     let occ = format!("pass{pass_idx:02}reduce{ri:02}");
-                    let (value, equation, threshold, decision, equality) =
-                        match reduce.branch {
-                            "gain_bumped" => (
-                                reduce.max_iterations as i64 - reduce.iterations_before as i64,
-                                "max_iterations-iterations_before",
-                                "0 (strict > retries)",
-                                ">0 bumps gains; ==0 is the crash boundary",
-                                "==0 crash boundary",
-                            ),
-                            "crash_required" => (
-                                reduce.bits_to_save.unwrap_or(0) as i64,
-                                "bits_to_save",
-                                "0 (strict > crash)",
-                                ">0 runs crash recovery; <=0 uses fallback",
-                                "==0 fallback",
-                            ),
-                            "err_empty" => (
-                                reduce.el_dyn_bits_used as i64,
-                                "el_dyn_bits_used",
-                                "0 (==0 QuantError)",
-                                "==0 raises QuantError; >0 would not",
-                                "==0 error",
-                            ),
-                            other => (
-                                reduce.max_iterations as i64 - reduce.iterations_before as i64,
-                                "max_iterations-iterations_before",
-                                "0 (strict >)",
-                                if other == "err_over" {
-                                    "<=0 is the over-max error branch"
-                                } else {
-                                    "branch observation"
-                                },
-                                "n/a",
-                            ),
-                        };
+                    let (value, equation, threshold, decision, equality) = match reduce.branch {
+                        "gain_bumped" => (
+                            reduce.max_iterations as i64 - reduce.iterations_before as i64,
+                            "max_iterations-iterations_before",
+                            "0 (strict > retries)",
+                            ">0 bumps gains; ==0 is the crash boundary",
+                            "==0 crash boundary",
+                        ),
+                        "crash_required" => (
+                            reduce.bits_to_save.unwrap_or(0) as i64,
+                            "bits_to_save",
+                            "0 (strict > crash)",
+                            ">0 runs crash recovery; <=0 uses fallback",
+                            "==0 fallback",
+                        ),
+                        "err_empty" => (
+                            reduce.el_dyn_bits_used as i64,
+                            "el_dyn_bits_used",
+                            "0 (==0 QuantError)",
+                            "==0 raises QuantError; >0 would not",
+                            "==0 error",
+                        ),
+                        other => (
+                            reduce.max_iterations as i64 - reduce.iterations_before as i64,
+                            "max_iterations-iterations_before",
+                            "0 (strict >)",
+                            if other == "err_over" {
+                                "<=0 is the over-max error branch"
+                            } else {
+                                "branch observation"
+                            },
+                            "n/a",
+                        ),
+                    };
                     rows.push(push_margin_row(
                         "s6.reduce_branch",
                         "s6",
@@ -2920,10 +2919,7 @@ fn collect_s6(crash: &is_ms::Ac9CrashRecord) -> Vec<ExactMargin> {
                     Some(0),
                     0,
                     "S6-PROBE-CORPUS",
-                    format!(
-                        "pass_idx={pass_idx};crash_mark={}",
-                        pass.exit_crash_mark
-                    ),
+                    format!("pass_idx={pass_idx};crash_mark={}", pass.exit_crash_mark),
                     "Observed crash participation",
                     ">=0 (survivor maxSfb)",
                     Some(pass.exit_crash_mark as i64),
@@ -2958,11 +2954,7 @@ fn collect_s6(crash: &is_ms::Ac9CrashRecord) -> Vec<ExactMargin> {
                     "rate.rs:2108-2155 crash decision",
                 ));
             }
-            if let Some(decision) = frame
-                .decisions
-                .iter()
-                .find(|d| d.pass_idx == pass_idx)
-            {
+            if let Some(decision) = frame.decisions.iter().find(|d| d.pass_idx == pass_idx) {
                 rows.push(push_margin_row(
                     "s6.crash_decision_pass",
                     "s6",
@@ -3364,10 +3356,7 @@ mod tests {
         }
         let (material, frame, rows) = observed.expect("an affected frame with I9 residuals");
         let phase: Vec<_> = rows.iter().filter(|r| r.name == "is.i9_phase").collect();
-        let residual: Vec<_> = rows
-            .iter()
-            .filter(|r| r.name == "is.i9_residual")
-            .collect();
+        let residual: Vec<_> = rows.iter().filter(|r| r.name == "is.i9_residual").collect();
         assert!(!phase.is_empty(), "exact lr rows for {material} f{frame}");
         assert!(!residual.is_empty(), "exact ed/es rows");
         for row in &phase {
@@ -3431,10 +3420,9 @@ mod tests {
             .iter()
             .filter(|r| r.name == "s6.crash_mark_pass" && r.probe == "S6-PROBE-CORPUS")
             .all(|r| r.evidence_class == "Inapplicable" && r.value.is_none()));
-        assert!(!rows
-            .iter()
-            .any(|r| r.name == "s6.crash_mark_pass" && r.value == Some(0)
-                && r.probe == "S6-PROBE-CORPUS"));
+        assert!(!rows.iter().any(|r| r.name == "s6.crash_mark_pass"
+            && r.value == Some(0)
+            && r.probe == "S6-PROBE-CORPUS"));
     }
 
     #[test]
@@ -3445,12 +3433,16 @@ mod tests {
             .iter()
             .find(|(m, _)| {
                 m == "multitone-stereo"
-                    && materials.iter().any(|candidate| candidate.name == m.as_str())
+                    && materials
+                        .iter()
+                        .any(|candidate| candidate.name == m.as_str())
             })
             .or_else(|| {
-                coding
-                    .iter()
-                    .find(|(m, _)| materials.iter().any(|candidate| candidate.name == m.as_str()))
+                coding.iter().find(|(m, _)| {
+                    materials
+                        .iter()
+                        .any(|candidate| candidate.name == m.as_str())
+                })
             })
             .expect("affected material")
             .clone();
@@ -3466,10 +3458,7 @@ mod tests {
         }
         let pair = pair.expect("stepped frame");
         let mut caps = BTreeMap::new();
-        caps.insert(
-            (mi, frame),
-            (pair.q_snap.clone(), pair.f_snap.clone()),
-        );
+        caps.insert((mi, frame), (pair.q_snap.clone(), pair.f_snap.clone()));
         let s1s2 = collect_s1_s2(&caps, &materials);
         let cap = pair.q_snap.r22_cap.as_ref().expect("Q31 R22 capture");
         let ms_bands: std::collections::BTreeSet<usize> =
@@ -3518,15 +3507,12 @@ mod tests {
             );
         }
         assert!(
-            s1s2
-                .iter()
-                .any(|r| r.name.starts_with("pe.patch_")),
+            s1s2.iter().any(|r| r.name.starts_with("pe.patch_")),
             "patch family evidence present"
         );
         if s1s2.iter().any(|r| r.name.starts_with("s2.ms_")) {
             assert!(
-                s1s2
-                    .iter()
+                s1s2.iter()
                     .any(|r| r.name == "s2.ms_spread_s" && r.evidence_class == "Derived"),
                 "MS spread cross-tweak margin derived"
             );
@@ -3548,7 +3534,8 @@ mod tests {
             .any(|r| r.name == "s4.gain_inversion" && r.evidence_class == "Inapplicable")
         {
             assert!(
-                s4.iter().any(|r| r.name == "s4.gain_inversion" && r.value.is_none()),
+                s4.iter()
+                    .any(|r| r.name == "s4.gain_inversion" && r.value.is_none()),
                 "dead-band gain inversion has no numeric margin"
             );
         }
@@ -3556,7 +3543,8 @@ mod tests {
         let crash = is_ms::capture_ac9_crash();
         let s6 = collect_s6(&crash);
         assert!(
-            s6.iter().any(|r| r.name == "s6.max_quant" && r.value.is_some()),
+            s6.iter()
+                .any(|r| r.name == "s6.max_quant" && r.value.is_some()),
             "MAX_QUANT gate evidence"
         );
         assert!(

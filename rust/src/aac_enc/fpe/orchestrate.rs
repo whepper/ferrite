@@ -31,14 +31,14 @@
 //! stage is FPE-native ([`super::thresholds::clip_cap_f`]: fraction
 //! restart, f64 `min`, single `05` §7 boundary round — a capped band can
 //! sit one stored LSB above the Q31 arithmetic-shift floor, the
-//! documented M4.3 numerical difference); the remaining value stages
-//! still delegate to the unchanged Q31 kernels (spreading, spread-energy
-//! copy, PCM floor, pre-echo). The Q31 kernels remain the production
-//! default and the numerical reference for every delegated stage. Every
-//! other value calculation still calls the existing Q31 kernels (MS
-//! energies), whose stored-int / f64-Ld results pass through unchanged.
-//! The integer raw energy sums are still computed — they feed ONLY the
-//! maxNrg/finalShift representation decision (ADR-0005).
+//! documented M4.3 numerical difference). **Current state (M7):** every
+//! threshold value stage is FPE-float (clip, spreading, spread-energy,
+//! PCM floor, pre-echo), the MS energies are float (M7.1), the grouping
+//! and output assembly are FPE-owned with the exact integer regroup
+//! (M7.2), and the TNS orchestration is integrated (M7.3). The Q31
+//! kernels remain the selectable numerical reference and supply the
+//! representation decisions (ADR-0005); the integer raw energy sums feed
+//! ONLY the maxNrg/finalShift representation decision.
 //!
 //! **M2 pass-through semantics** (still authoritative for every kernel not
 //! yet floated): no fraction conversion, no rounding, no rescaling is
@@ -630,11 +630,10 @@ pub(super) fn process_pair(
     // --- Threshold advance per channel (`psy.rs:965-1006`,
     // psy_main:922-1019 minus MS). M4.2 (A-13 seam): the FPE-owned
     // composite mirror `super::thresholds::advance_thresholds` owns the
-    // sequencing. M4.3 (FPE-4.1b): the clip stage inside it is FPE-native
-    // (`clip_cap_f`, documented one-stored-LSB rounding difference); the
-    // spreading, spread-energy copy, PCM-floor and pre-echo stages still
-    // delegate to the unchanged Q31 kernels (the production default and
-    // numerical reference). `spread_*` placeholders
+    // sequencing. Since M4.3/M4.4/M4.5/M5/M6 every value stage inside it is
+    // FPE-native (clip, spreading, spread-energy, PCM floor, pre-echo; the
+    // documented per-stage rounding differences are characterized by the
+    // M4.3–M6 suites). `spread_*` placeholders
     // are fully overwritten per band by the advance mirror, reset here to
     // the exact former zeros and exact length. ---
     ws.spread_l.resize(n_win_l, Vec::new());

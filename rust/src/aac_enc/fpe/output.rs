@@ -4,37 +4,28 @@
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
 //! FPE output boundary and shared-output assembly.
 //!
-//! **M3 (FPE-3.1 + FPE-3.2):** the boundary quantization of `docs/fpe/05` §7
-//! is now **active for the rescale band energies and the TNS recompute
-//! energies** — [`fraction_to_stored`] converts the f64 fraction energy
-//! `E_f` to the stored `i32` `E_st = clamp(round(E_f·2^31))` at the
-//! orchestration boundary (rescale) and inside the TNS recompute kernel
-//! (which writes stored ints directly). All other value kernels (thresholds, spreading, PCM floor,
-//! pre-echo, MS) still delegate to Q31 and pass their results through
-//! unchanged. [`assemble_channel`] itself remains a pass-through of the
-//! stored ints / f64 Ld it is handed (the energies it receives are already
-//! boundary-quantized by the orchestration).
+//! **Current state (M7.2, OD-18):** [`assemble_channel`] owns the assembly
+//! flow. The per-window values are §7-boundary stored ints (M3–M7.1); the
+//! short-block grouping reuses the exact integer regroup
+//! ([`psy::group_short_channel`]) and the exact `calc_ld_data` grouped
+//! MS-Ld, and the grouped/long Ld vectors use [`psy::grouped_ld`] /
+//! [`psy::grouped_ld_clamped`]. The path is bit-identical by construction
+//! to [`psy::finish_channel`] (asserted by the M7.2 suite). The value
+//! kernels (energies, thresholds, spreading, PCM floor, pre-echo, MS) are
+//! FPE-float; the representation lane remains Q31 by design (ADR-0005).
 //!
-//! **M2 (FPE-2.3, pass-through):** [`assemble_channel`] constructs the shared
-//! [`crate::aac_enc::psy::ChannelOutput`] /
-//! [`crate::aac_enc::psy::GroupedOutput`] types by calling the Q31 output
-//! assembler ([`crate::aac_enc::psy::finish_channel`]) on the Q31-produced
-//! stored ints / f64 Ld, **unchanged**. There is no boundary quantization in
-//! M2 for the value lane: the value lane delegates to Q31, so the results
-//! already satisfy the output contract and pass through bit-identically
-//! (roadmap `09` M2 pass-through contract; risk R-19). The integer
-//! representation fields
-//! (`mdctScale`/`finalShift`/`tnsShift`/`maxScale`) are produced by the reused
-//! integer-exact Q31 helpers and pass through exactly (ADR-0005).
+//! **M3 (FPE-3.1 + FPE-3.2):** the boundary quantization of `docs/fpe/05` §7
+//! converts the f64 fraction energy `E_f` to the stored `i32`
+//! `E_st = clamp(round(E_f·2^31))` at the orchestration boundary (rescale)
+//! and inside the TNS recompute kernel (which writes stored ints directly).
 //!
 //! **M2 invariant guards (FPE-2.4, `docs/fpe/05` §8 / `04` §7):**
 //! [`guard_channel_output`] checks the representation-lane and output-layout
-//! invariants that are observable in M2 — non-negative `finalShift`, the
-//! grouped stride layout contract (lengths == `groups·sfb_cnt`, zero stride
-//! padding), the threshold-Ld floor (−33/64), and finite Ld vectors. These
-//! are `debug_assert!` guards: they catch bugs during development and change
-//! no release behaviour (the M2 value lane is Q31-produced and satisfies them
-//! by construction). The D-022 structural preconditions are asserted at
+//! invariants — non-negative `finalShift`, the grouped stride layout
+//! contract (lengths == `groups·sfb_cnt`, zero stride padding), the
+//! threshold-Ld floor (−33/64), and finite Ld vectors. These are
+//! `debug_assert!` guards: they catch bugs during development and change
+//! no release behaviour. The D-022 structural preconditions are asserted at
 //! orchestration entry with the same release-active `assert!` as Q31
 //! (`super::orchestrate`), since they are caller-contract violations, not
 //! numerical noise (`docs/fpe/06` §6).

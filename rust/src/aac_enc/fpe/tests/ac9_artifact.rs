@@ -988,7 +988,8 @@ mod tests {
             "final-clamp evidence present"
         );
         assert!(
-            rows.iter().any(|r| r.name == "is.i9_phase" && r.value.is_some()),
+            rows.iter()
+                .any(|r| r.name == "is.i9_phase" && r.value.is_some()),
             "exact I9 lr evidence present"
         );
         assert_eq!(

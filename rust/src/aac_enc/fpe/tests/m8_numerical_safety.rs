@@ -62,7 +62,14 @@ fn edge_spectra(len: usize) -> Vec<Vec<f64>> {
     );
     out.push(
         (0..len)
-            .map(|i| if i % 3 == 0 { 1e-300 } else { 0.0 })
+            .map(|i| {
+                if i % 3 == 0 {
+                    // True subnormal (the previous value was a normal f64).
+                    f64::MIN_POSITIVE / 2.0
+                } else {
+                    0.0
+                }
+            })
             .collect(),
     );
     let mut one = vec![0.0; len];
@@ -150,6 +157,41 @@ fn m8_energy_kernels_are_finite_on_random_and_edge_spectra() {
                 }
             }
         }
+
+        // Non-vacuity (M8 M-1, OD-22): the all-ones spectrum must produce
+        // positive energy and a resolved (non-sentinel) Ld, and the all-zero
+        // spectrum must produce zeros. A kernel returning zeros/`−1` for
+        // every input would fail this.
+        let ones: Vec<f64> = vec![1.0; wlen * n_win];
+        let ms: Vec<i32> = vec![12; active];
+        let mut ef = Vec::new();
+        let mut ld = Vec::new();
+        rescale_band_energy_into(&ones, conf.offsets(), active, 12, 0, &ms, &mut ef, &mut ld);
+        assert!(
+            ef.iter().any(|&v| v > 0.0),
+            "{kind:?}: non-vacuity — all-ones energy must be positive"
+        );
+        assert!(
+            ld.iter().any(|&v| v > -1.0),
+            "{kind:?}: non-vacuity — all-ones Ld must resolve above the sentinel"
+        );
+        let zeros: Vec<f64> = vec![0.0; wlen * n_win];
+        let mut ef0 = Vec::new();
+        let mut ld0 = Vec::new();
+        rescale_band_energy_into(
+            &zeros,
+            conf.offsets(),
+            active,
+            12,
+            0,
+            &ms,
+            &mut ef0,
+            &mut ld0,
+        );
+        assert!(
+            ef0.iter().all(|&v| v == 0.0),
+            "{kind:?}: zeros must stay zero"
+        );
     }
 }
 
@@ -161,7 +203,10 @@ fn m8_ms_kernel_is_finite_on_random_and_edge_pairs() {
     let mut cases: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
     cases.push((vec![0.0; 1024], vec![0.0; 1024]));
     cases.push((vec![1.0; 1024], vec![-1.0; 1024]));
-    cases.push((vec![1e-300; 1024], vec![1e-300; 1024]));
+    cases.push((
+        vec![f64::MIN_POSITIVE / 2.0; 1024],
+        vec![f64::MIN_POSITIVE / 2.0; 1024],
+    ));
     for _ in 0..50 {
         cases.push((
             random_spectrum(&mut rng, 1024),
@@ -188,6 +233,20 @@ fn m8_ms_kernel_is_finite_on_random_and_edge_pairs() {
             assert!(side_ld[b].is_finite(), "case {ci} b{b}: side Ld");
         }
     }
+
+    // Non-vacuity (M8 M-1, OD-22): identical channels must give mid > 0 and
+    // side == 0; opposite polarity must give mid == 0 and side > 0.
+    let ones = vec![1.0f64; 1024];
+    let neg = vec![-1.0f64; 1024];
+    let ms = vec![12i32; active];
+    let (mid, side, _ml, _sl) =
+        calc_ms_energies_f(&ones, &ones, conf.offsets(), active, 12, 12, &ms, &ms, true);
+    assert!(mid.iter().any(|&v| v > 0), "non-vacuity: identical mid");
+    assert!(side.iter().all(|&v| v == 0), "identical side must be zero");
+    let (mid2, side2, _ml, _sl) =
+        calc_ms_energies_f(&ones, &neg, conf.offsets(), active, 12, 12, &ms, &ms, true);
+    assert!(mid2.iter().all(|&v| v == 0), "opposite mid must be zero");
+    assert!(side2.iter().any(|&v| v > 0), "non-vacuity: opposite side");
 }
 
 #[test]
@@ -247,4 +306,27 @@ fn m8_threshold_chain_stays_nonnegative_and_finite() {
             assert!(v.is_finite(), "case {ci} b{b}: spr non-finite");
         }
     }
+
+    // Non-vacuity (M8 M-1, OD-22): a tonal spike must spread into at least
+    // one neighbour band, and the pre-echo control must change at least one
+    // threshold. A no-op kernel would fail both.
+    let mut spike = vec![0i32; active];
+    spike[active / 2] = 1 << 30;
+    let mut buf: Vec<f64> = spike.iter().map(|&t| t as f64 / Q31_DENOM).collect();
+    spreading_max_f(active, mask_lo, mask_hi, &mut buf);
+    assert!(
+        buf.iter()
+            .enumerate()
+            .any(|(i, &v)| v > 0.0 && i != active / 2),
+        "non-vacuity: threshold spreading must propagate to a neighbour"
+    );
+    let mut thr: Vec<i32> = buf.iter().map(|&v| fraction_to_stored(v)).collect();
+    let pre_before = thr.clone();
+    let mut state = FpePreEchoState::new(pcm);
+    // mdct_scale 9 > prev_scale 8: the cap branch binds for a large spike.
+    state.control(&mut thr, 9);
+    assert!(
+        thr != pre_before,
+        "non-vacuity: pre-echo control must change at least one threshold"
+    );
 }

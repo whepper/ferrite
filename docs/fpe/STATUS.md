@@ -1,6 +1,6 @@
 # FPE Project Status
 
-**Status date:** 2026-12-02
+**Status date:** 2026-12-03
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
@@ -499,6 +499,7 @@ independently of this re-record. Test-only; result 35/35 green.
 ## M8 — OD-21 bounded full differential validation (3 December 2026)
 
 - **OD-21 GRANTED (bounded)** by explicit owner statement in the project conversation ("Let's do M8. Maybe not do listening tests but let an independent model do a review on the M7/M8 work."), recorded per the OD-4 precedent; bounded by the [M8 OD-21 request](assessment/M8-OD21-authorization-request-2026-12-03.md).
-- **Gate status (recorded evidence):** G3 PASS (`production_baseline` 2/2, focused 400/7/10, Tier-A 780/0/12); G4 PASS (new `m8_numerical_safety.rs` 3/3 — finite energies/Ld, non-negative stored values, no boundary panic on random/edge spectra); G5 PASS (CI decode job); G7 PASS (licensing + diff-check); G1/G2 C↔FPE Tier-B **BLOCKED** (requires the pinned C reference/oracle/decoder; no pass claimed); G6 not run (M9); G8 partial (independent AI model review; not human/organizational approval); G9 **superseded by OD-12** (FPE is the production default; Q31 is the selectable numerical reference).
-- **Independent review:** requested by the owner; recorded as a review artifact. A review verdict is not acceptance and closes no gate.
+- **Gate status (recorded evidence):** G3 **PASS (Tier-A/production-baseline subset; Tier-B clause BLOCKED, package not recorded)**; G4 **PASS (kernel-level property subset)**; G5 PASS (CI decode job); G7 PASS (licensing + diff-check); G1/G2 C↔FPE Tier-B **BLOCKED** (requires the pinned C reference/oracle/decoder; no pass claimed); G6 not run (M9); G8 partial; G9 **superseded by OD-12** (FPE is the production default; Q31 is the selectable numerical reference).
+- **Independent review (2026-12-03):** [independent AI model review](assessment/M8-independent-review-2026-12-03.md) — **PASS WITH FINDINGS**, no BLOCKER, 2 HIGH (M7.1 call-site unguarded; M8 G3 overclaim), 6 MEDIUM, 7 LOW, 2 INFO. **Not human/organizational approval, not acceptance.**
+- **OD-22 remediation (test/docs only, granted 3 December 2026)** applied: H-1 test-only MS-lane dispatch counter asserted by the differential harness (a Q31 call-site revert now fails); M8 gate labels qualified; M8 property-test non-vacuity added; review artifact registered; M7.1 report header corrected; stale FPE module docs refreshed; M7.3 LFE/D-022 coverage recorded; M7.4 exact-floor case added.
 - **Boundary:** no production arithmetic/Q31/tolerance/pin/CI/monitor change. M9 and the OD-11 listening trials remain outstanding.

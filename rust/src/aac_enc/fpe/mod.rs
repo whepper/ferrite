@@ -27,17 +27,16 @@
 //! rescale-site threshold initialization with the f64 `T_f = E_f·C_RATIO_F`
 //! product (`thresholds.rs`, `05` §6.3), and **M4.2** moves the
 //! threshold-advance sequencing into the FPE-owned composite mirror
-//! `thresholds::advance_thresholds` (A-13 disposition: every value stage
-//! still delegates to the unchanged Q31 kernels — clip cap, spreading,
-//! PCM floor, pre-echo control — zero value change). The `05` §7 boundary
-//! is active for those energies and thresholds; every other value
-//! calculation still calls the existing Q31 kernels, whose stored-int /
-//! f64-Ld results pass through **unchanged** (no fraction conversion, no
-//! rounding, no rescaling). The Q31 engine remains authoritative and the
-//! default; FPE is independently selectable via
-//! [`super::config::PsyEngineKind`] for the in-binary Q31↔FPE differential
-//! harness (`tests/`). Later float kernels arrive one group at a time in
-//! M4–M7, each gated by that harness.
+//! `thresholds::advance_thresholds`. **M4.3–M7** float every value stage
+//! (clip, spreading, spread-energy, PCM floor, pre-echo, MS energies),
+//! bring the grouping/output assembly into FPE ownership with the exact
+//! integer regroup, and integrate the TNS orchestration. The `05` §7
+//! boundary is active for those values. The Q31 kernels remain the
+//! selectable numerical reference and supply the representation decisions
+//! (ADR-0005); FPE is the production default since OD-12 and is
+//! independently selectable via [`super::config::PsyEngineKind`] for the
+//! in-binary Q31↔FPE differential harness (`tests/`). Float kernels arrived
+//! one group at a time in M4–M7, each gated by that harness.
 //!
 //! Upstream counterpart: `FDKaacEnc_psyMain` (`psy_main.cpp:407-1298`,
 //! FDK-AAC 3.0.0), factored exactly as the Q31 engine factors it

@@ -9,19 +9,20 @@
 | Gate | Status | Evidence |
 |---|---|---|
 | G1/G2 C↔FPE Tier-B | **BLOCKED** | requires the pinned C checkout + oracle dumps + decoder; no committed oracle dumps in this tree; `07` §7: no pass is claimed without the reference |
-| G3 no regression | **PASS (recorded)** | `production_baseline` 2/2 byte-identical; focused 400/7/10; Tier-A 780/0/12 |
-| G4 numerical safety | **PASS (recorded)** | new `m8_numerical_safety.rs` 3/3: random + edge spectra through the float energy/MS/threshold kernels — finite energies/Ld, non-negative stored values, no boundary panic |
-| G5 decoder | **PASS (CI)** | `Independent AAC decode validation` job decodes the corpus on CI (recorded in the PR checks) |
+| G3 no regression | **PASS (Tier-A / production-baseline subset only)** | `production_baseline` 2/2 byte-identical; focused 400/7/10; Tier-A 780/0/12. The formal G3 also requires the 15 Tier-B tests (BLOCKED) and a full `cargo package` run (not recorded); those clauses are **not** claimed. |
+| G4 numerical safety | **PASS (kernel-level property subset only)** | new `m8_numerical_safety.rs` 3/3: random + edge spectra through the float energy/MS/threshold kernels — finite energies/Ld, non-negative stored values, no boundary panic. The formal corpus/edge-fixture invariant is covered by the existing corpus audit, not re-executed here. |
+| G5 decoder | **PASS (CI, cited)** | `Independent AAC decode validation` job passes on PR #44 (see the PR check board); the workflow is `.github/workflows/ci.yml`. |
 | G6 performance | **NOT RUN** | M9 (OD-10 objective metrics already recorded at the pre-M7 baseline) |
 | G7 licensing | **PASS** | `check-licensing.sh` + `git diff --check` clean |
-| G8 review | **PARTIAL** | independent AI model review of M7/M8 requested by the owner; see the review artifact (not human/organizational approval) |
+| G8 review | **PARTIAL** | [independent AI model review](M8-independent-review-2026-12-03.md) registered; it is an AI review, not human/organizational approval |
 | G9 default unchanged | **SUPERSEDED** | OD-12 promoted FPE to the production default; Q31 remains the selectable numerical reference |
 
 ## 2. Delivered
 
-- `fpe/tests/m8_numerical_safety.rs` (3 tests): deterministic LCG property test over random and edge spectra (zeros, ±1, alternating, subnormal, single-line) through `rescale_band_energy_into`, `tns_recompute_energy_into`, `calc_ms_energies_f`, and the threshold chain (`clip_cap_f`, `spreading_max_f`, `apply_pcm_floor_f`, `FpePreEchoState`); asserts finite/non-negative outputs and no panic.
+- `fpe/tests/m8_numerical_safety.rs` (3 tests): deterministic LCG property test over random and edge spectra (zeros, ±1, alternating, true subnormal, single-line) through `rescale_band_energy_into`, `tns_recompute_energy_into`, `calc_ms_energies_f`, and the threshold chain (`clip_cap_f`, `spreading_max_f`, `apply_pcm_floor_f`, `FpePreEchoState`); asserts finite/non-negative outputs, non-vacuity (positive/resolved energy, mid/side, spread propagation, pre-echo change), and no panic.
+- **H-1 remediation (OD-22):** a test-only MS-lane dispatch counter asserted by the differential harness, so a Q31 call-site revert fails.
 - This report recording the gate status and the Tier-B BLOCKED status.
-- Independent review artifact (separate document).
+- [Independent AI model review](M8-independent-review-2026-12-03.md) and the [OD-22 remediation decision](M8-OD22-review-remediation-decision-2026-12-03.md).
 
 ## 3. Validation
 
