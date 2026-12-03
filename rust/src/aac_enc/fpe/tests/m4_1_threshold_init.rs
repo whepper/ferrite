@@ -466,7 +466,13 @@ fn float_init_multi_frame_state_propagation() {
             "final TNS active ch{ch}"
         );
         for w in 0..8 {
-            assert_f64_bits_eq(
+            // M7.1 (OD-17): the MS-Ld history is produced by the float lane
+            // and can differ by the documented energy-domain envelope even
+            // where the Q31 evaluation order was previously bit-identical.
+            // History (pre-OD-17, retained verbatim):
+            //   assert_f64_bits_eq(&s.q31[ch].ms_ld()[w], &s.fpe[ch].ms_ld()[w],
+            //       &format!("final ms_ld ch{ch} w{w}"));
+            assert_f64_vec_ld_tol(
                 &s.q31[ch].ms_ld()[w],
                 &s.fpe[ch].ms_ld()[w],
                 &format!("final ms_ld ch{ch} w{w}"),

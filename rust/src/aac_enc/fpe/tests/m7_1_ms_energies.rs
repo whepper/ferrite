@@ -115,8 +115,9 @@ fn m71_q31_differential_with_envelope() {
     q31_energy::max_scale_spec_into(&qr, &offsets, active, &mut max_r);
     let (qmid, qside, qmld, qsld) =
         q31_energy::calc_ms_energies(&ql, &qr, &max_l, &max_r, &offsets, active, true);
-    let (fmid, fside, fmld, fsld) =
-        calc_ms_energies_f(&spec_l, &spec_r, &offsets, active, m, m, &max_l, &max_r, true);
+    let (fmid, fside, fmld, fsld) = calc_ms_energies_f(
+        &spec_l, &spec_r, &offsets, active, m, m, &max_l, &max_r, true,
+    );
 
     let mid_delta = max_abs(&fmid, &qmid);
     let side_delta = max_abs(&fside, &qside);
