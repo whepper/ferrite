@@ -38,6 +38,10 @@ Added `fpe/tests/m9_tierb_fpe.rs::tierb_fpe_s1_frontend_agreement_sine_f5` (opt-
 4. Triage/pin any out-of-envelope findings with owner approval; archive raw dumps/logs + hashes in the private workbench.
 5. Record a Tier-B report under `docs/fpe/evidence/` with exact commands, reference commit/hash, corpus identity, results, and limitations.
 
+### Stage-mapping note (S2+)
+
+The oracle dump carries several threshold/energy tags from different stages: `THR0`/`THR1` (M2/M3 psy block), `PSY THR`/`PSY NRG` (post-psy), and the S1 block's `PTHLD`/`SENL`/`WTHLD`/`WENLD` (threshold/energy Ld). A first attempt to compare the live `ms_cap.t_l` (the MS-decision-epoch stored threshold) against `PSY THR` failed the structural bound; the live vector aligns with the `THR0`-family values, while `PSY THR`/`PTHLD` are a different stage. **The S2 comparison needs an explicit tag→stage mapping and the per-band envelope before it can be asserted**; it was not forced into a brittle test. This mapping is the next concrete step for S2, then S3–S8 follow the same pattern (`S3Q`/`S4Q`/`S5QMAX`/`S6FINAL`/`S8FINAL`).
+
 ## 5. Provenance / guardrails
 
 - The reference is **not** vendored into the public repo; only this result and the pinned commit are recorded.

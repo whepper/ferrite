@@ -15,8 +15,36 @@
 //! skip as INCOMPLETE (never as a pass).
 
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
+use crate::aac_enc::pcm::PcmFeeder;
 use crate::aac_enc::stream_driver::StreamEncoder;
 use crate::aac_enc::testdata;
+
+fn run_fpe_to_frame(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_driver::FrameSnapshot> {
+    let pcm = testdata::fixture_samples(short);
+    let channels = pcm.len();
+    let samples = pcm[0].len();
+    let cfg = EncoderConfig::new(48000, channels as u32, FRAME_LENGTH, TransportType::Adts)
+        .expect("cfg")
+        .with_vbr_mode(VbrMode::Vbr5)
+        .with_psy_engine(PsyEngineKind::Fpe);
+    let mut feeder = PcmFeeder::new(cfg);
+    let mut interleaved = Vec::with_capacity(samples * channels);
+    for i in 0..samples {
+        for c in 0..channels {
+            interleaved.push(pcm[c][i]);
+        }
+    }
+    let mut frames = feeder.push_interleaved(&interleaved).expect("push");
+    frames.extend(feeder.finish().expect("finish"));
+    let mut enc = StreamEncoder::with_config(cfg);
+    let mut snaps = Vec::new();
+    for f in 0..=frame as usize {
+        let fresh: Vec<Vec<i16>> = frames[f].channels().iter().map(|b| b.to_vec()).collect();
+        let (_bytes, snap) = enc.step_frame(f as u32, &fresh);
+        snaps.push(snap);
+    }
+    snaps
+}
 
 fn dump_ints(text: &str, frame: u32, tag: &str) -> Vec<i32> {
     let lines: Vec<&str> = text.split('\n').collect();
