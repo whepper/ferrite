@@ -61,20 +61,24 @@
 //! `psy.rs:1299-1551` (`group_short_channel`, `finish_channel`,
 //! `grouped_ld`, `grouped_ld_clamped`).
 
-use crate::aac_enc::psy::{self, ChannelOutput};
+use crate::aac_enc::psy::{self, ChannelOutput, GroupedOutput};
+use crate::aac_enc::q31::calc_ld_data;
 use crate::aac_enc::sfb::{SfbConfig, THRESHOLD_LD_FLOOR};
 use crate::aac_enc::thresholds::PreEchoState;
 
 /// Assemble one channel's output from the stored ints / f64 Ld handed in,
 /// then run the invariant guards.
 ///
-/// Signature mirrors [`crate::aac_enc::psy::finish_channel`] (the Q31 output
-/// assembler) exactly; the arguments are forwarded unchanged. Grouping
-/// (short), the fresh grouped MS-Ld (`calc_ld_data`), the grouped/long Ld
-/// vectors, and the `maxSfbPerGroup` rules are all performed by the reused
-/// Q31 assembler. From M3 (FPE-3.1) the `en`/`eld_true` inputs may be
-/// float-derived (boundary-quantized energies / §6.8 Ld); all other inputs
-/// are Q31-produced and pass through unchanged.
+/// **M7.2 (FPE-7.2, OD-18):** the FPE module owns the assembly flow. The
+/// per-window values are already §7-boundary stored ints (M3–M7.1); the
+/// short-block grouping **reuses the exact integer regroup**
+/// ([`psy::group_short_channel`], `nrgAddSaturate` window sums, grouped
+/// offsets, maxSfb, spectrum interleave) and the exact `calc_ld_data`
+/// grouped MS-Ld, per `05` §6.7. The grouped/long Ld vectors use the
+/// shared [`psy::grouped_ld`] / [`psy::grouped_ld_clamped`] helpers. The
+/// whole path is **bit-identical by construction** to
+/// [`crate::aac_enc::psy::finish_channel`] (asserted by the M7.2 suite);
+/// no arithmetic is introduced or changed here.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_channel(
     preecho: &PreEchoState,
@@ -95,26 +99,78 @@ pub(super) fn assemble_channel(
     min_snr_in: &[i32],
 ) -> ChannelOutput {
     // No extra boundary rounding here: the energies were already converted
-    // by the orchestration (`fraction_to_stored`); the Q31 assembler builds
-    // the shared contract from the stored ints / f64 Ld handed in.
-    let out = psy::finish_channel(
-        preecho,
-        thr,
-        en,
-        eld_true,
-        spread,
-        maxsc,
-        spectrum,
-        conf,
-        short_ch,
-        active,
+    // by the orchestration (`fraction_to_stored`). The assembly mirrors
+    // `psy::finish_channel` element for element, reusing its integer
+    // helpers, so the output is bit-identical.
+    let mut out = ChannelOutput {
         mdct_scale,
         final_shift,
         tns_shift,
-        grouping,
-        ms,
-        min_snr_in,
-    );
+        maxscale: maxsc.to_vec(),
+        energies: en.to_vec(),
+        energy_ld: eld_true.to_vec(),
+        thresholds: thr.to_vec(),
+        spread: spread.to_vec(),
+        nm1: preecho.prev()[..active].to_vec(),
+        m_nm1: preecho.prev_scale(),
+        calc_pre_echo: i32::from(preecho.is_enabled()),
+        max_sfb_per_group: 0,
+        ..Default::default()
+    };
+    if short_ch {
+        let (no_groups, lens) = grouping;
+        let (ge, gt, gs, gms, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
+            spectrum,
+            thr,
+            en,
+            ms,
+            spread,
+            min_snr_in,
+            conf,
+            no_groups as usize,
+            &lens,
+        );
+        // Fresh grouped MS-Ld refresh (`psy_main.cpp:1078-1084`): exact
+        // `calc_ld_data` of the grouped sums, never a float round trip.
+        let gms_ld: Vec<i32> = gms.iter().map(|&s| calc_ld_data(s)).collect();
+        let g_energy_ld = psy::grouped_ld(&ge);
+        let g_threshold_ld = psy::grouped_ld_clamped(&gt);
+        out.grouped = Some(GroupedOutput {
+            energies: ge,
+            thresholds: gt,
+            spread: gs,
+            energy_ld: g_energy_ld,
+            threshold_ld: g_threshold_ld,
+            offsets: goff,
+            min_snr: gminsnr,
+            spectrum: gspec,
+            max_sfb_per_group: max_sfb,
+            ms_energies: gms,
+            ms_ld: gms_ld,
+        });
+        out.max_sfb_per_group = max_sfb;
+    } else {
+        // Long maxSfbPerGroup from top non-zero line (psy_main:1092-1101).
+        let offsets: Vec<usize> = conf.offsets().iter().map(|&o| o as usize).collect();
+        let mut max_sfb = 0usize;
+        for sfb in (0..active).rev() {
+            let mut found = false;
+            for line in (offsets[sfb]..offsets[sfb + 1]).rev() {
+                if spectrum[line] != 0.0 {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                max_sfb = sfb + 1;
+                break;
+            }
+        }
+        // floor at min(5, active) (C: max(fixMin(5,active), found)).
+        max_sfb = max_sfb.max(5.min(active));
+        out.max_sfb_per_group = max_sfb;
+        out.threshold_ld = Some(psy::grouped_ld_clamped(&thr[0]));
+    }
     guard_channel_output(&out, conf, short_ch, active, grouping);
     out
 }
