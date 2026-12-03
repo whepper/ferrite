@@ -357,14 +357,14 @@ fn schur_record(corr: &[f64], max_order: usize, limit: usize) -> ([f64; 12], f64
     (parcor, gain)
 }
 
+/// Maximum TNS filter order (AAC): used to keep the LPC work on the stack.
+const TNS_MAX_ORDER: usize = 12;
+
 /// Step-up from reflection to LPC coefficients (`CLpc_ParcorToLpc` real
 /// math, `FDK_lpc.cpp:393-429` without Q bookkeeping).
-/// Maximum TNS filter order (AAC): used to keep the LPC work on the stack.
 /// M7.3 (OD-19): bit-identical allocation removal — the previous `Vec<f64>`
 /// returned `order` elements; the array returns the same `order` values in
 /// the same positions (the tail is unused).
-const TNS_MAX_ORDER: usize = 12;
-
 fn parcor_to_lpc(parcor: &[f64], order: usize) -> [f64; TNS_MAX_ORDER] {
     debug_assert!(order <= TNS_MAX_ORDER, "TNS order {order} exceeds 12");
     let mut a = [0.0f64; TNS_MAX_ORDER];
@@ -893,7 +893,7 @@ pub fn encode(
         if order == 0 {
             continue;
         }
-        let mut parcor = [0.0f64; 12];
+        let mut parcor = [0.0f64; TNS_MAX_ORDER];
         for i in 0..order {
             parcor[i] = index_to_parcor(info.coef[window][f][i], info.coef_res[window]);
         }

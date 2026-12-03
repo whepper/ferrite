@@ -664,7 +664,9 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
             for rec in &call.step1 {
                 assert_eq!(
                     rec.delta_new,
-                    rec.delta_pe_before.wrapping_add(rec.d_scf).wrapping_add(rec.d_spec),
+                    rec.delta_pe_before
+                        .wrapping_add(rec.d_scf)
+                        .wrapping_add(rec.d_spec),
                     "{tag}: step1 delta_new"
                 );
                 assert_eq!(rec.pe_pass, rec.delta_new < 0, "{tag}: step1 PE gate");
@@ -764,7 +766,9 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
                         let delta_new = rec.delta_new.expect("non-violating delta");
                         assert_eq!(
                             delta_new,
-                            rec.delta_pe_before.wrapping_add(rec.d_scf).wrapping_add(rec.d_spec),
+                            rec.delta_pe_before
+                                .wrapping_add(rec.d_scf)
+                                .wrapping_add(rec.d_spec),
                             "{tag}: step2 delta_new"
                         );
                         assert_eq!(rec.pe_pass, delta_new < 0, "{tag}: step2 PE gate");
@@ -786,11 +790,7 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
                                     false,
                                     &mut tmp,
                                 );
-                                assert_eq!(
-                                    replay_dn, be.dn,
-                                    "{tag}: step2 dn replay b{}",
-                                    be.band
-                                );
+                                assert_eq!(replay_dn, be.dn, "{tag}: step2 dn replay b{}", be.band);
                                 assert_eq!(
                                     be.threshold_reject,
                                     be.dn > be.threshold_ld,
@@ -806,9 +806,7 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
                                     break;
                                 }
                                 replay_old = replay_old.wrapping_add(old_c);
-                                replay_new = replay_new.wrapping_add(
-                                    calc_inv_ld_data(be.dn) >> 3,
-                                );
+                                replay_new = replay_new.wrapping_add(calc_inv_ld_data(be.dn) >> 3);
                             }
                             assert_eq!(rec.old_sum, replay_old, "{tag}: step2 old sum");
                             assert_eq!(rec.new_sum, replay_new, "{tag}: step2 new sum");
@@ -822,10 +820,7 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
                                 !broke && rec.new_sum < rec.sum_limit,
                                 "{tag}: step2 sum predicate"
                             );
-                            assert_eq!(
-                                rec.accepted, rec.sum_accept,
-                                "{tag}: step2 acceptance"
-                            );
+                            assert_eq!(rec.accepted, rec.sum_accept, "{tag}: step2 acceptance");
                         } else {
                             assert!(rec.bands.iter().all(|b| !b.evaluated));
                             assert!(!rec.accepted);
@@ -876,10 +871,7 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
             }
             // Final gain selection + inversion: exact branch and per-band
             // transformation.
-            let gain = call
-                .final_gain
-                .as_ref()
-                .expect("final gain record missing");
+            let gain = call.final_gain.as_ref().expect("final gain record missing");
             assert_eq!(
                 gain.all_dead,
                 gain.gmax == crate::aac_enc::scf::NO_SCF,

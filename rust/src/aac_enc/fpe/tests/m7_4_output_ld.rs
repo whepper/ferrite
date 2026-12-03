@@ -60,6 +60,12 @@ fn m74_threshold_ld_floor() {
         ld.iter().any(|&v| v == THRESHOLD_LD_FLOOR),
         "test must exercise the floor"
     );
+    // Exact clamped value for the zero sentinel (below-floor path).
+    assert_eq!(
+        grouped_ld_clamped(&[0, -1]),
+        vec![THRESHOLD_LD_FLOOR, THRESHOLD_LD_FLOOR],
+        "sentinel must clamp to the exact floor"
+    );
 }
 
 fn assemble_long(spectrum: &[f64]) -> crate::aac_enc::psy::ChannelOutput {

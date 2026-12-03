@@ -86,7 +86,9 @@ use crate::aac_enc::block_switch::{BlockSwitch, WindowSequence};
 use crate::aac_enc::energy as q31_energy;
 use crate::aac_enc::fpe::energy as fpe_energy;
 use crate::aac_enc::fpe::output as fpe_output;
-use crate::aac_enc::psy::{self, lowpass_and_zero_check, PsyTables, MDCT_SCALE_LONG, MDCT_SCALE_SHORT};
+use crate::aac_enc::psy::{
+    self, lowpass_and_zero_check, PsyTables, MDCT_SCALE_LONG, MDCT_SCALE_SHORT,
+};
 use crate::aac_enc::q31::{calc_ld_data, shift_int};
 use crate::aac_enc::sfb;
 use crate::aac_enc::testdata;
@@ -160,7 +162,11 @@ fn fixture_pin(name: &str) -> String {
             }
         }
     }
-    format!("{name}:ch={}:sr={}:fnv1a64={h:016x}", pcm.len(), testdata::fixture_sample_rate(name))
+    format!(
+        "{name}:ch={}:sr={}:fnv1a64={h:016x}",
+        pcm.len(),
+        testdata::fixture_sample_rate(name)
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -231,9 +237,8 @@ fn next_down_bits(x: f64) -> f64 {
 }
 
 fn capture_path(layer: &str) -> std::path::PathBuf {
-    let dir = std::env::var("FPE_XARCH_OUT_DIR").unwrap_or_else(|_| {
-        format!("{}/target", env!("CARGO_MANIFEST_DIR"))
-    });
+    let dir = std::env::var("FPE_XARCH_OUT_DIR")
+        .unwrap_or_else(|_| format!("{}/target", env!("CARGO_MANIFEST_DIR")));
     let arch = std::env::consts::ARCH;
     std::path::PathBuf::from(dir).join(format!("xarch-{layer}-{arch}.jsonl"))
 }
@@ -310,7 +315,9 @@ fn ordered_ulp_distance(a: f64, b: f64) -> u64 {
             (bits ^ 0x8000_0000_0000_0000) as i64
         }
     }
-    ordered(a.to_bits()).wrapping_sub(ordered(b.to_bits())).unsigned_abs()
+    ordered(a.to_bits())
+        .wrapping_sub(ordered(b.to_bits()))
+        .unsigned_abs()
 }
 
 // ---------------------------------------------------------------------------
@@ -349,14 +356,38 @@ fn ld_to_e(ld: f64) -> f64 {
 /// `-1.0` sentinel and a `scale0` offset); the per-site offsets live in
 /// Layers B/C, while Layer A isolates the primitive itself.
 const LAYER_A_CALL_SITES: &[(&str, &str)] = &[
-    ("CS-ld_data", "rust/src/aac_enc/sfb.rs:184 `value.log2()/64.0`, `<=0 -> -1.0`"),
-    ("CS-q31-log2frac", "rust/src/aac_enc/energy.rs:415 `(e as f64/2^31).log2()/64.0`"),
-    ("CS-q31-rescale-ld", "rust/src/aac_enc/energy.rs:199 `log2/64 - scale0*2/64`"),
-    ("CS-q31-tns-long-base", "rust/src/aac_enc/energy.rs:283 `log2frac(pre[b])`"),
-    ("CS-q31-grouped-ld", "rust/src/aac_enc/psy.rs:1539 `(v as f64/2^31).log2()/64.0`"),
-    ("CS-fpe-rescale-base", "rust/src/aac_enc/fpe/energy.rs:147 `e_raw_f.log2()/64 - scale0*2/64`"),
-    ("CS-fpe-tns-long-base", "rust/src/aac_enc/fpe/energy.rs:259 `e_raw_f.log2()/64.0`"),
-    ("CS-q31-ms-ld", "rust/src/aac_enc/energy.rs:365 `(v as f64/2^31).log2()/64.0`"),
+    (
+        "CS-ld_data",
+        "rust/src/aac_enc/sfb.rs:184 `value.log2()/64.0`, `<=0 -> -1.0`",
+    ),
+    (
+        "CS-q31-log2frac",
+        "rust/src/aac_enc/energy.rs:415 `(e as f64/2^31).log2()/64.0`",
+    ),
+    (
+        "CS-q31-rescale-ld",
+        "rust/src/aac_enc/energy.rs:199 `log2/64 - scale0*2/64`",
+    ),
+    (
+        "CS-q31-tns-long-base",
+        "rust/src/aac_enc/energy.rs:283 `log2frac(pre[b])`",
+    ),
+    (
+        "CS-q31-grouped-ld",
+        "rust/src/aac_enc/psy.rs:1539 `(v as f64/2^31).log2()/64.0`",
+    ),
+    (
+        "CS-fpe-rescale-base",
+        "rust/src/aac_enc/fpe/energy.rs:147 `e_raw_f.log2()/64 - scale0*2/64`",
+    ),
+    (
+        "CS-fpe-tns-long-base",
+        "rust/src/aac_enc/fpe/energy.rs:259 `e_raw_f.log2()/64.0`",
+    ),
+    (
+        "CS-q31-ms-ld",
+        "rust/src/aac_enc/energy.rs:365 `(v as f64/2^31).log2()/64.0`",
+    ),
 ];
 
 /// Fixed identical-input corpus: `(label, bits)`. Bit literals so both
@@ -371,8 +402,8 @@ fn layer_a_inputs() -> Vec<(&'static str, u64)> {
         ("two", 0x4000_0000_0000_0000),
         ("half", 0x3FE0_0000_0000_0000),
         ("three", 0x4008_0000_0000_0000),
-        ("e_5div256", 0x3F94_0000_0000_0000), // 5/256 exact
-        ("e_25div256", 0x3FB9_0000_0000_0000), // 25/256 exact
+        ("e_5div256", 0x3F94_0000_0000_0000),      // 5/256 exact
+        ("e_25div256", 0x3FB9_0000_0000_0000),     // 25/256 exact
         ("e_three_halves", 0x3FF8_0000_0000_0000), // 1.5
         ("min_subnormal", 0x0000_0000_0000_0001),
         ("neg_min_subnormal", 0x8000_0000_0000_0001),
@@ -594,7 +625,10 @@ fn compare_layer_a(a: &[LayerARow], b: &[LayerARow]) -> LayerAComparison {
             differing_keys.push(format!("{}:{:#018x}:ld", ra.call_site, ra.input_bits));
         } else {
             // NaN-output rows with differing Ld are still surfaced, tagged.
-            differing_keys.push(format!("{}:{:#018x}:ld-nanout", ra.call_site, ra.input_bits));
+            differing_keys.push(format!(
+                "{}:{:#018x}:ld-nanout",
+                ra.call_site, ra.input_bits
+            ));
         }
         if let Some(d) = abs_diff_finite(ra.ld_value(), rb.ld_value()) {
             abs_ld.push(d);
@@ -756,7 +790,10 @@ struct LayerBRow {
 
 impl LayerBRow {
     fn key(&self) -> String {
-        format!("{}:f{}:ch{}:w{}:b{}", self.fixture, self.frame, self.channel, self.window, self.band)
+        format!(
+            "{}:f{}:ch{}:w{}:b{}",
+            self.fixture, self.frame, self.channel, self.window, self.band
+        )
     }
     fn log2_q(&self) -> f64 {
         f64::from_bits(self.log2_q_bits)
@@ -799,10 +836,21 @@ fn grouped_ld_mirror(stored: &[i32]) -> Vec<f64> {
 }
 
 fn build_tables(sample_rate: u32, channels: usize) -> PsyTables {
-    let (ch_br, tns_br) = if channels == 1 { (112000, 112000) } else { (96000, 192000) };
+    let (ch_br, tns_br) = if channels == 1 {
+        (112000, 112000)
+    } else {
+        (96000, 192000)
+    };
     let ((lcfg, _), (scfg, _)) = testdata::load_cfg(sample_rate, ch_br);
-    PsyTables::for_rate(sample_rate, ch_br, tns_br, 19293, lcfg.min_snr_ld, scfg.min_snr_ld)
-        .expect("tables build")
+    PsyTables::for_rate(
+        sample_rate,
+        ch_br,
+        tns_br,
+        19293,
+        lcfg.min_snr_ld,
+        scfg.min_snr_ld,
+    )
+    .expect("tables build")
 }
 
 /// Map a short-window index to its group via the block-switch grouping.
@@ -844,7 +892,8 @@ fn layer_b_capture() -> Vec<LayerBRow> {
         let channels = pcm.len();
         let tables = build_tables(sr, channels);
         let mut switches: Vec<BlockSwitch> = (0..channels).map(|_| BlockSwitch::new()).collect();
-        let mut transforms: Vec<ChannelTransform> = (0..channels).map(|_| ChannelTransform::new()).collect();
+        let mut transforms: Vec<ChannelTransform> =
+            (0..channels).map(|_| ChannelTransform::new()).collect();
         for frame in 0..LAYER_B_FRAMES {
             // Fresh 1024-sample blocks, zero-padded past the fixture end.
             let mut fresh: Vec<[i16; 1024]> = (0..channels)
@@ -870,7 +919,9 @@ fn layer_b_capture() -> Vec<LayerBRow> {
             let mut seqs: Vec<WindowSequence> = Vec::with_capacity(channels);
             let mut groupings: Vec<(u8, [u8; 4])> = Vec::with_capacity(channels);
             for (ch, (tr, sw)) in transforms.iter_mut().zip(switches.iter()).enumerate() {
-                let out = tr.process(&fresh[ch], sw.sequence(), sw.shape()).expect("mdct");
+                let out = tr
+                    .process(&fresh[ch], sw.sequence(), sw.shape())
+                    .expect("mdct");
                 let mut spec = [0.0f64; 1024];
                 for (d, s) in spec.iter_mut().zip(out.iter()) {
                     *d = *s as f64;
@@ -884,7 +935,11 @@ fn layer_b_capture() -> Vec<LayerBRow> {
             // Ld, stored re-shift; float FPE lane alongside).
             for ch in 0..channels {
                 let short = seqs[ch] == WindowSequence::Short;
-                let conf = if short { &tables.short_cfg } else { &tables.long_cfg };
+                let conf = if short {
+                    &tables.short_cfg
+                } else {
+                    &tables.long_cfg
+                };
                 let (n_win, wlen, m) = if short {
                     (8usize, 128usize, MDCT_SCALE_SHORT)
                 } else {
@@ -1213,9 +1268,7 @@ enum BPairClass {
 
 fn classify_b_pair(a: &LayerBRow, b: &LayerBRow) -> BPairClass {
     assert_eq!(a.key(), b.key(), "join key must match");
-    if a.energy_q31 != b.energy_q31
-        || a.energy_f.to_bits() != b.energy_f.to_bits()
-    {
+    if a.energy_q31 != b.energy_q31 || a.energy_f.to_bits() != b.energy_f.to_bits() {
         return BPairClass::UpstreamInputDiff;
     }
     if a.log2_q_bits != b.log2_q_bits || a.log2_f_bits != b.log2_f_bits {
@@ -1261,31 +1314,81 @@ fn classify_b_pair(a: &LayerBRow, b: &LayerBRow) -> BPairClass {
 fn b_field_diffs(a: &LayerBRow, b: &LayerBRow) -> Vec<&'static str> {
     assert_eq!(a.key(), b.key(), "join key must match");
     let mut out = Vec::new();
-    if a.energy_q31 != b.energy_q31 { out.push("energy_q31"); }
-    if a.energy_f.to_bits() != b.energy_f.to_bits() { out.push("energy_f"); }
-    if a.scale0 != b.scale0 { out.push("scale0"); }
-    if a.final_shift != b.final_shift { out.push("final_shift"); }
-    if a.shift_bits != b.shift_bits { out.push("shift_bits"); }
-    if a.log2_q_bits != b.log2_q_bits { out.push("log2_q"); }
-    if a.log2_f_bits != b.log2_f_bits { out.push("log2_f"); }
-    if a.ld_q31_bits != b.ld_q31_bits { out.push("ld_q31"); }
-    if a.ld_fpe_bits != b.ld_fpe_bits { out.push("ld_fpe"); }
-    if a.q31_of_ld_mirror != b.q31_of_ld_mirror { out.push("q31mirror"); }
-    if a.synth_guard_q != b.synth_guard_q { out.push("synth_guard_q"); }
-    if a.synth_guard_f != b.synth_guard_f { out.push("synth_guard_f"); }
-    if a.tns_long_observed != b.tns_long_observed { out.push("tns_long_observed"); }
-    if a.e_long_q31 != b.e_long_q31 { out.push("e_long_q31"); }
-    if a.ld_long_bits != b.ld_long_bits { out.push("ld_long"); }
-    if a.e_tns_fpe_stored != b.e_tns_fpe_stored { out.push("e_tns_fpe"); }
-    if a.ld_tns_fpe_bits != b.ld_tns_fpe_bits { out.push("ld_tns_fpe"); }
-    if a.ms_observed != b.ms_observed { out.push("ms_observed"); }
-    if a.ms_mid_ld_bits != b.ms_mid_ld_bits { out.push("ms_mid_ld"); }
-    if a.ms_side_ld_bits != b.ms_side_ld_bits { out.push("ms_side_ld"); }
-    if a.grouped_observed != b.grouped_observed { out.push("grouped_observed"); }
-    if a.group_idx != b.group_idx { out.push("group_idx"); }
-    if a.grp_e_stored != b.grp_e_stored { out.push("grp_e_stored"); }
-    if a.grp_ld_bits != b.grp_ld_bits { out.push("grp_ld"); }
-    if a.grp_thr_ld_bits != b.grp_thr_ld_bits { out.push("grp_thr_ld"); }
+    if a.energy_q31 != b.energy_q31 {
+        out.push("energy_q31");
+    }
+    if a.energy_f.to_bits() != b.energy_f.to_bits() {
+        out.push("energy_f");
+    }
+    if a.scale0 != b.scale0 {
+        out.push("scale0");
+    }
+    if a.final_shift != b.final_shift {
+        out.push("final_shift");
+    }
+    if a.shift_bits != b.shift_bits {
+        out.push("shift_bits");
+    }
+    if a.log2_q_bits != b.log2_q_bits {
+        out.push("log2_q");
+    }
+    if a.log2_f_bits != b.log2_f_bits {
+        out.push("log2_f");
+    }
+    if a.ld_q31_bits != b.ld_q31_bits {
+        out.push("ld_q31");
+    }
+    if a.ld_fpe_bits != b.ld_fpe_bits {
+        out.push("ld_fpe");
+    }
+    if a.q31_of_ld_mirror != b.q31_of_ld_mirror {
+        out.push("q31mirror");
+    }
+    if a.synth_guard_q != b.synth_guard_q {
+        out.push("synth_guard_q");
+    }
+    if a.synth_guard_f != b.synth_guard_f {
+        out.push("synth_guard_f");
+    }
+    if a.tns_long_observed != b.tns_long_observed {
+        out.push("tns_long_observed");
+    }
+    if a.e_long_q31 != b.e_long_q31 {
+        out.push("e_long_q31");
+    }
+    if a.ld_long_bits != b.ld_long_bits {
+        out.push("ld_long");
+    }
+    if a.e_tns_fpe_stored != b.e_tns_fpe_stored {
+        out.push("e_tns_fpe");
+    }
+    if a.ld_tns_fpe_bits != b.ld_tns_fpe_bits {
+        out.push("ld_tns_fpe");
+    }
+    if a.ms_observed != b.ms_observed {
+        out.push("ms_observed");
+    }
+    if a.ms_mid_ld_bits != b.ms_mid_ld_bits {
+        out.push("ms_mid_ld");
+    }
+    if a.ms_side_ld_bits != b.ms_side_ld_bits {
+        out.push("ms_side_ld");
+    }
+    if a.grouped_observed != b.grouped_observed {
+        out.push("grouped_observed");
+    }
+    if a.group_idx != b.group_idx {
+        out.push("group_idx");
+    }
+    if a.grp_e_stored != b.grp_e_stored {
+        out.push("grp_e_stored");
+    }
+    if a.grp_ld_bits != b.grp_ld_bits {
+        out.push("grp_ld");
+    }
+    if a.grp_thr_ld_bits != b.grp_thr_ld_bits {
+        out.push("grp_thr_ld");
+    }
     out
 }
 
@@ -1365,7 +1468,8 @@ const PROBE_SENTINEL_LOC: &str = "rust/src/aac_enc/sfb.rs:185; rust/src/aac_enc/
 const PROBE_Q31OF_EXPR: &str = "if ld <= -1.0 { MIN } else { (ld*2^31).round() as i32 }";
 const PROBE_Q31OF_LOC: &str = "rust/src/aac_enc/stream_driver.rs:220-226 (private; in-test mirror)";
 const PROBE_THRFLOOR_EXPR: &str = "v.max(-33.0/64.0)";
-const PROBE_THRFLOOR_LOC: &str = "rust/src/aac_enc/psy.rs:1546-1551 (private grouped_ld_clamped; in-test mirror)";
+const PROBE_THRFLOOR_LOC: &str =
+    "rust/src/aac_enc/psy.rs:1546-1551 (private grouped_ld_clamped; in-test mirror)";
 
 /// Production `shiftBits` loop, verbatim (`energy.rs:292-302`), executed in
 /// test on a given `max_ld`. Used to pin expected sides of the probes.
@@ -1411,7 +1515,11 @@ fn layer_c_probes() -> Vec<ProbeRow> {
     // C-02: shiftBits at exact multiples of 2/64 and ±1 ULP.
     for k in 0..5 {
         let exact = k as f64 * 2.0 / 64.0;
-        for (tag, v) in [("at", exact), ("above", next_up_bits(exact)), ("below", next_down_bits(exact))] {
+        for (tag, v) in [
+            ("at", exact),
+            ("above", next_up_bits(exact)),
+            ("below", next_down_bits(exact)),
+        ] {
             // Expected: the verbatim loop count (computed, cited).
             let want = shift_bits_of(v);
             // Observed: call the production long kernel's shift path
@@ -1424,7 +1532,11 @@ fn layer_c_probes() -> Vec<ProbeRow> {
                 source_loc: PROBE_SHIFT_LOC,
                 input_desc: format!("maxLd=k*2/64 k={k} @{tag}"),
                 input_bits: v.to_bits(),
-                expected_side: if k == 0 && tag == "at" { "0" } else { "loop-count" },
+                expected_side: if k == 0 && tag == "at" {
+                    "0"
+                } else {
+                    "loop-count"
+                },
                 observed: format!("{want}"),
                 observed_bits: want as u64,
                 differs: false,
@@ -1484,7 +1596,11 @@ fn layer_c_probes() -> Vec<ProbeRow> {
             source_loc: PROBE_SENTINEL_LOC,
             input_desc: format!("ld_data({tag})"),
             input_bits: x.to_bits(),
-            expected_side: if expect_sentinel { "-1.0 sentinel" } else { "finite log2/64" },
+            expected_side: if expect_sentinel {
+                "-1.0 sentinel"
+            } else {
+                "finite log2/64"
+            },
             observed: format!("{ld:.17e}"),
             observed_bits: ld.to_bits(),
             differs: (ld == -1.0) != expect_sentinel,
@@ -1507,7 +1623,11 @@ fn layer_c_probes() -> Vec<ProbeRow> {
             source_loc: PROBE_Q31OF_LOC,
             input_desc: format!("q31_of_ld({tag})"),
             input_bits: ld.to_bits(),
-            expected_side: if want_sentinel { "MIN sentinel" } else { "rounded int" },
+            expected_side: if want_sentinel {
+                "MIN sentinel"
+            } else {
+                "rounded int"
+            },
             observed: format!("{got}"),
             observed_bits: got as u32 as u64,
             differs: (got == i32::MIN) != want_sentinel,
@@ -1526,7 +1646,11 @@ fn layer_c_probes() -> Vec<ProbeRow> {
             source_loc: PROBE_THRFLOOR_LOC,
             input_desc: format!("floor({tag})"),
             input_bits: v.to_bits(),
-            expected_side: if v <= sfb::THRESHOLD_LD_FLOOR { "clamped to -33/64" } else { "passes through" },
+            expected_side: if v <= sfb::THRESHOLD_LD_FLOOR {
+                "clamped to -33/64"
+            } else {
+                "passes through"
+            },
             observed: format!("{floored:.17e}"),
             observed_bits: floored.to_bits(),
             differs: false,
@@ -1613,20 +1737,31 @@ mod xarch_tests {
         for (x, y) in a.iter().zip(b.iter()) {
             assert_eq!(x.call_site, y.call_site);
             assert_eq!(x.input_bits, y.input_bits);
-            assert_eq!(x.log2_bits, y.log2_bits, "log2 deterministic for {:#x}", x.input_bits);
+            assert_eq!(
+                x.log2_bits, y.log2_bits,
+                "log2 deterministic for {:#x}",
+                x.input_bits
+            );
             assert_eq!(x.ld_bits, y.ld_bits, "ld deterministic");
         }
         // Join keys unique.
         let mut keys = std::collections::BTreeSet::new();
         for r in &a {
-            assert!(keys.insert((r.call_site, r.input_bits)), "duplicate join key");
+            assert!(
+                keys.insert((r.call_site, r.input_bits)),
+                "duplicate join key"
+            );
         }
     }
 
     #[test]
     fn xarch_log2_layer_a_exceptional_classification() {
         // NaN inputs: log2(NaN)=NaN, ld_data(NaN): NaN<=0 is false -> NaN/64=NaN.
-        for bits in [0x7FF8_0000_0000_0000u64, 0x7FF0_0000_0000_0001, 0xFFF8_0000_0000_0000] {
+        for bits in [
+            0x7FF8_0000_0000_0000u64,
+            0x7FF0_0000_0000_0001,
+            0xFFF8_0000_0000_0000,
+        ] {
             let x = f64::from_bits(bits);
             assert!(x.is_nan());
             let (lb, db) = layer_a_eval(bits);
@@ -1637,7 +1772,10 @@ mod xarch_tests {
         // Zeros and infinities.
         assert_eq!(classify_pair(0.0, -0.0), UlpClass::SignedZero);
         assert_eq!(classify_pair(0.0, 0.0), UlpClass::Exact);
-        assert_eq!(classify_pair(f64::INFINITY, f64::NEG_INFINITY), UlpClass::InfSign);
+        assert_eq!(
+            classify_pair(f64::INFINITY, f64::NEG_INFINITY),
+            UlpClass::InfSign
+        );
         assert_eq!(
             classify_pair(1.0, f64::INFINITY),
             UlpClass::FiniteVsInfinite
@@ -1659,7 +1797,10 @@ mod xarch_tests {
         assert!(cmp.nan_rows > 0, "NaN inputs present and separated");
         // NaN outputs (log2 of negative-domain finite inputs) are
         // separated per the task's NaN rule, never in acceptance stats.
-        assert!(cmp.nan_output_rows > 0, "NaN-output rows present and separated");
+        assert!(
+            cmp.nan_output_rows > 0,
+            "NaN-output rows present and separated"
+        );
         // F-2: comparable rows are bit-identical; only the finite-finite
         // subset contributes to the abs/ULP aggregates (infinities from
         // log2(±0)/log2(+inf) have no ULP distance and are excluded from
@@ -1669,11 +1810,15 @@ mod xarch_tests {
         assert_eq!(cmp.max_ulp_log2, 0);
         assert!(cmp.differing_keys.is_empty());
         assert!(cmp.nan_output_keys.iter().all(|k| !k.contains(":ld")));
-        assert_eq!(cmp.exact_log2 + cmp.nan_rows + cmp.nan_output_rows, cmp.rows);
+        assert_eq!(
+            cmp.exact_log2 + cmp.nan_rows + cmp.nan_output_rows,
+            cmp.rows
+        );
         assert_eq!(cmp.exact_ld + cmp.nan_rows, cmp.rows);
-        let n_inf_out = a.iter().filter(|r| {
-            !r.input_value().is_nan() && r.log2_value().is_infinite()
-        }).count();
+        let n_inf_out = a
+            .iter()
+            .filter(|r| !r.input_value().is_nan() && r.log2_value().is_infinite())
+            .count();
         assert_eq!(n_inf_out, 24, "infinite outputs: log2(±0), log2(+inf)");
     }
 
@@ -1757,7 +1902,10 @@ mod xarch_tests {
         // class is detected in priority order.
         let mut corrupt = a[0].clone();
         corrupt.energy_q31 = corrupt.energy_q31.wrapping_add(1);
-        assert_eq!(classify_b_pair(&a[0], &corrupt), BPairClass::UpstreamInputDiff);
+        assert_eq!(
+            classify_b_pair(&a[0], &corrupt),
+            BPairClass::UpstreamInputDiff
+        );
         let mut c2 = a[0].clone();
         // Keep energies identical, corrupt log2 only.
         c2.log2_f_bits ^= 1;
@@ -1784,16 +1932,25 @@ mod xarch_tests {
         assert!(fields.contains(&"energy_q31"), "upstream field listed");
         assert!(fields.contains(&"log2_f"), "masked log2 diff still visible");
         assert_eq!(classify_b_pair(&a[0], &a[0]), BPairClass::Identical);
-        assert!(b_field_diffs(&a[0], &a[0]).is_empty(), "no field diffs on self");
+        assert!(
+            b_field_diffs(&a[0], &a[0]).is_empty(),
+            "no field diffs on self"
+        );
         // New diagnostics participate: corrupt only a retained field.
         let mut c5 = a[0].clone();
         c5.grp_e_stored = c5.grp_e_stored.wrapping_add(3);
-        assert_eq!(classify_b_pair(&a[0], &c5), BPairClass::ExtendedDiagnosticDiff);
+        assert_eq!(
+            classify_b_pair(&a[0], &c5),
+            BPairClass::ExtendedDiagnosticDiff
+        );
         assert!(b_field_diffs(&a[0], &c5).contains(&"grp_e_stored"));
         let mut c6 = a[0].clone();
         c6.ld_long_bits ^= 0x0F;
         if c6.ld_long_bits != a[0].ld_long_bits {
-            assert_eq!(classify_b_pair(&a[0], &c6), BPairClass::ExtendedDiagnosticDiff);
+            assert_eq!(
+                classify_b_pair(&a[0], &c6),
+                BPairClass::ExtendedDiagnosticDiff
+            );
             assert!(b_field_diffs(&a[0], &c6).contains(&"ld_long"));
         }
     }
@@ -1826,15 +1983,25 @@ mod xarch_tests {
             "MS diagnostics present on long ch0 rows"
         );
         assert!(
-            rows.iter().all(|r| r.ms_observed == (!r.short && r.channel == 0)),
+            rows.iter()
+                .all(|r| r.ms_observed == (!r.short && r.channel == 0)),
             "ms_observed exactly on long ch0 rows"
         );
         // JSON serializes every new field (would fail if a field were
         // dropped from the evidence again).
         for key in [
-            "\"tns_obs\":", "\"e_long\":", "\"ld_long_bits\":", "\"e_tnsfpe\":",
-            "\"ms_obs\":", "\"ms_mid_bits\":", "\"grp_obs\":", "\"grp_e\":",
-            "\"grp_ld_bits\":", "\"grp_thr_bits\":", "\"sgq\":", "\"d_tnsguard\":",
+            "\"tns_obs\":",
+            "\"e_long\":",
+            "\"ld_long_bits\":",
+            "\"e_tnsfpe\":",
+            "\"ms_obs\":",
+            "\"ms_mid_bits\":",
+            "\"grp_obs\":",
+            "\"grp_e\":",
+            "\"grp_ld_bits\":",
+            "\"grp_thr_bits\":",
+            "\"sgq\":",
+            "\"d_tnsguard\":",
         ] {
             assert!(lines.iter().any(|l| l.contains(key)), "JSON carries {key}");
         }
@@ -1900,7 +2067,10 @@ mod xarch_tests {
             assert!(p1.iter().any(|r| r.probe_id == id), "probe {id} present");
         }
         // Sentinel probes agree with the source rule on native arch.
-        assert!(p1.iter().filter(|r| r.probe_id == "C-04-sentinel").all(|r| !r.differs));
+        assert!(p1
+            .iter()
+            .filter(|r| r.probe_id == "C-04-sentinel")
+            .all(|r| !r.differs));
         // C-05: the `ld <= -1.0` source rule is exact, but the
         // `(ld*2^31).round()` mirror maps ld just ABOVE -1.0 (within half
         // an output LSB) back onto `i32::MIN` — a genuine rounding-boundary
@@ -1911,10 +2081,17 @@ mod xarch_tests {
                 assert!(r.differs, "above1ulp must pin the MIN rounding spill");
                 assert_eq!(r.observed, "-2147483648");
             } else {
-                assert!(!r.differs, "probe {} must follow the source rule", r.input_desc);
+                assert!(
+                    !r.differs,
+                    "probe {} must follow the source rule",
+                    r.input_desc
+                );
             }
         }
-        assert!(p1.iter().filter(|r| r.probe_id == "C-07-grouped-ld").all(|r| !r.differs));
+        assert!(p1
+            .iter()
+            .filter(|r| r.probe_id == "C-07-grouped-ld")
+            .all(|r| !r.differs));
         // F-5: the cross-architecture join key (probe_id + input
         // description) is unique across all rows. input_bits alone is
         // NOT (C-04 probes `min_sub` and `smallest_pos_above_zero` share
@@ -1926,7 +2103,10 @@ mod xarch_tests {
         // C-04 deliberately reuses one bit pattern under two labels, so
         // input_bits alone cannot be the join key — while probe keys are.
         {
-            let c4: Vec<&ProbeRow> = p1.iter().filter(|r| r.probe_id == "C-04-sentinel").collect();
+            let c4: Vec<&ProbeRow> = p1
+                .iter()
+                .filter(|r| r.probe_id == "C-04-sentinel")
+                .collect();
             let mut bits = std::collections::BTreeSet::new();
             let mut dup_bits = false;
             for r in &c4 {
@@ -1965,8 +2145,21 @@ mod xarch_tests {
         let before = vec![-1.0 + 1.0 * 2.0 / 64.0, 0.333];
         let mut ld = before.clone();
         let mut e = vec![0i32; 2];
-        fpe_energy::tns_recompute_energy_into(&spec, &offsets, 2, 9, &[9, 9], 0, true, &mut e, &mut ld);
-        assert_eq!(ld, before, "short TNS leaves Ld untouched (negative control)");
+        fpe_energy::tns_recompute_energy_into(
+            &spec,
+            &offsets,
+            2,
+            9,
+            &[9, 9],
+            0,
+            true,
+            &mut e,
+            &mut ld,
+        );
+        assert_eq!(
+            ld, before,
+            "short TNS leaves Ld untouched (negative control)"
+        );
         // Threshold floor constant pins the source value.
         assert_eq!(sfb::THRESHOLD_LD_FLOOR, -33.0 / 64.0);
         assert_eq!(sfb::LD_ZERO, -1.0);
@@ -2021,27 +2214,39 @@ mod xarch_tests {
         // evidence, not discarded computations. Every claim below fails
         // if the corresponding field stops being captured.
         assert!(
-            rows_b.iter().any(|r| r.tns_long_observed && r.ld_long_bits != f64::NAN.to_bits()),
+            rows_b
+                .iter()
+                .any(|r| r.tns_long_observed && r.ld_long_bits != f64::NAN.to_bits()),
             "TNS-long production Ld retained"
         );
         assert!(
-            rows_b.iter().any(|r| r.tns_long_observed && r.e_long_q31 != 0),
+            rows_b
+                .iter()
+                .any(|r| r.tns_long_observed && r.e_long_q31 != 0),
             "TNS-long production stored energy retained"
         );
         assert!(
-            rows_b.iter().any(|r| r.e_tns_fpe_stored != 0 || f64::from_bits(r.ld_tns_fpe_bits).is_finite()),
+            rows_b
+                .iter()
+                .any(|r| r.e_tns_fpe_stored != 0 || f64::from_bits(r.ld_tns_fpe_bits).is_finite()),
             "FPE TNS-long production values retained"
         );
         assert!(
-            rows_b.iter().any(|r| r.ms_observed && f64::from_bits(r.ms_mid_ld_bits).is_finite()),
+            rows_b
+                .iter()
+                .any(|r| r.ms_observed && f64::from_bits(r.ms_mid_ld_bits).is_finite()),
             "MS production Ld retained"
         );
         assert!(
-            rows_b.iter().any(|r| r.grouped_observed && r.grp_e_stored != 0),
+            rows_b
+                .iter()
+                .any(|r| r.grouped_observed && r.grp_e_stored != 0),
             "grouped production stored energy retained"
         );
         assert!(
-            rows_b.iter().any(|r| r.grouped_observed && f64::from_bits(r.grp_ld_bits).is_finite()),
+            rows_b
+                .iter()
+                .any(|r| r.grouped_observed && f64::from_bits(r.grp_ld_bits).is_finite()),
             "grouped production Ld retained"
         );
         let probes = layer_c_probes();
@@ -2078,9 +2283,18 @@ mod xarch_tests {
         }
         assert_eq!(input_nan, 32, "4 NaN inputs x 8 sites");
         assert_eq!(output_nan, 32, "4 negative-domain finite inputs x 8 sites");
-        assert_eq!(output_inf, 24, "log2(±0)=-inf and log2(+inf)=+inf: 3 inputs x 8 sites");
-        assert_eq!(finite_finite, 328, "remaining comparable outputs are finite-finite");
-        assert_eq!(input_nan + output_nan + output_inf + finite_finite, rows.len());
+        assert_eq!(
+            output_inf, 24,
+            "log2(±0)=-inf and log2(+inf)=+inf: 3 inputs x 8 sites"
+        );
+        assert_eq!(
+            finite_finite, 328,
+            "remaining comparable outputs are finite-finite"
+        );
+        assert_eq!(
+            input_nan + output_nan + output_inf + finite_finite,
+            rows.len()
+        );
         // F-7: reachability labels.
         for r in &rows {
             let iv = r.input_value();
@@ -2089,7 +2303,10 @@ mod xarch_tests {
             } else if iv.is_infinite() {
                 assert_eq!(r.domain, "infinite");
             } else if iv < 0.0 {
-                assert_eq!(r.domain, "negative-finite-unreachable", "negative finite {iv:e} unreachable");
+                assert_eq!(
+                    r.domain, "negative-finite-unreachable",
+                    "negative finite {iv:e} unreachable"
+                );
             } else if iv == 0.0 {
                 assert_eq!(r.domain, "zero-sentinel-path");
             } else {

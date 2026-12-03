@@ -1,6 +1,6 @@
 # FPE Project Status
 
-**Status date:** 2026-12-02
+**Status date:** 2026-12-03
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
@@ -495,3 +495,11 @@ independently of this re-record. Test-only; result 35/35 green.
 - **Finding:** the `05` §6.8 Ld conventions (grouped energy `log2(E_f)/64` with `≤0 → −1`; threshold Ld with the `−33/64` floor) and the §6.7 integer regroup are already implemented by `psy::grouped_ld`/`grouped_ld_clamped` + M7.2 assembly. M7.4 is **verification only**; no production change. Pre-quantization float Ld (parallel float lane through TNS/thresholds) is explicitly out of scope and not recommended.
 - **IMPLEMENTATION COMPLETE — verification.** New suite 4/4; focused **397/7/10**, Tier-A **777/0/12**, R2.2 monitor **7/7 exit 0**, `production_baseline` 2/2 byte-identical.
 - **M7 orchestration value lane complete** (M7.1 MS energies, M7.2 grouping/assembly, M7.3 TNS integration, M7.4 output Ld verification). The representation lane remains Q31 by design (ADR-0005). Next: M8 (full differential validation, public API) and the OD-11 listening phase; M8 remains unauthorized.
+
+## M8 — OD-21 bounded full differential validation (3 December 2026)
+
+- **OD-21 GRANTED (bounded)** by explicit owner statement in the project conversation ("Let's do M8. Maybe not do listening tests but let an independent model do a review on the M7/M8 work."), recorded per the OD-4 precedent; bounded by the [M8 OD-21 request](assessment/M8-OD21-authorization-request-2026-12-03.md).
+- **Gate status (recorded evidence):** G3 **PASS (Tier-A/production-baseline subset; Tier-B clause BLOCKED, package not recorded)**; G4 **PASS (kernel-level property subset)**; G5 PASS (CI decode job); G7 PASS (licensing + diff-check); G1/G2 C↔FPE Tier-B **BLOCKED** (requires the pinned C reference/oracle/decoder; no pass claimed); G6 not run (M9); G8 partial; G9 **superseded by OD-12** (FPE is the production default; Q31 is the selectable numerical reference).
+- **Independent review (2026-12-03):** [independent AI model review](assessment/M8-independent-review-2026-12-03.md) — **PASS WITH FINDINGS**, no BLOCKER, 2 HIGH (M7.1 call-site unguarded; M8 G3 overclaim), 6 MEDIUM, 7 LOW, 2 INFO. **Not human/organizational approval, not acceptance.**
+- **OD-22 remediation (test/docs only, granted 3 December 2026)** applied: H-1 test-only MS-lane dispatch counter asserted by the differential harness (a Q31 call-site revert now fails); M8 gate labels qualified; M8 property-test non-vacuity added; review artifact registered; M7.1 report header corrected; stale FPE module docs refreshed; M7.3 LFE/D-022 coverage recorded; M7.4 exact-floor case added.
+- **Boundary:** no production arithmetic/Q31/tolerance/pin/CI/monitor change. M9 and the OD-11 listening trials remain outstanding.

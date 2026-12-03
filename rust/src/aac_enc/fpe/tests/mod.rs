@@ -35,9 +35,9 @@
 //! that the intended paths (long/short transitions, START/STOP, pre-echo
 //! disable/reset, stale-on-short MS-Ld) were actually exercised.
 
-mod audit;
 mod ac9;
 mod ac9_artifact;
+mod audit;
 mod decision;
 mod differential;
 mod envelope;
@@ -56,6 +56,7 @@ mod m7_1_ms_energies;
 mod m7_2_grouping;
 mod m7_3_tns_integration;
 mod m7_4_output_ld;
+mod m8_numerical_safety;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
@@ -368,7 +369,11 @@ fn assert_channel_output_eq(got: &ChannelOutput, want: &ChannelOutput, tag: &str
 fn assert_ms_output_eq(got: &MsOutput, want: &MsOutput, tag: &str) {
     assert_eq!(got.mid.len(), want.mid.len(), "{tag} ms.mid windows");
     assert_eq!(got.side.len(), want.side.len(), "{tag} ms.side windows");
-    assert_eq!(got.mid_ld.len(), want.mid_ld.len(), "{tag} ms.mid_ld windows");
+    assert_eq!(
+        got.mid_ld.len(),
+        want.mid_ld.len(),
+        "{tag} ms.mid_ld windows"
+    );
     assert_eq!(
         got.side_ld.len(),
         want.side_ld.len(),
@@ -676,6 +681,12 @@ impl DiffStream {
             (ol, None, None)
         };
 
+        // M8 H-1 (OD-22) dispatch evidence: the FPE arm must run the float
+        // MS kernel once per stereo window. Reverting the call site to the
+        // Q31 kernel would leave the numerical envelope identical (exact
+        // equality) but fail this counter.
+        super::energy::test_hooks::reset_ms_energy_f_calls();
+
         // FPE arm (implementation under test), identical inputs.
         let (head, tail) = specs_fpe.split_at_mut(1);
         let lin = ChannelInput {
@@ -711,6 +722,16 @@ impl DiffStream {
             );
             (ol, None, None)
         };
+
+        // M8 H-1 (OD-22): the float MS kernel must have run once per stereo
+        // window (0 for mono, where the MS block is skipped).
+        let expected_ms_calls = if self.channels == 2 { n_win as u64 } else { 0 };
+        let got_ms_calls = super::energy::test_hooks::take_ms_energy_f_calls();
+        assert_eq!(
+            got_ms_calls, expected_ms_calls,
+            "{tag}: M7.1 float MS kernel dispatch evidence (a Q31 call-site \
+             revert would report 0)"
+        );
 
         // Complete observable output: exact representation/reused fields are
         // asserted directly; value fields go through the collect-all audit.

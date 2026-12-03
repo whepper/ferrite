@@ -299,8 +299,16 @@ pub(super) fn tns_recompute_energy_into(
 /// needs only each channel's block exponent. The `/4` factor is the
 /// documented net convention of `(L±R)²` (`03` §4.12). `calc_ld` preserves
 /// the long-fresh / short-stale discipline; the Ld convention is `05` §6.8:
-/// `log2(mid_f)/64`, sentinel `≤0 → −1`, guarded `−scale/64` correction
-/// where `scale = max(2·(min(maxScale_l,maxScale_r) − 4), 0)`.
+/// `log2(mid_f)/64` with the sentinel `≤0 → −1`. The Q31 kernel's
+/// `−scale/64` correction (where `scale = max(2·(min(maxScale_l,maxScale_r)
+/// − 4), 0)`) cancels here because its base is the pre-shift (headroom-
+/// restored) fraction, while `mid_f`/`side_f` are already the net
+/// `E·2^(−2m)` values — so no correction is applied (see the body comment).
+///
+/// Non-finite inputs are not reachable from finite PCM (sums of squares of
+/// finite values are finite); defensively, `.min(MAXVAL_F)` caps +Inf/NaN
+/// (Rust `f64::min` returns the non-NaN operand), and `fraction_to_stored`
+/// rejects a non-finite result (e.g. −Inf) with its release-active assertion.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn calc_ms_energies_f(
     spec_l: &[f64],
@@ -325,6 +333,8 @@ pub(super) fn calc_ms_energies_f(
         "FPE MS energy: offsets inside right spectrum"
     );
 
+    #[cfg(test)]
+    test_hooks::record_ms_energy_f_call();
     // Each channel's block exponent: x_f = spec·2^(−m) is the fraction
     // spectrum consumed by the §6.6 formula.
     let scale_l = pow2(-mdct_scale_l);
@@ -380,6 +390,32 @@ pub(super) fn calc_ms_energies_f(
 #[cfg(test)]
 fn log2frac_f(e_f: f64) -> f64 {
     e_f.log2() / 64.0
+}
+
+/// Test-only MS-lane dispatch evidence (M8 H-1 remediation, OD-22): the
+/// differential harness resets and then asserts this counter, so reverting
+/// the `fpe/orchestrate.rs` MS call site to the Q31 kernel (which would
+/// leave the numerical envelope green on exact equality) fails on the
+/// dispatch evidence instead. Production never reads this.
+#[cfg(test)]
+pub(super) mod test_hooks {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static MS_ENERGY_F_CALLS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn record_ms_energy_f_call() {
+        MS_ENERGY_F_CALLS.set(MS_ENERGY_F_CALLS.get() + 1);
+    }
+
+    pub(crate) fn reset_ms_energy_f_calls() {
+        MS_ENERGY_F_CALLS.set(0);
+    }
+
+    pub(crate) fn take_ms_energy_f_calls() -> u64 {
+        MS_ENERGY_F_CALLS.take()
+    }
 }
 
 #[cfg(test)]

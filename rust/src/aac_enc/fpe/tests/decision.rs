@@ -2758,8 +2758,7 @@ mod e2e3_bundle {
     }
 
     fn class_field(label: String) -> ev::ClassField {
-        ev::ClassField::parse(&label)
-            .unwrap_or_else(|| panic!("bundle: bad class token {label:?}"))
+        ev::ClassField::parse(&label).unwrap_or_else(|| panic!("bundle: bad class token {label:?}"))
     }
 
     fn outcome_field(label: &str) -> ev::OutcomeField {
@@ -2803,16 +2802,8 @@ mod e2e3_bundle {
         let tag = format!("{op} {mat} f{frame_no}");
         let (qb, qs) = pair.q.step_frame(frame_no, fresh);
         let (fb, fs) = pair.f.step_frame(frame_no, fresh);
-        assert!(
-            qs.notes.is_empty(),
-            "{tag} Q31 notes: {:?}",
-            qs.notes
-        );
-        assert!(
-            fs.notes.is_empty(),
-            "{tag} FPE notes: {:?}",
-            fs.notes
-        );
+        assert!(qs.notes.is_empty(), "{tag} Q31 notes: {:?}", qs.notes);
+        assert!(fs.notes.is_empty(), "{tag} FPE notes: {:?}", fs.notes);
         let qb = qb.unwrap_or_else(|| panic!("{tag} Q31 must emit ADTS"));
         let fb = fb.unwrap_or_else(|| panic!("{tag} FPE must emit ADTS"));
         let bytes_equal = qb == fb;
@@ -2892,30 +2883,14 @@ mod e2e3_bundle {
         st.prev_seq = Some(seq);
         cov.is_active.note(true, mat, frame_no, qs.is_bands > 0);
         cov.is_active.note(false, mat, frame_no, fs.is_bands > 0);
-        cov.ah_classified.note(
-            true,
-            mat,
-            frame_no,
-            ah_frame_classified(&cap_q.s2.ah_flag),
-        );
-        cov.ah_classified.note(
-            false,
-            mat,
-            frame_no,
-            ah_frame_classified(&cap_f.s2.ah_flag),
-        );
-        cov.ah_clamped.note(
-            true,
-            mat,
-            frame_no,
-            ah_frame_clamped(&cap_q.s2.ah_flag),
-        );
-        cov.ah_clamped.note(
-            false,
-            mat,
-            frame_no,
-            ah_frame_clamped(&cap_f.s2.ah_flag),
-        );
+        cov.ah_classified
+            .note(true, mat, frame_no, ah_frame_classified(&cap_q.s2.ah_flag));
+        cov.ah_classified
+            .note(false, mat, frame_no, ah_frame_classified(&cap_f.s2.ah_flag));
+        cov.ah_clamped
+            .note(true, mat, frame_no, ah_frame_clamped(&cap_q.s2.ah_flag));
+        cov.ah_clamped
+            .note(false, mat, frame_no, ah_frame_clamped(&cap_f.s2.ah_flag));
         cov.multipass
             .note(true, mat, frame_no, cap_q.acct.npass > 1);
         cov.multipass
@@ -2924,11 +2899,15 @@ mod e2e3_bundle {
         cov.crash.note(false, mat, frame_no, cap_f.acct.crash >= 0);
         cov.bitres_min = cov.bitres_min.min(cap_q.state.qc_post);
         cov.bitres_max = cov.bitres_max.max(cap_q.state.qc_post);
-        cov.pad_changed |=
-            cap_q.state.pad_pre != cap_q.state.pad_post || cap_f.state.pad_pre != cap_f.state.pad_post;
+        cov.pad_changed |= cap_q.state.pad_pre != cap_q.state.pad_post
+            || cap_f.state.pad_pre != cap_f.state.pad_post;
         let d = rcap::diff_captures(&cap_q, &cap_f, &tag);
-        let flagged =
-            !d.s1_equal || !d.s2_equal || !d.s4_equal || !d.s6_equal || !d.state_equal || !d.acct_equal;
+        let flagged = !d.s1_equal
+            || !d.s2_equal
+            || !d.s4_equal
+            || !d.s6_equal
+            || !d.state_equal
+            || !d.acct_equal;
         assert_eq!(
             flagged,
             !d.differing_fields.is_empty(),
@@ -2976,14 +2955,26 @@ mod e2e3_bundle {
             let mut st = RunState::fresh();
             for f in 0..mat.frames {
                 let fresh = op_frame_slice(&mat.pcm, f);
-                bundle_step(op, vbr, channels, &mut cov, &mat.id, f, &mut pair, &fresh, &mut st, &mut out);
+                bundle_step(
+                    op, vbr, channels, &mut cov, &mat.id, f, &mut pair, &fresh, &mut st, &mut out,
+                );
             }
             let (pin_mat, pin_frame, q_long, f_long) = st
                 .long_pin
                 .as_ref()
                 .unwrap_or_else(|| panic!("{op} {}: no LONG frame", mat.id));
-            op_assert_long_geometry(op, pin_mat, *pin_frame, vbr, mat.sample_rate, channels, q_long, f_long);
-            cov.materials.push((mat.id.clone(), mat.sample_rate, mat.frames));
+            op_assert_long_geometry(
+                op,
+                pin_mat,
+                *pin_frame,
+                vbr,
+                mat.sample_rate,
+                channels,
+                q_long,
+                f_long,
+            );
+            cov.materials
+                .push((mat.id.clone(), mat.sample_rate, mat.frames));
         }
         (cov, out)
     }
@@ -3000,17 +2991,38 @@ mod e2e3_bundle {
             assert_eq!(mat.frames, 471, "{op} {}: block length", mat.id);
             for f in 0..mat.frames {
                 let fresh = op_frame_slice(&mat.pcm, f);
-                bundle_step(op, VbrMode::Vbr1, 2, &mut cov, &mat.id, global, &mut pair, &fresh, &mut st, &mut out);
+                bundle_step(
+                    op,
+                    VbrMode::Vbr1,
+                    2,
+                    &mut cov,
+                    &mat.id,
+                    global,
+                    &mut pair,
+                    &fresh,
+                    &mut st,
+                    &mut out,
+                );
                 global += 1;
             }
-            cov.materials.push((mat.id.clone(), mat.sample_rate, mat.frames));
+            cov.materials
+                .push((mat.id.clone(), mat.sample_rate, mat.frames));
         }
         assert_eq!(global, 1884, "{op}: chained run must total 1884 frames");
         let (pin_mat, pin_frame, q_long, f_long) = st
             .long_pin
             .as_ref()
             .unwrap_or_else(|| panic!("{op}: no LONG frame"));
-        op_assert_long_geometry(op, pin_mat, *pin_frame, VbrMode::Vbr1, 48000, 2, q_long, f_long);
+        op_assert_long_geometry(
+            op,
+            pin_mat,
+            *pin_frame,
+            VbrMode::Vbr1,
+            48000,
+            2,
+            q_long,
+            f_long,
+        );
         (cov, out)
     }
 
@@ -3090,7 +3102,16 @@ mod e2e3_bundle {
         for cf in frames {
             let prefix = format!("{op_label} {} f{}", cf.mat, cf.frame);
             let d = rcap::diff_captures(&cf.q, &cf.f, &prefix);
-            let fc = tr::classify_frame(&cf.q, &cf.f, &d, &prefix, cf.frame, cf.seq, cf.bytes_equal, false);
+            let fc = tr::classify_frame(
+                &cf.q,
+                &cf.f,
+                &d,
+                &prefix,
+                cf.frame,
+                cf.seq,
+                cf.bytes_equal,
+                false,
+            );
             let outcome = if cf.bytes_equal { "F-even" } else { "F-valid" };
             let class_tok = frame_class_token(&fc);
             // FRAME margin from the Q31 arm (baseline-anchored; FPE arm
@@ -3149,7 +3170,11 @@ mod e2e3_bundle {
             for (ord, a) in attrs.iter().enumerate() {
                 let origin = match &a.class {
                     tr::Class::S(_) => ev::ChainOrigin::Root,
-                    tr::Class::P { origin_stage, origin_band, .. } => ev::ChainOrigin::Link {
+                    tr::Class::P {
+                        origin_stage,
+                        origin_band,
+                        ..
+                    } => ev::ChainOrigin::Link {
                         stage: *origin_stage,
                         band: *origin_band as u32,
                     },
@@ -3177,7 +3202,9 @@ mod e2e3_bundle {
             for (b, bc) in band_origin.iter().enumerate() {
                 let stage = match bc {
                     tr::BandClass::Equal => continue,
-                    tr::BandClass::Class(tr::Class::A) | tr::BandClass::Class(tr::Class::R) => continue,
+                    tr::BandClass::Class(tr::Class::A) | tr::BandClass::Class(tr::Class::R) => {
+                        continue
+                    }
                     tr::BandClass::Class(tr::Class::S(s))
                     | tr::BandClass::Class(tr::Class::P { stage: s, .. })
                     | tr::BandClass::Class(tr::Class::Unattributed { stage: s }) => *s,
@@ -3223,22 +3250,20 @@ mod e2e3_bundle {
             }
             tr::Stage::Pe => ("pe.admission".to_string(), None),
             tr::Stage::S2 => {
-                let v = q
-                    .s2
-                    .ah_flag
-                    .first()
-                    .and_then(|c| c.get(b).copied())
-                    .unwrap_or(0) as i32;
+                let v =
+                    q.s2.ah_flag
+                        .first()
+                        .and_then(|c| c.get(b).copied())
+                        .unwrap_or(0) as i32;
                 let _ = f;
                 ("s2.ah_flag".to_string(), Some(v))
             }
             tr::Stage::S4 => {
-                let v = q
-                    .s4
-                    .ch
-                    .first()
-                    .and_then(|c| c.scf.get(b).copied())
-                    .unwrap_or(0);
+                let v =
+                    q.s4.ch
+                        .first()
+                        .and_then(|c| c.scf.get(b).copied())
+                        .unwrap_or(0);
                 let _ = f;
                 ("s4.scf".to_string(), Some(v))
             }
@@ -3320,7 +3345,11 @@ mod e2e3_bundle {
         };
         for p in 0..5 {
             for c in 0..4 {
-                let ps = if p == 4 { "INIT".to_string() } else { op_window_name(p as i32).to_string() };
+                let ps = if p == 4 {
+                    "INIT".to_string()
+                } else {
+                    op_window_name(p as i32).to_string()
+                };
                 let dim = format!("transition:{ps}->{}", op_window_name(c as i32));
                 let (status, observed, detail) = match &cov.trans_first[p][c] {
                     Some(_) => (ev::CoverageStatus::Observed, 1, None),
@@ -3348,19 +3377,24 @@ mod e2e3_bundle {
             }
         }
         // Carriers.
-        let carrier = |key: &str, q: &Option<(String, u32)>, f: &Option<(String, u32)>, na: Option<&str>| {
-            if q.is_some() || f.is_some() {
-                (ev::CoverageStatus::Observed, 1, None)
-            } else if let Some(reason) = na {
-                (ev::CoverageStatus::Missing(ev::MissingKind::NotApplicable), 0, Some(reason.to_string()))
-            } else {
-                (
-                    ev::CoverageStatus::Missing(ev::MissingKind::Unobserved),
-                    0,
-                    Some(format!("{key}-applicable-but-unobserved")),
-                )
-            }
-        };
+        let carrier =
+            |key: &str, q: &Option<(String, u32)>, f: &Option<(String, u32)>, na: Option<&str>| {
+                if q.is_some() || f.is_some() {
+                    (ev::CoverageStatus::Observed, 1, None)
+                } else if let Some(reason) = na {
+                    (
+                        ev::CoverageStatus::Missing(ev::MissingKind::NotApplicable),
+                        0,
+                        Some(reason.to_string()),
+                    )
+                } else {
+                    (
+                        ev::CoverageStatus::Missing(ev::MissingKind::Unobserved),
+                        0,
+                        Some(format!("{key}-applicable-but-unobserved")),
+                    )
+                }
+            };
         let mono = cov.channels == 1;
         // ms_decision: stereo executes every frame; mono structurally absent.
         if mono {
@@ -3386,39 +3420,97 @@ mod e2e3_bundle {
             }))
             .expect("cov ms_decision");
         }
-        let (st, ob, dt) = carrier("carrier:ms_active", &cov.ms_some.q, &cov.ms_some.f, mono.then_some("mono-stereo-absent"));
+        let (st, ob, dt) = carrier(
+            "carrier:ms_active",
+            &cov.ms_some.q,
+            &cov.ms_some.f,
+            mono.then_some("mono-stereo-absent"),
+        );
         set.insert(ev::Row::Cov(ev::CovRow {
-            op, dimension: "carrier:ms_active".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+            op,
+            dimension: "carrier:ms_active".to_string(),
+            scope: all.clone(),
+            status: st,
+            observed: ob,
+            required: 1,
+            detail: dt,
         }))
         .expect("cov ms_active");
         if mono {
             set.insert(ev::Row::Cov(ev::CovRow {
-                op, dimension: "carrier:is_active".to_string(), scope: all.clone(),
+                op,
+                dimension: "carrier:is_active".to_string(),
+                scope: all.clone(),
                 status: ev::CoverageStatus::Missing(ev::MissingKind::NotApplicable),
-                observed: 0, required: 1,
+                observed: 0,
+                required: 1,
                 detail: Some("mono-intensity-stereo-absent".to_string()),
             }))
             .expect("cov is_active");
         } else {
-            let (st, ob, dt) = carrier("carrier:is_active", &cov.is_active.q, &cov.is_active.f, None);
+            let (st, ob, dt) = carrier(
+                "carrier:is_active",
+                &cov.is_active.q,
+                &cov.is_active.f,
+                None,
+            );
             set.insert(ev::Row::Cov(ev::CovRow {
-                op, dimension: "carrier:is_active".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+                op,
+                dimension: "carrier:is_active".to_string(),
+                scope: all.clone(),
+                status: st,
+                observed: ob,
+                required: 1,
+                detail: dt,
             }))
             .expect("cov is_active");
         }
-        let (st, ob, dt) = carrier("carrier:ah_classified", &cov.ah_classified.q, &cov.ah_classified.f, None);
+        let (st, ob, dt) = carrier(
+            "carrier:ah_classified",
+            &cov.ah_classified.q,
+            &cov.ah_classified.f,
+            None,
+        );
         set.insert(ev::Row::Cov(ev::CovRow {
-            op, dimension: "carrier:ah_classified".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+            op,
+            dimension: "carrier:ah_classified".to_string(),
+            scope: all.clone(),
+            status: st,
+            observed: ob,
+            required: 1,
+            detail: dt,
         }))
         .expect("cov ah_classified");
-        let (st, ob, dt) = carrier("carrier:ah_clamped", &cov.ah_clamped.q, &cov.ah_clamped.f, None);
+        let (st, ob, dt) = carrier(
+            "carrier:ah_clamped",
+            &cov.ah_clamped.q,
+            &cov.ah_clamped.f,
+            None,
+        );
         set.insert(ev::Row::Cov(ev::CovRow {
-            op, dimension: "carrier:ah_clamped".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+            op,
+            dimension: "carrier:ah_clamped".to_string(),
+            scope: all.clone(),
+            status: st,
+            observed: ob,
+            required: 1,
+            detail: dt,
         }))
         .expect("cov ah_clamped");
-        let (st, ob, dt) = carrier("carrier:s6_multipass", &cov.multipass.q, &cov.multipass.f, None);
+        let (st, ob, dt) = carrier(
+            "carrier:s6_multipass",
+            &cov.multipass.q,
+            &cov.multipass.f,
+            None,
+        );
         set.insert(ev::Row::Cov(ev::CovRow {
-            op, dimension: "carrier:s6_multipass".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+            op,
+            dimension: "carrier:s6_multipass".to_string(),
+            scope: all.clone(),
+            status: st,
+            observed: ob,
+            required: 1,
+            detail: dt,
         }))
         .expect("cov s6_multipass");
         // s6_crash: the production no-crash marker is crash==-1; a RegimeFirst
@@ -3426,7 +3518,13 @@ mod e2e3_bundle {
         // documented Unobserved limitation (Group C), never coverage.
         let (st, ob, dt) = carrier("carrier:s6_crash", &cov.crash.q, &cov.crash.f, None);
         set.insert(ev::Row::Cov(ev::CovRow {
-            op, dimension: "carrier:s6_crash".to_string(), scope: all.clone(), status: st, observed: ob, required: 1, detail: dt,
+            op,
+            dimension: "carrier:s6_crash".to_string(),
+            scope: all.clone(),
+            status: st,
+            observed: ob,
+            required: 1,
+            detail: dt,
         }))
         .expect("cov s6_crash");
         // Group F placeholders (SG-3): explicitly NotGenerated, no recurrence
@@ -3557,9 +3655,7 @@ mod e2e3_bundle {
             .arg("HEAD")
             .output()
         {
-            Ok(o) if o.status.success() => {
-                String::from_utf8_lossy(&o.stdout).trim().to_string()
-            }
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
             _ => "unknown-head".to_string(),
         }
     }
@@ -3624,7 +3720,10 @@ mod e2e3_bundle {
             if !out.status.success() {
                 return None;
             }
-            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
         }
         #[cfg(not(unix))]
         {
@@ -3661,14 +3760,22 @@ mod e2e3_bundle {
         }
         content.push((ev::BUNDLE_README_NAME.to_string(), readme.into_bytes()));
         // Placeholder resource (recomputed with final totals below).
-        let total_content: usize = content.iter().map(|(_, b)| b.len()).sum::<usize>() + part_bytes_total;
+        let total_content: usize =
+            content.iter().map(|(_, b)| b.len()).sum::<usize>() + part_bytes_total;
         let _ = total_content;
         // First compute resource with content totals (manifest/shas not yet
         // included; resource reports content + partition bytes explicitly).
         let rows = set.len();
         let tsv_len = content[0].1.len();
         let json_len = content[1].1.len();
-        let resource = bundle_resource_report(elapsed_secs, rows, tsv_len, json_len, part_bytes_total, tsv_len + json_len + part_bytes_total);
+        let resource = bundle_resource_report(
+            elapsed_secs,
+            rows,
+            tsv_len,
+            json_len,
+            part_bytes_total,
+            tsv_len + json_len + part_bytes_total,
+        );
         content.push((ev::RESOURCE_NAME.to_string(), resource.into_bytes()));
         // Manifest over content files (all except MANIFEST + SHA).
         let file_refs: Vec<(&str, usize, String)> = content
@@ -3682,10 +3789,8 @@ mod e2e3_bundle {
         // Row counts: TSV and JSON carry the same set.
         let manifest = ev::manifest_text(&head, &platform, &file_refs_borrowed, rows, rows);
         let manifest_bytes = manifest.into_bytes();
-        let mut sha_inputs: Vec<(&str, String)> = file_refs
-            .iter()
-            .map(|(n, _, s)| (*n, s.clone()))
-            .collect();
+        let mut sha_inputs: Vec<(&str, String)> =
+            file_refs.iter().map(|(n, _, s)| (*n, s.clone())).collect();
         sha_inputs.push((ev::MANIFEST_NAME, ev::sha256_of(&manifest_bytes)));
         let shas = ev::shasums_text(&sha_inputs);
         // Durable writes (top-level + json/ + manifest + shas).
@@ -3694,9 +3799,8 @@ mod e2e3_bundle {
         }
         ev::write_file_durable(dir, ev::MANIFEST_NAME, &manifest_bytes).expect("manifest write");
         ev::write_file_durable(dir, ev::SHA_NAME, shas.as_bytes()).expect("shas write");
-        let total: usize = content.iter().map(|(_, b)| b.len()).sum::<usize>()
-            + manifest_bytes.len()
-            + shas.len();
+        let total: usize =
+            content.iter().map(|(_, b)| b.len()).sum::<usize>() + manifest_bytes.len() + shas.len();
         (rows, total)
     }
 
@@ -3708,7 +3812,10 @@ mod e2e3_bundle {
         if !ev::env_generate_enabled() {
             let dir = ev::bundle_dir();
             if !dir.join(ev::BUNDLE_TSV_NAME).exists() {
-                eprintln!("SKIP: no committed bundle at {}; set FPE_R22_GENERATE=1 to generate", dir.display());
+                eprintln!(
+                    "SKIP: no committed bundle at {}; set FPE_R22_GENERATE=1 to generate",
+                    dir.display()
+                );
                 return;
             }
             let n = ev::verify_bundle_dir(&dir).expect("read-only verify");
@@ -3760,18 +3867,28 @@ mod e2e3_bundle {
         let n2 = ev::verify_bundle_dir(&dir).expect("committed verify");
         assert_eq!(n2, rows, "committed verify row count");
         // F-20/22/26 slice present (M3 narrow authorization).
-        let has_f20 = set.rows_in_order().iter().any(|r| r.id().starts_with("R22-REPLAY/f20-"));
+        let has_f20 = set
+            .rows_in_order()
+            .iter()
+            .any(|r| r.id().starts_with("R22-REPLAY/f20-"));
         assert!(has_f20, "F-20/22/26 REPLAY rows present");
         // SG-3: Group F placeholders present, no recurrence conclusions.
         let has_notgenerated = set.rows_in_order().iter().any(|r| match r {
-            ev::Row::Cov(c) => c.status == ev::CoverageStatus::Missing(ev::MissingKind::NotGenerated),
+            ev::Row::Cov(c) => {
+                c.status == ev::CoverageStatus::Missing(ev::MissingKind::NotGenerated)
+            }
             _ => false,
         });
-        assert!(has_notgenerated, "Group F NotGenerated placeholders present");
+        assert!(
+            has_notgenerated,
+            "Group F NotGenerated placeholders present"
+        );
         for r in set.rows_in_order() {
             let id = r.id();
             assert!(
-                !id.contains("FixedPoint") && !id.contains("CycleObserved") && !id.contains("BoundedNotTerminated"),
+                !id.contains("FixedPoint")
+                    && !id.contains("CycleObserved")
+                    && !id.contains("BoundedNotTerminated"),
                 "no recurrence conclusions in bundle"
             );
         }
@@ -3785,7 +3902,9 @@ mod e2e3_bundle {
         assert_eq!(ev::MDEF_VERSION, 2);
         // Spot-check frozen vocabulary + ordering through the reviewed
         // validators (E-OD-1 reuse, not reimplementation).
-        assert!(ev::RowSet::parse_tsv_file("R22SCHEMA\t2\n").unwrap().is_empty());
+        assert!(ev::RowSet::parse_tsv_file("R22SCHEMA\t2\n")
+            .unwrap()
+            .is_empty());
         assert!(ev::RowSet::parse_tsv_file("R22SCHEMA\t1\n").is_err());
         assert!(ev::RowSet::parse_tsv_file("R22SCHEMA 2\n").is_err());
     }
