@@ -1226,7 +1226,9 @@ fn m43_clip_stage_is_deterministic_across_runs() {
 // the FPE +1 law applies — the M4.3 successor-evidence input (D4)
 // ---------------------------------------------------------------------------
 
-/// Corpus census on the Q31 production engine (the production default):
+/// Corpus census on the Q31 production engine (the production default
+/// when this M4.3 evidence was recorded; Q31 is the selectable numerical
+/// reference since OD-12, 2 December 2026):
 /// for every frame of a representative fixture set, record the
 /// `mdct_scale`, whether the clip cap visibly binds (a band sits at the
 /// cap's post-floor image `cap >> 4`), and whether the FPE boundary round

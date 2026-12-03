@@ -1132,7 +1132,8 @@ fn m44_dispatch_mirror_case_c_short() {
 }
 
 /// **D2:** the Q31 path never enters the FPE kernel. Driving
-/// `psy::advance_thresholds` (the Q31 composite, the production default)
+/// `psy::advance_thresholds` (the Q31 composite, the selectable
+/// numerical reference)
 /// must leave both FPE counters at zero. The Gate 10 review (H-5) found the
 /// previous D2 docstring claimed this while the body asserted only the
 /// mirror count.

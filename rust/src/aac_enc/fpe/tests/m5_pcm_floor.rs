@@ -300,7 +300,8 @@ fn m5_dispatch_floor_lane_discriminates_q31_delegation_on_values() {
 }
 
 /// **D2 analog:** the Q31 engine path never enters the M5 floor lane.
-/// Driving the Q31 composite (the production default) must leave every
+/// Driving the Q31 composite (the selectable numerical reference)
+/// must leave every
 /// FPE lane counter — mirror, clip, both spreading lanes, floor — at
 /// zero, and the Q31 `apply_pcm_floor` kernel records nothing
 /// (D6-style instrumentation freedom, executable part).

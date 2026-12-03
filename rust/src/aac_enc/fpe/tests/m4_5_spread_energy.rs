@@ -266,7 +266,8 @@ fn m45_dispatch_spread_lane_discriminates_q31_delegation_on_values() {
 }
 
 /// **D2 analog:** the Q31 engine path never enters either float lane.
-/// Driving the Q31 composite (the production default) must leave both
+/// Driving the Q31 composite (the selectable numerical reference)
+/// must leave both
 /// lane counters and the mirror counter at zero, and the Q31
 /// `spreading_max` kernel records nothing (D6-style instrumentation
 /// freedom, executable part).
