@@ -359,8 +359,15 @@ fn schur_record(corr: &[f64], max_order: usize, limit: usize) -> ([f64; 12], f64
 
 /// Step-up from reflection to LPC coefficients (`CLpc_ParcorToLpc` real
 /// math, `FDK_lpc.cpp:393-429` without Q bookkeeping).
-fn parcor_to_lpc(parcor: &[f64], order: usize) -> Vec<f64> {
-    let mut a = vec![0.0f64; order];
+/// Maximum TNS filter order (AAC): used to keep the LPC work on the stack.
+/// M7.3 (OD-19): bit-identical allocation removal — the previous `Vec<f64>`
+/// returned `order` elements; the array returns the same `order` values in
+/// the same positions (the tail is unused).
+const TNS_MAX_ORDER: usize = 12;
+
+fn parcor_to_lpc(parcor: &[f64], order: usize) -> [f64; TNS_MAX_ORDER] {
+    debug_assert!(order <= TNS_MAX_ORDER, "TNS order {order} exceeds 12");
+    let mut a = [0.0f64; TNS_MAX_ORDER];
     if order == 0 {
         return a;
     }
@@ -891,8 +898,9 @@ pub fn encode(
             parcor[i] = index_to_parcor(info.coef[window][f][i], info.coef_res[window]);
         }
         let lpc = parcor_to_lpc(&parcor, order);
-        // FIR with zero initial state, in place.
-        let mut hist = vec![0.0f64; order];
+        // FIR with zero initial state, in place. M7.3 (OD-19): stack array,
+        // bit-identical to the previous `vec![0.0f64; order]`.
+        let mut hist = [0.0f64; TNS_MAX_ORDER];
         for n in s0..s1.min(spectrum.len()) {
             let x = spectrum[n];
             let mut y = x;
