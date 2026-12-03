@@ -10,6 +10,11 @@
 //! M6 swapped the pre-echo control call site — the last Q31 value delegation
 //! in the mirror.
 //!
+//! **Default-engine status (OD-12, 2 December 2026):** FPE is the production
+//! default; Q31 remains fully functional, byte-identical, and the selectable
+//! numerical reference. Milestone paragraphs below that describe Q31 as "the
+//! production default" record the pre-OD-12 state at that milestone.
+//!
 //! **M4.1 (FPE-4.1a):** [`init_threshold_f`] replaces the Q31
 //! `fmult(E_st, C_RATIO_Q31)` at the rescale site with the native f64
 //! fraction product `T_f = E_f·C_RATIO_F` (`docs/fpe/05` §6.3), consuming
@@ -36,7 +41,8 @@
 //! `T'_f = min(T_f, C_cap)`, and the result is re-quantized at the single
 //! `05` §7 boundary ([`super::output::fraction_to_stored`]) — the Q31
 //! `clip_cap` delegation is removed from the FPE path (the Q31 kernel
-//! itself is unchanged and remains the production default). Uncapped
+//! itself is unchanged and remains the selectable numerical
+//! reference). Uncapped
 //! bands round-trip bit-exactly; a capped band can differ from the Q31
 //! arithmetic-shift floor by one stored LSB (round-to-nearest at the
 //! boundary) — the documented and characterized M4.3 numerical
@@ -55,7 +61,8 @@
 //! ([`super::output::fraction_to_stored`], round-to-nearest,
 //! saturating) per band — the Q31 `spreading_max` delegation is removed
 //! from the FPE path (the Q31 kernel itself is unchanged and remains the
-//! production default, as do the Q31 composite and `sfb.rs`). An
+//! selectable numerical reference, as do the Q31 composite and
+//! `sfb.rs`). An
 //! envelope term that is not an exact integer can sit one stored LSB
 //! above the Q31 arithmetic-shift chain (round-to-nearest at the
 //! boundary, no in-kernel rounding) — the documented and characterized
@@ -79,7 +86,8 @@
 //! the boundary can add another +1 against the Q31 arithmetic-shift floor
 //! — the documented and characterized M5 numerical difference, bounded by
 //! the retained `q31_tol` gate. The Q31 kernel itself is unchanged and
-//! remains the production default, as do the Q31 composite and `sfb.rs`.
+//! remains the selectable numerical reference, as do the Q31 composite
+//! and `sfb.rs`.
 //!
 //! **M6 (FPE-6.1/6.2/6.3, pre-echo float temporal masking):** the mirror's
 //! pre-echo stage no longer delegates the value lane to the Q31
@@ -262,8 +270,8 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// FPE-native PCM quantization floor (M5, FPE-5.1; `docs/fpe/05` §6.4) —
 /// the float image of the Q31
 /// [`crate::aac_enc::thresholds::apply_pcm_floor`] (read-only; the Q31
-/// kernel, the Q31 composite and `sfb.rs` remain the production default
-/// and numerical reference).
+/// kernel, the Q31 composite and `sfb.rs` remain the selectable numerical
+/// reference).
 ///
 /// **Fraction restart:** each stored post-spreading threshold is read as
 /// its exact Q31 fraction image (`05` §1.3; every `i32` is exact in f64
