@@ -13,15 +13,53 @@
 // Usage:
 //   cargo run --release --locked --example aac_bench_wav
 // Env:
-//   AAC_WAV_VBR    VBR profile: 5 or 6 (default 6)
-//   AAC_WAV_REPS   measured repetitions (default 15)
-//   AAC_WAV_WARMUP warm-up passes (default 1)
+//   AAC_WAV_VBR        VBR profile: 5 or 6 (default 6)
+//   AAC_WAV_REPS       measured repetitions (default 15)
+//   AAC_WAV_WARMUP     warm-up passes (default 1)
+//   AAC_WAV_ENGINE     fpe|q31 (default fpe, the production default since OD-12);
+//                      q31 is the selectable numerical-reference arm
+//   AAC_WAV_SKIP_PINS  1 = skip the committed Q31 pin assertions (used for the
+//                      FPE arm, whose output intentionally differs; the FPE
+//                      production pins live in production_baseline)
+//
+// The committed pins in this example are the **Q31** outputs; they predate the
+// OD-12 FPE default. The example asserts them for the Q31 arm only.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType, VbrMode, FRAME_LENGTH};
+use ferrite_aac::aac_enc::config::{
+    EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+};
 use ferrite_aac::aac_enc::encoder::Encoder;
+
+/// Coarse allocation counter (benchmark-only, OD-24/M-2): counts allocator
+/// calls and requested bytes between reset and read, so the FPE/Q31 arms can
+/// be compared. Not a production facility.
+struct CountingAlloc;
+static ALLOC_CALLS: AtomicU64 = AtomicU64::new(0);
+static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+        ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+        ALLOC_BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
+        System.realloc(ptr, layout, new_size)
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
 
 const CHUNK_FRAMES: usize = 8_000;
 const ENCODER_DELAY: usize = 1_600;
@@ -43,6 +81,8 @@ struct Run {
     frames: usize,
     bytes: usize,
     hash: u64,
+    alloc_calls: u64,
+    alloc_bytes: u64,
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -167,7 +207,7 @@ fn check_adts(bytes: &[u8], want_frames: usize, label: &str) {
     assert_eq!(frames, want_frames, "{label}: frame count");
 }
 
-fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
+fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins: bool) -> Run {
     let cfg = EncoderConfig::new(
         fixture.sample_rate,
         fixture.channels as u32,
@@ -175,7 +215,10 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
         TransportType::Adts,
     )
     .expect("benchmark config")
-    .with_vbr_mode(vbr);
+    .with_vbr_mode(vbr)
+    .with_psy_engine(engine);
+    ALLOC_CALLS.store(0, Ordering::Relaxed);
+    ALLOC_BYTES.store(0, Ordering::Relaxed);
     let t0 = Instant::now();
     let mut enc = Encoder::new(cfg).expect("Encoder::new");
     let init_ns = t0.elapsed().as_nanos();
@@ -198,14 +241,20 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
         out.extend_from_slice(&frame.bytes);
     }
     let encode_ns = t1.elapsed().as_nanos();
+    let alloc_calls = ALLOC_CALLS.load(Ordering::Relaxed);
+    let alloc_bytes = ALLOC_BYTES.load(Ordering::Relaxed);
     let want_frames = (fixture.samples + ENCODER_DELAY).div_ceil(FRAME_LENGTH);
     check_adts(&out, want_frames, fixture.name);
     let hash = fnv1a64(&out);
-    if let Some(want) = fixture.expected_bytes {
-        assert_eq!(out.len(), want, "{}: byte total", fixture.name);
-    }
-    if let Some(want) = fixture.expected_hash {
-        assert_eq!(hash, want, "{}: ADTS hash", fixture.name);
+    // The committed pins in this example are the **Q31** outputs; they
+    // predate the OD-12 FPE default. Assert them for the Q31 arm only.
+    if engine == PsyEngineKind::Q31 && !skip_pins {
+        if let Some(want) = fixture.expected_bytes {
+            assert_eq!(out.len(), want, "{}: byte total", fixture.name);
+        }
+        if let Some(want) = fixture.expected_hash {
+            assert_eq!(hash, want, "{}: ADTS hash", fixture.name);
+        }
     }
     Run {
         init_ns,
@@ -213,6 +262,8 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode) -> Run {
         frames,
         bytes: out.len(),
         hash,
+        alloc_calls,
+        alloc_bytes,
     }
 }
 
@@ -257,6 +308,16 @@ fn parse_vbr(raw: Option<String>) -> Result<VbrMode, String> {
     }
 }
 
+/// Engine selector: `AAC_WAV_ENGINE=fpe|q31`. Unset defaults to FPE (the
+/// production default since OD-12); `q31` is the selectable reference arm.
+fn parse_engine(raw: Option<String>) -> Result<PsyEngineKind, String> {
+    match raw.as_deref() {
+        None | Some("fpe") => Ok(PsyEngineKind::Fpe),
+        Some("q31") => Ok(PsyEngineKind::Q31),
+        Some(other) => Err(format!("AAC_WAV_ENGINE must be fpe or q31 (got {other:?})")),
+    }
+}
+
 fn main() {
     let vbr = match parse_vbr(std::env::var("AAC_WAV_VBR").ok()) {
         Ok(mode) => mode,
@@ -274,6 +335,14 @@ fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
+    let skip_pins = std::env::var("AAC_WAV_SKIP_PINS").ok().as_deref() == Some("1");
+    let engine = match parse_engine(std::env::var("AAC_WAV_ENGINE").ok()) {
+        Ok(engine) => engine,
+        Err(msg) => {
+            eprintln!("aac_bench_wav: {msg}");
+            std::process::exit(2);
+        }
+    };
 
     let pins = match vbr {
         VbrMode::Vbr5 => &VBR5_PINS,
@@ -315,7 +384,7 @@ fn main() {
     fixtures.push(long);
 
     println!(
-        "WAVBENCH_CONFIG\tprofile={}\tarch={}\tos={}\treps={reps}\twarmups={warmups}\tfixtures={}\tvbr={vbr}",
+        "WAVBENCH_CONFIG\tprofile={}\tarch={}\tos={}\treps={reps}\twarmups={warmups}\tfixtures={}\tvbr={vbr}\tengine={engine:?}\tskip_pins={skip_pins}",
         if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -328,7 +397,7 @@ fn main() {
 
     for _ in 0..warmups {
         for f in &fixtures {
-            let _ = encode_once(f, vbr);
+            let _ = encode_once(f, vbr, engine, skip_pins);
         }
     }
 
@@ -336,7 +405,7 @@ fn main() {
     let mut derived: Option<(usize, u64)> = None;
     for rep in 0..reps {
         for (index, f) in fixtures.iter().enumerate() {
-            let run = encode_once(f, vbr);
+            let run = encode_once(f, vbr, engine, skip_pins);
             if f.expected_bytes.is_none() {
                 match derived {
                     None => derived = Some((run.bytes, run.hash)),
@@ -347,7 +416,7 @@ fn main() {
                 }
             }
             println!(
-                "WAVBENCH_ROW\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:016x}",
+                "WAVBENCH_ROW\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:016x}",
                 f.name,
                 rep,
                 f.sample_rate,
@@ -358,6 +427,8 @@ fn main() {
                 run.init_ns,
                 run.encode_ns,
                 run.init_ns + run.encode_ns,
+                run.alloc_calls,
+                run.alloc_bytes,
                 run.hash
             );
             rows.push((index, rep, run));
@@ -380,7 +451,7 @@ fn main() {
         let audio_s = f.samples as f64 / f.sample_rate as f64;
         let rtf = median_total / 1e9 / audio_s;
         println!(
-            "WAVBENCH_MEDIAN\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:.6}\t{:.1}\t{:.0}\t{:016x}",
+            "WAVBENCH_MEDIAN\t{}\t{}\t{}\t{}\t{:.6}\t{}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:.6}\t{:.1}\t{:.0}\t{}\t{}\t{:016x}",
             f.name,
             f.sample_rate,
             f.channels,
@@ -394,6 +465,8 @@ fn main() {
             rtf,
             if rtf > 0.0 { 1.0 / rtf } else { f64::INFINITY },
             f.samples as f64 / (median_total / 1e9),
+            selected.first().map(|r| r.alloc_calls).unwrap_or(0),
+            selected.first().map(|r| r.alloc_bytes).unwrap_or(0),
             selected.first().map(|r| r.hash).unwrap_or(0)
         );
     }

@@ -908,7 +908,8 @@ pub(crate) struct StreamEncoder {
     min_snr_short: Vec<i32>,
     switches: Vec<BlockSwitch>,
     transforms: Vec<ChannelTransform>,
-    /// Selected psychoacoustic engine (FPE seam, ADR-0001; default Q31).
+    /// Selected psychoacoustic engine (FPE seam, ADR-0001; default FPE since
+    /// OD-12; Q31 is the selectable numerical reference).
     psy_engine: PsyEngineKind,
     psy_ch: Vec<PsyChannel>,
     /// FPE per-channel state; allocated only when FPE is selected
@@ -1004,10 +1005,11 @@ impl StreamEncoder {
         let switches = (0..channels).map(|_| BlockSwitch::new()).collect();
         let transforms = (0..channels).map(|_| ChannelTransform::new()).collect();
         // FPE selection seam (ADR-0001, docs/fpe/06 §1/§3): the engine is
-        // chosen here from the additive config knob (default Q31) and only
-        // the selected engine's per-channel state is allocated. Both state
-        // types are initialized identically (FpeChannel mirrors
-        // PsyChannel::new), so selection is a config choice, not a rebuild.
+        // chosen here from the additive config knob (default FPE since OD-12;
+        // Q31 is the selectable reference) and only the selected engine's
+        // per-channel state is allocated. Both state types are initialized
+        // identically (FpeChannel mirrors PsyChannel::new), so selection is a
+        // config choice, not a rebuild.
         let psy_engine = cfg.psy_engine();
         let psy_ch = if psy_engine == PsyEngineKind::Q31 {
             (0..channels)
