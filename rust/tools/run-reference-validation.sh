@@ -373,7 +373,8 @@ aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes
 aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes
 aac_enc::fpe::tests::m9_tierb_fpe::tierb_fpe_s1_frontend_agreement_sine_f5
 aac_enc::fpe::tests::m9_tierb_fpe::tierb_fpe_s2_threshold_adjustment_sine_f5
-aac_enc::fpe::tests::m9_tierb_fpe::tierb_q31_s2_control_sine_f5"
+aac_enc::fpe::tests::m9_tierb_fpe::tierb_q31_s2_control_sine_f5
+aac_enc::fpe::tests::m9_tierb_fpe::tierb_s3_quantizer_kernel_parity_sine_f5"
 if [ -n "${M511_PROFILE-}" ]; then
     TIER_B="$TIER_B
 aac_enc::stream_driver::m511_tests::m511_profile_loop"

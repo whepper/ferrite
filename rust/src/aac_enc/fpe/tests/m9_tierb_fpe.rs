@@ -551,3 +551,210 @@ fn tierb_q31_s2_control_sine_f5() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// C↔FPE S3 stage (OD-26, Tier-B): the scalar quantizer primitives
+// (`quant.rs` — `quantize_spectrum`/`calc_sfb_dist`/`calc_sfb_quant_energy_
+// and_dist`, the direct ports of `FDKaacEnc_QuantizeSpectrum`/`calcSfbDist`/
+// `calcSfbQuantEnergyAndDist`) compared against the oracle S3 block. The
+// oracle drives the real exported C calls over the S1 spectra (inactive-band
+// lines zeroed) with a uniform gain grid {−72, −32, −8, 64} at `scf = 0`,
+// `dZoneQuantEnable = 0` — a kernel-primitive validation, engine-shared by
+// Q31 and FPE. Feeding the C spectrum from the dump, the kernels must be
+// bit-exact; the FPE-input census then records the quantized-value flips
+// induced by the (already S1-bounded) FPE/C spectrum difference.
+// ---------------------------------------------------------------------------
+
+/// One channel's parsed S3 oracle block for a frame.
+struct S3Oracle {
+    cnt: usize,
+    per: usize,
+    max: usize,
+    offsets: Vec<i32>,
+    /// (gain, 1024 quantized lines) per gain-grid point.
+    q: Vec<(i32, Vec<i32>)>,
+    /// (gain, per-band distortion) per gain-grid point.
+    dist: Vec<(i32, Vec<i32>)>,
+    /// (gain, per-band energy, per-band dist) per gain-grid point.
+    en: Vec<(i32, Vec<i32>, Vec<i32>)>,
+}
+
+fn s3_oracle_frame(dump: &str, frame: u32, ch: usize) -> S3Oracle {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S3FRAME f={frame}"))
+        .unwrap_or_else(|| panic!("S3FRAME f={frame} present"));
+    let mut geo: Option<(usize, usize, usize)> = None;
+    let mut offsets: Vec<i32> = Vec::new();
+    let mut q: Vec<(i32, Vec<i32>)> = Vec::new();
+    let mut dist: Vec<(i32, Vec<i32>)> = Vec::new();
+    let mut en: Vec<(i32, Vec<i32>, Vec<i32>)> = Vec::new();
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t == "S3END" || t.starts_with("S4FRAME") {
+            break;
+        }
+        let nums = |s: &str| -> Vec<i32> {
+            s.split_whitespace()
+                .filter_map(|w| w.parse::<i32>().ok())
+                .collect()
+        };
+        if let Some(rest) = t.strip_prefix(&format!("S3GEO ch={ch} ")) {
+            let kv = |key: &str| -> usize {
+                rest.split_whitespace()
+                    .find_map(|w| {
+                        w.strip_prefix(&format!("{key}="))
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .unwrap_or_else(|| panic!("S3GEO {key}"))
+            };
+            geo = Some((kv("cnt"), kv("per"), kv("max")));
+        } else if t.starts_with("S3OFF") {
+            offsets = nums(&t["S3OFF".len()..]);
+        } else if let Some(rest) = t.strip_prefix(&format!("S3Q g=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let g: i32 = v[0].parse().expect("gain");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let vals = nums(&rest[rest.find("ch=").expect("ch")..]);
+            q.push((g, vals));
+        } else if let Some(rest) = t.strip_prefix(&format!("S3DIST g=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let g: i32 = v[0].parse().expect("gain");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let vals = nums(&rest[rest.find("ch=").expect("ch")..]);
+            dist.push((g, vals));
+        } else if let Some(rest) = t.strip_prefix(&format!("S3EN g=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let g: i32 = v[0].parse().expect("gain");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let (en_part, dist_part) = rest.split_once(" dist ").expect("S3EN en/dist split");
+            let en_vals = nums(en_part.split_once(" en ").expect("S3EN en marker").1);
+            en.push((g, en_vals, nums(dist_part)));
+        }
+    }
+    let (cnt, per, max) = geo.expect("S3GEO");
+    assert!(!offsets.is_empty(), "S3OFF present");
+    S3Oracle {
+        cnt,
+        per,
+        max,
+        offsets,
+        q,
+        dist,
+        en,
+    }
+}
+
+/// C↔FPE S3 kernel parity: the shared quantizer kernels reproduce the oracle
+/// S3 block bit-exactly on the C spectrum, and the FPE-input census records
+/// the quantized-value flips induced by the S1-bounded spectrum difference.
+/// Opt-in via `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+#[test]
+fn tierb_s3_quantizer_kernel_parity_sine_f5() {
+    use crate::aac_enc::quant::{calc_sfb_dist, calc_sfb_quant_energy_and_dist, quantize_spectrum};
+
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!(
+            "TIERB_SKIP tierb_s3_quantizer_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
+        );
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let dump = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "TIERB_SKIP tierb_s3_quantizer_kernel_parity_sine_f5 missing_dump={path} ({e})"
+            );
+            return;
+        }
+    };
+
+    // The FPE live frame (engine-input census; the kernels are shared).
+    let snaps = run_fpe_to_frame("sine-stereo", 5);
+    let snap = &snaps[5];
+    assert_eq!(snap.seq, 0, "f5 is LONG");
+    let s1 = snap.s1_cap.as_ref().expect("s1 capture");
+
+    for c in 0..2 {
+        let o = s3_oracle_frame(&dump, 5, c);
+        let cnt = o.cnt;
+        assert_eq!(o.q.len(), 4, "four gain-grid points");
+        assert_eq!(o.offsets.len(), cnt + 1, "offset span");
+
+        // C input spectrum (S1 block) with the oracle's inactive-band zeroing.
+        let mut spec: Vec<i32> = dump_ints(&dump, 5, &format!("SPEC ch={c}"));
+        assert_eq!(spec.len(), 1024, "spec span");
+        for sfb_offs in (0..cnt).step_by(o.per) {
+            for sfb in o.max..o.per {
+                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                {
+                    spec[line] = 0;
+                }
+            }
+        }
+
+        let scf0 = vec![0i32; cnt];
+        let mut flips_total = 0usize;
+        let mut flips_bounded = 0usize;
+        let fpe_spec = s1.ch[c].spec_q31.clone();
+        for (gi, (g, oq)) in o.q.iter().enumerate() {
+            let mut out = vec![0i16; 1024];
+            quantize_spectrum(cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut out, false);
+            for (i, (got, want)) in out.iter().zip(oq.iter()).enumerate() {
+                assert_eq!(*got as i32, *want, "ch{c} g={g} line {i} quantized");
+            }
+
+            // Distortion per band (kernel `calcSfbDist` parity).
+            let (_, odi) = &o.dist[gi];
+            for b in 0..cnt {
+                let start = o.offsets[b] as usize;
+                let stop = o.offsets[b + 1] as usize;
+                let mut scratch = vec![0i16; stop - start];
+                let d = calc_sfb_dist(&spec[start..stop], *g, false, &mut scratch);
+                assert_eq!(d, odi[b], "ch{c} g={g} band {b} dist");
+            }
+
+            // Energy + dist per band (kernel `calcSfbQuantEnergyAndDist`).
+            let (_, oen, oed) = &o.en[gi];
+            for b in 0..cnt {
+                let start = o.offsets[b] as usize;
+                let stop = o.offsets[b + 1] as usize;
+                let (e, d) =
+                    calc_sfb_quant_energy_and_dist(&spec[start..stop], &out[start..stop], *g);
+                assert_eq!(e, oen[b], "ch{c} g={g} band {b} energy");
+                assert_eq!(d, oed[b], "ch{c} g={g} band {b} energy-dist");
+            }
+
+            // FPE-input census: same kernels on the FPE live spectrum.
+            let mut fpe_out = vec![0i16; 1024];
+            quantize_spectrum(cnt, o.max, o.per, &o.offsets, &fpe_spec, *g, &scf0, &mut fpe_out, false);
+            for i in 0..1024 {
+                let d = (fpe_out[i] as i64 - oq[i] as i64).abs();
+                if d > 0 {
+                    flips_total += 1;
+                    if d <= 2 {
+                        flips_bounded += 1;
+                    } else {
+                        println!(
+                            "tierb_s3 CENSUS-OUTLIER: ch{c} g={g} line {i} \\\
+                             FPE q={} vs C q={} (|Δ|={d} > 2); recorded for triage",
+                            fpe_out[i], oq[i]
+                        );
+                    }
+                }
+            }
+        }
+        println!(
+            "tierb_s3 ch{c}: kernel parity bit-exact over 4 gains; \
+             FPE-input quantized flips {flips_total} ({flips_bounded} within |Δq|<=2) of 4096 lines"
+        );
+    }
+}
