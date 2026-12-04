@@ -1225,3 +1225,273 @@ fn tierb_s5_bitcount_kernel_parity_sine_f5() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// C↔FPE S6 stage (OD-26, Tier-B): the QC gain-loop closure kernels —
+// `FDKaacEnc_DistributeBits` (grant calculation) and the VBR
+// FinalizeBitConsumption path (updateFillBits + writeExtensionData fill
+// sizing + alignment) — compared against the oracle S6 block. The oracle
+// dumps the pre-frame ATS grant state (`S6GSTATE`) precisely so the Rust
+// side can forge it; the grant-state evolution is verified against
+// `S6GPOST`. The bit-accounting kernels are engine-shared (their inputs
+// carry the engine difference); the FPE stream's frame-5 accounting is
+// recorded as an informational census against `S6GRANT`/`S6FINAL`.
+// ---------------------------------------------------------------------------
+
+/// One frame's parsed S6 oracle rows.
+struct S6Oracle {
+    granted: i32,
+    maxdyn: i32,
+    avail: i32,
+    elgrant: i32,
+    gpe: i32,
+    gpecorr: i32,
+    reslevel: i32,
+    resmax: i32,
+    gstate: [i32; 6],
+    gpost: [i32; 6],
+    static_bits: i32,
+    useddyn: i32,
+    totfill: i32,
+    align: i32,
+    total: i32,
+}
+
+fn s6_oracle_frame(dump: &str, frame: u32) -> S6Oracle {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S6FRAME f={frame}"))
+        .unwrap_or_else(|| panic!("S6FRAME f={frame} present"));
+    let kv = |s: &str, key: &str| -> i32 {
+        s.split_whitespace()
+            .find_map(|w| {
+                w.strip_prefix(&format!("{key}="))
+                    .and_then(|v| v.parse::<i32>().ok())
+            })
+            .unwrap_or_else(|| panic!("S6 {key}"))
+    };
+    let mut grant: Option<[i32; 8]> = None;
+    let mut gstate = [0i32; 6];
+    let mut gpost = [0i32; 6];
+    let mut fin: Option<[i32; 5]> = None;
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t == "S6END" {
+            break;
+        }
+        if let Some(rest) = t.strip_prefix("S6GRANT ") {
+            grant = Some([
+                kv(rest, "granted"),
+                kv(rest, "maxdyn"),
+                kv(rest, "avail"),
+                kv(rest, "elgrant"),
+                kv(rest, "gpe"),
+                kv(rest, "gpecorr"),
+                kv(rest, "reslevel"),
+                kv(rest, "resmax"),
+            ]);
+        } else if let Some(rest) = t.strip_prefix("S6GSTATE ") {
+            gstate = rest
+                .split_whitespace()
+                .map(|w| w.parse().expect("S6GSTATE int"))
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("six values");
+        } else if let Some(rest) = t.strip_prefix("S6GPOST ") {
+            gpost = rest
+                .split_whitespace()
+                .map(|w| w.parse().expect("S6GPOST int"))
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("six values");
+        } else if let Some(rest) = t.strip_prefix("S6FINAL ") {
+            fin = Some([
+                kv(rest, "static"),
+                kv(rest, "useddyn"),
+                kv(rest, "totfill"),
+                kv(rest, "align"),
+                kv(rest, "total"),
+            ]);
+        }
+    }
+    let g = grant.expect("S6GRANT");
+    let f = fin.expect("S6FINAL");
+    S6Oracle {
+        granted: g[0],
+        maxdyn: g[1],
+        avail: g[2],
+        elgrant: g[3],
+        gpe: g[4],
+        gpecorr: g[5],
+        reslevel: g[6],
+        resmax: g[7],
+        gstate,
+        gpost,
+        static_bits: f[0],
+        useddyn: f[1],
+        totfill: f[2],
+        align: f[3],
+        total: f[4],
+    }
+}
+
+/// The S1 block's element PE line (`PE <pe> <const> <nact> <offset>`).
+fn s1_element_pe(dump: &str, frame: u32) -> i32 {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S1FRAME f={frame}"))
+        .expect("S1FRAME present");
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t.starts_with("PE ") {
+            return t.split_whitespace()
+                .nth(1)
+                .and_then(|w| w.parse().ok())
+                .expect("PE value");
+        }
+        if t.starts_with("S2FRAME") {
+            break;
+        }
+    }
+    panic!("PE line not found for f={frame}");
+}
+
+/// C↔FPE S6 kernel parity (grant calculation + finalize path) with the
+/// forged pre-frame grant state, plus the FPE stream accounting census.
+/// Opt-in via `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+#[test]
+fn tierb_s6_qc_kernel_parity_sine_f5() {
+    use crate::aac_enc::rate::{
+        distribute_bits, fill_extension_bits, update_fill_bits, BitResMode, DistributeState,
+    };
+
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!("TIERB_SKIP tierb_s6_qc_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR");
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let dump = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("TIERB_SKIP tierb_s6_qc_kernel_parity_sine_f5 missing_dump={path} ({e})");
+            return;
+        }
+    };
+
+    let snaps = run_fpe_to_frame("sine-stereo", 5);
+    let snap = &snaps[5];
+    assert_eq!(snap.seq, 0, "f5 is LONG");
+    let r22 = snap.r22_cap.as_ref().expect("r22 capture");
+    let o = s6_oracle_frame(&dump, 5);
+
+    // Forged pre-frame grant state: S6GSTATE (peLast, dynBitsLast,
+    // peCorrectionFactor_m, peCorrectionFactor_e, peMin, peMax) plus the
+    // init-constant bits2pe factors (never mutated by distribute_bits).
+    let pre = &r22.s6.dist_pre;
+    let mut state = DistributeState {
+        pe_last: o.gstate[0],
+        dyn_bits_last: o.gstate[1],
+        pe_correction_m: o.gstate[2],
+        pe_correction_e: o.gstate[3],
+        pe_min: o.gstate[4],
+        pe_max: o.gstate[5],
+        bits2pe_factor_m: pre.bits2pe_factor_m,
+        bits2pe_factor_e: pre.bits2pe_factor_e,
+    };
+    let no_red_pe = s1_element_pe(&dump, 5);
+    let (gpe, gpecorr) = distribute_bits(
+        &mut state,
+        false,
+        no_red_pe,
+        2,
+        o.elgrant,
+        o.reslevel,
+        o.resmax,
+        r22.s6.max_bit_fac,
+        BitResMode::Full,
+    );
+    assert_eq!(gpe, o.gpe, "granted PE (gpe)");
+    assert_eq!(gpecorr, o.gpecorr, "granted PE correction (gpecorr)");
+    // Grant-state evolution for the fields `distribute_bits` owns
+    // (peLast, peCorrection, peMin/peMax via `adjust_pe_min_max`).
+    // `dynBitsLast` is written by the QC finalize (the C sets it to the
+    // element's used dyn bits); verified as an ownership/mapping check.
+    assert_eq!(state.pe_last, o.gpost[0], "post peLast");
+    assert_eq!(state.pe_correction_m, o.gpost[2], "post peCorrection_m");
+    assert_eq!(state.pe_correction_e, o.gpost[3], "post peCorrection_e");
+    assert_eq!(state.pe_min, o.gpost[4], "post peMin");
+    assert_eq!(state.pe_max, o.gpost[5], "post peMax");
+    assert_eq!(
+        o.gpost[1], o.useddyn,
+        "ownership mapping: post dynBitsLast == S6FINAL useddyn (QC finalize)"
+    );
+
+    // FinalizeBitConsumption VBR path: updateFillBits + writeExtensionData
+    // fill sizing + alignment replica, on the S6FINAL operands.
+    let (tot_fill0, _prelim) = update_fill_bits(o.granted, o.useddyn, o.static_bits, 0, 3, 0);
+    let mut fill = fill_extension_bits(tot_fill0);
+    let align = 7 - (o.static_bits + o.useddyn + fill + 3 - 1) % 8;
+    if (align + fill - tot_fill0) == 8 && fill > 8 {
+        fill -= 8;
+    }
+    let total = o.static_bits + o.useddyn + fill + align + 3;
+    assert_eq!(fill, o.totfill, "finalized totFillBits");
+    assert_eq!(align, o.align, "alignBits");
+    assert_eq!(total, o.total, "totalBits");
+
+    // S8 ownership mapping: the oracle's S8FINAL row reuses the saved S6
+    // fill/align/total (the raw-block tail of the finalized frame); the
+    // encoded-payload bytes for the Q31 arm are covered by the
+    // `m55_streams_match_c_reference` stream parity, and the FPE
+    // stream's frame-level divergence is the recorded OD-10 class.
+    {
+        let lines: Vec<&str> = dump.split('\n').collect();
+        let s8_start = lines
+            .iter()
+            .position(|ln| ln.trim() == "S8FRAME f=5")
+            .expect("S8FRAME f=5 present");
+        let kv = |s: &str, key: &str| -> i32 {
+            s.split_whitespace()
+                .find_map(|w| {
+                    w.strip_prefix(&format!("{key}="))
+                        .and_then(|v| v.parse::<i32>().ok())
+                })
+                .expect("S8FINAL key")
+        };
+        let mut s8: Option<(i32, i32, i32, i32, i32)> = None;
+        for ln in &lines[s8_start..] {
+            let t = ln.trim();
+            if t == "S8END" {
+                break;
+            }
+            if let Some(rest) = t.strip_prefix("S8FINAL ") {
+                s8 = Some((
+                    kv(rest, "static"),
+                    kv(rest, "useddyn"),
+                    kv(rest, "totfill"),
+                    kv(rest, "align"),
+                    kv(rest, "total"),
+                ));
+            }
+        }
+        let (s8s, s8u, s8f, s8a, s8t) = s8.expect("S8FINAL present");
+        assert_eq!((s8s, s8u, s8f, s8a, s8t), (o.static_bits, o.useddyn, o.totfill, o.align, o.total), "S8FINAL reuses the saved S6 fill/align/total");
+    }
+
+    // FPE stream accounting census at frame 5 (informational, recorded for
+    // triage): the grant/budget chain carries the cross-frame reservoir
+    // and the engine's PE history, so deltas are expected residue class.
+    let d_static = snap.static_bits - o.static_bits;
+    let d_total = snap.sum_bits - o.total;
+    let d_granted = snap.el_granted - o.granted;
+    let d_avail = snap.total_avail - o.avail;
+    let d_align = snap.align - o.align;
+    println!(
+        "tierb_s6 kernel parity bit-exact (gpe/gpecorr, grant-state evolution, \
+         finalize path); FPE stream census f5: \
+         Δstatic={d_static} Δtotal={d_total} Δgranted={d_granted} \
+         Δavail={d_avail} Δalign={d_align} (recorded for triage)"
+    );
+}
