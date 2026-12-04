@@ -1026,3 +1026,202 @@ fn s1_ch_vec(dump: &str, frame: u32, ch: usize, tag: &str) -> Vec<i32> {
 fn thrv_c(dump: &str, frame: u32, ch: usize) -> Vec<i32> {
     s2_oracle_frame(dump, frame).thrv[ch].clone()
 }
+
+// ---------------------------------------------------------------------------
+// C↔FPE S5 stage (OD-26, Tier-B): noiseless bit counting + sectioning
+// (`bitcount.rs::dyn_bit_count`, the port of `FDKaacEnc_dynBitCount`)
+// compared against the oracle S5 block. The oracle recomputes the S4
+// inv=2 outputs into fresh buffers (bit-identical to the S4 block dumps)
+// and runs the real exported call with the inline QMAX replica; the
+// Ferrite side consumes the parsed S4/S5 dump vectors directly.
+// Kernels are engine-shared; bit-exact parity closes the S5 G1 stage for
+// both engines.
+// ---------------------------------------------------------------------------
+
+/// One channel's parsed S5 oracle block.
+struct S5Oracle {
+    cnt: usize,
+    per: usize,
+    max: usize,
+    seq: i32,
+    offsets: Vec<i32>,
+    qmax: Vec<i32>,
+    isb: Vec<i32>,
+    iss: Vec<i32>,
+    noise: Vec<i32>,
+    /// (i, book, sfbStart, sfbCnt, sectionBits) per section.
+    sections: Vec<(usize, i32, i32, i32, i32)>,
+    /// (block, nsec, side, huff, scf, noiseBits, firstScf, dyn).
+    bits: (i32, i32, i32, i32, i32, i32, i32, i32),
+}
+
+fn s5_oracle_frame(dump: &str, frame: u32, ch: usize) -> S5Oracle {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S5FRAME f={frame}"))
+        .unwrap_or_else(|| panic!("S5FRAME f={frame} present"));
+    let nums = |s: &str| -> Vec<i32> {
+        s.split_whitespace()
+            .filter_map(|w| w.parse::<i32>().ok())
+            .collect()
+    };
+    let kv = |s: &str, key: &str| -> i32 {
+        s.split_whitespace()
+            .find_map(|w| {
+                w.strip_prefix(&format!("{key}="))
+                    .and_then(|v| v.parse::<i32>().ok())
+            })
+            .unwrap_or_else(|| panic!("S5 {key}"))
+    };
+    let mut geo: Option<(usize, usize, usize, i32)> = None;
+    let (mut offsets, mut qmax, mut isb, mut iss, mut noise) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut sections = Vec::new();
+    let mut bits: Option<(i32, i32, i32, i32, i32, i32, i32, i32)> = None;
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t == "S5END" || t.starts_with("S7FRAME") {
+            break;
+        }
+        if let Some(rest) = t.strip_prefix(&format!("S5GEO ch={ch} ")) {
+            geo = Some((
+                kv(rest, "cnt") as usize,
+                kv(rest, "per") as usize,
+                kv(rest, "max") as usize,
+                kv(rest, "seq"),
+            ));
+        } else if t.starts_with("S5OFF") {
+            offsets = nums(&t["S5OFF".len()..]);
+        } else if let Some(rest) = t.strip_prefix(&format!("S5QMAX ch={ch}")) {
+            qmax = nums(rest);
+        } else if let Some(rest) = t.strip_prefix(&format!("S5ISB ch={ch}")) {
+            isb = nums(rest);
+        } else if let Some(rest) = t.strip_prefix(&format!("S5ISS ch={ch}")) {
+            iss = nums(rest);
+        } else if let Some(rest) = t.strip_prefix(&format!("S5NOISE ch={ch}")) {
+            noise = nums(rest);
+        } else if let Some(rest) = t.strip_prefix(&format!("S5SEC ch={ch} ")) {
+            sections.push((
+                kv(rest, "i") as usize,
+                kv(rest, "book"),
+                kv(rest, "start"),
+                kv(rest, "cnt"),
+                kv(rest, "bits"),
+            ));
+        } else if let Some(rest) = t.strip_prefix(&format!("S5BITS ch={ch} ")) {
+            bits = Some((
+                kv(rest, "block"),
+                kv(rest, "nsec"),
+                kv(rest, "side"),
+                kv(rest, "huff"),
+                kv(rest, "scf"),
+                kv(rest, "noise"),
+                kv(rest, "first"),
+                kv(rest, "dyn"),
+            ));
+        }
+    }
+    let (cnt, per, max, seq) = geo.expect("S5GEO");
+    S5Oracle {
+        cnt,
+        per,
+        max,
+        seq,
+        offsets,
+        qmax,
+        isb,
+        iss,
+        noise,
+        sections,
+        bits: bits.expect("S5BITS"),
+    }
+}
+
+/// C↔FPE S5 kernel parity (sectioning + noiseless bit count) on the C
+/// inputs, plus an informational FPE-input census. Opt-in via
+/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+#[test]
+fn tierb_s5_bitcount_kernel_parity_sine_f5() {
+    use crate::aac_enc::bitcount::{dyn_bit_count, BitCountInput};
+
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!(
+            "TIERB_SKIP tierb_s5_bitcount_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
+        );
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let dump = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "TIERB_SKIP tierb_s5_bitcount_kernel_parity_sine_f5 missing_dump={path} ({e})"
+            );
+            return;
+        }
+    };
+
+    for c in 0..2 {
+        let o = s5_oracle_frame(&dump, 5, c);
+        let s4 = s4_oracle_frame(&dump, 5, c);
+        let cnt = o.cnt;
+        assert_eq!(o.qmax.len(), cnt, "S5QMAX span");
+        assert_eq!(o.offsets.len(), cnt + 1, "S5OFF span");
+
+        // S4 inv=2 outputs (the oracle recomputed them into fresh buffers;
+        // bit-identical to the S4 block dump, proven by the S4 unit).
+        let (inv, scf, _gain, q, _spec) = s4
+            .levels
+            .iter()
+            .find(|l| l.0 == 2)
+            .expect("S4 inv=2 present");
+        assert_eq!(*inv, 2);
+        let quant_spec: Vec<i16> = q.iter().map(|&v| v as i16).collect();
+        assert!(o.isb.iter().all(|&v| v == 0), "IS inactive on fixture");
+        // PNS-off marker convention: noiseNrg carries FDK_INT_MIN, never
+        // consumed (no PNS sections exist with IS/PNS off).
+        assert!(
+            o.noise.iter().all(|&v| v == i32::MIN),
+            "PNS-off markers on fixture"
+        );
+
+        let input = BitCountInput {
+            quant_spec: &quant_spec,
+            max_value_in_sfb: &o.qmax.iter().map(|&v| v as u32).collect::<Vec<_>>(),
+            scf: &scf[..cnt],
+            block_type: o.seq,
+            sfb_cnt: cnt,
+            max_sfb_per_group: o.max,
+            sfb_per_group: o.per,
+            sfb_offsets: &o.offsets,
+            noise_nrg: &o.noise[..cnt],
+            is_book: &o.isb[..cnt],
+            is_scale: &o.iss[..cnt],
+            use_vcb11: false,
+        };
+        let (sd, dyn_bits) = dyn_bit_count(&input);
+        let (ob, onsec, oside, ohuff, oscfb, onoise, ofirst, odyn) = o.bits;
+        assert_eq!(o.sections.len(), onsec as usize, "ch{c} section count parses");
+        assert_eq!(sd.sections.len(), o.sections.len(), "ch{c} nsec");
+        for (i, (oi, obook, ostart, osfb_cnt, obits)) in o.sections.iter().enumerate() {
+            assert_eq!(i, *oi, "ch{c} section order");
+            let sec = &sd.sections[i];
+            assert_eq!(sec.code_book, *obook, "ch{c} sec {i} book");
+            assert_eq!(sec.sfb_start, *ostart, "ch{c} sec {i} start");
+            assert_eq!(sec.sfb_cnt, *osfb_cnt, "ch{c} sec {i} cnt");
+            assert_eq!(sec.section_bits, *obits, "ch{c} sec {i} bits");
+        }
+        assert_eq!(sd.block_type, ob, "ch{c} blockType");
+        assert_eq!(sd.side_info_bits, oside, "ch{c} sideInfoBits");
+        assert_eq!(sd.huffman_bits, ohuff, "ch{c} huffmanBits");
+        assert_eq!(sd.scalefac_bits, oscfb, "ch{c} scalefacBits");
+        assert_eq!(sd.noise_nrg_bits, onoise, "ch{c} noiseNrgBits");
+        assert_eq!(sd.first_scf, ofirst, "ch{c} firstScf");
+        assert_eq!(dyn_bits, odyn, "ch{c} dyn bits");
+        println!(
+            "tierb_s5 ch{c}: kernel parity bit-exact — {onsec} sections, \
+             side={oside} huff={ohuff} scf={oscfb} noise={onoise} first={ofirst} dyn={odyn}"
+        );
+    }
+}
