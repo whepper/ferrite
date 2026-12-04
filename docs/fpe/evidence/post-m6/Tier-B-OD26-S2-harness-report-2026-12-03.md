@@ -1,4 +1,4 @@
-# Tier-B OD-26 harness — S2/S3/S4 stage results and oracle tag→stage mapping (2026-12-03)
+# Tier-B OD-26 harness — S2–S5 stage results and oracle tag→stage mapping (2026-12-03)
 
 **Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
 
@@ -74,4 +74,13 @@ No tolerance was widened; no pin was added. All findings above are recorded with
 - Driver verdict with the S4 arm: **17 passed / 2 skipped / 1 failed of 20 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 794 passed / 0 failed (+1 new test; no existing test moved).
 - Remaining for G1/G2: S5 (`S5QMAX` dyn bit count), S6/S7/S8 (`S6FINAL`/`S8FINAL` QC closure and encode half), and the full §6-corpus extension of S1–S4.
 
-**G1/G2 status after the S4 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3 and S4 kernel parity bit-exact with a zero-flip/bounded-flip FPE-input census). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
+## 9. S5 unit (added after the S4 merge)
+
+`tierb_s5_bitcount_kernel_parity_sine_f5` — the S5 stage (noiseless bit counting + sectioning) compared against the oracle S5 block (`S5QMAX`/`S5ISB`/`S5ISS`/`S5NOISE`/`S5SEC`/`S5BITS`), consuming the S4 inv=2 outputs (bit-identical to the S4 block dumps, proven by the S4 unit) and the oracle's QMAX replica values:
+
+- **Kernel parity: bit-exact.** Ferrite's `dyn_bit_count` (the port of `FDKaacEnc_dynBitCount`) reproduces every section (count, codebook, sfbStart, sfbCnt, sectionBits) and every count field (`sideInfoBits`, `huffmanBits`, `scalefacBits`, `noiseNrgBits`, `firstScf`, dyn) exactly, both channels. Recorded values: ch0 — 4 sections, side=36, huff=247, scf=20, dyn=303; ch1 — 1 section, side=14, dyn=14 (consistent with ch1's dead-band state recorded in §8). Kernels are engine-shared; this closes the S5 G1 stage for both engines.
+- **Mapping note:** the PNS-off `noiseNrg` vector carries `FDK_INT_MIN` markers (not zeros) — the C convention, never consumed with IS/PNS off (asserted as a precondition; `isBook` all-zero).
+- Driver verdict with the S5 arm: **18 passed / 2 skipped / 1 failed of 21 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 795 passed / 0 failed (+1 new test; no existing test moved).
+- Remaining for G1/G2: S6/S7/S8 (`S6FINAL`/`S8FINAL` QC gain-loop closure and the encode half) and the full §6-corpus extension of S1–S5.
+
+**G1/G2 status after the S5 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3, S4 and S5 kernel parity bit-exact). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
