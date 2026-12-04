@@ -758,3 +758,271 @@ fn tierb_s3_quantizer_kernel_parity_sine_f5() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// C↔FPE S4 stage (OD-26, Tier-B): the scalefactor estimation + afterburner
+// (`scf.rs::estimate_channel_with_inv`, the port of
+// `FDKaacEnc_EstimateScaleFactors` including the oracle's `inv = 0/1/2`
+// checkpoints) compared against the oracle S4 block. Inputs mirror the
+// aliased encoder: spectrum = S1 spectrum with inactive-band lines zeroed
+// (the S3 input contract); energies = `PENLD`; thresholds = **`THRV`** (the
+// S2 post-VBR vectors); form factors = `FF`. Fresh spectrum copy per inv
+// level (the call zeroes dead bands in place). Kernels are engine-shared;
+// bit-exact parity on the C inputs closes the S4 G1 stage for both engines.
+// ---------------------------------------------------------------------------
+
+/// One channel's parsed S4 oracle block for a frame: per-inv outputs.
+struct S4Oracle {
+    cnt: usize,
+    per: usize,
+    max: usize,
+    offsets: Vec<i32>,
+    /// (inv, scf, gain, quant lines, mutated spectrum) per inv level.
+    levels: Vec<(i32, Vec<i32>, i32, Vec<i32>, Vec<i32>)>,
+}
+
+fn s4_oracle_frame(dump: &str, frame: u32, ch: usize) -> S4Oracle {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S4FRAME f={frame}"))
+        .unwrap_or_else(|| panic!("S4FRAME f={frame} present"));
+    let nums = |s: &str| -> Vec<i32> {
+        s.split_whitespace()
+            .filter_map(|w| w.parse::<i32>().ok())
+            .collect()
+    };
+    let mut geo: Option<(usize, usize, usize)> = None;
+    let mut offsets: Vec<i32> = Vec::new();
+    let mut levels: Vec<(i32, Vec<i32>, i32, Vec<i32>, Vec<i32>)> = Vec::new();
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t == "S4END" {
+            break;
+        }
+        if let Some(rest) = t.strip_prefix(&format!("S4GEO ch={ch} ")) {
+            let kv = |key: &str| -> usize {
+                rest.split_whitespace()
+                    .find_map(|w| {
+                        w.strip_prefix(&format!("{key}="))
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .unwrap_or_else(|| panic!("S4GEO {key}"))
+            };
+            geo = Some((kv("cnt"), kv("per"), kv("max")));
+        } else if t.starts_with("S4OFF") {
+            offsets = nums(&t["S4OFF".len()..]);
+        } else if let Some(rest) = t.strip_prefix(&format!("S4SCF inv=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let inv: i32 = v[0].parse().expect("inv");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let scf = nums(&rest[rest.find("ch=").expect("ch")..]);
+            levels.push((inv, scf, 0, Vec::new(), Vec::new()));
+        } else if let Some(rest) = t.strip_prefix(&format!("S4GAIN inv=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let inv: i32 = v[0].parse().expect("inv");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let gain = nums(&rest[rest.find("ch=").expect("ch")..])[0];
+            for l in levels.iter_mut() {
+                if l.0 == inv {
+                    l.2 = gain;
+                }
+            }
+        } else if let Some(rest) = t.strip_prefix(&format!("S4Q inv=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let inv: i32 = v[0].parse().expect("inv");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let q = nums(&rest[rest.find("ch=").expect("ch")..]);
+            for l in levels.iter_mut() {
+                if l.0 == inv {
+                    l.3 = q.clone();
+                }
+            }
+        } else if let Some(rest) = t.strip_prefix(&format!("S4SPEC inv=")) {
+            let v: Vec<&str> = rest.split(' ').collect();
+            let inv: i32 = v[0].parse().expect("inv");
+            if v[1] != format!("ch={ch}") {
+                continue;
+            }
+            let spec = nums(&rest[rest.find("ch=").expect("ch")..]);
+            for l in levels.iter_mut() {
+                if l.0 == inv {
+                    l.4 = spec.clone();
+                }
+            }
+        }
+    }
+    let (cnt, per, max) = geo.expect("S4GEO");
+    S4Oracle {
+        cnt,
+        per,
+        max,
+        offsets,
+        levels,
+    }
+}
+
+/// C↔FPE S4 kernel parity at inv = 0/1/2 on the C inputs, plus an
+/// informational FPE-input census at inv = 2. Opt-in via
+/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+#[test]
+fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
+    use crate::aac_enc::scf::{estimate_channel_with_inv, ScfChannelInput, ScfGeometry};
+
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!(
+            "TIERB_SKIP tierb_s4_scalefactor_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
+        );
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let dump = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "TIERB_SKIP tierb_s4_scalefactor_kernel_parity_sine_f5 missing_dump={path} ({e})"
+            );
+            return;
+        }
+    };
+
+    let snaps = run_fpe_to_frame("sine-stereo", 5);
+    let snap = &snaps[5];
+    assert_eq!(snap.seq, 0, "f5 is LONG");
+    let s1 = snap.s1_cap.as_ref().expect("s1 capture");
+    let r22 = snap.r22_cap.as_ref().expect("r22 capture");
+
+    for c in 0..2 {
+        let o = s4_oracle_frame(&dump, 5, c);
+        let cnt = o.cnt;
+        assert_eq!(o.levels.len(), 3, "three inv levels");
+        assert_eq!(o.offsets.len(), cnt + 1, "offset span");
+
+        // C inputs: S1 spectrum (inactive bands zeroed), PENLD energies,
+        // THRV thresholds, FF form factors — all from the dump.
+        let mut spec: Vec<i32> = dump_ints(&dump, 5, &format!("SPEC ch={c}"));
+        assert_eq!(spec.len(), 1024, "spec span");
+        for sfb_offs in (0..cnt).step_by(o.per) {
+            for sfb in o.max..o.per {
+                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                {
+                    spec[line] = 0;
+                }
+            }
+        }
+        let energy_ld = s1_ch_vec(&dump, 5, c, "PENLD");
+        let ff = s1_ch_vec(&dump, 5, c, "FF ");
+        assert_eq!(energy_ld.len(), cnt, "PENLD span");
+        assert_eq!(ff.len(), cnt, "FF span");
+
+        for (inv, o_scf, o_gain, o_q, o_spec) in &o.levels {
+            let mut spec_copy = spec.clone();
+            let mut input = ScfChannelInput {
+                spectrum: &mut spec_copy,
+                energy_ld: &energy_ld[..cnt],
+                threshold_ld: &thrv_c(&dump, 5, c)[..cnt],
+                form_factor_ld: &ff[..cnt],
+                geo: ScfGeometry {
+                    offsets: &o.offsets,
+                    sfb_cnt: cnt,
+                    sfb_per_group: o.per,
+                    max_sfb_per_group: o.max,
+                },
+            };
+            let out = estimate_channel_with_inv(&mut input, *inv);
+            assert_eq!(&out.scf, o_scf, "ch{c} inv={inv} scf");
+            assert_eq!(out.global_gain, *o_gain, "ch{c} inv={inv} gain");
+            for (i, (got, want)) in out.quant_spec.iter().zip(o_q.iter()).enumerate() {
+                assert_eq!(*got as i32, *want, "ch{c} inv={inv} line {i} quantized");
+            }
+            assert_eq!(&out.mutated_spectrum, o_spec, "ch{c} inv={inv} mutated spectrum");
+        }
+
+        // FPE-input census at inv = 2 (informational, recorded for triage):
+        // the S2 THRV divergence (avoid-hole bands) can flip scf values.
+        let thrv_fpe = r22.s2.threshold_ld[c].clone();
+        let mut fpe_spec = s1.ch[c].spec_q31.clone();
+        for sfb_offs in (0..cnt).step_by(o.per) {
+            for sfb in o.max..o.per {
+                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                {
+                    fpe_spec[line] = 0;
+                }
+            }
+        }
+        let mut input = ScfChannelInput {
+            spectrum: &mut fpe_spec,
+            energy_ld: &s1.ch[c].energy_ld[..cnt],
+            threshold_ld: &thrv_fpe[..cnt],
+            form_factor_ld: &s1.ch[c].ff[..cnt],
+            geo: ScfGeometry {
+                offsets: &o.offsets,
+                sfb_cnt: cnt,
+                sfb_per_group: o.per,
+                max_sfb_per_group: o.max,
+            },
+        };
+        let out = estimate_channel_with_inv(&mut input, 2);
+        let (_, o_scf, o_gain, _, _) = &o.levels[2];
+        let mut scf_deltas = 0usize;
+        let mut scf_max = 0i64;
+        for b in 0..cnt {
+            let d = (out.scf[b] as i64 - o_scf[b] as i64).abs();
+            if d > 0 {
+                scf_deltas += 1;
+                scf_max = scf_max.max(d);
+                println!(
+                    "tierb_s4 CENSUS: ch{c} band {b} scf FPE={} vs C={} (|Δ|={d}); recorded",
+                    out.scf[b], o_scf[b]
+                );
+            }
+        }
+        let gain_d = out.global_gain - *o_gain;
+        println!(
+            "tierb_s4 ch{c}: kernel parity bit-exact at inv=0/1/2; \
+             FPE-input census inv=2: scf deltas {scf_deltas} of {cnt} (max |Δ|={scf_max}), \
+             gain Δ={gain_d}"
+        );
+    }
+}
+
+
+/// The Nth (zero-based channel) occurrence of a per-channel vector tag
+/// inside one S1FRAME block.
+fn s1_ch_vec(dump: &str, frame: u32, ch: usize, tag: &str) -> Vec<i32> {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|ln| ln.trim() == format!("S1FRAME f={frame}"))
+        .unwrap_or_else(|| panic!("S1FRAME f={frame} present"));
+    let mut seen = 0usize;
+    for ln in &lines[start..] {
+        let t = ln.trim();
+        if t == format!("S1FRAME f={}", frame + 1) || t.starts_with("S2FRAME") {
+            break;
+        }
+        if t.starts_with(tag) {
+            if seen == ch {
+                return t[tag.len()..]
+                    .trim()
+                    .split_whitespace()
+                    .filter_map(|w| w.parse::<i32>().ok())
+                    .collect();
+            }
+            seen += 1;
+        }
+    }
+    panic!("{tag} occurrence {ch} not found for f={frame}");
+}
+
+/// The C post-VBR threshold Ld (`THRV`) for one channel of one frame,
+/// from the S2 block.
+fn thrv_c(dump: &str, frame: u32, ch: usize) -> Vec<i32> {
+    s2_oracle_frame(dump, frame).thrv[ch].clone()
+}
