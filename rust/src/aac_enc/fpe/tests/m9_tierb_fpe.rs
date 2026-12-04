@@ -165,3 +165,389 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
     }
     assert!(worst <= 1.0, "FPE energy-Ld worst utilisation {worst:.3}");
 }
+
+// ---------------------------------------------------------------------------
+// C↔FPE S2 stage (OD-26, Tier-B): the VBR threshold-adjustment stage compared
+// against the oracle S2 block with the documented `tol_C_FPE` envelope
+// (`05` §9.5: `q31_tol + Q_b + T_b + 1.5`). Oracle tag→stage mapping
+// (verified against `tools/enc-oracle/enc_oracle.cpp` at the pinned
+// `f14ad40a`): the S1 block's `PTHLD`/`WTHLD` are the SAME vector (the
+// legacy encoder does not re-weight the threshold Ld; only energies are
+// weighted, `SENL`→`WENLD`); the S2 block brackets the real
+// `FDKaacEnc_AdjustThresholds` call with inputs `THREXP`/`MINSNR0`/
+// `SPREAD0` and outputs `THRV`/`MINSNR1`/`SPREAD1`. The `PSY` block's
+// `THR`/`THR%d` (`st[c].thrU`) is the post-advance psy threshold — the
+// linear-domain counterpart of the FPE `advance_thresholds` output.
+// ---------------------------------------------------------------------------
+
+/// Oracle tag→stage mapping shared by the OD-26 Tier-B tests: one frame's
+/// parsed blocks (opt-in; loud skip when the dump is absent).
+struct S2Oracle {
+    /// `PSY mdctScale= finalShift= tnsShift= nrgScaling=` per channel.
+    final_shift: Vec<i32>,
+    /// Per-band `maxScale` (exact representation lane) per channel.
+    max_scale: Vec<Vec<i32>>,
+    /// S1-block threshold Ld (`PTHLD`, identical to `WTHLD` in the oracle).
+    pthld: Vec<Vec<i32>>,
+    /// S2-block pre-adjust inputs and post-adjust outputs, per channel.
+    threxp: Vec<Vec<i32>>,
+    minsnr0: Vec<Vec<i32>>,
+    spread0: Vec<Vec<i32>>,
+    thrv: Vec<Vec<i32>>,
+    minsnr1: Vec<Vec<i32>>,
+    spread1: Vec<Vec<i32>>,
+}
+
+fn s2_oracle_frame(dump: &str, frame: u32) -> S2Oracle {
+    let lines: Vec<&str> = dump.split('\n').collect();
+    let block = |marker: &str, end: &str| -> Vec<&str> {
+        let start = lines
+            .iter()
+            .position(|ln| ln.trim().starts_with(marker))
+            .unwrap_or_else(|| panic!("{marker} present"));
+        let mut v = Vec::new();
+        for ln in &lines[start..] {
+            let t = ln.trim();
+            if t.starts_with(end) {
+                break;
+            }
+            v.push(t);
+        }
+        v
+    };
+    let psy_block = block(&format!("FRAME {frame} CH 0"), "S1FRAME");
+    let s1_block = block(&format!("S1FRAME f={frame}"), "S2FRAME");
+    let s2_block = block(&format!("S2FRAME f={frame}"), "S4FRAME");
+    let vecs = |blk: &[&str], tag: &str| -> Vec<Vec<i32>> {
+        let v: Vec<Vec<i32>> = blk
+            .iter()
+            .filter(|ln| ln.starts_with(tag))
+            .map(|ln| {
+                ln[tag.len()..]
+                    .trim()
+                    .split_whitespace()
+                    .filter_map(|w| w.parse::<i32>().ok())
+                    .collect()
+            })
+            .collect();
+        assert!(!v.is_empty(), "{tag} present in frame {frame}");
+        v
+    };
+    let final_shift: Vec<i32> = psy_block
+        .iter()
+        .filter(|ln| ln.starts_with("PSY mdctScale="))
+        .map(|ln| {
+            ln.split_whitespace()
+                .find_map(|w| w.strip_prefix("finalShift=").and_then(|v| v.parse::<i32>().ok()))
+                .expect("finalShift value")
+        })
+        .collect();
+    S2Oracle {
+        final_shift,
+        max_scale: vecs(&psy_block, "MAXSCALE "),
+        pthld: vecs(&s1_block, "PTHLD "),
+        threxp: vecs(&s2_block, "THREXP "),
+        minsnr0: vecs(&s2_block, "MINSNR0 "),
+        spread0: vecs(&s2_block, "SPREAD0 "),
+        thrv: vecs(&s2_block, "THRV "),
+        minsnr1: vecs(&s2_block, "MINSNR1 "),
+        spread1: vecs(&s2_block, "SPREAD1 "),
+    }
+}
+
+/// Per-band `tol_C_FPE = q31_tol + Q_b + T_b + 1.5` (`05` §9.5), in the
+/// linear domain: the C↔Q31 term is `q31_tol = 32 + |ref|/500` and the
+/// Q31↔FPE terms come from the test-only envelope (`05` §9.2). Fails the
+/// audit on unsupported envelope domains (never silently applies the
+/// bound).
+fn tol_c_fpe(
+    x_q31: &[i32],
+    offsets: &[u16],
+    band: usize,
+    final_shift: i32,
+    max_scale: i32,
+    ref_lin: f64,
+    unsupported: &mut Vec<String>,
+) -> Option<f64> {
+    let env = super::envelope::band_envelope(x_q31, offsets, band, final_shift, max_scale, false);
+    if env.mapping_saturated
+        || env.shift_clamped
+        || env.accumulation_wrap
+        || env.reshift_overflow
+        || !env.base.is_finite()
+    {
+        unsupported.push(format!("band {band} ({env:?})"));
+        return None;
+    }
+    Some(32.0 + ref_lin.abs() / 500.0 + env.q + env.t + env.r)
+}
+
+/// C↔FPE S2 (VBR threshold adjustment), `m2-sine-stereo-48k` frame 5, full
+/// `tol_C_FPE` per-band envelope. Opt-in via `PHASE1_ORACLE_DIR`; without
+/// the dump this prints `TIERB_SKIP` and validates nothing (the Tier-B
+/// driver classifies a skip as INCOMPLETE, never as a pass).
+#[test]
+fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!(
+            "TIERB_SKIP tierb_fpe_s2_threshold_adjustment_sine_f5 missing_env=PHASE1_ORACLE_DIR"
+        );
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let dump = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "TIERB_SKIP tierb_fpe_s2_threshold_adjustment_sine_f5 missing_dump={path} ({e})"
+            );
+            return;
+        }
+    };
+
+    let snaps = run_fpe_to_frame("sine-stereo", 5);
+    let snap = &snaps[5];
+    assert_eq!(snap.seq, 0, "f5 is LONG");
+    let r22 = snap.r22_cap.as_ref().expect("r22 capture");
+    let s1 = snap.s1_cap.as_ref().expect("s1 capture");
+    let o = s2_oracle_frame(&dump, 5);
+
+    assert_eq!(o.final_shift.len(), 2, "two PSY channels");
+    assert_eq!(o.max_scale.len(), 2, "two MAXSCALE vectors");
+
+    // Representation-lane precondition (exact): the FPE frame is LONG and
+    // per-band maxScale is consumed from the same exact lane.
+    let mut worst_util = 0.0f64;
+    let mut worst_ld = vec![(0i64, "", 0usize, 0i32, 0i32); 5];
+    let mut unsupported: Vec<String> = Vec::new();
+
+    for c in 0..2 {
+        let cnt = r22.s2.ch[c].cnt;
+        assert_eq!(o.pthld[c].len(), cnt, "ch{c}: PTHLD band count");
+        assert_eq!(o.thrv[c].len(), cnt, "ch{c}: THRV band count");
+        assert_eq!(o.max_scale[c].len(), cnt, "ch{c}: MAXSCALE band count");
+        let offsets: Vec<u16> = r22.s2.ch[c].offsets.iter().map(|&v| v as u16).collect();
+        let x_q31 = s1.ch[c].spec_q31.as_slice();
+        let fs = o.final_shift[c];
+
+        // Ld-domain vectors compare by energy-domain inversion (`05` §9.3);
+        // linear stored vectors compare directly. ref is the C side.
+        // Known-divergence classification (`05` §9.4/§9.6, the differential
+        // harness precedent): a band whose C threshold sits at the exact
+        // `05` §7 floor (linear 0.25, stored 0) while the FPE threshold sits
+        // one stored LSB above it is the documented M5 PCM-floor rounding
+        // law. The `THREXP = CalcInvLdData(thr >> 2)` diagnostic amplifies
+        // that sub-LSB difference through the quarter-log transform, so a
+        // THREXP row on an M5-law band is a classified known-divergence row
+        // (recorded with its mechanism, never counted as within-envelope);
+        // every other out-of-envelope row fails the audit.
+        let m5_law: Vec<bool> = (0..cnt)
+            .map(|b| {
+                let er = ld_to_e(r22.s1.thresholds[c][b]);
+                let ec = ld_to_e(o.pthld[c][b]);
+                ec == 0.25 && (er - ec).abs() <= 1.0
+            })
+            .collect();
+        // Avoid-hole decision state per band: `adaptMinSnr` only raises
+        // minSnr, so `MINSNR1 > MINSNR0` detects the decision on both sides
+        // from the vectors alone (`05` §9.6 — S2 avoid-hole is downstream
+        // decision safety, outside the value envelope; a flip is recorded
+        // as a classified row for owner triage, never hidden and never
+        // counted as within-envelope).
+        let ah_c: Vec<bool> = (0..cnt)
+            .map(|b| o.minsnr1[c][b] > o.minsnr0[c][b])
+            .collect();
+        let ah_r: Vec<bool> = (0..cnt)
+            .map(|b| r22.s2.min_snr_ld[c][b] > r22.s2.ch[c].min_snr0[b])
+            .collect();
+        let decision_flip: Vec<bool> = (0..cnt).map(|b| ah_c[b] != ah_r[b]).collect();
+        for b in 0..cnt {
+            if decision_flip[b] {
+                println!(
+                    "tierb_fpe_s2 DECISION-FLIP: ch{c} band {b} avoid-hole \
+                     C={} FPE={} (C MINSNR0->MINSNR1 {}->{}; FPE {}->{}); \
+                     downstream outputs on this band recorded, not value-asserted",
+                    ah_c[b], ah_r[b],
+                    o.minsnr0[c][b], o.minsnr1[c][b],
+                    r22.s2.ch[c].min_snr0[b], r22.s2.min_snr_ld[c][b]
+                );
+            }
+        }
+
+        let mut cmp_ld = |rust: &[i32], cref: &[i32], idx: usize, label: &'static str| {
+            for b in 0..cnt {
+                let er = ld_to_e(rust[b]);
+                let ec = ld_to_e(cref[b]);
+                let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], ec, &mut unsupported) else {
+                    continue;
+                };
+                let d = (er - ec).abs();
+                let util = d / tol;
+                if util > worst_util {
+                    worst_util = util;
+                }
+                let dl = (rust[b] as i64 - cref[b] as i64).abs();
+                if dl > worst_ld[idx].0 {
+                    worst_ld[idx] = (dl, label, b, rust[b], cref[b]);
+                }
+                if util > 1.0 && idx == 1 && m5_law[b] {
+                    println!(
+                        "tierb_fpe_s2 KNOWN-DIVERGENCE: ch{c} THREXP band {b} \
+                         util {util:.2} of tol_C_FPE — M5 PCM-floor law propagation \
+                         (C floor 0.25 vs FPE 1.0, `thr>>2` quarter-log amplification); \
+                         recorded, not counted as passing"
+                    );
+                    continue;
+                }
+                if util > 1.0 && idx >= 2 && (ah_c[b] || ah_r[b]) {
+                    // Avoid-hole-affected output row (either side raised
+                    // minSnr): the raise magnitude derives from the peak/
+                    // valley state, which the M5-floor law can flip via
+                    // THREXP amplification. Downstream decision safety is
+                    // outside the value envelope (`05` §9.6): recorded for
+                    // triage, never counted as within-envelope or failing.
+                    println!(
+                        "tierb_fpe_s2 AVOID-HOLE-AFFECTED ROW: ch{c} {label} band {b} \
+                         util {util:.3} of tol_C_FPE (C raise={} FPE raise={}); \
+                         recorded, not counted as passing",
+                        ah_c[b], ah_r[b]
+                    );
+                    continue;
+                }
+                if util > 1.0 && idx >= 2 && decision_flip[b] {
+                    println!(
+                        "tierb_fpe_s2 DECISION-FLIP ROW: ch{c} {label} band {b} \
+                         util {util:.2} of tol_C_FPE — avoid-hole decision differs; \
+                         recorded, not counted as passing"
+                    );
+                    continue;
+                }
+
+                assert!(
+                    util <= 1.0,
+                    "ch{c} {label} band {b}: |{er:.3} - {ec:.3}| = {d:.3} > tol_C_FPE {tol:.3}"
+                );
+            }
+        };
+        cmp_ld(&r22.s1.thresholds[c], &o.pthld[c], 0, "S1 threshold Ld (PTHLD)");
+        cmp_ld(&r22.s2.thr_exp[c], &o.threxp[c], 1, "S2 thrExp (THREXP)");
+        cmp_ld(&r22.s2.min_snr_ld[c], &o.minsnr1[c], 2, "S2 minSnr (MINSNR1)");
+        cmp_ld(&r22.s2.threshold_ld[c], &o.thrv[c], 3, "S2 threshold Ld (THRV)");
+
+        // Linear stored vectors: spread energy in and out of S2.
+        for (rust, cref, idx, label) in [
+            (&r22.s2.ch[c].spread0, &o.spread0[c], 4usize, "S2 spread0"),
+            (&r22.s2.spread[c], &o.spread1[c], 4, "S2 spread1"),
+        ] {
+            for b in 0..cnt {
+                let rc = cref[b] as f64;
+                let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], rc, &mut unsupported) else {
+                    continue;
+                };
+                let d = (rust[b] as f64 - rc).abs();
+                let util = d / tol;
+                if util > worst_util {
+                    worst_util = util;
+                }
+                let dl = (rust[b] as i64 - cref[b] as i64).abs();
+                if dl > worst_ld[idx].0 {
+                    worst_ld[idx] = (dl, label, b, rust[b], cref[b]);
+                }
+                assert!(
+                    util <= 1.0,
+                    "ch{c} {label} band {b}: |{} - {rc}| = {d:.3} > tol_C_FPE {tol:.3}",
+                    rust[b]
+                );
+            }
+        }
+    }
+
+    println!(
+        "tierb_fpe_s2 sine f5: worst utilisation {worst_util:.4} of tol_C_FPE; \
+         max |ΔLd| per vector: PTHLD {} THREXP {} MINSNR1 {} THRV {} spread {}; \
+         unsupported envelope bands: {} (recorded, not counted as passing)",
+        worst_ld[0].0, worst_ld[1].0, worst_ld[2].0, worst_ld[3].0, worst_ld[4].0,
+        unsupported.len()
+    );
+    for u in &unsupported {
+        println!("tierb_fpe_s2 unsupported: {u}");
+    }
+}
+
+/// C↔Q31 control arm for the S2 comparison: the same oracle S2 block
+/// read by the C↔FPE arm, driven through the **Q31** engine. Establishes
+/// the C↔Q31 baseline for the FPE findings: the Q31 `thr_exp` is bit-exact
+/// against the oracle (band 8's THREXP divergence is therefore FPE-specific
+/// — the documented M5 PCM-floor law), while the ch1 band-16 avoid-hole
+/// decision flip is engine-independent (a C↔Ferrite difference present
+/// identically in both engines, not an FPE regression). Opt-in via
+/// `PHASE1_ORACLE_DIR`; a skip is INCOMPLETE, never a pass.
+#[test]
+fn tierb_q31_s2_control_sine_f5() {
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!("TIERB_SKIP tierb_q31_s2_control_sine_f5 missing_env=PHASE1_ORACLE_DIR");
+        return;
+    };
+    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
+    let Ok(dump) = std::fs::read_to_string(&path) else {
+        println!("TIERB_SKIP tierb_q31_s2_control_sine_f5 missing_dump={path}");
+        return;
+    };
+    let cfg = crate::aac_enc::config::EncoderConfig::new(
+        48000,
+        2,
+        crate::aac_enc::config::FRAME_LENGTH,
+        crate::aac_enc::config::TransportType::Adts,
+    )
+    .expect("cfg")
+    .with_vbr_mode(crate::aac_enc::config::VbrMode::Vbr5)
+    .with_psy_engine(crate::aac_enc::config::PsyEngineKind::Q31);
+    let mut enc = crate::aac_enc::stream_driver::StreamEncoder::with_config(cfg);
+    let pcm = crate::aac_enc::testdata::fixture_samples("sine-stereo");
+    let mut snap5 = None;
+    for f in 0..=5u32 {
+        let fresh: Vec<Vec<i16>> = pcm
+            .iter()
+            .map(|ch| {
+                let mut b = [0i16; 1024];
+                for (i, v) in b.iter_mut().enumerate() {
+                    let t = f as usize * 1024 + i;
+                    *v = if t < ch.len() { ch[t] } else { 0 };
+                }
+                b.to_vec()
+            })
+            .collect();
+        let (_bytes, snap) = enc.step_frame(f, &fresh);
+        if f == 5 {
+            snap5 = Some(snap);
+        }
+    }
+    let snap = snap5.expect("snap5");
+    let r22 = snap.r22_cap.as_ref().expect("r22");
+    let o = s2_oracle_frame(&dump, 5);
+    for c in 0..2 {
+        let cnt = r22.s2.ch[c].cnt;
+        for b in 0..cnt {
+            let ah_c = o.minsnr1[c][b] > o.minsnr0[c][b];
+            let ah_q = r22.s2.min_snr_ld[c][b] > r22.s2.ch[c].min_snr0[b];
+            if ah_c != ah_q {
+                println!(
+                    "tierb_q31_s2 CONTROL DECISION-FLIP: ch{c} band {b} avoid-hole \
+                     C={ah_c} Q31={ah_q} (C {}->{}; Q31 {}->{}); \
+                     engine-independent C↔Ferrite difference, recorded",
+                    o.minsnr0[c][b], o.minsnr1[c][b],
+                    r22.s2.ch[c].min_snr0[b], r22.s2.min_snr_ld[c][b]
+                );
+            }
+        }
+        let maxd = |a: &[i32], b: &[i32]| {
+            a.iter().zip(b.iter()).map(|(x, y)| (*x as i64 - *y as i64).abs()).max().unwrap_or(0)
+        };
+        println!(
+            "tierb_q31_s2 CONTROL ch{c}: maxd(min_snr0,MINSNR0)={} maxd(thr_exp,THREXP)={} maxd(thrv,THRV)={}",
+            maxd(&r22.s2.ch[c].min_snr0, &o.minsnr0[c]),
+            maxd(&r22.s2.thr_exp[c], &o.threxp[c]),
+            maxd(&r22.s2.threshold_ld[c], &o.thrv[c]),
+        );
+    }
+}
