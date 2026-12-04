@@ -376,7 +376,8 @@ aac_enc::fpe::tests::m9_tierb_fpe::tierb_fpe_s2_threshold_adjustment_sine_f5
 aac_enc::fpe::tests::m9_tierb_fpe::tierb_q31_s2_control_sine_f5
 aac_enc::fpe::tests::m9_tierb_fpe::tierb_s3_quantizer_kernel_parity_sine_f5
 aac_enc::fpe::tests::m9_tierb_fpe::tierb_s4_scalefactor_kernel_parity_sine_f5
-aac_enc::fpe::tests::m9_tierb_fpe::tierb_s5_bitcount_kernel_parity_sine_f5"
+aac_enc::fpe::tests::m9_tierb_fpe::tierb_s5_bitcount_kernel_parity_sine_f5
+aac_enc::fpe::tests::m9_tierb_fpe::tierb_s6_qc_kernel_parity_sine_f5"
 if [ -n "${M511_PROFILE-}" ]; then
     TIER_B="$TIER_B
 aac_enc::stream_driver::m511_tests::m511_profile_loop"

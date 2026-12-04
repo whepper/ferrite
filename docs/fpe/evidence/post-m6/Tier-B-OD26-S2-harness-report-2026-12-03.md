@@ -1,4 +1,4 @@
-# Tier-B OD-26 harness — S2–S5 stage results and oracle tag→stage mapping (2026-12-03)
+# Tier-B OD-26 harness — S2–S6/S8 stage results and oracle tag→stage mapping (2026-12-03)
 
 **Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
 
@@ -83,4 +83,14 @@ No tolerance was widened; no pin was added. All findings above are recorded with
 - Driver verdict with the S5 arm: **18 passed / 2 skipped / 1 failed of 21 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 795 passed / 0 failed (+1 new test; no existing test moved).
 - Remaining for G1/G2: S6/S7/S8 (`S6FINAL`/`S8FINAL` QC gain-loop closure and the encode half) and the full §6-corpus extension of S1–S5.
 
-**G1/G2 status after the S5 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3, S4 and S5 kernel parity bit-exact). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
+## 10. S6/S8 unit (added after the S5 merge)
+
+`tierb_s6_qc_kernel_parity_sine_f5` — the S6 QC-closure kernels (the gain-loop-independent part of the S6 stage) compared against the oracle S6 block, plus the S8 ownership mapping:
+
+- **Kernel parity: bit-exact.** With the pre-frame grant state forged from `S6GSTATE` (peLast, dynBitsLast, peCorrection_m/e, peMin, peMax) plus the init-constant bits2pe factors, Ferrite's `distribute_bits` (the port of `FDKaacEnc_DistributeBits`) reproduces the oracle's `gpe`/`gpecorr` exactly, and every grant-state field it owns evolves to the oracle's `S6GPOST` values (peLast, peCorrection_m/e, peMin/peMax via `adjust_pe_min_max`). The `FinalizeBitConsumption` VBR path (`update_fill_bits` + `fill_extension_bits` fill sizing + alignment formula) reproduces `S6FINAL`'s `totfill`/`align`/`total` exactly.
+- **Ownership mappings verified:** `dynBitsLast` is written by the QC finalize (the oracle's post value equals `S6FINAL useddyn` — asserted), and `S8FINAL` reuses the saved S6 fill/align/total (asserted). The full gain-loop replay for the Q31 arm is already covered by the pre-existing `phase1b` machinery against committed vectors and by `m55_streams_match_c_reference` stream parity.
+- **FPE stream census at frame 5 (recorded for triage):** Δstatic=0, Δgranted=0, Δavail=0, Δtotal=+64, Δalign=+4 — the FPE frame's finalized budget sits one 8-bit-aligned quantum above the C's (408→472), the expected residue class from the PE/spectral differences propagating through the feedback loop; the grants and budgets themselves match exactly.
+- Driver verdict with the S6 arm: **19 passed / 2 skipped / 1 failed of 22 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 796 passed / 0 failed (+1 new test; no existing test moved).
+- Remaining for G1/G2: the full §6-corpus extension of S1–S6 (mono and short-window fixtures) and the owner disposition of the recorded findings.
+
+**G1/G2 status after the S6/S8 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3, S4, S5 and S6-closure kernel parity bit-exact; S8 mapping verified; FPE stream census recorded). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
