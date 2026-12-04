@@ -1,4 +1,4 @@
-# Tier-B OD-26 harness — S2 stage result and oracle tag→stage mapping (2026-12-03)
+# Tier-B OD-26 harness — S2/S3 stage results and oracle tag→stage mapping (2026-12-03)
 
 **Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
 
@@ -55,4 +55,13 @@ No tolerance was widened; no pin was added. All findings above are recorded with
 3. Owner disposition of the recorded findings (§3) and the multitone platform finding (§5).
 4. IS-probe inputs remain absent (disposition (b)); the driver correctly reports INCOMPLETE on the Q31 Tier-B clause.
 
-**G1/G2 status: PARTIAL (S1 confirmed; S2 first fixture within envelope with classified findings). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
+## 7. S3 unit (added after the first merge of this report)
+
+`tierb_s3_quantizer_kernel_parity_sine_f5` — the S3 stage (scalar quantizer primitives) compared against the oracle S3 block (`S3Q`/`S3DIST`/`S3EN` over the gain grid {−72, −32, −8, 64} at `scf = 0`, `dZoneQuantEnable = 0`, inactive-band lines zeroed per the oracle's own contract):
+
+- **Kernel parity: bit-exact.** Feeding the C spectrum from the dump, Ferrite's `quantize_spectrum`, `calc_sfb_dist`, and `calc_sfb_quant_energy_and_dist` (the direct ports of `FDKaacEnc_QuantizeSpectrum`/`calcSfbDist`/`calcSfbQuantEnergyAndDist`) reproduce every quantized line, per-band distortion, and per-band energy/dist value exactly, both channels, all four gains. The S3 kernels are engine-shared (no FPE/Q31 distinction exists at this stage), so this closes the S3 stage for both engines' G1 surface.
+- **FPE-input census:** quantizing the FPE live spectrum on the same grid flips 14 of 4096 lines per channel, all within |Δq| ≤ 2 — consistent with the S1-bounded spectrum difference (rel ≤ 1e-4); outliers beyond |Δq| > 2 would be recorded as census outliers for triage (none observed).
+- Driver verdict with the S3 arm: **16 passed / 2 skipped / 1 failed of 19 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 793 passed / 0 failed (+1 new test; no existing test moved).
+- Remaining for G1/G2 after this unit: S4 (`S4Q` inv=0/1/2 scalefactor search), S5 (`S5QMAX` dyn bit count), S6/S7/S8 (`S6FINAL`/`S8FINAL` QC closure and encode half), and the full §6-corpus extension of S1–S3.
+
+**G1/G2 status after the S3 unit: PARTIAL (S1 confirmed; S2 first fixture within envelope with classified findings; S3 kernel parity bit-exact with a bounded FPE-input census). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
