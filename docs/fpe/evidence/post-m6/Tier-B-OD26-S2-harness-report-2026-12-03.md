@@ -1,4 +1,4 @@
-# Tier-B OD-26 harness — S2/S3 stage results and oracle tag→stage mapping (2026-12-03)
+# Tier-B OD-26 harness — S2/S3/S4 stage results and oracle tag→stage mapping (2026-12-03)
 
 **Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
 
@@ -64,4 +64,14 @@ No tolerance was widened; no pin was added. All findings above are recorded with
 - Driver verdict with the S3 arm: **16 passed / 2 skipped / 1 failed of 19 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 793 passed / 0 failed (+1 new test; no existing test moved).
 - Remaining for G1/G2 after this unit: S4 (`S4Q` inv=0/1/2 scalefactor search), S5 (`S5QMAX` dyn bit count), S6/S7/S8 (`S6FINAL`/`S8FINAL` QC closure and encode half), and the full §6-corpus extension of S1–S3.
 
-**G1/G2 status after the S3 unit: PARTIAL (S1 confirmed; S2 first fixture within envelope with classified findings; S3 kernel parity bit-exact with a bounded FPE-input census). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
+## 8. S4 unit (added after the S3 merge)
+
+`tierb_s4_scalefactor_kernel_parity_sine_f5` — the S4 stage (scalefactor estimation + afterburner) compared against the oracle S4 block (`S4SCF`/`S4GAIN`/`S4Q`/`S4SPEC` at `inv = 0/1/2`, inputs mirroring the aliased encoder: zeroed S1 spectrum, `PENLD` energies, **`THRV`** post-VBR thresholds, `FF` form factors, fresh spectrum copy per inv level):
+
+- **Kernel parity: bit-exact.** Ferrite's `estimate_channel_with_inv` (the port of `FDKaacEnc_EstimateScaleFactors`, including the oracle's `inv = 0/1/2` checkpoints) reproduces every scalefactor, `globalGain`, quantized line, and mutated-spectrum value exactly, both channels, all three inv levels. Kernels are engine-shared; this closes the S4 G1 stage for both engines.
+- **FPE-input census (inv = 2): zero scf deltas and zero gain delta** on both channels — the recorded S2 threshold divergences (the M5-law band and the avoid-hole rows) did not flip any scalefactor on this fixture. The scf search consumes the threshold only as a dead-band gate and initial-formula input; the observed threshold deltas did not cross any gate on the sine fixture.
+- **Mapping note:** the C channel function writes `scf` only for bands with `energy > threshold`; bands where the C threshold exceeds the energy leave the memset-zero state (observed for ch1 at frame 5), which is a real C output, not an oracle defect — verified by the bit-exact match once the per-channel `PENLD`/`FF` vectors are extracted (an earlier draft of this test fed ch0's energies to ch1 and caught it).
+- Driver verdict with the S4 arm: **17 passed / 2 skipped / 1 failed of 20 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 794 passed / 0 failed (+1 new test; no existing test moved).
+- Remaining for G1/G2: S5 (`S5QMAX` dyn bit count), S6/S7/S8 (`S6FINAL`/`S8FINAL` QC closure and encode half), and the full §6-corpus extension of S1–S4.
+
+**G1/G2 status after the S4 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3 and S4 kernel parity bit-exact with a zero-flip/bounded-flip FPE-input census). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
