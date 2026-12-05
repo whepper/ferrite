@@ -1752,8 +1752,59 @@ fn dump_frames(dump: &str) -> u32 {
         .expect("frames in dump header")
 }
 
+/// Parses the trailing `"a != b"` (or `(a,b) != (c,d)` for the paired
+/// S3EN rows) of a finding row into per-component deltas (got − want).
+fn row_deltas(row: &str) -> Vec<i64> {
+    let tail = row.rsplit(": ").next().unwrap_or("");
+    let mut vals = Vec::new();
+    for side in tail.split(" != ") {
+        for tok in side.trim_matches(|c| c == '(' || c == ')').split(',') {
+            if let Ok(v) = tok.trim().parse::<i64>() {
+                vals.push(v);
+            }
+        }
+    }
+    if vals.is_empty() || vals.len() % 2 != 0 {
+        return Vec::new(); // unparseable rows fall outside the signature
+    }
+    let half = vals.len() / 2;
+    vals[..half]
+        .iter()
+        .zip(&vals[half..])
+        .map(|(a, b)| a - b)
+        .collect()
+}
+
+/// Owner disposition (a) (granted 3 December 2026): the ±1-LSB S3 dist/energy
+/// divergence class is root-caused (harness report §12, PR #56) as an
+/// oracle-build `fMult` arithmetic-semantics artifact — the x86_64 reference
+/// build selects the generic `fixmul_DD` fallback while Ferrite's `fmult`
+/// (and the ARMv8/aarch64 pin platform) keeps bit 31 of the product; the sole
+/// differing sub-step is the raw `fMult` inside `CalcLdData`'s Taylor loop.
+/// NOT a port defect. Rows within the pinned signature are recorded as
+/// KNOWN-DIVERGENCE(oracle-platform fMult semantics) — classified, never
+/// counted as unqualified parity, and never silently passed: every row is
+/// printed. Any row outside the signature fails the sweep.
+fn in_oracle_fmult_signature(row: &str) -> bool {
+    if row.contains("S3DIST") {
+        let d = row_deltas(row);
+        d.len() == 1 && d[0].abs() == 1
+    } else if row.contains("S3EN") {
+        let d = row_deltas(row);
+        d.len() == 2 && d.iter().all(|x| x.abs() <= 1) && d != [0, 0]
+    } else if row.contains("S4Q") {
+        // Downstream ±1 quantized-line flips from the scf search consuming
+        // the divergent dist (§11: 2 rows observed on the corpus).
+        let d = row_deltas(row);
+        d.len() == 1 && d[0].abs() == 1
+    } else {
+        false
+    }
+}
+
 /// Full §6-corpus sweep of the S3/S4/S5 kernel parity and the S6 finalize
-/// path. Collects every finding before failing. Opt-in via
+/// path. Collects every finding; rows inside the pinned oracle-platform
+/// signature are classified, everything else fails. Opt-in via
 /// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
 #[test]
 fn tierb_s345s6_kernel_parity_corpus() {
@@ -1799,42 +1850,39 @@ fn tierb_s345s6_kernel_parity_corpus() {
     // forward quantizer path is exact, the inverse/dist chain is not) plus
     // ±1 S4Q line flips downstream of the dist divergence in the scf
     // search. Scalar and SIMD backends produce the same rows (recorded).
-    // Candidate mechanism: the inverse-quantization numeric chain (table
-    // entry or fMult/shift path) differing by 1 LSB on specific inputs —
-    // PENDING ROOT-CAUSE; recorded for owner triage, never pinned silently.
-    let s3 = findings.iter().filter(|r| r.contains("S3DIST") || r.contains("S3EN")).count();
-    let s4q = findings.iter().filter(|r| r.contains("S4Q")).count();
-    let other: Vec<&String> = findings
+    // Root-caused (report §12) as an oracle-platform `fMult` semantics
+    // artifact and pinned by owner disposition (a): rows inside the
+    // signature are KNOWN-DIVERGENCE(oracle-platform), recorded loudly;
+    // anything outside fails the sweep.
+    let (known, other): (Vec<&String>, Vec<&String>) = findings
         .iter()
-        .filter(|r| !r.contains("S3DIST") && !r.contains("S3EN") && !r.contains("S4Q"))
-        .collect();
+        .partition(|r| in_oracle_fmult_signature(r));
+    let s3 = known
+        .iter()
+        .filter(|r| r.contains("S3DIST") || r.contains("S3EN"))
+        .count();
+    let s4q = known.iter().filter(|r| r.contains("S4Q")).count();
     println!(
         "tierb_corpus: {compared} frame-sets compared across {} fixtures; \
-         {} finding rows: {s3} S3 dist/energy ±1-LSB, {s4q} downstream S4Q flips, \
-         {} other",
+         {} finding rows: {s3} S3 dist/energy KNOWN-DIVERGENCE(oracle-platform) ±1-LSB, \
+         {s4q} downstream S4Q flips, \
+         {} outside the pinned signature",
         TIERB_CORPUS.len(),
         findings.len(),
         other.len()
     );
-    for row in &findings {
+    for row in &known {
+        println!("tierb_corpus KNOWN-DIVERGENCE(oracle-platform fMult): {row}");
+    }
+    for row in &other {
         println!("tierb_corpus FINDING: {row}");
     }
     assert!(
         other.is_empty(),
-        "tierb corpus sweep: {} rows outside the recorded ±1 divergence class \
+        "tierb corpus sweep: {} rows outside the pinned ±1-LSB \
+         KNOWN-DIVERGENCE(oracle-platform) signature \
          (first: {})",
         other.len(),
         other.first().map(|s| String::default()).unwrap_or_default()
     );
-    if !findings.is_empty() {
-        // The ±1 divergence class is a genuine finding: the sweep reports
-        // it loudly and stays failing until the owner triages it (root-cause
-        // or pin). Findings are never silently classified as passing.
-        panic!(
-            "tierb corpus sweep: {} finding rows in the ±1-LSB S3 dist/energy \
-             divergence class (S3Q bit-exact; S4Q downstream), pending owner \
-             triage — see the FINDING rows above and the harness report §11",
-            findings.len()
-        );
-    }
 }

@@ -120,3 +120,27 @@ Authorized by explicit owner statement in the project conversation ("Yes please"
 **Verdict: not a Ferrite port defect.** The port faithfully implements the ARMv8 reference semantics of the Tier-A pin platform; the ±1 class is an **oracle-build arithmetic-semantics artifact** (x86_64 generic `fMult` fallback vs ARMv8 asm) confined to `CalcLdData` on the S3 dist/energy path. A side implication for the standing C7 cross-platform determinism concern: the same `fMult` semantics difference means the C reference's *own* LD-domain outputs differ by ±1 between x86_64 and ARMv8 builds — aarch64 (the pin platform) is the semantically authoritative build for Ferrite's port target.
 
 **Owner disposition requested (no change made):** (a) pin the ±1 `S3DIST`/`S3EN` rows as a KNOWN-DIVERGENCE(oracle-platform fMult semantics) class — recommended; the corpus test would then classify these rows explicitly (never as unqualified PASS) and the 2 downstream `S4Q` flips likewise; (b) leave the corpus test failing loudly; (c) re-provision the oracle with ARMv8 `fMult` semantics — out of scope under the pinned-reference discipline. Driver verdict unchanged: **19 passed / 2 skipped / 2 failed of 23 selected.**
+
+## 13. Consolidated Tier-B close-out and the ±1-class disposition (final OD-26 unit)
+
+Owner disposition **(a) granted** (3 December 2026, explicit owner statement in the project conversation — "I follow your recommendations" — recorded per the OD-4 precedent; also accepted: the S2 classified findings, the S6 census, and pursuit of the gate recommendation). The remaining decision items from §11/§12 are therefore resolved as follows.
+
+**Test change (the only code change of this unit, test-only).** `tierb_s345s6_kernel_parity_corpus` now verifies each finding row against the pinned oracle-platform signature — `S3DIST` exactly |Δ|=1, `S3EN` both components within |Δ|≤1 (not both zero), `S4Q` line flips exactly |Δ|=1 — and records every in-signature row as `KNOWN-DIVERGENCE(oracle-platform fMult)` (all rows printed; classified, never counted as unqualified parity; SKIP ≠ PASS unchanged). Any row outside the signature still fails the sweep loudly. Corpus verdict with the classification: **120 frame-sets compared across 15 fixtures; 472 finding rows — 470 S3 dist/energy ±1-LSB, 2 downstream S4Q flips, 0 outside the pinned signature.**
+
+**Driver verdict: 20 passed / 2 skipped / 1 failed of 23 selected.** The corpus arm passes-as-classified; the single remaining failure is the pre-existing `phase1i_multitone_f5_tier_b` platform finding (§5, x86_64, pre-dating OD-26, attribution pending aarch64-side evidence).
+
+**Consolidated Tier-B evidence status (pinned reference `f14ad40a…`, x86_64-unknown-linux-gnu oracle, `07` §6 corpus):**
+
+| Stage | Verdict |
+|---|---|
+| S1 frontend (SPEC/PENLD/PTHLD/SENL/FF/PE) | bit-exact, all fixtures, frames 0..=7 |
+| S2 threshold adjustment | within the `tol_C_FPE` envelope with per-row classification (M5-law band-8 rows attributed to the documented M5 PCM-floor law; ch1 band-16 avoid-hole flip engine-independent) |
+| S3 forward quantizer (S3Q) | bit-exact everywhere |
+| S3 dist/energy (S3DIST/S3EN) | 470 rows ±1-LSB, KNOWN-DIVERGENCE(oracle-platform `fMult`), root-caused §12; 0 outside |
+| S4 scalefactor search | bit-exact (scf/gain/spec) except 2 downstream ±1 `S4Q` flips, classified with the S3 class |
+| S5 noiseless bit count + sectioning | bit-exact everywhere |
+| S6 QC closure (gpe/gpecorr, grant state, finalize) | bit-exact; FPE stream census Δtotal=+64 recorded (§10) |
+| S8 ownership mapping (S8FINAL reuses S6 totals) | verified bit-exact |
+| IS-probe parity | disposition (b): skipped loudly (missing owner WAVs) |
+
+**G1/G2 recommendation (for the owner's gate decision; no gate claim made by the harness):** the Tier-B C-parity surface is now completely swept on the pinned reference with every divergence either bit-exact, envelope-classified, or root-caused-and-pinned; **no finding indicates a Ferrite port defect**. Recommended: close **G1 as satisfied-with-recorded-divergences** on this oracle surface, with two standing items carried as conditions/limitations: (1) the multitone platform arm (§5) needs aarch64-side evidence — the owner's reference-platform dump or a future Option B containerized run — to either confirm the x86_64 attribution or expose a real cross-platform divergence; (2) the IS-probe arms remain disposition (b). **G2** (and any acceptance beyond parity) remains the owner's call; the OD-11 listening trials are still the outstanding perceptual evidence. Beyond Tier-B, the quality roadmap items remain: the OD-11 trials, the S6 Δtotal=+64 FPE residue class (recorded, engine-level), and the pre-existing informational clippy findings on main.
