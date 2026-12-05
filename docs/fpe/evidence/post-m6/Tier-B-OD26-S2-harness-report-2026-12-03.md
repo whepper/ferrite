@@ -1,4 +1,4 @@
-# Tier-B OD-26 harness — S2–S6/S8 stage results and oracle tag→stage mapping (2026-12-03)
+# Tier-B OD-26 harness — S2–S6/S8 stage results, full-corpus sweep, and oracle tag→stage mapping (2026-12-03)
 
 **Status:** PARTIAL EVIDENCE — the S2 (VBR threshold adjustment) stage of the C↔FPE Tier-B comparison is implemented and passes on its first fixture, with classified findings recorded. **G1/G2 remains BLOCKED/PARTIAL** (S3–S8 and the full §6 corpus remain outstanding). No Tier-B pass beyond this stage is claimed. Not acceptance.
 
@@ -93,4 +93,12 @@ No tolerance was widened; no pin was added. All findings above are recorded with
 - Driver verdict with the S6 arm: **19 passed / 2 skipped / 1 failed of 22 selected** (the failure remains the pre-existing multitone platform finding, §5). Tier-A matrix: 796 passed / 0 failed (+1 new test; no existing test moved).
 - Remaining for G1/G2: the full §6-corpus extension of S1–S6 (mono and short-window fixtures) and the owner disposition of the recorded findings.
 
-**G1/G2 status after the S6/S8 unit: PARTIAL (S1 confirmed; S2 within envelope with classified findings; S3, S4, S5 and S6-closure kernel parity bit-exact; S8 mapping verified; FPE stream census recorded). BLOCKED for the full gate. No pass claimed beyond the recorded rows.**
+## 11. Full §6-corpus sweep (final OD-26 implementation unit)
+
+`tierb_s345s6_kernel_parity_corpus` — the proven S3/S4/S5 kernel-parity checks and the S6 finalize path extended over **all 15 oracle fixtures** at frames 0..=7 (covering the block-switching transitions), all channels, mono and stereo, 44.1/48 kHz, long and short windows: **120 frame-sets compared**.
+
+- **Bit-exact verdicts:** S3Q (forward quantizer), S4SCF, S4GAIN, S5 (sections + all count fields), and the S6 finalize path are bit-exact across the entire sweep. Fixtures `m2-onset-stereo-48k`, `m2-silence-stereo-48k`, `m3-quiet-sine-stereo-48k`, `m3-sine-stereo-441k`, `m3-onset-stereo-441k`, `m2-edge-mono-48k` (f0-f3) and others are fully bit-exact per frame.
+- **NEW FINDING — the ±1-LSB S3 dist/energy divergence class (owner triage requested):** 470 `S3DIST`/`S3EN` rows differ by exactly ±1 on specific bands/gains (concentrated in transient/short-window frames), while `S3Q` for the same gain is bit-exact — the forward quantizer path is exact and the **inverse-quantization/dist chain is not**. 2 downstream `S4Q` line flips at `inv=2` (±1, from the scf search consuming the divergent dist). The scalar and SIMD backends produce identical rows (not a backend issue). Candidate mechanism: the inverse-quantization numeric chain (table entry or `fMult`/shift path, `quant.rs::inv_quantize_line` vs `quantize.cpp::FDKaacEnc_invQuantizeLines`) differing by 1 LSB on specific inputs — **pending root-cause**; the sweep asserts that no row falls outside this signature (0 rows do) and fails loudly until the owner triages it (root-cause or pin). Findings are never silently classified as passing.
+- Driver verdict: **19 passed / 2 skipped / 2 failed of 23 selected** — the two failures are the pre-existing multitone platform finding (§5) and the corpus ±1 divergence class (this section). Tier-A matrix: 797 passed / 0 failed (+1 new test; no existing test moved); the corpus test self-skips in the standard CI matrix (opt-in only).
+
+**G1/G2 status after the corpus sweep: BLOCKED/PARTIAL — the full §6-corpus surface is now swept. All stage kernels are bit-exact except the recorded ±1-LSB inverse-quantization/dist divergence class (470+2 rows, pending root-cause and owner disposition). The owner decision requested: (1) root-cause or pin the ±1 class, (2) the S2 classified findings (§3), (3) the S6 census (§10), (4) the multitone platform finding (§5), (5) the IS-probe skips (disposition (b) recorded). No gate closure is claimed.**

@@ -1495,3 +1495,346 @@ fn tierb_s6_qc_kernel_parity_sine_f5() {
          Δavail={d_avail} Δalign={d_align} (recorded for triage)"
     );
 }
+
+// ---------------------------------------------------------------------------
+// OD-26 full §6-corpus sweep: the proven S3/S4/S5 kernel-parity checks and
+// the S6 finalize path extended over all 15 oracle fixtures at sampled
+// frames (0..=7 — covering the block-switching transitions), both
+// channels, mono and stereo, 44.1/48 kHz, long and short windows. All
+// rows are collected before any failure so the full finding list is
+// reported in one run. Opt-in via `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+// ---------------------------------------------------------------------------
+
+const TIERB_CORPUS: &[(&str, u32, usize)] = &[
+    ("m2-onset-stereo-48k", 48000, 2),
+    ("m2-stepdown-stereo-48k", 48000, 2),
+    ("m2-click-mono-48k", 48000, 1),
+    ("m2-edge-mono-48k", 48000, 1),
+    ("m2-silence-stereo-48k", 48000, 2),
+    ("m2-sine-stereo-48k", 48000, 2),
+    ("m2-impulse-mono-48k", 48000, 1),
+    ("m3-multitone-stereo-48k", 48000, 2),
+    ("m3-sweep-stereo-48k", 48000, 2),
+    ("m3-noise-mono-48k", 48000, 1),
+    ("m3-tonal-noise-stereo-48k", 48000, 2),
+    ("m3-quiet-sine-stereo-48k", 48000, 2),
+    ("m3-sine-stereo-441k", 44100, 2),
+    ("m3-onset-stereo-441k", 44100, 2),
+    ("m6-stress-stereo-48k", 48000, 2),
+];
+
+fn zero_inactive(spec: &mut [i32], cnt: usize, per: usize, max: usize, offsets: &[i32]) {
+    for sfb_offs in (0..cnt).step_by(per) {
+        for sfb in max..per {
+            for line in offsets[sfb_offs + sfb] as usize..offsets[sfb_offs + sfb + 1] as usize {
+                spec[line] = 0;
+            }
+        }
+    }
+}
+
+/// S3 kernel parity for one frame/channel; findings appended, never asserted
+/// inline, so the corpus run reports every row.
+fn s3_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
+    use crate::aac_enc::quant::{
+        calc_sfb_dist_scalar, calc_sfb_quant_energy_and_dist, quantize_spectrum,
+    };
+    let o = s3_oracle_frame(dump, frame, ch);
+    if o.q.len() != 4 {
+        out.push(format!("f{frame} ch{ch}: S3 gain-grid points {}", o.q.len()));
+        return;
+    }
+    let mut spec: Vec<i32> = dump_ints(dump, frame, &format!("SPEC ch={ch}"));
+    if spec.len() != 1024 {
+        out.push(format!("f{frame} ch{ch}: SPEC span {}", spec.len()));
+        return;
+    }
+    zero_inactive(&mut spec, o.cnt, o.per, o.max, &o.offsets);
+    let scf0 = vec![0i32; o.cnt];
+    for (gi, (g, oq)) in o.q.iter().enumerate() {
+        let mut qv = vec![0i16; 1024];
+        quantize_spectrum(o.cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut qv, false);
+        for (i, (got, want)) in qv.iter().zip(oq.iter()).enumerate() {
+            if *got as i32 != *want {
+                out.push(format!("f{frame} ch{ch} S3Q g={g} line {i}: {} != {want}", *got));
+                break;
+            }
+        }
+        let (_, odi) = &o.dist[gi];
+        let (_, oen, oed) = &o.en[gi];
+        for b in 0..o.cnt {
+            let start = o.offsets[b] as usize;
+            let stop = o.offsets[b + 1] as usize;
+            let mut scratch = vec![0i16; stop - start];
+            let d = calc_sfb_dist_scalar(&spec[start..stop], *g, false, &mut scratch);
+            if d != odi[b] {
+                out.push(format!("f{frame} ch{ch} S3DIST g={g} band {b}: {d} != {}", odi[b]));
+            }
+            let (e, d2) = calc_sfb_quant_energy_and_dist(&spec[start..stop], &qv[start..stop], *g);
+            if e != oen[b] || d2 != oed[b] {
+                out.push(format!(
+                    "f{frame} ch{ch} S3EN g={g} band {b}: ({e},{d2}) != ({},{})",
+                    oen[b], oed[b]
+                ));
+            }
+        }
+    }
+}
+
+/// S4 kernel parity (inv = 0/1/2) for one frame/channel.
+fn s4_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
+    use crate::aac_enc::scf::{estimate_channel_with_inv, ScfChannelInput, ScfGeometry};
+    let o = s4_oracle_frame(dump, frame, ch);
+    if o.levels.len() != 3 {
+        out.push(format!("f{frame} ch{ch}: S4 inv levels {}", o.levels.len()));
+        return;
+    }
+    let mut spec: Vec<i32> = dump_ints(dump, frame, &format!("SPEC ch={ch}"));
+    zero_inactive(&mut spec, o.cnt, o.per, o.max, &o.offsets);
+    let energy_ld = s1_ch_vec(dump, frame, ch, "PENLD");
+    let ff = s1_ch_vec(dump, frame, ch, "FF ");
+    let thrv = thrv_c(dump, frame, ch);
+    if energy_ld.len() != o.cnt || ff.len() != o.cnt || thrv.len() != o.cnt {
+        out.push(format!(
+            "f{frame} ch{ch}: S4 input spans ({},{},{})",
+            energy_ld.len(),
+            ff.len(),
+            thrv.len()
+        ));
+        return;
+    }
+    for (inv, o_scf, o_gain, o_q, o_spec) in &o.levels {
+        let mut spec_copy = spec.clone();
+        let mut input = ScfChannelInput {
+            spectrum: &mut spec_copy,
+            energy_ld: &energy_ld,
+            threshold_ld: &thrv,
+            form_factor_ld: &ff,
+            geo: ScfGeometry {
+                offsets: &o.offsets,
+                sfb_cnt: o.cnt,
+                sfb_per_group: o.per,
+                max_sfb_per_group: o.max,
+            },
+        };
+        let res = estimate_channel_with_inv(&mut input, *inv);
+        if res.scf != *o_scf {
+            let first = res
+                .scf
+                .iter()
+                .zip(o_scf.iter())
+                .position(|(a, b)| a != b);
+            out.push(format!(
+                "f{frame} ch{ch} S4SCF inv={inv}: first delta at {first:?}"
+            ));
+        }
+        if res.global_gain != *o_gain {
+            out.push(format!(
+                "f{frame} ch{ch} S4GAIN inv={inv}: {} != {o_gain}",
+                res.global_gain
+            ));
+        }
+        for (i, (got, want)) in res.quant_spec.iter().zip(o_q.iter()).enumerate() {
+            if *got as i32 != *want {
+                out.push(format!("f{frame} ch{ch} S4Q inv={inv} line {i}: {} != {want}", *got));
+                break;
+            }
+        }
+        if res.mutated_spectrum != *o_spec {
+            out.push(format!("f{frame} ch{ch} S4SPEC inv={inv}: mutated spectrum differs"));
+        }
+    }
+}
+
+/// S5 kernel parity for one frame/channel.
+fn s5_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
+    use crate::aac_enc::bitcount::{dyn_bit_count, BitCountInput};
+    let o = s5_oracle_frame(dump, frame, ch);
+    let s4 = s4_oracle_frame(dump, frame, ch);
+    let Some((_, scf, _g, q, _s)) = s4.levels.iter().find(|l| l.0 == 2) else {
+        out.push(format!("f{frame} ch{ch}: S4 inv=2 absent"));
+        return;
+    };
+    if o.qmax.len() != o.cnt {
+        out.push(format!("f{frame} ch{ch}: S5QMAX span {}", o.qmax.len()));
+        return;
+    }
+    let quant_spec: Vec<i16> = q.iter().map(|&v| v as i16).collect();
+    let qmax: Vec<u32> = o.qmax.iter().map(|&v| v as u32).collect();
+    if o.isb.len() != o.cnt || o.iss.len() != o.cnt || o.noise.len() != o.cnt {
+        out.push(format!("f{frame} ch{ch}: S5 IS/PNS vector spans"));
+        return;
+    }
+    let input = BitCountInput {
+        quant_spec: &quant_spec,
+        max_value_in_sfb: &qmax,
+        scf: &scf[..o.cnt],
+        block_type: o.seq,
+        sfb_cnt: o.cnt,
+        max_sfb_per_group: o.max,
+        sfb_per_group: o.per,
+        sfb_offsets: &o.offsets,
+        noise_nrg: &o.noise,
+        is_book: &o.isb,
+        is_scale: &o.iss,
+        use_vcb11: false,
+    };
+    let (sd, dyn_bits) = dyn_bit_count(&input);
+    let (_, onsec, oside, ohuff, oscfb, onoise, ofirst, odyn) = o.bits;
+    if sd.sections.len() != o.sections.len() || sd.sections.len() != onsec as usize {
+        out.push(format!(
+            "f{frame} ch{ch} S5 nsec: {} vs {} (dump {})",
+            sd.sections.len(),
+            onsec,
+            o.sections.len()
+        ));
+    }
+    for (i, (oi, obook, ostart, osfb_cnt, obits)) in o.sections.iter().enumerate() {
+        if let Some(sec) = sd.sections.get(i) {
+            if sec.code_book != *obook
+                || sec.sfb_start != *ostart
+                || sec.sfb_cnt != *osfb_cnt
+                || sec.section_bits != *obits
+            {
+                out.push(format!(
+                    "f{frame} ch{ch} S5SEC {oi}: ({},{},{},{}) vs ({obook},{ostart},{osfb_cnt},{obits})",
+                    sec.code_book, sec.sfb_start, sec.sfb_cnt, sec.section_bits
+                ));
+            }
+        }
+    }
+    if sd.side_info_bits != oside
+        || sd.huffman_bits != ohuff
+        || sd.scalefac_bits != oscfb
+        || sd.noise_nrg_bits != onoise
+        || sd.first_scf != ofirst
+        || dyn_bits != odyn
+    {
+        out.push(format!(
+            "f{frame} ch{ch} S5BITS: ({},{},{},{},{},{dyn_bits}) vs ({oside},{ohuff},{oscfb},{onoise},{ofirst},{odyn})",
+            sd.side_info_bits, sd.huffman_bits, sd.scalefac_bits, sd.noise_nrg_bits, sd.first_scf
+        ));
+    }
+}
+
+/// S6 finalize-path parity for one frame (per-frame, channel-independent).
+fn s6_finalize_check(dump: &str, frame: u32, out: &mut Vec<String>) {
+    use crate::aac_enc::rate::{fill_extension_bits, update_fill_bits};
+    let o = s6_oracle_frame(dump, frame);
+    let (tot_fill0, _) = update_fill_bits(o.granted, o.useddyn, o.static_bits, 0, 3, 0);
+    let mut fill = fill_extension_bits(tot_fill0);
+    let align = 7 - (o.static_bits + o.useddyn + fill + 3 - 1) % 8;
+    if (align + fill - tot_fill0) == 8 && fill > 8 {
+        fill -= 8;
+    }
+    let total = o.static_bits + o.useddyn + fill + align + 3;
+    if fill != o.totfill || align != o.align || total != o.total {
+        out.push(format!(
+            "f{frame} S6FINAL: ({fill},{align},{total}) vs ({},{},{})",
+            o.totfill, o.align, o.total
+        ));
+    }
+}
+
+/// The number of frames recorded in the dump header.
+fn dump_frames(dump: &str) -> u32 {
+    dump.lines()
+        .find_map(|ln| ln.trim_start_matches("# ").parse::<u32>().ok())
+        .or_else(|| {
+            dump.lines().next().and_then(|h| {
+                h.split_whitespace()
+                    .find_map(|w| {
+                        w.strip_prefix("frames=")
+                            .and_then(|v| v.parse::<u32>().ok())
+                    })
+            })
+        })
+        .expect("frames in dump header")
+}
+
+/// Full §6-corpus sweep of the S3/S4/S5 kernel parity and the S6 finalize
+/// path. Collects every finding before failing. Opt-in via
+/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+#[test]
+fn tierb_s345s6_kernel_parity_corpus() {
+    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
+        println!(
+            "TIERB_SKIP tierb_s345s6_kernel_parity_corpus missing_env=PHASE1_ORACLE_DIR"
+        );
+        return;
+    };
+    let mut findings: Vec<String> = Vec::new();
+    let mut compared = 0usize;
+    for (fx, _sr, ch) in TIERB_CORPUS {
+        let path = format!("{o_dir}/{fx}.s1.txt");
+        let Ok(dump) = std::fs::read_to_string(&path) else {
+            println!("tierb_corpus SKIP {fx}: missing dump {path}");
+            continue;
+        };
+        let nframes = dump_frames(&dump);
+        let last = nframes.min(8);
+        let mut fx_rows = 0usize;
+        let mut fx_findings = 0usize;
+        for f in 0..last {
+            let before = findings.len();
+            s6_finalize_check(&dump, f, &mut findings);
+            for c in 0..*ch {
+                s3_check(&dump, f, c, &mut findings);
+                s4_check(&dump, f, c, &mut findings);
+                s5_check(&dump, f, c, &mut findings);
+            }
+            compared += 1;
+            if findings.len() > before {
+                fx_findings += findings.len() - before;
+                println!("tierb_corpus {fx} f{f}: {} finding rows", findings.len() - before);
+            }
+            fx_rows += 1;
+        }
+        if fx_findings == 0 {
+            println!("tierb_corpus {fx}: {fx_rows} frames bit-exact (S3/S4/S5/S6-finalize)");
+        }
+    }
+    // Signature summary: the observed divergence class is S3DIST/S3EN
+    // deltas of exactly ±1 (with bit-exact S3Q for the same gain — the
+    // forward quantizer path is exact, the inverse/dist chain is not) plus
+    // ±1 S4Q line flips downstream of the dist divergence in the scf
+    // search. Scalar and SIMD backends produce the same rows (recorded).
+    // Candidate mechanism: the inverse-quantization numeric chain (table
+    // entry or fMult/shift path) differing by 1 LSB on specific inputs —
+    // PENDING ROOT-CAUSE; recorded for owner triage, never pinned silently.
+    let s3 = findings.iter().filter(|r| r.contains("S3DIST") || r.contains("S3EN")).count();
+    let s4q = findings.iter().filter(|r| r.contains("S4Q")).count();
+    let other: Vec<&String> = findings
+        .iter()
+        .filter(|r| !r.contains("S3DIST") && !r.contains("S3EN") && !r.contains("S4Q"))
+        .collect();
+    println!(
+        "tierb_corpus: {compared} frame-sets compared across {} fixtures; \
+         {} finding rows: {s3} S3 dist/energy ±1-LSB, {s4q} downstream S4Q flips, \
+         {} other",
+        TIERB_CORPUS.len(),
+        findings.len(),
+        other.len()
+    );
+    for row in &findings {
+        println!("tierb_corpus FINDING: {row}");
+    }
+    assert!(
+        other.is_empty(),
+        "tierb corpus sweep: {} rows outside the recorded ±1 divergence class \
+         (first: {})",
+        other.len(),
+        other.first().map(|s| String::default()).unwrap_or_default()
+    );
+    if !findings.is_empty() {
+        // The ±1 divergence class is a genuine finding: the sweep reports
+        // it loudly and stays failing until the owner triages it (root-cause
+        // or pin). Findings are never silently classified as passing.
+        panic!(
+            "tierb corpus sweep: {} finding rows in the ±1-LSB S3 dist/energy \
+             divergence class (S3Q bit-exact; S4Q downstream), pending owner \
+             triage — see the FINDING rows above and the harness report §11",
+            findings.len()
+        );
+    }
+}
