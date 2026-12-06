@@ -12,7 +12,7 @@
 
 use crate::aac_enc::psy::{grouped_ld, grouped_ld_clamped};
 use crate::aac_enc::sfb::{BlockKind, SfbConfig, THRESHOLD_LD_FLOOR};
-use crate::aac_enc::thresholds::PreEchoState;
+use crate::aac_enc::fpe::thresholds::FpePreEchoState;
 
 use super::super::output::assemble_channel;
 
@@ -71,7 +71,7 @@ fn m74_threshold_ld_floor() {
 fn assemble_long(spectrum: &[f64]) -> crate::aac_enc::psy::ChannelOutput {
     let conf = cfg(BlockKind::Long);
     let active = conf.sfb_active();
-    let preecho = PreEchoState::new(conf.pcm_quant_q31());
+    let preecho_f = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
     let thr = vec![vec![1000i32; active]];
     let en = vec![vec![2000i32; active]];
     let spread = vec![vec![3000i32; active]];
@@ -80,7 +80,7 @@ fn assemble_long(spectrum: &[f64]) -> crate::aac_enc::psy::ChannelOutput {
     let ms = vec![vec![0i32; active]];
     let min_snr = vec![0i32; conf.sfb_count()];
     assemble_channel(
-        &preecho,
+        &preecho_f,
         &thr,
         &en,
         &eld,

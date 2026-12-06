@@ -15,6 +15,7 @@
 
 use crate::aac_enc::psy::{finish_channel, ChannelOutput, GroupedOutput};
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
+use crate::aac_enc::fpe::thresholds::FpePreEchoState;
 use crate::aac_enc::thresholds::PreEchoState;
 
 use super::super::output::assemble_channel;
@@ -100,6 +101,7 @@ fn m72_short_assembly_is_bit_identical() {
     let active = conf.sfb_active();
     let sfb_cnt = conf.sfb_count();
     let preecho = PreEchoState::new(long.pcm_quant_q31());
+    let preecho_f = FpePreEchoState::new_from_stored_pcm(long.pcm_quant_q31());
 
     let n_win = 8;
     let thr: Vec<Vec<i32>> = (0..n_win)
@@ -133,7 +135,7 @@ fn m72_short_assembly_is_bit_identical() {
     let min_snr = vec![0i32; sfb_cnt];
 
     let a = assemble_channel(
-        &preecho, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
         grouping, &ms, &min_snr,
     );
     let b = finish_channel(
@@ -148,6 +150,7 @@ fn m72_long_assembly_is_bit_identical() {
     let conf = cfg(BlockKind::Long);
     let active = conf.sfb_active();
     let preecho = PreEchoState::new(conf.pcm_quant_q31());
+    let preecho_f = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
 
     let thr = vec![det_i32(active, 700)];
     let en = vec![det_i32(active, 800)];
@@ -163,7 +166,7 @@ fn m72_long_assembly_is_bit_identical() {
     let min_snr = vec![0i32; conf.sfb_count()];
 
     let a = assemble_channel(
-        &preecho, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, false, active, 12, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, false, active, 12, 0, 0,
         grouping, &ms, &min_snr,
     );
     let b = finish_channel(
@@ -181,7 +184,7 @@ fn m72_short_grouped_offsets_and_ms_ld_are_exact() {
     let conf = cfg(BlockKind::Short);
     let long = cfg(BlockKind::Long);
     let active = conf.sfb_active();
-    let preecho = PreEchoState::new(long.pcm_quant_q31());
+    let preecho_f = FpePreEchoState::new_from_stored_pcm(long.pcm_quant_q31());
     let n_win = 8;
     let thr: Vec<Vec<i32>> = (0..n_win)
         .map(|w| vec![10_000 + w as i32; active])
@@ -203,7 +206,7 @@ fn m72_short_grouped_offsets_and_ms_ld_are_exact() {
     let grouping = (2u8, [4u8, 4, 0, 0]);
     let min_snr = vec![0i32; conf.sfb_count()];
     let out = assemble_channel(
-        &preecho, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
         grouping, &ms, &min_snr,
     );
     let g = out.grouped.expect("grouped");

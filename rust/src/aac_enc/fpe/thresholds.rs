@@ -37,14 +37,13 @@
 //!
 //! **M4.3 (FPE-4.1b):** [`clip_cap_f`] is the FPE-native clip cap
 //! (`docs/fpe/05` §6.3) and the mirror's clip stage uses it: the stored
-//! threshold is restarted as its exact Q31 fraction (`05` §1.3),
-//! `T'_f = min(T_f, C_cap)`, and the result is re-quantized at the single
-//! `05` §7 boundary ([`super::output::fraction_to_stored`]) — the Q31
-//! `clip_cap` delegation is removed from the FPE path (the Q31 kernel
-//! itself is unchanged and remains the selectable numerical
-//! reference). Uncapped
-//! bands round-trip bit-exactly; a capped band can differ from the Q31
-//! arithmetic-shift floor by one stored LSB (round-to-nearest at the
+//! threshold is read once as its exact Q31 fraction (`05` §1.3) and
+//! capped in f64, `T'_f = min(T_f, C_cap)`; since the seam cleanup the cap
+//! performs **no** boundary round of its own — the lane is quantized once
+//! at the end of the chain. The Q31 `clip_cap` delegation is removed from
+//! the FPE path (the Q31 kernel itself is unchanged and remains the
+//! selectable numerical reference). A capped band can differ from the Q31
+//! arithmetic-shift floor by one stored LSB (round-to-nearest at the single
 //! boundary) — the documented and characterized M4.3 numerical
 //! difference, bounded by the retained `q31_tol` gate and the M4.7
 //! envelope to come.
@@ -70,16 +69,15 @@
 //! envelope and to be dispositioned with the M4.7 chain terms.
 //!
 //! **M5 (FPE-5.1, PCM floor):** the mirror's PCM-floor stage no longer
-//! delegates to the Q31 `apply_pcm_floor`: each stored post-spreading
-//! threshold is restarted as its exact fraction image (`05` §1.3), the
-//! `energyShift` accumulator keeps its exact integer semantics inside the
-//! float kernel [`apply_pcm_floor_f`] (start `2·m`, `+= PCM_QUANT_THR_SCALE`
-//! per window, the `min(31, …)` caps and sign branches of `05` §6.4), and
-//! the floor value is computed in f64 from the **tabulated**
-//! [`SfbConfig::pcm_quant`] fractions with exact power-of-two scaling
-//! (`2f64.powi`, as in [`clip_cap_f`]): `T_f[b] = max(T_f[b]/16.0,
-//! pcm_f[b]·2^(∓es))`, then a single `05` §7 boundary per band
-//! ([`super::output::fraction_to_stored`]). The fraction `/16.0` keeps the
+//! delegates to the Q31 `apply_pcm_floor`: it runs on the continuous f64
+//! window lane (`05` §1.3), the `energyShift` accumulator keeps its exact
+//! integer semantics inside the float kernel [`apply_pcm_floor_f`] (start
+//! `2·m`, `+= PCM_QUANT_THR_SCALE` per window, the `min(31, …)` caps and
+//! sign branches of `05` §6.4), and the floor value is computed in f64
+//! from the **tabulated** [`SfbConfig::pcm_quant`] fractions with exact
+//! power-of-two scaling (`2f64.powi`, as in [`clip_cap_f`]):
+//! `T_f[b] = max(T_f[b]/16.0, pcm_f[b]·2^(∓es))`, with no boundary round of
+//! its own. The fraction `/16.0` keeps the
 //! sub-LSB bits the C `>> THR_SHIFTBITS` truncates, so a band whose stored
 //! threshold is `≥ 8 (mod 16)` reads `round(st/16) = (st>>4) + 1` — one
 //! stored LSB above the Q31 `>> 4`; the floor term's round-to-nearest at
@@ -91,33 +89,31 @@
 //!
 //! **M6 (FPE-6.1/6.2/6.3, pre-echo float temporal masking):** the mirror's
 //! pre-echo stage no longer delegates the value lane to the Q31
-//! `thresholds::PreEchoState::control`: [`preecho_control_f`] runs the
-//! `docs/fpe/05` §6.5 float law on [`FpePreEchoState`] — fraction restart of
-//! the post-floor stored thresholds (`05` §1.3, exact), exact `2f64.powi`
-//! scale alignment, memorize **pre-clamp**, both m_nm1 branches (including
-//! the `T_f·2^(−(scaling+1)) > cap_f` shift branch), the `MIN_REMAINING_F`
-//! floor — and writes the stored threshold lane at the single `05` §7
-//! boundary per band ([`super::output::fraction_to_stored`],
-//! round-to-nearest), exactly the M5 pattern. **Wiring:** the Q31
-//! `PreEchoState` remains the persistent holder passed through
-//! `FpeChannel.preecho` → the mirror → `psy::finish_channel`'s nm1 readout
-//! (re-typing that parameter to `FpePreEchoState` would require edits in
-//! `fpe/mod.rs`, `fpe/orchestrate.rs`, `fpe/output.rs`, the read-only
-//! `psy.rs`, and existing tests — outside the OD-7 one-file allowlist), so
-//! [`preecho_control_f`] reads its exact float image and advances the holder
-//! in lockstep through the same `control` call the Q31 composite makes (on
-//! a pre-clamp snapshot); every memorized image is the fraction image of a
-//! stored i32 (`05` §1.3), so the round trip is lossless
-//! and the nm1/m_nm1/calc_pre_echo readout stays exact. The
-//! STOP-before/START-after discipline, `set_enabled(true)`, the LFE skip and
-//! the window iteration order are unchanged — the swap replaces the call
-//! site only. **Documented numerical difference (M5 falsification lesson
-//! applied): no bit-exactness is claimed anywhere round-to-nearest meets
-//! truncation** — the float cap/floor terms are correctly rounded where the
-//! Q31 `shift_int`/`fmult_sgl` truncate, so the stored image can sit +1
-//! stored LSB above the Q31 image at the §7 boundary, and the truncated-vs-
-//! exact `scaling+1` comparison can flip a branch by one truncated LSB; this
-//! difference is characterized by the M6 suite, not hidden.
+//! `thresholds::PreEchoState::control`: [`FpePreEchoState::control`] runs
+//! the `docs/fpe/05` §6.5 float law on the continuous f64 lane — exact
+//! `2f64.powi` scale alignment, memorize **pre-clamp** (the f64 value
+//! itself), both m_nm1 branches (including the
+//! `T_f·2^(−(scaling+1)) > cap_f` shift branch), the `MIN_REMAINING_F`
+//! floor — with no boundary round of its own. **Seam cleanup (C2):**
+//! [`FpePreEchoState`] is the **persistent** per-channel holder
+//! (`FpeChannel.preecho`), advanced in place by the mirror; there is no Q31
+//! `PreEchoState` shadow state, no per-call `Vec` rebuild and no lane clone.
+//! The memorized pre-clamp history is the stored `05` §7 image of the lane
+//! value ([`stored_image_f`]) — the M6-accepted law — so the cap term stays
+//! inside the derived `q31_tol` envelope. The nm1 / m_nm1 / calc_pre_echo
+//! readout is taken from the holder by
+//! [`super::output::assemble_channel`], where `nm1[b]` is that same image.
+//! The STOP-before/START-after
+//! discipline, `set_enabled(true)`, the LFE skip and the window iteration
+//! order are unchanged. **Documented numerical difference (M5
+//! falsification lesson applied): no bit-exactness is claimed anywhere
+//! round-to-nearest meets truncation** — the float cap/floor terms are
+//! correctly rounded where the Q31 `shift_int`/`fmult_sgl` truncate, so the
+//! stored image can sit +1 stored LSB above the Q31 image at the §7
+//! boundary, and the truncated-vs-exact `scaling+1` comparison can flip a
+//! branch by one truncated LSB. The realized magnitudes of these movements
+//! are what the differential corpus audit reports; they are characterized by
+//! the M6 suite, not hidden.
 //!
 //! Planned content (roadmap `09`, one kernel group per milestone, each
 //! gated by the Q31↔FPE differential harness):
@@ -139,10 +135,9 @@
 //!   implemented as [`apply_pcm_floor_f`]. The PCM floor is FDK's
 //!   absolute floor; no ATH table is invented (`docs/fpe/03` §4.5).
 //! - **M6 (FPE-6.1/6.2/6.3):** float pre-echo temporal masking
-//!   (`docs/fpe/05` §6.5) — implemented as [`FpePreEchoState`] +
-//!   [`preecho_control_f`]; the last Q31 value delegation in the mirror is
-//!   removed (the state holder stays the Q31 `PreEchoState` for the nm1
-//!   readout lane, advanced in lockstep).
+//!   (`docs/fpe/05` §6.5) — implemented as the persistent
+//!   [`FpePreEchoState`] holder advanced by [`FpePreEchoState::control`]; the
+//!   last Q31 value delegation in the mirror is removed.
 //!
 //! Upstream: `psy_main.cpp:702-703/926-939/955-971/1009-1017`,
 //! `spreading.cpp:105-125`. Q31 mirrors (read-only):
@@ -152,7 +147,9 @@ use super::constants::{C_RATIO_F, MAXVAL_F, MIN_REMAINING_F};
 use super::output::fraction_to_stored;
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::SfbConfig;
-use crate::aac_enc::thresholds::{PreEchoState, PCM_QUANT_THR_SCALE, THR_SHIFTBITS};
+#[cfg(test)]
+use crate::aac_enc::thresholds::PreEchoState;
+use crate::aac_enc::thresholds::{PCM_QUANT_THR_SCALE, THR_SHIFTBITS};
 
 /// Float threshold initialization (`docs/fpe/05` §6.3; FPE-4.1a).
 ///
@@ -273,30 +270,31 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// kernel, the Q31 composite and `sfb.rs` remain the selectable numerical
 /// reference).
 ///
-/// **Fraction restart:** each stored post-spreading threshold is read as
-/// its exact Q31 fraction image (`05` §1.3; every `i32` is exact in f64
-/// and the `/2^31` exponent shift rounds nowhere) — not re-derived in
-/// float. **Floor law:** the accumulating per-channel `energy_shift` is
-/// owned by the mirror exactly as in the Q31 composite (start `2·m`) and
-/// keeps its exact integer semantics inside this float kernel — the same
-/// `+= PCM_QUANT_THR_SCALE` per window, the same `min(31, …)` caps at the
-/// same points and the same sign branches (`05` §6.4) — while the floor
-/// **value** is computed in f64 from the tabulated fraction accessor
-/// [`SfbConfig::pcm_quant`] (never recomputed in float):
+/// **Fraction domain:** the kernel operates directly on the window's
+/// continuous f64 threshold lane (Q31 fractions, `05` §1.3) — no stored
+/// image is read back and no boundary conversion happens here; the mirror
+/// quantizes the whole window lane once, after every stage, at the single
+/// `05` §7 boundary. **Floor law:** the accumulating per-channel
+/// `energy_shift` is owned by the mirror exactly as in the Q31 composite
+/// (start `2·m`) and keeps its exact integer semantics inside this float
+/// kernel — the same `+= PCM_QUANT_THR_SCALE` per window, the same
+/// `min(31, …)` caps at the same points and the same sign branches
+/// (`05` §6.4) — while the floor **value** is computed in f64 from the
+/// tabulated fraction accessor [`SfbConfig::pcm_quant`] (never recomputed
+/// in float):
 ///
 /// ```text
 /// es += PCM_QUANT_THR_SCALE
 /// if es >= 0 { es = min(31, es); floor_f = pcm_f[b]·2^(−es) }
 /// else       { es = min(31, −es); floor_f = pcm_f[b]·2^(+es) }
 /// T_f[b] = max(T_f[b]/16.0, floor_f)
-/// stored[b] = fraction_to_stored(T_f[b])   // single §7 boundary per band
 /// ```
 ///
 /// The `2f64.powi` scaling is bit-exact for every reachable integer
 /// shift, as in [`clip_cap_f`]. The fraction `/16.0` keeps the sub-LSB
-/// bits the C `>> THR_SHIFTBITS` truncates: where the stored threshold's
-/// value mod 16 is ≥ 8, `round(st/16) = (st>>4) + 1` — the documented ≤
-/// +1 stored-LSB difference at the single `05` §7 boundary (e.g. 52010 →
+/// bits the C `>> THR_SHIFTBITS` truncates: where the threshold's value
+/// mod 16 is ≥ 8, `round(T_f/16) = (st>>4) + 1` — the documented ≤ +1
+/// stored-LSB difference at the single `05` §7 boundary (e.g. 52010 →
 /// 3250.625 → FPE 3251 vs Q31 3250); the floor term's round-to-nearest
 /// can add another +1 against the Q31 arithmetic-shift floor.
 /// **Full-window iteration preserved:** the kernel runs over the whole `thr`
@@ -306,7 +304,7 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 ///
 /// Upstream: `psy_main.cpp:955-971`. Q31 mirror (read-only):
 /// [`crate::aac_enc::thresholds::apply_pcm_floor`].
-pub(super) fn apply_pcm_floor_f(thr: &mut [i32], pcm_f: &[f64], energy_shift: &mut i32) {
+pub(super) fn apply_pcm_floor_f(thr: &mut [f64], pcm_f: &[f64], energy_shift: &mut i32) {
     // Note (Phase A.2): this kernel zips `thr` against `pcm_f` and processes
     // min(len) bands, exactly as the Q31 `apply_pcm_floor` does. There is no
     // length invariant to assert here — a shorter pcm table (or a longer thr
@@ -324,20 +322,28 @@ pub(super) fn apply_pcm_floor_f(thr: &mut [i32], pcm_f: &[f64], energy_shift: &m
         2f64.powi(*energy_shift)
     };
     for (t, &p) in thr.iter_mut().zip(pcm_f.iter()) {
-        // Fraction restart (`05` §1.3): the stored post-spreading
-        // threshold is read as its exact Q31 fraction image.
-        let t_f = *t as f64 / 2_147_483_648.0;
-        // Floor law (`05` §6.4): the /16.0 keeps the sub-LSB bits the C
-        // >>THR_SHIFTBITS truncates; single §7 boundary per band out.
-        *t = fraction_to_stored((t_f / 16.0).max(p * floor_scale));
+        *t = (*t / 16.0).max(p * floor_scale);
     }
+}
+
+/// Stored-image form of a lane fraction: `round(v_f·2^31)/2^31`
+/// (`05` §7 round-to-nearest). The pre-echo history is kept in this form so
+/// every memorized value is exactly representable in the stored lane: the
+/// scale-aligned cap term derived from it then stays inside the derived
+/// `q31_tol` envelope instead of amplifying a sub-LSB difference by
+/// `2^(scaling+1)` across the m_nm1 shift branch.
+fn stored_image_f(v_f: f64) -> f64 {
+    fraction_to_stored(v_f) as f64 / 2_147_483_648.0
 }
 
 /// Float pre-echo state (M6, FPE-6.1/6.2/6.3; `docs/fpe/05` §6.5) — the
 /// fraction image of the Q31 [`PreEchoState`], mirroring its public surface
 /// (`new` / `control` / `reset_for_transition` / `set_enabled` /
 /// `prev_scale` / `is_enabled`, with [`prev_f`](Self::prev_f) as the float
-/// analog of `prev`) so the mirror orchestration swaps cleanly.
+/// analog of `prev`). Since the seam cleanup it is the **persistent**
+/// per-channel holder ([`super::FpeChannel::preecho`]): the mirror advances
+/// it directly on the continuous f64 window lane, with no Q31 shadow state
+/// and no per-call conversion.
 ///
 /// `prev_f` holds the memorized thresholds as Q31 fractions at `prev_scale`
 /// (the nm1 history); `prev_scale` is m_nm1; `enabled` is calc_pre_echo.
@@ -355,12 +361,6 @@ pub(super) struct FpePreEchoState {
     enabled: bool,
 }
 
-// `allow(dead_code)` because the production (non-test) build consumes only
-// `from_stored` + `control` (the mirror path via [`preecho_control_f`]); the
-// full mirrored Q31 surface (`new` / `reset_for_transition` / `set_enabled`
-// / `prev_f` / `prev_scale` / `is_enabled`) is exercised by the M6 test
-// suite, which drives `FpePreEchoState` standalone against the Q31 kernel.
-#[allow(dead_code)]
 impl FpePreEchoState {
     /// `InitPreEchoControl` float image (`pre_echo_control.cpp:106-115`):
     /// previous scale 8, previous thresholds = the long PCM floor
@@ -383,10 +383,34 @@ impl FpePreEchoState {
         }
     }
 
-    /// Exact float image of a Q31 [`PreEchoState`] holder (`05` §1.3: every
-    /// `i32` is exact in f64 and the `/2^31` exponent shift rounds nowhere;
-    /// every memorized image is the fraction image of a stored i32, so this
-    /// round trip is lossless).
+    /// Init from the stored long PCM floor table (`PreEchoState::new`'s
+    /// input) as its **exact** fraction image (`05` §1.3: every `i32` is
+    /// exact in f64 and the `/2^31` exponent shift rounds nowhere).
+    /// `sfb.rs` derives the tabulated [`SfbConfig::pcm_quant`] table as
+    /// exactly this image (`pcm_quant[b] = pcm_quant_q31[b]/2^31`), so this
+    /// initializes the same state as [`Self::new`] with that table; the
+    /// stored form is kept because the production constructor
+    /// ([`super::FpeChannel::new`]) is called with the Q31 table from
+    /// outside this module tree.
+    pub(super) fn new_from_stored_pcm(pcm_q31_long: &[i32]) -> Self {
+        debug_assert!(
+            pcm_q31_long.len() <= 51,
+            "FPE M6: pcm_q31_long length {} exceeds MAX_SFB 51",
+            pcm_q31_long.len()
+        );
+        let mut buf = [0f64; 51];
+        let n = pcm_q31_long.len();
+        for (dst, &v) in buf[..n].iter_mut().zip(pcm_q31_long.iter()) {
+            *dst = v as f64 / 2_147_483_648.0;
+        }
+        Self::new(&buf[..n])
+    }
+
+    /// Test-only: exact float image of a Q31 [`PreEchoState`] holder (`05`
+    /// §1.3: every `i32` is exact in f64 and the `/2^31` exponent shift
+    /// rounds nowhere). Production no longer holds Q31 pre-echo shadow
+    /// state, so this constructor exists only for the M6 comparative suite.
+    #[cfg(test)]
     pub(super) fn from_stored(preecho: &PreEchoState) -> Self {
         // Invariant (M6 lockstep sync, see the plan Phase A.1): every value
         // memorized into `prev_f` must be the exact fraction image of a stored
@@ -427,29 +451,36 @@ impl FpePreEchoState {
     /// `PreEchoControl` float image (`pre_echo_control.cpp:117-176`;
     /// `05` §6.5:312-325) — memorize/clamp/floor order preserved exactly.
     ///
-    /// The stored post-floor threshold lane is restarted as its exact
-    /// fraction image (`05` §1.3) and the result is written back at the
-    /// single `05` §7 boundary per band
-    /// ([`super::output::fraction_to_stored`], round-to-nearest) — exactly
-    /// the M5 pattern; the whole `thr` slice is iterated, zipped against
+    /// The kernel operates directly on the window's continuous f64
+    /// threshold lane (Q31 fractions, `05` §1.3) and writes the clamped
+    /// float value straight back — the lane itself carries no boundary
+    /// round. **Memorization is pre-clamp** and stores the stored `05` §7
+    /// image of that value ([`stored_image_f`]), so the history is always
+    /// exactly representable in the stored lane: a cap term derived from it
+    /// then compares against the Q31 cap at the same precision the M6
+    /// acceptance characterized. Keeping the raw continuous fraction here
+    /// instead makes the cap term differ from the Q31 cap by a sub-LSB
+    /// amount that the m_nm1 shift branch multiplies by `2^(scaling+1)`,
+    /// which breaches the derived `q31_tol` envelope on real corpus frames
+    /// (recorded 2026-12-06: up to 518 stored LSB, 38 corpus bands) without
+    /// any gain in psychoacoustic fidelity — so the representable history
+    /// is the disposition. The whole `thr` slice is iterated, zipped against
     /// `prev_f` exactly as the Q31 kernel zips `prev` against `thr`. The
-    /// `2f64.powi` scale alignments are bit-exact (as in
-    /// [`clip_cap_f`]/[`apply_pcm_floor_f`]); where round-to-nearest meets
-    /// the Q31 truncating `shift_int`/`fmult_sgl`, the stored image can sit
-    /// +1 stored LSB above the Q31 image — the documented M6 numerical
+    /// `2f64.powi` scale alignments are bit-exact (as in [`clip_cap_f`] /
+    /// [`apply_pcm_floor_f`]); where round-to-nearest meets the Q31
+    /// truncating `shift_int`/`fmult_sgl`, the stored image can sit +1
+    /// stored LSB above the Q31 image — the documented M6 numerical
     /// difference (no bit-exactness is claimed there).
-    pub(super) fn control(&mut self, thr: &mut [i32], mdct_scale: i32) {
+    pub(super) fn control(&mut self, thr: &mut [f64], mdct_scale: i32) {
         // Note (Phase A.1): this kernel zips `prev_f` against `thr` and
         // processes min(len) bands, exactly as the Q31 `PreEchoState::control`
         // does. There is no length invariant to assert — callers (including
         // tests) may pass thr slices larger than the 51-element history; the
-        // excess bands are simply not memorized in either engine. The
-        // round-trip invariant for memorized values is checked in
-        // `from_stored` instead.
+        // excess bands are simply not memorized in either engine.
         if !self.enabled {
-            // Memorize only (Q31 disabled path): prev_f[..thr.len()] = T_f.
+            // Memorize only (Q31 disabled path): prev_f = §7 image of T_f.
             for (p, &t) in self.prev_f.iter_mut().zip(thr.iter()) {
-                *p = t as f64 / 2_147_483_648.0;
+                *p = stored_image_f(t);
             }
             self.prev_scale = mdct_scale;
             return;
@@ -458,29 +489,29 @@ impl FpePreEchoState {
             let scaling = 2 * (mdct_scale - self.prev_scale);
             let cap_scale = 2f64.powi(-scaling);
             for (p, c) in self.prev_f.iter_mut().zip(thr.iter_mut()) {
-                let t_f = *c as f64 / 2_147_483_648.0;
+                let t_f = *c;
                 // cap_f = MAX_INCREASE(2)·prev_f·2^(−scaling) — exact pow2.
                 let cap_f = 2.0 * *p * cap_scale;
                 let floor_f = t_f * MIN_REMAINING_F;
-                *p = t_f; // memorize PRE-clamp
-                *c = fraction_to_stored(t_f.min(cap_f).max(floor_f));
+                *p = stored_image_f(t_f); // memorize PRE-clamp
+                *c = t_f.min(cap_f).max(floor_f);
             }
         } else {
             let scaling = 2 * (self.prev_scale - mdct_scale);
             let down = 2f64.powi(-(scaling + 1));
             let up = 2f64.powi(scaling + 1);
             for (p, c) in self.prev_f.iter_mut().zip(thr.iter_mut()) {
-                let t_f = *c as f64 / 2_147_483_648.0;
+                let t_f = *c;
                 let cap_f = 1.0 * *p; // (MAX_INCREASE>>1) = 1
                 let floor_f = t_f * MIN_REMAINING_F;
-                *p = t_f; // memorize
+                *p = stored_image_f(t_f); // memorize
                 let mut out = t_f;
                 // m_nm1 shift branch — an exact f64 comparison where the Q31
                 // kernel compares the arithmetic-shift-truncated value.
                 if t_f * down > cap_f {
                     out = cap_f * up;
                 }
-                *c = fraction_to_stored(out.max(floor_f));
+                *c = out.max(floor_f);
             }
         }
         self.prev_scale = mdct_scale;
@@ -496,6 +527,16 @@ impl FpePreEchoState {
         &self.prev_f
     }
 
+    /// Memorized thresholds as their stored `05` §7 image — the nm1
+    /// readout lane (test inspection only).
+    #[cfg(test)]
+    pub(super) fn prev_stored(&self) -> Vec<i32> {
+        self.prev_f
+            .iter()
+            .map(|&v| fraction_to_stored(v))
+            .collect()
+    }
+
     /// Previous scale (m_nm1).
     pub(super) fn prev_scale(&self) -> i32 {
         self.prev_scale
@@ -505,34 +546,6 @@ impl FpePreEchoState {
     pub(super) fn is_enabled(&self) -> bool {
         self.enabled
     }
-}
-
-/// M6 pre-echo call-site swap (`docs/fpe/05` §6.5): replaces the Q31
-/// `PreEchoState::control` delegation **on the value lane** of the mirror.
-///
-/// The value lane runs the float law on [`FpePreEchoState`] with the single
-/// `05` §7 boundary per band at the stored write. The Q31 `PreEchoState`
-/// parameter remains the persistent state holder — it is what
-/// `FpeChannel.preecho` holds and what `psy::finish_channel` reads the nm1
-/// readout from — so it is advanced in lockstep through the identical
-/// `control` call the Q31 composite makes, applied to a pre-clamp snapshot
-/// of the window lane: `prev` = the pre-clamp stored values and
-/// `prev_scale` = m, exactly the §7 image of the float history (the round
-/// trip is lossless, `05` §1.3), so the nm1/m_nm1/calc_pre_echo readout
-/// stays exact. The snapshot's Q31-clamped value is discarded — the value
-/// lane above is FPE-float; the STOP-before/START-after resets and
-/// `set_enabled(true)` around this call are unchanged.
-fn preecho_control_f(preecho: &mut PreEchoState, thr: &mut [i32], mdct_scale: i32) {
-    // Exact float image of the persistent holder state.
-    let mut fpe = FpePreEchoState::from_stored(preecho);
-    // Pre-clamp stored snapshot of the window lane (for the holder sync).
-    let mut stored_pre = thr.to_vec();
-    // Value lane: the §6.5 float law; single `05` §7 boundary per band out.
-    fpe.control(thr, mdct_scale);
-    // State lane: advance the Q31 holder in lockstep (same `control` call the
-    // Q31 composite makes, on the pre-clamp snapshot; the snapshot's
-    // clamped value is discarded).
-    preecho.control(&mut stored_pre, mdct_scale);
 }
 
 /// FPE-owned threshold-advance composite mirror (M4.2 seam stage, A-13
@@ -546,30 +559,31 @@ fn preecho_control_f(preecho: &mut PreEchoState, thr: &mut [i32], mdct_scale: i3
 /// handling, `energyShift` accumulation, window iteration order, and the
 /// pre-echo STOP-before/START-after reset discipline with
 /// `set_enabled(true)` between them. **M4.3 owns the clip stage**
-/// ([`clip_cap_f`] with the per-band fraction restart and the `05` §7
-/// boundary round). **M4.4 owns the threshold-spreading stage**
-/// ([`spreading_max_f`] with the per-window fraction restart and the `05`
-/// §7 boundary round). **M4.5 owns the spread-energy stage** (the same
-/// fraction-restart → float kernel → boundary law on the stored energy
-/// lane, with the tabulated `mask_factors_spr()` factors). **M5 owns the
-/// PCM-floor stage** ([`apply_pcm_floor_f`]: per-window fraction restart
-/// from the post-spreading stored lane, the float floor law on the
-/// tabulated `pcm_quant()` fractions, the exact integer `energyShift`
-/// accumulation — which lives here exactly as in the Q31 composite —
-/// and the single `05` §7 boundary per band). **M6 owns the pre-echo
-/// stage** ([`preecho_control_f`] on [`FpePreEchoState`], `05` §6.5): the
-/// value lane is FPE-float with the single `05` §7 boundary per band; the
-/// Q31 `PreEchoState` parameter remains the persistent state holder (the
-/// nm1 readout lane of `psy::finish_channel`) and is advanced in lockstep
-/// inside [`preecho_control_f`]. No other arithmetic is introduced or
-/// altered; every value stage of the mirror is now FPE-owned, one call
-/// site each.
+/// ([`clip_cap_f`]). **M4.4 owns the threshold-spreading stage**
+/// ([`spreading_max_f`]). **M4.5 owns the spread-energy stage** (the same
+/// float kernel on the band-energy lane, with the tabulated
+/// `mask_factors_spr()` factors, its own single `05` §7 boundary write).
+/// **M5 owns the PCM-floor stage** ([`apply_pcm_floor_f`]: the float floor
+/// law on the tabulated `pcm_quant()` fractions and the exact integer
+/// `energyShift` accumulation, which lives here exactly as in the Q31
+/// composite). **M6 owns the pre-echo stage**
+/// ([`FpePreEchoState::control`], `05` §6.5) on the persistent float state
+/// that [`super::FpeChannel::preecho`] holds.
+///
+/// **Single boundary quantization (seam cleanup):** the threshold lane is
+/// read out of its stored `i32` form once per window (`05` §1.3, exact
+/// fraction image) and stays in the continuous f64 domain through clip →
+/// threshold spreading → PCM floor → pre-echo; the stored lane is written
+/// back with exactly **one** [`super::output::fraction_to_stored`] per band
+/// at the end of the chain. Intermediate stages introduce no rounding of
+/// their own. The spread-energy lane keeps its own single boundary write
+/// (it is a different stored lane).
 ///
 /// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
 /// [`crate::aac_enc::psy::advance_thresholds`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn advance_thresholds(
-    preecho: &mut PreEchoState,
+    preecho: &mut FpePreEchoState,
     thr: &mut [Vec<i32>],
     spread: &mut [Vec<i32>],
     energies: &[Vec<i32>],
@@ -586,62 +600,55 @@ pub(super) fn advance_thresholds(
     let (spr_hi_f, spr_lo_f) = conf.mask_factors_spr();
     let cap_f = clip_cap_f(conf.clip_energy(), mdct_scale, short_window);
     let mut energy_shift = 2 * mdct_scale;
+    let mut buf = [0f64; 64];
     for w in 0..thr.len() {
-        for t in thr[w][..active].iter_mut() {
-            // M4.3 clip stage (FPE-4.1b, `05` §6.3): fraction restart —
-            // the stored threshold is read as its exact Q31 fraction
-            // (`05` §1.3; every i32 is exact in f64 and the /2^31
-            // exponent shift rounds nowhere), capped in f64, and
-            // re-quantized at the single `05` §7 boundary. Uncapped
-            // bands round-trip bit-exactly; a capped band can sit one
-            // stored LSB above the Q31 arithmetic-shift floor — the
-            // documented M4.3 rounding difference.
-            let t_f = *t as f64 / 2_147_483_648.0;
-            *t = fraction_to_stored(t_f.min(cap_f));
-        }
-        // M4.4 threshold-spreading stage (FPE-4.2a, `05` §6.4): fraction restart
-        // from the post-clip stored lane (exact image, §5.1.4), f64 two-pass
-        // envelope with tabulated factors, single `05` §7 boundary per band.
-        #[cfg(test)]
-        test_hooks::record_spreading_f_call();
-        let mut buf = [0f64; 64];
-        for (b, &t) in thr[w][..active].iter().enumerate() {
+        // Single §1.3 readout of the stored threshold lane (exact fraction
+        // image): from here on the window is one continuous f64 lane.
+        let n = thr[w].len();
+        for (b, &t) in thr[w].iter().enumerate() {
             buf[b] = t as f64 / 2_147_483_648.0;
         }
-        spreading_max_f(active, mask_lo, mask_hi, &mut buf[..active]);
-        for (b, t) in thr[w][..active].iter_mut().enumerate() {
-            *t = fraction_to_stored(buf[b]);
+        // M4.3 clip stage (FPE-4.1b, `05` §6.3): f64 cap on the continuous
+        // lane, no boundary round.
+        for t_f in buf[..active].iter_mut() {
+            *t_f = t_f.min(cap_f);
         }
-        // M5 PCM-floor stage (FPE-5.1, `05` §6.4): fraction restart from
-        // the post-spreading stored lane (exact image, §1.3), the float
-        // floor law on the tabulated `pcm_quant()` fractions with the
-        // exact integer `energyShift` semantics (owned above exactly as in
-        // the Q31 composite), single `05` §7 boundary per band. The
-        // fraction /16.0 keeps the sub-LSB bits the C >>THR_SHIFTBITS
-        // truncates, so a band with stored value mod 16 ≥ 8 can sit one
-        // stored LSB above the Q31 `>> 4` — the documented M5 rounding
-        // difference.
+        // M4.4 threshold-spreading stage (FPE-4.2a, `05` §6.4): f64 two-pass
+        // envelope with tabulated factors, no boundary round.
+        #[cfg(test)]
+        test_hooks::record_spreading_f_call();
+        spreading_max_f(active, mask_lo, mask_hi, &mut buf[..active]);
+        // M5 PCM-floor stage (FPE-5.1, `05` §6.4): the float floor law on the
+        // tabulated `pcm_quant()` fractions with the exact integer
+        // `energyShift` semantics (owned above exactly as in the Q31
+        // composite), no boundary round. The fraction /16.0 keeps the
+        // sub-LSB bits the C >>THR_SHIFTBITS truncates, so a band with value
+        // mod 16 ≥ 8 can sit one stored LSB above the Q31 `>> 4` — the
+        // documented M5 rounding difference.
         #[cfg(test)]
         test_hooks::record_pcm_floor_f_call();
-        apply_pcm_floor_f(&mut thr[w], conf.pcm_quant(), &mut energy_shift);
+        apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), &mut energy_shift);
         if !is_lfe {
             if seq == WindowSequence::Stop {
                 preecho.reset_for_transition(active);
             }
-            // M6 pre-echo call site (FPE-6.1/6.2, `05` §6.5): the Q31 value
-            // delegation is replaced by the float kernel
-            // [`preecho_control_f`] (single `05` §7 boundary per band out).
-            // The Q31 holder stays the persistent nm1-readout state and is
-            // advanced in lockstep inside it. STOP-before/START-after,
-            // `set_enabled(true)`, the LFE skip and the window iteration
-            // order are unchanged — the swap replaces the call site only.
+            // M6 pre-echo stage (FPE-6.1/6.2, `05` §6.5): the persistent
+            // float state runs the §6.5 law on the continuous lane and
+            // memorizes pre-clamp f64 values; no boundary round.
+            // STOP-before/START-after, `set_enabled(true)`, the LFE skip and
+            // the window iteration order are unchanged.
             #[cfg(test)]
             test_hooks::record_pre_echo_f_call();
-            preecho_control_f(preecho, &mut thr[w], mdct_scale);
+            preecho.control(&mut buf[..n], mdct_scale);
             preecho.set_enabled(true);
             if seq == WindowSequence::Start {
                 preecho.reset_for_transition(active);
             }
+        }
+        // Single §7 boundary write of the whole threshold lane: one
+        // `fraction_to_stored` per band per window.
+        for (t, &v) in thr[w].iter_mut().zip(buf[..n].iter()) {
+            *t = fraction_to_stored(v);
         }
         // M4.5 spread-energy stage (FPE-4.2a, `05` §6.4): fraction restart
         // from the stored energy lane — the stored per-window energies are
@@ -713,8 +720,8 @@ pub(super) mod test_hooks {
         static PCM_FLOOR_F_CALLS: Cell<u64> = const { Cell::new(0) };
 
         /// Number of times the mirror's **pre-echo call site** (M6 lane)
-        /// entered [`super::preecho_control_f`] on this thread (once per
-        /// window, non-LFE windows only). Same thread-local discipline as
+        /// entered [`super::FpePreEchoState::control`] on this thread (once
+        /// per window, non-LFE windows only). Same thread-local discipline as
         /// `ADVANCE_MIRROR_CALLS`; production never reads this.
         static PRE_ECHO_F_CALLS: Cell<u64> = const { Cell::new(0) };
     }

@@ -53,8 +53,8 @@ mod thresholds;
 #[cfg(test)]
 mod tests;
 
+use self::thresholds::FpePreEchoState;
 use super::psy::{ChannelInput, ChannelOutput, MsOutput, PsyTables};
-use super::thresholds::PreEchoState;
 use super::tns::TnsChannel;
 
 /// FPE init-time tables: the Q31 engine's [`PsyTables`] reused unchanged
@@ -65,25 +65,26 @@ pub(crate) type FpeTables = PsyTables;
 /// Persistent per-channel FPE state (`docs/fpe/04` §4, `06` §4).
 ///
 /// **M2 (FPE-2.1):** the individual state fields are owned directly by FPE —
-/// pre-echo history (`thresholds::PreEchoState`, stored-int), TNS
-/// runtime/output (`tns::TnsChannel` pair), and the MS-Ld history
-/// (`[[f64; 64]; 8]`, stale-on-short). This mirrors [`super::psy::PsyChannel`]
-/// field-for-field but is a distinct, independently owned instance: the Q31
-/// kernels are called with **this** state, never with the Q31 engine's
-/// `PsyChannel`, so there is no accidental sharing of mutable Q31 state.
-/// Initialization mirrors `PsyChannel::new` exactly, and the in-frame
-/// transitions (pre-echo STOP/START resets, TNS runtime clear, MS-Ld
-/// write-on-long/stale-on-short) are driven by the FPE orchestration mirror.
+/// pre-echo history ([`FpePreEchoState`]), TNS runtime/output
+/// (`tns::TnsChannel` pair), and the MS-Ld history (`[[f64; 64]; 8]`,
+/// stale-on-short). This mirrors [`super::psy::PsyChannel`] field-for-field
+/// but is a distinct, independently owned instance: the Q31 kernels are
+/// called with **this** state, never with the Q31 engine's `PsyChannel`, so
+/// there is no accidental sharing of mutable Q31 state. Initialization
+/// mirrors `PsyChannel::new` exactly, and the in-frame transitions (pre-echo
+/// STOP/START resets, TNS runtime clear, MS-Ld write-on-long/stale-on-short)
+/// are driven by the FPE orchestration mirror.
 ///
-/// M2 holds the **Q31 `PreEchoState`** (stored-int history) and delegates
-/// pre-echo control to it, so the history is bit-identical to Q31; the
-/// fraction `FpePreEchoState` is introduced in M6 (FPE-6.1). TNS state stays
-/// the reused `TnsChannel` throughout. No fraction conversion and no
-/// independent floating-point state calculation (roadmap `09` M2
-/// pass-through contract; risk R-19).
+/// **M6 (FPE-6.1) / seam cleanup:** the pre-echo history is the **fraction**
+/// [`FpePreEchoState`] (`docs/fpe/05` §6.5) — the persistent holder, seeded
+/// with the long PCM floor fractions at `prev_scale = 8`, enabled. The mirror
+/// advances it directly on the continuous f64 threshold lane and
+/// [`super::output::assemble_channel`] reads its nm1/m_nm1/calc_pre_echo
+/// readout from it; no Q31 `PreEchoState` shadow state and no per-call
+/// conversion exists. TNS state stays the reused `TnsChannel` throughout.
 pub(crate) struct FpeChannel {
-    /// Pre-echo temporal-masking history (stored-int in M2). Owned by FPE.
-    preecho: PreEchoState,
+    /// Pre-echo temporal-masking history (fraction domain). Owned by FPE.
+    preecho: FpePreEchoState,
     /// TNS runtime decisions (reused type, same semantics). Owned by FPE.
     tns_state: TnsChannel,
     /// TNS output info (reused type). Owned by FPE.
@@ -95,13 +96,14 @@ pub(crate) struct FpeChannel {
 }
 
 impl FpeChannel {
-    /// Fresh state; mirrors [`super::psy::PsyChannel::new`] exactly
-    /// (pre-echo seeded with the long PCM floors, `prev_scale = 8`, enabled;
-    /// TNS zeroed; MS-Ld history zeros). `pcm_q31_long` is the long PCM floor
-    /// vector.
+    /// Fresh state; mirrors [`super::psy::PsyChannel::new`] (pre-echo seeded
+    /// with the long PCM floor fractions, `prev_scale = 8`, enabled; TNS
+    /// zeroed; MS-Ld history zeros). `pcm_q31_long` is the long PCM floor
+    /// vector; the seed is its exact `05` §1.3 fraction image, which is the
+    /// tabulated `SfbConfig::pcm_quant()` table by construction.
     pub(crate) fn new(pcm_q31_long: &[i32]) -> Self {
         Self {
-            preecho: PreEchoState::new(pcm_q31_long),
+            preecho: FpePreEchoState::new_from_stored_pcm(pcm_q31_long),
             tns_state: TnsChannel::new(),
             tns_info: TnsChannel::new(),
             ms_ld: [[0.0; 64]; 8],
@@ -114,11 +116,18 @@ impl FpeChannel {
         &self.tns_info
     }
 
-    /// Pre-echo previous thresholds (test inspection only: FPE differential
-    /// harness persistent-state comparison, `docs/fpe/07` §3.1).
+    /// Pre-echo previous thresholds as their stored `05` §7 image (test
+    /// inspection only: FPE differential harness persistent-state comparison,
+    /// `docs/fpe/07` §3.1). The holder itself keeps the continuous f64
+    /// pre-clamp history; the readout quantizes it exactly as
+    /// [`super::output::assemble_channel`] does for the nm1 lane.
     #[cfg(test)]
-    pub(crate) fn preecho_prev(&self) -> &[i32] {
-        self.preecho.prev()
+    pub(crate) fn preecho_prev(&self) -> Vec<i32> {
+        self.preecho
+            .prev_f()
+            .iter()
+            .map(|&v| output::fraction_to_stored(v))
+            .collect()
     }
 
     /// Pre-echo previous scale and enabled flag (test inspection only).

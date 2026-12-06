@@ -279,24 +279,26 @@ fn m8_threshold_chain_stays_nonnegative_and_finite() {
             assert!(*t >= 0, "case {ci}: spread stored negative");
         }
         let mut es = (rng.next_u64() % 41) as i32 - 20;
-        apply_pcm_floor_f(&mut thr, pcm, &mut es);
-        for (b, &t) in thr.iter().enumerate() {
-            assert!(t >= 0, "case {ci} b{b}: floor stored negative {t}");
+        let mut thr_f: Vec<f64> = thr.iter().map(|&t| t as f64 / Q31_DENOM).collect();
+        apply_pcm_floor_f(&mut thr_f, pcm, &mut es);
+        for (b, &t) in thr_f.iter().enumerate() {
+            assert!(t >= 0.0, "case {ci} b{b}: floor lane negative {t}");
         }
+        let thr: Vec<i32> = thr_f.iter().map(|&v| fraction_to_stored(v)).collect();
 
         // Pre-echo: both branches (scale up and down) and the disabled path.
         let mut state = FpePreEchoState::new(pcm);
-        let mut pre = thr.clone();
+        let mut pre: Vec<f64> = thr.iter().map(|&t| t as f64 / Q31_DENOM).collect();
         state.control(&mut pre, (rng.next_u64() % 21) as i32 - 3);
         for (b, &t) in pre.iter().enumerate() {
-            assert!(t >= 0, "case {ci} b{b}: pre-echo stored negative {t}");
+            assert!(t >= 0.0, "case {ci} b{b}: pre-echo lane negative {t}");
         }
         state.set_enabled(false);
         state.control(&mut pre, 12);
         state.set_enabled(true);
         state.control(&mut pre, 12);
         for (b, &t) in pre.iter().enumerate() {
-            assert!(t >= 0, "case {ci} b{b}: re-enabled negative {t}");
+            assert!(t >= 0.0, "case {ci} b{b}: re-enabled lane negative {t}");
         }
 
         // Spread-energy lane.
@@ -320,7 +322,7 @@ fn m8_threshold_chain_stays_nonnegative_and_finite() {
             .any(|(i, &v)| v > 0.0 && i != active / 2),
         "non-vacuity: threshold spreading must propagate to a neighbour"
     );
-    let mut thr: Vec<i32> = buf.iter().map(|&v| fraction_to_stored(v)).collect();
+    let mut thr: Vec<f64> = buf.clone();
     let pre_before = thr.clone();
     let mut state = FpePreEchoState::new(pcm);
     // mdct_scale 9 > prev_scale 8: the cap branch binds for a large spike.

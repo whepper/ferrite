@@ -50,7 +50,7 @@
 //!   not here. No pre-existing test is edited by this suite.
 
 use super::super::output::fraction_to_stored;
-use super::super::thresholds::{apply_pcm_floor_f, test_hooks};
+use super::super::thresholds::{apply_pcm_floor_f, test_hooks, FpePreEchoState};
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::q31::shift_int;
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
@@ -74,7 +74,7 @@ fn run_both_advance(
     use crate::aac_enc::fpe::thresholds::advance_thresholds as mirror;
     use crate::aac_enc::psy::advance_thresholds as q31;
     let n_win = thr_in.len();
-    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre_f = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
     let mut thr_f = thr_in.to_vec();
     let mut thr_q = thr_in.to_vec();
@@ -111,8 +111,9 @@ fn fpe_floor_run(thr: &[i32], pcm_f: &[f64], es0: i32, windows: usize) -> (Vec<i
     let mut t = thr.to_vec();
     let mut es = es0;
     for _ in 0..windows {
-        t = thr.to_vec();
-        apply_pcm_floor_f(&mut t, pcm_f, &mut es);
+        let mut t_f: Vec<f64> = thr.iter().map(|&v| v as f64 / Q31_DENOM).collect();
+        apply_pcm_floor_f(&mut t_f, pcm_f, &mut es);
+        t = t_f.iter().map(|&v| fraction_to_stored(v)).collect();
     }
     (t, es)
 }
@@ -164,7 +165,7 @@ fn m5_dispatch_floor_lane_call_accounting() {
         let want = channels as u64 * n_win as u64;
         let thr_in = vec![vec![52_010i32; 64]; n_win];
         let energies = vec![vec![500i32; 64]; n_win];
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = thr_in.clone();
         let mut spread = vec![vec![500i32; 64]; n_win];
         let _ = test_hooks::take_advance_calls();
@@ -428,7 +429,8 @@ fn m5_shift_branch_cap_accumulation_law_vs_q31() {
             t_q = thr_seed.clone();
             t_f = thr_seed.clone();
             apply_pcm_floor(&mut t_q, &pcm_st, &mut es_q);
-            apply_pcm_floor_f(&mut t_f, &pcm_f, &mut es_f);
+            let mut t_f64: Vec<f64> = t_f.iter().map(|&v| v as f64 / Q31_DENOM).collect();
+            apply_pcm_floor_f(&mut t_f64, &pcm_f, &mut es_f);
             es_hand = es_law(es_hand);
             assert_eq!(
                 es_f, es_q,
@@ -468,10 +470,11 @@ fn m5_shift_branch_cap_accumulation_law_vs_q31() {
                     "es0={es0} w{w} b{b}: Q31 hand law (pre={pre}, es={es_f})"
                 );
                 assert_eq!(
-                    t_f[b], want_f,
+                    fraction_to_stored(t_f64[b]),
+                    want_f,
                     "es0={es0} w{w} b{b}: FPE hand law (pre={pre}, es={es_f})"
                 );
-                let d = t_f[b] as i64 - t_q[b] as i64;
+                let d = fraction_to_stored(t_f64[b]) as i64 - t_q[b] as i64;
                 assert!(
                     (0..=1).contains(&d),
                     "es0={es0} w{w} b{b}: delta {d} outside [0,1] (pre={pre}, es={es_f})"
@@ -630,7 +633,7 @@ fn m5_floor_determinism_double_run() {
         })
         .collect();
     let run = || {
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = thr_in.clone();
         let mut spread = vec![vec![300i32; 64]; n_win as usize];
         mirror(
@@ -675,7 +678,7 @@ fn m5_floor_term_round_vs_shift_per_band() {
         // checked; all es_raw values here are ≥ 0 (positive branch).
         let (mut es_q_w, mut es_f_w) = (es0, es0);
         let mut es_hand = es0;
-        let (mut tq_w, mut tf_w) = (vec![0i32; n], vec![0i32; n]);
+        let (mut tq_w, mut tf_w) = (vec![0i32; n], vec![0f64; n]);
         for _ in 0..windows {
             let pre = es_q_w;
             assert!(
@@ -684,7 +687,7 @@ fn m5_floor_term_round_vs_shift_per_band() {
             );
             // Fresh zero thresholds each window (floor output not fed back).
             tq_w = vec![0i32; n];
-            tf_w = vec![0i32; n];
+            tf_w = vec![0f64; n];
             apply_pcm_floor(&mut tq_w, pcm_st, &mut es_q_w);
             apply_pcm_floor_f(&mut tf_w, pcm_f, &mut es_f_w);
             es_hand = es_law(es_hand);
@@ -694,8 +697,12 @@ fn m5_floor_term_round_vs_shift_per_band() {
                 let want_q = shift_int(pcm_st[b], -es_q_w);
                 let want_f = fraction_to_stored(pcm_f[b] * 2f64.powi(-es_q_w));
                 assert_eq!(tq_w[b], want_q, "es0={es0} b{b}: Q31 truncation law");
-                assert_eq!(tf_w[b], want_f, "es0={es0} b{b}: FPE rounding law");
-                let d = tf_w[b] as i64 - tq_w[b] as i64;
+                assert_eq!(
+                    fraction_to_stored(tf_w[b]),
+                    want_f,
+                    "es0={es0} b{b}: FPE rounding law"
+                );
+                let d = fraction_to_stored(tf_w[b]) as i64 - tq_w[b] as i64;
                 assert!(
                     (0..=1).contains(&d),
                     "es0={es0} b{b}: floor-term delta {d} outside [0,1]"
@@ -709,7 +716,8 @@ fn m5_floor_term_round_vs_shift_per_band() {
         let (tq, es_q) = q31_floor_run(&vec![0i32; n], pcm_st, es0, windows);
         let (tf, es_f) = fpe_floor_run(&vec![0i32; n], pcm_f, es0, windows);
         assert_eq!((tq, es_q), (tq_w, es_q_w));
-        assert_eq!((tf, es_f), (tf_w, es_f_w));
+        let tf_w_stored: Vec<i32> = tf_w.iter().map(|&v| fraction_to_stored(v)).collect();
+        assert_eq!((tf, es_f), (tf_w_stored, es_f_w));
     }
     assert!(
         nonzero > 0,
