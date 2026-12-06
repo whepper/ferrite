@@ -70,7 +70,7 @@ use super::*;
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
 use crate::aac_enc::fpe::output::fraction_to_stored;
 use crate::aac_enc::fpe::thresholds::{
-    advance_thresholds as mirror_advance_thresholds, test_hooks,
+    advance_thresholds as mirror_advance_thresholds, test_hooks, FpePreEchoState,
 };
 use crate::aac_enc::pcm::PcmFeeder;
 use crate::aac_enc::production_baseline::BASELINE as ADTS_CORPUS;
@@ -249,7 +249,7 @@ fn digest_tns_channel(d: &mut Digest, t: &TnsChannel) {
 /// All frame-surviving persistent FPE state (the differential harness
 /// `assert_psy_state_eq` field set), via the existing test-only accessors.
 fn digest_fpe_state(d: &mut Digest, ch: &FpeChannel) {
-    d.i32s(ch.preecho_prev());
+    d.i32s(&ch.preecho_prev());
     let (scale, enabled) = ch.preecho_state();
     d.i32(scale);
     d.boolean(enabled);
@@ -745,6 +745,28 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
     }
 }
 
+/// FPE-side counterpart of [`preecho_variant`]: the same three seed states on
+/// the persistent fraction holder (fraction restart of the same stored
+/// lanes, which is exact).
+fn fpe_preecho_variant(kind: usize, seed: &[i32], active: usize) -> FpePreEchoState {
+    let mut p = FpePreEchoState::new_from_stored_pcm(seed);
+    match kind {
+        0 => p,
+        1 => {
+            let mut t: Vec<f64> = band_pattern(4, active, 7, 99)
+                .iter()
+                .map(|&v| v as f64 / 2_147_483_648.0)
+                .collect();
+            p.control(&mut t, 0);
+            p
+        }
+        _ => {
+            p.reset_for_transition(active);
+            p
+        }
+    }
+}
+
 /// The mirror must reproduce `psy::advance_thresholds` exactly — thresholds,
 /// spread energies and every pre-echo state field — over the full matrix:
 /// both configs, all four window sequences, LFE on/off, six `mdctScale`
@@ -801,7 +823,7 @@ fn m42_mirror_matches_q31_composite_on_the_state_matrix() {
                                     let spread_in: Vec<Vec<i32>> =
                                         (0..n_win).map(|_| vec![-12_345i32; active]).collect();
                                     let seed = conf.pcm_quant_q31();
-                                    let mut p_m = preecho_variant(preecho_kind, seed, active);
+                                    let mut p_m = fpe_preecho_variant(preecho_kind, seed, active);
                                     let mut p_q = preecho_variant(preecho_kind, seed, active);
                                     let mut thr_m = thr_in.clone();
                                     let mut thr_q = thr_in.clone();
@@ -840,7 +862,11 @@ fn m42_mirror_matches_q31_composite_on_the_state_matrix() {
                                     );
                                     assert_eq!(thr_m, thr_q, "{tag}: thresholds");
                                     assert_eq!(spread_m, spread_q, "{tag}: spread");
-                                    assert_eq!(p_m.prev(), p_q.prev(), "{tag}: preecho prev");
+                                    assert_eq!(
+                                        p_m.prev_stored(),
+                                        p_q.prev(),
+                                        "{tag}: preecho prev"
+                                    );
                                     assert_eq!(
                                         p_m.prev_scale(),
                                         p_q.prev_scale(),
@@ -907,7 +933,7 @@ fn lfe_advance(
     short: bool,
     n_win: usize,
 ) -> (Vec<Vec<i32>>, Vec<Vec<i32>>) {
-    let mut preecho = PreEchoState::new(conf.pcm_quant_q31());
+    let mut preecho = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
     let mut spread: Vec<Vec<i32>> = (0..n_win).map(|_| vec![-54_321i32; active]).collect();
     let mut thr = thr_in;
     mirror_advance_thresholds(
@@ -1164,7 +1190,7 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
         (WindowSequence::Start, false),
         (WindowSequence::Long, true),
     ] {
-        let mut preecho = PreEchoState::new(&seed);
+        let mut preecho = FpePreEchoState::new_from_stored_pcm(&seed);
         let mut thr = vec![vec![i32::MAX; active]];
         let mut spread = vec![vec![-1i32; active]];
         let energies = vec![vec![0i32; active]];
@@ -1197,7 +1223,7 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
                 }
                 // Memorized pre-clamp; enabled by set_enabled(true).
                 assert_eq!(
-                    &preecho.prev()[..active],
+                    &preecho.prev_stored()[..active],
                     &post_floor[..],
                     "{tag}: memorized"
                 );
@@ -1207,7 +1233,11 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
             (WindowSequence::Stop, false) => {
                 // Reset BEFORE control: memorize-only, thresholds unclamped.
                 assert_eq!(thr[0], post_floor, "{tag}: memorize-only thresholds");
-                assert_eq!(&preecho.prev()[..active], &post_floor[..], "{tag}: prev");
+                assert_eq!(
+                    &preecho.prev_stored()[..active],
+                    &post_floor[..],
+                    "{tag}: prev"
+                );
                 assert_eq!(preecho.prev_scale(), 0, "{tag}: prev_scale");
                 assert!(preecho.is_enabled(), "{tag}: set_enabled ran");
             }
@@ -1226,7 +1256,7 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
                     assert_eq!(thr[0][b], want, "{tag} b{b}: clamp before reset");
                 }
                 assert!(
-                    (0..active).all(|b| preecho.prev()[b] == MAX_Q31),
+                    (0..active).all(|b| preecho.prev_stored()[b] == MAX_Q31),
                     "{tag}: prev wiped by the START reset"
                 );
                 assert_eq!(preecho.prev_scale(), 0, "{tag}: prev_scale");
@@ -1236,7 +1266,7 @@ fn m42_preecho_discipline_stop_before_start_after_and_set_enabled() {
                 // LFE: pre-echo block skipped, state untouched.
                 assert_eq!(thr[0], post_floor, "{tag}: no pre-echo clamping");
                 assert_eq!(
-                    &preecho.prev()[..active],
+                    &preecho.prev_stored()[..active],
                     &seed[..],
                     "{tag}: prev untouched"
                 );

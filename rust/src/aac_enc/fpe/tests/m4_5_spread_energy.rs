@@ -42,6 +42,7 @@ use super::super::output::fraction_to_stored;
 use super::super::thresholds::{spreading_max_f, test_hooks};
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
+use crate::aac_enc::fpe::thresholds::FpePreEchoState;
 use crate::aac_enc::thresholds::{spreading_max, PreEchoState};
 
 const Q31_DENOM: f64 = 2_147_483_648.0;
@@ -81,7 +82,7 @@ fn run_both_spread_lanes(
 ) -> (Vec<Vec<i32>>, Vec<Vec<i32>>) {
     use crate::aac_enc::fpe::thresholds::advance_thresholds as mirror;
     use crate::aac_enc::psy::advance_thresholds as q31;
-    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre_f = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
     let mut thr_f = vec![vec![1000i32; 64]; n_win];
     let mut thr_q = vec![vec![1000i32; 64]; n_win];
@@ -163,7 +164,7 @@ fn m45_dispatch_two_lane_call_accounting() {
     for (tag, cfg, active, is_short, seq, n_win, channels) in cases {
         let want = channels as u64 * n_win as u64;
         let energies = vec![vec![500i32; 64]; n_win];
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = vec![vec![1000i32; 64]; n_win];
         let mut spread = vec![vec![500i32; 64]; n_win];
         let _ = test_hooks::take_spreading_f_calls();
@@ -576,7 +577,7 @@ fn m45_spread_determinism_double_run() {
         })
         .collect();
     let run = || {
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = vec![vec![300i32; 64]; 1];
         let mut spread = vec![vec![300i32; 64]; 1];
         mirror(

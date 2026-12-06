@@ -452,7 +452,7 @@ fn float_init_multi_frame_state_propagation() {
     for ch in 0..s.channels {
         assert_i32_close(
             s.q31[ch].preecho_prev(),
-            s.fpe[ch].preecho_prev(),
+            &s.fpe[ch].preecho_prev(),
             &format!("final preecho ch{ch}"),
         );
         assert_eq!(

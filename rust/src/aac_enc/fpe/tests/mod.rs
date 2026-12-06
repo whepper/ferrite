@@ -425,7 +425,7 @@ fn assert_psy_state_eq(q31: &PsyChannel, fpe: &FpeChannel, tag: &str) {
     // PsyChannel's. Compare field-by-field.
     assert_i32_close(
         q31.preecho_prev(),
-        fpe.preecho_prev(),
+        &fpe.preecho_prev(),
         &format!("{tag} preecho.prev"),
     );
     assert_eq!(

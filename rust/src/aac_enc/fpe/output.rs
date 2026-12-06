@@ -55,13 +55,15 @@
 use crate::aac_enc::psy::{self, ChannelOutput, GroupedOutput};
 use crate::aac_enc::q31::calc_ld_data;
 use crate::aac_enc::sfb::{SfbConfig, THRESHOLD_LD_FLOOR};
-use crate::aac_enc::thresholds::PreEchoState;
+use super::thresholds::FpePreEchoState;
 
 /// Assemble one channel's output from the stored ints / f64 Ld handed in,
 /// then run the invariant guards.
 ///
 /// **M7.2 (FPE-7.2, OD-18):** the FPE module owns the assembly flow. The
 /// per-window values are already §7-boundary stored ints (M3–M7.1); the
+/// pre-echo readout comes from the persistent [`FpePreEchoState`] holder
+/// (its memorized pre-clamp fractions quantized once here); the
 /// short-block grouping **reuses the exact integer regroup**
 /// ([`psy::group_short_channel`], `nrgAddSaturate` window sums, grouped
 /// offsets, maxSfb, spectrum interleave) and the exact `calc_ld_data`
@@ -72,7 +74,7 @@ use crate::aac_enc::thresholds::PreEchoState;
 /// no arithmetic is introduced or changed here.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_channel(
-    preecho: &PreEchoState,
+    preecho: &FpePreEchoState,
     thr: &[Vec<i32>],
     en: &[Vec<i32>],
     eld_true: &[Vec<f64>],
@@ -92,7 +94,9 @@ pub(super) fn assemble_channel(
     // No extra boundary rounding here: the energies were already converted
     // by the orchestration (`fraction_to_stored`). The assembly mirrors
     // `psy::finish_channel` element for element, reusing its integer
-    // helpers, so the output is bit-identical.
+    // helpers, so the output is bit-identical. The pre-echo readout
+    // (`nm1`) is the single `05` §7 image of the persistent float holder's
+    // pre-clamp history, which is exactly the `nm1` lane Q31 exposes.
     let mut out = ChannelOutput {
         mdct_scale,
         final_shift,
@@ -102,7 +106,10 @@ pub(super) fn assemble_channel(
         energy_ld: eld_true.to_vec(),
         thresholds: thr.to_vec(),
         spread: spread.to_vec(),
-        nm1: preecho.prev()[..active].to_vec(),
+        nm1: preecho.prev_f()[..active]
+            .iter()
+            .map(|&v| fraction_to_stored(v))
+            .collect(),
         m_nm1: preecho.prev_scale(),
         calc_pre_echo: i32::from(preecho.is_enabled()),
         max_sfb_per_group: 0,

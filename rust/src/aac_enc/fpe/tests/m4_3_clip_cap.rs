@@ -57,7 +57,8 @@ use super::*;
 use crate::aac_enc::fpe::constants::MAXVAL_F;
 use crate::aac_enc::fpe::output::fraction_to_stored;
 use crate::aac_enc::fpe::thresholds::{
-    advance_thresholds as mirror_advance_thresholds, clip_cap_f, test_hooks, MAX_MDCT_SCALE,
+    advance_thresholds as mirror_advance_thresholds, clip_cap_f, test_hooks, FpePreEchoState,
+    MAX_MDCT_SCALE,
     MIN_MDCT_SCALE,
 };
 use crate::aac_enc::psy::advance_thresholds as q31_advance_thresholds;
@@ -482,7 +483,7 @@ fn m43_clip_dispatch_discriminating_input() {
     // post-floor value is max((cap >> 4), pcm >> es), es = 2m + 16 = 24.
     let thr_in = vec![vec![i32::MAX; active]];
     let energies = vec![vec![0i32; active]];
-    let mut preecho_m = PreEchoState::new(conf.pcm_quant_q31());
+    let mut preecho_m = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
     let mut thr_fpe = thr_in.clone();
     let mut spread_fpe: Vec<Vec<i32>> = vec![vec![-54_321i32; active]];
     mirror_advance_thresholds(
@@ -540,7 +541,7 @@ fn m43_clip_dispatch_discriminating_input() {
     //
     // Old assertion, retained verbatim:
     //   assert_eq!(t1, t2, "uncapped branch: zero delta");
-    let mut p1 = PreEchoState::new(conf.pcm_quant_q31());
+    let mut p1 = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
     let mut t1 = vec![vec![i32::MAX; active]];
     let mut s1 = vec![vec![-1i32; active]];
     mirror_advance_thresholds(
@@ -645,6 +646,27 @@ fn preecho_variant(kind: usize, seed: &[i32], active: usize) -> PreEchoState {
     }
 }
 
+/// FPE-side counterpart of [`preecho_variant`] on the persistent fraction
+/// holder (fraction restart of the same stored lanes, which is exact).
+fn fpe_preecho_variant(kind: usize, seed: &[i32], active: usize) -> FpePreEchoState {
+    let mut p = FpePreEchoState::new_from_stored_pcm(seed);
+    match kind {
+        0 => p,
+        1 => {
+            let mut t: Vec<f64> = band_pattern(2, active, 7, 99)
+                .iter()
+                .map(|&v| v as f64 / 2_147_483_648.0)
+                .collect();
+            p.control(&mut t, 0);
+            p
+        }
+        _ => {
+            p.reset_for_transition(active);
+            p
+        }
+    }
+}
+
 /// The mirror vs the Q31 composite on identical state over the
 /// window/sequence/LFE/scale/pattern matrix, under the M4.3 law:
 ///
@@ -723,7 +745,7 @@ fn m43_mirror_vs_q31_composite_the_clip_contribution_is_bounded() {
                                 let spread_in: Vec<Vec<i32>> =
                                     (0..n_win).map(|_| vec![-12_345i32; active]).collect();
                                 let seed = conf.pcm_quant_q31();
-                                let mut p_m = preecho_variant(preecho_kind, seed, active);
+                                let mut p_m = fpe_preecho_variant(preecho_kind, seed, active);
                                 let mut p_q = preecho_variant(preecho_kind, seed, active);
                                 let mut thr_m = thr_in.clone();
                                 let mut thr_q = thr_in.clone();
@@ -925,7 +947,7 @@ fn m43_clip_stage_leaves_inactive_bands_untouched() {
         // Poison above the cap at m = 12 (cap = 1907): if the clip stage
         // touched an inactive band it would store 1907 there and the
         // floor image would be 1907 >> 4 = 119, not 123456 >> 4 = 7716.
-        let mut preecho = PreEchoState::new(conf.pcm_quant_q31());
+        let mut preecho = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
         let mut thr: Vec<Vec<i32>> = (0..n_win).map(|_| vec![123_456i32; total]).collect();
         let mut spread: Vec<Vec<i32>> = (0..n_win).map(|_| vec![-234_567i32; total]).collect();
         let energies: Vec<Vec<i32>> = (0..n_win).map(|_| vec![0i32; total]).collect();
@@ -1001,7 +1023,7 @@ fn m43_clip_stage_input_is_the_stored_threshold_lane() {
     let conf = &tables.long_cfg;
     let active = conf.sfb_active();
     let run = |energies: Vec<Vec<i32>>| {
-        let mut preecho = PreEchoState::new(conf.pcm_quant_q31());
+        let mut preecho = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
         let mut thr = vec![vec![i32::MAX; active]];
         let mut spread = vec![vec![-1i32; active]];
         mirror_advance_thresholds(
@@ -1198,7 +1220,7 @@ fn m43_clip_stage_is_deterministic_across_runs() {
     let conf = &tables.long_cfg;
     let active = conf.sfb_active();
     let run = || {
-        let mut preecho = PreEchoState::new(conf.pcm_quant_q31());
+        let mut preecho = FpePreEchoState::new_from_stored_pcm(conf.pcm_quant_q31());
         let mut thr: Vec<Vec<i32>> = (0..1).map(|_| band_pattern(2, active, 0, 0xA1)).collect();
         let mut spread: Vec<Vec<i32>> = vec![vec![-1i32; active]];
         let energies: Vec<Vec<i32>> = (0..1).map(|_| band_pattern(2, active, 0, 0xB7)).collect();

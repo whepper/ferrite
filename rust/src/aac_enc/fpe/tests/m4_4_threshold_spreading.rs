@@ -58,6 +58,7 @@ use super::super::thresholds::{spreading_max_f, test_hooks};
 use super::audit::{ld_to_e, q31_tol_f, ChannelEnergyCtx, EnergyAudit, LdClass};
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::{BlockKind, SfbConfig, THRESHOLD_LD_FLOOR};
+use crate::aac_enc::fpe::thresholds::FpePreEchoState;
 use crate::aac_enc::thresholds::{spreading_max, PreEchoState};
 
 const Q31_DENOM: f64 = 2_147_483_648.0;
@@ -894,7 +895,7 @@ fn run_both_engines(
 ) -> (Vec<Vec<i32>>, Vec<Vec<i32>>, Vec<Vec<i32>>, Vec<Vec<i32>>) {
     use crate::aac_enc::fpe::thresholds::advance_thresholds as mirror;
     use crate::aac_enc::psy::advance_thresholds as q31;
-    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre_f = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
     let mut thr_f = vec![seed.to_vec(); n_win];
     let mut thr_q = vec![seed.to_vec(); n_win];
@@ -977,7 +978,7 @@ fn m44_dispatch_per_window_call_accounting() {
     ];
     for (tag, cfg, active, is_short, seq, n_win, channels, want) in cases {
         let seed = vec![1000i32; 64];
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = vec![seed.clone(); n_win];
         let mut spread = vec![vec![500i32; 64]; n_win];
         let energies = vec![vec![500i32; 64]; n_win];
@@ -1109,6 +1110,19 @@ fn m44_dispatch_mirror_case_b_single_step() {
 /// `fraction_to_stored(st/16)` rounds to nearest — **6** — at the single
 /// `05` §7 boundary (Q31 truncation vs FPE round). Old assertion, retained
 /// verbatim: `assert_eq!(tf[0][10], 5, "Case C band 10 masked by the floor (FPE)");`
+///
+/// **C1 seam-cleanup re-record (owner disposition, 2026-12-06 — the project
+/// conversation instruction "I follow your recommendations here", recorded
+/// per the OD-4 precedent).** Band 10's +1 was itself an artefact of the
+/// **intermediate** re-quantization: the post-spreading store rounded the
+/// lane to `st` with `st mod 16 ≥ 8`, and the floor then rounded
+/// `st/16` up. With one boundary per band the floor sees the continuous
+/// lane value, whose `/16` rounds to **5** — the same stored value as the
+/// Q31 `>> 4` — so the band-level `+1` no longer exists; band 11 keeps the
+/// FPE/Q31 discrimination (63 vs 62) that this case exists to prove. Old
+/// assertions, retained verbatim:
+/// `assert_eq!(tf[0][10], 6, "Case C band 10 FPE: round(st/16) at the §7 boundary, st mod 16 >= 8 (old 5)");`
+/// `assert_eq!(tf[0][10] - tq[0][10], 1, "Case C band 10: exactly +1");`
 #[test]
 fn m44_dispatch_mirror_case_c_short() {
     let cfg = SfbConfig::new(48000, BlockKind::Short, 96000, 19293, true, true).unwrap();
@@ -1118,15 +1132,22 @@ fn m44_dispatch_mirror_case_c_short() {
     let (tf, tq, _, _) = run_both_engines(&cfg, 13, 4, true, WindowSequence::Short, 1, &seed, true);
     assert_eq!(tf[0][11], 63, "Case C FPE band 11 post-floor");
     assert_eq!(tq[0][11], 62, "Case C Q31 band 11 post-floor");
+    assert_ne!(
+        tf[0][11], tq[0][11],
+        "Case C: the float call site still diverges from Q31 on values"
+    );
     assert_eq!(
-        tf[0][10], 6,
-        "Case C band 10 FPE: round(st/16) at the §7 boundary, st mod 16 >= 8 (old 5)"
+        tf[0][10], 5,
+        "Case C band 10 FPE: round(continuous/16) at the single §7 boundary (old 6)"
     );
     assert_eq!(
         tq[0][10], 5,
         "Case C band 10 Q31: st>>4 truncation (unchanged)"
     );
-    assert_eq!(tf[0][10] - tq[0][10], 1, "Case C band 10: exactly +1");
+    assert_eq!(
+        tf[0][10], tq[0][10],
+        "Case C band 10: the intermediate-rounding +1 is gone (old delta 1)"
+    );
     assert_eq!(tf[0][12], 63);
     assert_eq!(tq[0][12], 63);
 }
@@ -1471,7 +1492,8 @@ fn m44_mirror_characterization_matrix_realized_maxima() {
                                 for is_lfe in [false, true] {
                                     let mut seed = matrix_pattern(pat, active, clip_stored);
                                     seed.resize(total, 0);
-                                    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+                                    let mut pre_f =
+                                        FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
                                     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
                                     // Pre-echo variants: 0 = fresh, 1 = driven
                                     // (one prior frame at the same scale and
@@ -1625,7 +1647,7 @@ fn m44_integration_multi_frame_accounting_exact() {
     use crate::aac_enc::fpe::thresholds::advance_thresholds as mirror;
     let cfg = SfbConfig::new(48000, BlockKind::Long, 96000, 19293, true, true).unwrap();
     let active = 10;
-    let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut thr = vec![vec![1000i32; 64]; 1];
     let mut spread = vec![vec![500i32; 64]; 1];
     let energies = vec![vec![500i32; 64]; 1];
@@ -1660,7 +1682,7 @@ fn m44_integration_input_provenance_and_inactive_tail() {
     let cfg = SfbConfig::new(48000, BlockKind::Long, 96000, 19293, true, true).unwrap();
     let active = 10;
     let total = 64;
-    let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut thr = vec![vec![0i32; total]; 1];
     for b in 0..total {
         thr[0][b] = if b < active { 5000 } else { -12345 };
@@ -1715,7 +1737,7 @@ fn m44_integration_deterministic_double_run() {
     let active = 20;
     let seed: Vec<i32> = (0..64).map(|i| (i as i32 * 7919 + 13) % 5000).collect();
     let run = || {
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = vec![seed.clone()];
         let mut spread = vec![vec![300i32; 64]];
         let en = vec![vec![300i32; 64]];

@@ -10,21 +10,26 @@
 //! advance mirror (`fpe::thresholds::advance_thresholds`) — the Q31
 //! `thresholds::PreEchoState::control` delegation, the last Q31 value
 //! delegation in the mirror — by the FPE-native float kernel
-//! `FpePreEchoState::control` driven through `preecho_control_f`:
-//! fraction restart of the stored post-floor thresholds (`T_f[b] =
-//! thr[b]/2^31`, exact image; every i32 is exact in f64 and the `/2^31`
-//! exponent shift rounds nowhere), exact `2f64.powi` scale alignment, both
+//! `FpePreEchoState::control`: exact `2f64.powi` scale alignment, both
 //! m_nm1 branches (including the `T_f·2^(−(scaling+1)) > cap_f` shift
 //! branch — an **exact f64 comparison** where the Q31 kernel compares the
-//! arithmetic-shift-truncated value), the `MIN_REMAINING_F` floor,
-//! memorize **pre-clamp**, and one `fraction_to_stored` boundary per band at
-//! the stored write (round-to-nearest). The Q31 `PreEchoState` parameter
-//! remains the persistent state holder (the nm1 readout lane of
-//! `psy::finish_channel`) and is advanced in lockstep by
-//! `preecho_control_f`; every memorized image is the fraction image of a
-//! stored i32 (`05` §1.3), so the round trip is lossless and
-//! nm1/m_nm1/calc_pre_echo stay exact. These tests are additive and
-//! test-only; no tolerance, gate, pin or quarantine entry is touched.
+//! arithmetic-shift-truncated value), the `MIN_REMAINING_F` floor, and
+//! memorize **pre-clamp**.
+//!
+//! **Seam cleanup (C1/C2, after the M6 acceptance):** `FpePreEchoState` is now
+//! the **persistent** per-channel holder (`FpeChannel.preecho`) and its
+//! `control` runs directly on the window's continuous f64 lane (no fraction
+//! restart, no per-call `Vec`, no lane clone), while the whole threshold chain
+//! quantizes once per band at the `05` §7 boundary. The standalone
+//! stored-lane assertions below therefore convert in/out around each kernel
+//! call (`fpe_control_stored`), and the memory assertions compare the stored
+//! `05` §7 image of the holder history (`prev_stored`). The mirror-level
+//! expectations that depended on the old lockstep wiring (state exactness
+//! against the Q31 composite, the byte/evidence pins, the divergence census)
+//! move with the seam removal; those movements are recorded as a
+//! stop-condition finding for owner disposition and are **not** rebaselined
+//! here. These tests are additive and test-only; no tolerance, gate, pin or
+//! quarantine entry is touched.
 //!
 //! Design lessons carried from the M4.4 Gate 10 review (1 December 2026) and
 //! the M5 falsification addendum:
@@ -56,14 +61,16 @@
 use super::super::constants::MIN_REMAINING_F;
 use super::super::output::fraction_to_stored;
 use super::super::thresholds::{
-    advance_thresholds as mirror_advance_thresholds, test_hooks, FpePreEchoState,
+    advance_thresholds as mirror_advance_thresholds, clip_cap_f, spreading_max_f, test_hooks,
+    FpePreEchoState,
 };
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::psy::advance_thresholds as q31_advance_thresholds;
 use crate::aac_enc::q31::{fmult_sgl, shift_int};
 use crate::aac_enc::sfb::{BlockKind, SfbConfig, CLIP_ENERGY_Q31};
+use crate::aac_enc::fpe::FpeChannel;
 use crate::aac_enc::thresholds::{
-    clip_cap, PreEchoState, MAX_INCREASE, MAX_Q31, MIN_REMAINING_Q15,
+    clip_cap, PreEchoState, MAX_INCREASE, MAX_Q31, MIN_REMAINING_Q15, PCM_QUANT_THR_SCALE,
 };
 
 const Q31_DENOM: f64 = 2_147_483_648.0;
@@ -79,9 +86,9 @@ fn run_both_advance(
     thr_in: &[Vec<i32>],
     energies: &[Vec<i32>],
     is_lfe: bool,
-) -> (Vec<Vec<i32>>, Vec<Vec<i32>>, PreEchoState, PreEchoState) {
+) -> (Vec<Vec<i32>>, Vec<Vec<i32>>, FpePreEchoState, PreEchoState) {
     let n_win = thr_in.len();
-    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre_f = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
     let mut thr_f = thr_in.to_vec();
     let mut thr_q = thr_in.to_vec();
@@ -119,6 +126,17 @@ fn hand_control_band(p_f: f64, c: i32, prev_scale: i32, m: i32, enabled: bool) -
             out = cap_f * 2f64.powi(scaling + 1);
         }
         (fraction_to_stored(out.max(floor_f)), t_f, m)
+    }
+}
+
+/// Drive the float kernel from a stored lane and return its stored `05` §7
+/// image: `FpePreEchoState::control` works on the continuous f64 lane, so
+/// the standalone (stored-input) tests convert in and out around the call.
+fn fpe_control_stored(state: &mut FpePreEchoState, thr: &mut [i32], m: i32) {
+    let mut lane: Vec<f64> = thr.iter().map(|&v| v as f64 / Q31_DENOM).collect();
+    state.control(&mut lane, m);
+    for (t, &v) in thr.iter_mut().zip(lane.iter()) {
+        *t = fraction_to_stored(v);
     }
 }
 
@@ -176,7 +194,7 @@ fn m6_dispatch_pre_echo_lane_call_accounting() {
         let want = channels as u64 * n_win as u64;
         let thr_in: Vec<Vec<i32>> = (0..n_win).map(|w| pattern(1, active, w, 0xA1)).collect();
         let energies: Vec<Vec<i32>> = (0..n_win).map(|w| pattern(0, active, w, 0xB7)).collect();
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut thr = thr_in.clone();
         let mut spread = vec![vec![500i32; active]; n_win];
         let _ = test_hooks::take_advance_calls();
@@ -225,7 +243,7 @@ fn m6_dispatch_pre_echo_lane_call_accounting() {
     let active = cfg.sfb_active();
     let thr_in: Vec<Vec<i32>> = vec![pattern(1, active, 0, 0xC3)];
     let energies: Vec<Vec<i32>> = vec![pattern(0, active, 0, 0xD5)];
-    let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut thr = thr_in.clone();
     let mut spread = vec![vec![500i32; active]; 1];
     let _ = test_hooks::take_advance_calls();
@@ -416,7 +434,7 @@ fn m6_value_level_delegation_discriminability_exact_stored_values() {
             let mut q31 = PreEchoState::new(cfg.pcm_quant_q31());
             let mut tf = vec![t; active];
             let mut tq = vec![t; active];
-            fpe.control(&mut tf, m);
+            fpe_control_stored(&mut fpe, &mut tf, m);
             q31.control(&mut tq, m);
             // boundary case: FPE exactly +1 above Q31 on band 0.
             if tf[0] == tq[0] + 1 {
@@ -440,7 +458,7 @@ fn m6_value_level_delegation_discriminability_exact_stored_values() {
     let mut q31 = PreEchoState::new(cfg.pcm_quant_q31());
     let mut tf = vec![t; active];
     let mut tq = vec![t; active];
-    fpe.control(&mut tf, m);
+    fpe_control_stored(&mut fpe, &mut tf, m);
     q31.control(&mut tq, m);
     assert_eq!(
         tf[0], fpe_val,
@@ -506,7 +524,7 @@ fn m6_disabled_path_memorize_only() {
         let thr_in = pattern(4, active, 3, 0x51);
         let mut tf = thr_in.clone();
         let mut tq = thr_in.clone();
-        fpe.control(&mut tf, m);
+        fpe_control_stored(&mut fpe, &mut tf, m);
         q31.control(&mut tq, m);
         assert_eq!(tf, thr_in, "m={m}: FPE disabled path leaves thr untouched");
         assert_eq!(tq, thr_in, "m={m}: Q31 disabled path leaves thr untouched");
@@ -553,7 +571,7 @@ fn m6_first_frame_behavior_from_init_both_branches() {
         let thr_in = pattern(2, active, 0, 0x77);
         let mut tf = thr_in.clone();
         let mut tq = thr_in.clone();
-        fpe.control(&mut tf, m);
+        fpe_control_stored(&mut fpe, &mut tf, m);
         q31.control(&mut tq, m);
         for b in 0..active {
             let (want, mem, scale) = hand_control_band(pcm_f[b], thr_in[b], 8, m, true);
@@ -607,7 +625,7 @@ fn m6_memorization_across_frames_and_scale_change_both_branches() {
         let mut tq = thr_in.clone();
         let prev_f_before: Vec<f64> = fpe.prev_f().to_vec();
         let prev_scale_before = fpe.prev_scale();
-        fpe.control(&mut tf, m);
+        fpe_control_stored(&mut fpe, &mut tf, m);
         q31.control(&mut tq, m);
         for b in 0..active {
             // Hand §6.5 law from the OLD float history (independent restatement).
@@ -677,7 +695,7 @@ fn m6_clamp_law_against_q31_kernel_m_seed_sweep() {
             let thr_in = pattern(kind, active, 0, (0x90i64 + m as i64) as usize);
             let mut tf = thr_in.clone();
             let mut tq = thr_in.clone();
-            fpe.control(&mut tf, m);
+            fpe_control_stored(&mut fpe, &mut tf, m);
             q31.control(&mut tq, m);
             for b in 0..active {
                 let (want, _, _) = hand_control_band(pcm_f[b], thr_in[b], 8, m, true);
@@ -719,7 +737,7 @@ fn m6_nm1_readout_quantization_at_s7_boundary() {
     let mut fpe = FpePreEchoState::new(pcm_f);
     let thr_in = pattern(1, active, 0, 0x11);
     let mut tf = thr_in.clone();
-    fpe.control(&mut tf, 8);
+    fpe_control_stored(&mut fpe, &mut tf, 8);
     for b in 0..active {
         let nm1 = fraction_to_stored(fpe.prev_f()[b]);
         // prev_f is the exact image of thr_in[b], so the readout is exact.
@@ -740,7 +758,7 @@ fn m6_nm1_readout_quantization_at_s7_boundary() {
             let tin = pattern(kind, active, 1, (0x22i64 + m as i64) as usize);
             let mut tfx = tin.clone();
             let mut tqx = tin.clone();
-            f.control(&mut tfx, m);
+            fpe_control_stored(&mut f, &mut tfx, m);
             q.control(&mut tqx, m);
             for b in 0..active {
                 if tfx[b] == tqx[b] + 1 {
@@ -799,12 +817,12 @@ fn m6_lfe_skip_leaves_state_and_lane_untouched() {
         "LFE: pre-echo lane not entered"
     );
     assert_eq!(
-        &pre_f.prev()[..cfg.pcm_quant_q31().len()],
+        &pre_f.prev_stored()[..cfg.pcm_quant_q31().len()],
         cfg.pcm_quant_q31(),
         "LFE: holder prev untouched (init floors)"
     );
     assert!(
-        pre_f.prev()[cfg.pcm_quant_q31().len()..]
+        pre_f.prev_stored()[cfg.pcm_quant_q31().len()..]
             .iter()
             .all(|&v| v == 0),
         "LFE: tail zeros"
@@ -862,7 +880,7 @@ fn m6_discipline_stop_before_start_after_set_enabled_float() {
         );
         let prev_exact = is_lfe || seq == WindowSequence::Start;
         for b in 0..active {
-            let d = (pre_f.prev()[b] as i64 - pre_q.prev()[b] as i64).abs();
+            let d = (pre_f.prev_stored()[b] as i64 - pre_q.prev()[b] as i64).abs();
             if prev_exact {
                 assert_eq!(d, 0, "{tag}: holder prev exact (b{b})");
             } else {
@@ -883,7 +901,7 @@ fn m6_discipline_stop_before_start_after_set_enabled_float() {
                 assert!(!pre_f.is_enabled(), "{tag}: disabled by the START reset");
                 assert_eq!(pre_f.prev_scale(), 0, "{tag}: prev_scale wiped to 0");
                 assert!(
-                    (0..active).all(|b| pre_f.prev()[b] == MAX_Q31),
+                    (0..active).all(|b| pre_f.prev_stored()[b] == MAX_Q31),
                     "{tag}: prev wiped to MAX"
                 );
             }
@@ -897,7 +915,7 @@ fn m6_discipline_stop_before_start_after_set_enabled_float() {
                 assert_eq!(pre_f.prev_scale(), 8, "{tag}: prev_scale untouched");
                 assert!(pre_f.is_enabled(), "{tag}: enabled untouched");
                 assert_eq!(
-                    &pre_f.prev()[..cfg.pcm_quant_q31().len()],
+                    &pre_f.prev_stored()[..cfg.pcm_quant_q31().len()],
                     cfg.pcm_quant_q31(),
                     "{tag}: prev untouched"
                 );
@@ -940,7 +958,7 @@ fn m6_memorization_across_frames_mirror_state_exact() {
         (12, WindowSequence::Start, 2),
         (5, WindowSequence::Long, 3),
     ];
-    let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+    let mut pre_f = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
     let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
     for (f, &(m, seq, kind)) in plan.iter().enumerate() {
         let short = seq == WindowSequence::Short;
@@ -972,7 +990,7 @@ fn m6_memorization_across_frames_mirror_state_exact() {
             "f{f}: enabled exact"
         );
         for b in 0..active {
-            let d = (pre_f.prev()[b] as i64 - pre_q.prev()[b] as i64).abs();
+            let d = (pre_f.prev_stored()[b] as i64 - pre_q.prev()[b] as i64).abs();
             assert!(
                 d <= 1,
                 "f{f}: holder prev within the M5 floor image (b{b}, d={d})"
@@ -1011,7 +1029,7 @@ fn m6_determinism_double_run() {
         (5, WindowSequence::Start, 4),
     ];
     let run = || {
-        let mut pre = PreEchoState::new(cfg.pcm_quant_q31());
+        let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
         let mut out = Vec::new();
         for (f, &(m, seq, kind)) in plan.iter().enumerate() {
             let short = seq == WindowSequence::Short;
@@ -1039,7 +1057,7 @@ fn m6_determinism_double_run() {
             out.push((
                 thr,
                 spread,
-                pre.prev().to_vec(),
+                pre.prev_stored().to_vec(),
                 pre.prev_scale(),
                 pre.is_enabled(),
             ));
@@ -1093,12 +1111,13 @@ fn m6_characterization_matrix_frame_sweep_realized_maxima() {
                                 .collect();
                             let energies: Vec<Vec<i32>> =
                                 (0..n_win).map(|w| pattern(0, active, w, 0xD0)).collect();
-                            let mut pre_f = PreEchoState::new(cfg.pcm_quant_q31());
+                            let mut pre_f =
+                                FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
                             let mut pre_q = PreEchoState::new(cfg.pcm_quant_q31());
                             if thr_kind == 4 {
                                 // driven state: one control on both engines first
                                 let mut d = pattern(2, active, 9, 0xE0);
-                                pre_f.control(&mut d, 8);
+                                fpe_control_stored(&mut pre_f, &mut d, 8);
                                 pre_q.control(&mut d, 8);
                             }
                             let mut thr_f = thr_in.clone();
@@ -1120,7 +1139,7 @@ fn m6_characterization_matrix_frame_sweep_realized_maxima() {
                             assert_eq!(pre_f.is_enabled(), pre_q.is_enabled());
                             let prev_exact = is_lfe || seq == WindowSequence::Start;
                             for b in 0..active {
-                                let d = (pre_f.prev()[b] as i64 - pre_q.prev()[b] as i64).abs();
+                                let d = (pre_f.prev_stored()[b] as i64 - pre_q.prev()[b] as i64).abs();
                                 if prev_exact {
                                     assert_eq!(d, 0, "state prev exact (b{b})");
                                 } else {
@@ -1234,4 +1253,173 @@ fn m6_characterization_matrix_frame_sweep_realized_maxima() {
         "M6 matrix: {cases_run} cases, coverage {coverage:?}, max round delta {max_round_delta}, flip cases {flip_cases}, max flip |Δ| {max_flip_delta}"
     );
     println!("M6 pinned §7 boundary case: {tag}: FPE {fpe_v} vs Q31 {q31_v} (Δ+1)");
+}
+
+// ---------------------------------------------------------------------------
+// Seam cleanup (C1 single boundary quantization, C2 persistent float holder)
+// ---------------------------------------------------------------------------
+
+/// **C2 (persistent `FpePreEchoState`) — zero per-call state allocation:** the
+/// holder's history buffer is allocated once at channel construction and
+/// rewritten in place by every advance, so no `Vec` is built per call. Before
+/// the seam cleanup each call rebuilt the float holder (`from_stored`
+/// `collect`) and cloned the window lane (`thr.to_vec()`), so the buffer
+/// address changed every frame.
+#[test]
+fn m6_seam_cleanup_holder_buffer_persistent_across_frames() {
+    let cfg = SfbConfig::new(48000, BlockKind::Long, 96000, 19293, true, true).unwrap();
+    let active = cfg.sfb_active();
+    let mut ch = FpeChannel::new(cfg.pcm_quant_q31());
+    let ptr = ch.preecho.prev_f().as_ptr();
+    let len = ch.preecho.prev_f().len();
+    assert_eq!(len, 51, "MAX_SFB history length");
+    let thr_in: Vec<Vec<i32>> = vec![(0..active).map(|b| 1_000 * (b as i32 + 1)).collect()];
+    let energies: Vec<Vec<i32>> = vec![vec![0i32; active]];
+    for f in 0..8i32 {
+        let mut thr = thr_in.clone();
+        let mut spread = vec![vec![0i32; active]];
+        mirror_advance_thresholds(
+            &mut ch.preecho,
+            &mut thr,
+            &mut spread,
+            &energies,
+            &cfg,
+            active,
+            (f % 18) - 3,
+            false,
+            WindowSequence::Long,
+            false,
+        );
+        assert_eq!(
+            ch.preecho.prev_f().as_ptr(),
+            ptr,
+            "frame {f}: the holder buffer must never be rebuilt"
+        );
+        assert_eq!(ch.preecho.prev_f().len(), len, "frame {f}");
+    }
+}
+
+/// **C1 (single boundary quantization) — one `fraction_to_stored` per band:**
+/// with the pre-echo block skipped (LFE) the threshold lane runs clip →
+/// threshold spreading → PCM floor on one continuous f64 lane, so the stored
+/// value is the single `05` §7 image of the final fraction. The reference
+/// below rebuilds that lane from the documented kernels and asserts exact
+/// equality; the removed per-stage re-quantization (a boundary round after
+/// the clip and after the spreading stage) is computed alongside, and at
+/// least one band in the sweep must differ — otherwise the test is vacuous
+/// and would not notice a reintroduced intermediate boundary.
+#[test]
+fn m6_seam_cleanup_single_boundary_quantization_per_band() {
+    let long = SfbConfig::new(48000, BlockKind::Long, 96000, 19293, true, true).unwrap();
+    let short = SfbConfig::new(48000, BlockKind::Short, 96000, 19293, true, true).unwrap();
+    let mut bands = 0usize;
+    let mut differing = 0usize;
+    for (cfg, is_short) in [(&long, false), (&short, true)] {
+        let active = cfg.sfb_active();
+        let pcm_f = cfg.pcm_quant();
+        let (mask_hi, mask_lo) = cfg.mask_factors();
+        let thr_in: Vec<i32> = (0..active)
+            .map(|b| {
+                if b % 5 == 0 {
+                    i32::MAX
+                } else {
+                    1_000 * (b as i32 + 1)
+                }
+            })
+            .collect();
+        for m in -3i32..=17 {
+            let cap_f = clip_cap_f(cfg.clip_energy(), m, is_short);
+            let mut es = 2 * m + PCM_QUANT_THR_SCALE;
+            let floor_scale = if es >= 0 {
+                es = es.min(31);
+                2f64.powi(-es)
+            } else {
+                es = (-es).min(31);
+                2f64.powi(es)
+            };
+            let mut pre = FpePreEchoState::new_from_stored_pcm(cfg.pcm_quant_q31());
+            let mut thr = vec![thr_in.clone()];
+            let mut spread = vec![vec![0i32; active]];
+            let energies = vec![vec![0i32; active]];
+            mirror_advance_thresholds(
+                &mut pre,
+                &mut thr,
+                &mut spread,
+                &energies,
+                cfg,
+                active,
+                m,
+                is_short,
+                WindowSequence::Long,
+                true,
+            );
+
+            let mut lane: Vec<f64> = thr_in.iter().map(|&v| v as f64 / Q31_DENOM).collect();
+            for v in lane.iter_mut() {
+                *v = v.min(cap_f);
+            }
+            spreading_max_f(active, mask_lo, mask_hi, &mut lane);
+            let post_spread = lane.clone();
+            for (b, v) in lane.iter_mut().enumerate() {
+                *v = (*v / 16.0).max(pcm_f[b] * floor_scale);
+            }
+            for (b, &v) in lane.iter().enumerate() {
+                let want = fraction_to_stored(v);
+                let two_boundary = fraction_to_stored(
+                    ((fraction_to_stored(post_spread[b]) as f64 / Q31_DENOM) / 16.0)
+                        .max(pcm_f[b] * floor_scale),
+                );
+                assert_eq!(
+                    thr[0][b], want,
+                    "m={m} short={is_short} b{b}: single §7 boundary image of the continuous lane"
+                );
+                if want != two_boundary {
+                    differing += 1;
+                }
+                bands += 1;
+            }
+        }
+    }
+    assert!(bands > 0, "non-vacuity: sweep size");
+    assert!(
+        differing > 0,
+        "non-vacuity: the removed per-stage re-quantization must move at least one band"
+    );
+}
+
+/// **C2 (pre-clamp memory in representable form):** `control` memorizes the
+/// stored `05` §7 image of the pre-clamp lane value, so the history is always
+/// exactly representable in the stored lane and the scale-aligned cap term
+/// stays inside the derived `q31_tol` envelope (2026-12-06 disposition: a
+/// raw continuous history amplified a sub-LSB cap difference by
+/// `2^(scaling+1)` and breached that envelope on real corpus frames).
+/// The nm1 readout is that same image, i.e. exact.
+#[test]
+fn m6_seam_cleanup_memorizes_representable_pre_clamp_value() {
+    let cfg = SfbConfig::new(48000, BlockKind::Long, 96000, 19293, true, true).unwrap();
+    let mut fpe = FpePreEchoState::new(cfg.pcm_quant());
+    let half_lsb = 0.5 / Q31_DENOM;
+    let mut lane: Vec<f64> = (0..8)
+        .map(|b| (1000 + b as i32) as f64 / Q31_DENOM + half_lsb)
+        .collect();
+    let pre_clamp = lane.clone();
+    fpe.control(&mut lane, 8);
+    for b in 0..8 {
+        let image = fraction_to_stored(pre_clamp[b]) as f64 / Q31_DENOM;
+        assert_eq!(
+            fpe.prev_f()[b].to_bits(),
+            image.to_bits(),
+            "b{b}: prev_f holds the \u{00a7}7 image of the pre-clamp value"
+        );
+        assert_ne!(
+            fpe.prev_f()[b].to_bits(),
+            pre_clamp[b].to_bits(),
+            "b{b}: the memorized value is not the raw sub-LSB lane fraction"
+        );
+        assert_eq!(
+            fpe.prev_stored()[b],
+            fraction_to_stored(pre_clamp[b]),
+            "b{b}: nm1 readout is exact on the memorized image"
+        );
+    }
 }
