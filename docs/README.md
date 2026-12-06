@@ -35,6 +35,13 @@ decisions were reached, not as current normative guidance.
   source-provenance inventory for the Rust codec port: upstream
   comparisons, evidence, and unresolved gaps (evidence record, not
   normative guidance).
+- [Stage 2 — measurement baseline and bounded artifact
+  investigation](aac-enc-stage2-measurement-and-artifact-plan.md) —
+  DRAFT PLAN FOR REVIEW (not owner-accepted, no implementation
+  authorized): verified call graph of which encoder decisions FPE
+  arithmetic can move, WP-A measurement baseline and decision-flip
+  instrumentation, and the conditional WP-B artifact-fix protocol with
+  pre-registered kill rules.
 
 ### Encoder investigations (evidence)
 

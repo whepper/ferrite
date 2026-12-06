@@ -332,6 +332,27 @@ claim.
 | Production implementation (merged) | [../../rust/src/aac_enc/fpe/thresholds.rs](../../rust/src/aac_enc/fpe/thresholds.rs) | **IMPLEMENTATION** — C1 single boundary in `advance_thresholds`; `&mut [f64]` `apply_pcm_floor_f` / `FpePreEchoState::control`; `stored_image_f`; `preecho_control_f` deleted. Companions: [mod.rs](../../rust/src/aac_enc/fpe/mod.rs) (persistent holder), [output.rs](../../rust/src/aac_enc/fpe/output.rs) (`nm1`/`m_nm1`/`calc_pre_echo` from the holder). |
 | Monitor script (observed values re-recorded) | [../../.github/scripts/ci-baseline-monitor.sh](../../.github/scripts/ci-baseline-monitor.sh) | **IMPLEMENTATION** — four observed (left) values re-recorded under the OD-27 dated history block; pinned (right) values untouched. |
 
+## Stage 2 — measurement baseline and bounded artifact investigation (draft plan, 2026-12-06)
+
+**DRAFT FOR REVIEW — NOT OWNER-ACCEPTED, NO IMPLEMENTATION AUTHORIZED.**
+Registered in response to the owner's Stage-2 direction following OD-27. The
+plan keeps the hybrid FPE/Q31 architecture; it contains no new float
+migration and no model change. Its §1 records a call-graph verification
+against `main @ ec842a2`: block switching and MDCT representation decisions
+are upstream of / decoupled from the FPE value lane (ADR-0005) and cannot be
+moved by FPE arithmetic; TNS, IS/MS, S2 VBR adaptation, PE and the S4
+scalefactor search consume FPE products and are the only movable decision
+classes. WP-A freezes the Q31/FPE/C-oracle comparison matrix and adds a
+decision-flip tracer with a payload-survival rule; WP-B is a conditional,
+time-boxed artifact-fix protocol with pre-registered kill rules (2 %
+payload-bit efficiency screen; two held-out items; one change, one
+attributable outcome). No gate, milestone, or authorization is changed by
+this registration.
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| Stage 2 draft plan | [../aac-enc-stage2-measurement-and-artifact-plan.md](../aac-enc-stage2-measurement-and-artifact-plan.md) | **DRAFT — FOR OWNER REVIEW** — not owner-accepted, no implementation authorized; call-graph evidence verified against `main @ ec842a2`. |
+
 ## Canonical structure for new M4 artifacts
 
 Use this structure for new material unless a milestone already has a deliberate, documented convention:
