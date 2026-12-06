@@ -1,6 +1,6 @@
 # FPE Project Status
 
-**Status date:** 2026-12-03
+**Status date:** 2026-12-06
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
@@ -184,11 +184,11 @@ A proposed planning-only work plan is registered at [assessment/M4.4-evidence-wo
 
 ## Disposition ledger — retrospective numbering (recorded 2 December 2026)
 
-Three owner dispositions were granted by **explicit owner statement in the project conversation
-without a number being assigned at the time**. They are numbered retroactively here so that the
-historical record (which cites them descriptively) and the numbered decisions resolve to the same
-authority mechanism — the OD-4 precedent: an explicit owner statement in the project conversation,
-bounded by a merged request or by the recorded scope, recorded in this repository.
+The owner dispositions listed below were granted by **explicit owner statement in the project
+conversation without a number being assigned at the time**. They are numbered retroactively here so
+that the historical record (which cites them descriptively) and the numbered decisions resolve to
+the same authority mechanism — the OD-4 precedent: an explicit owner statement in the project
+conversation, bounded by a merged request or by the recorded scope, recorded in this repository.
 
 | ID | Disposition | Granted | Authority / provenance | Where it landed |
 |---|---|---|---|---|
@@ -197,10 +197,13 @@ bounded by a merged request or by the recorded scope, recorded in this repositor
 | **OD-9** | **Post-M6 independent-review remediation** (test and documentation only): the 18 compound-row mechanism strings in `tests/audit.rs` corrected to the audited T values with the pre-correction strings retained verbatim, the frame-sweep `max_round_delta` pinned at `<= 2`, the report §10 per-row verification claim corrected by dated addendum, and this ledger plus the review registration. | **2 December 2026** | Explicit owner statement in the project conversation (granted in the project conversation; recorded per the OD-4 precedent), scoped to the **accepted findings** of the post-M6 independent review (Muse 1.3 via OpenCode, read-only, 2026-12-02). | Branch `docs/fpe-m6-review-remediation` from `origin/main @ 14f1121` (the squash of PR #32); [M6 report addendum](assessment/M6-preecho-state-implementation-report-addendum-2026-12-02.md); [post-M6 independent review](assessment/post-M6-independent-review-2026-12-02.md). |
 | **OD-10** | **Post-M6 bundle phase 2 — objective quality metrics** (measurement and archive only): measure FPE vs Q31 at matched operating points on the existing differential corpus, archive the raw evidence in the private workbench, and register a metrics report; public Ferrite read-only except that registration. | **2 December 2026** | Explicit owner statement in the project conversation, **same authority mechanism as OD-4–OD-9 and S1–S5** (recorded per the OD-4 precedent). Bounded by the recorded scope: Q31 stays the production default; no production/test/pin/monitor/tolerance/CI change; the four untracked WP1/WP2 reports untouched; no reset/clean/force-checkout/stash; conflicts presented to the owner. | Branch `docs/fpe-od10-metrics-registration` from `origin/main @ 14f1121` (OD-9 remediation tip `737373c`); [metrics report](evidence/post-m6/FPE-OD10-objective-metrics-report-2026-12-02.md); private workbench batch 4 (`archive/od10-post-m6-metrics-2026-12-02`). |
 | **OD-11** | **Post-M6 bundle phase 3 — controlled listening test PREPARATION** (pre-registered ABX protocol, ABX file sets, harness, sealed key; **no listener trials run, no results analyzed**): public Ferrite read-only except the docs-only registration (branch + PR, not merged by the implementing agent); preparation artifacts in the private workbench; Q31 stays the production default; no production/test/pin/monitor/tolerance/CI change; the four untracked WP1/WP2 reports untouched; no reset/clean/force-checkout/stash; conflicts presented to the owner. | **2 December 2026** | Explicit owner statement in the project conversation (the owner's OD-11 tasking message: "Post-M6 bundle phase 3, controlled listening test, preparation under OD-11 (granted in the project conversation; record it per the OD-4 precedent citing that explicit owner statement)"), **same authority mechanism as OD-4–OD-10 and S1–S5** (recorded per the OD-4 precedent). | Branch `docs/fpe-od11-listening-registration` from `origin/main @ 4c784a3`; [listening-test protocol](evidence/post-m6/FPE-OD11-listening-test-protocol-2026-12-02.md); private workbench batch 5 (`archive/od11-post-m6-listening-prep-2026-12-02`). |
+| **OD-27** | **FPE seam cleanup C1/C2 disposition** (movement disposition + numeric ratification): re-record the residual R2.2 baseline-monitor **observed** values and the single `m4_4` Case C band-level assertion produced by single-boundary quantization (old values retained verbatim), and ratify the C1 single-boundary chain / C2 persistent `FpePreEchoState` **together with** the representable stored-`05` §7 pre-echo history (`stored_image_f`) in place of the brief's raw continuous `prev_f`. Unnumbered when granted. | **6 December 2026** | Explicit owner statement in the project conversation — "I follow your recommendations here", in response to the implementing agent's recommendation after the stop-condition report — **same authority mechanism as OD-4–OD-11** (recorded per the OD-4 precedent). Bounded by the recorded scope: no pinned (right) value, tolerance, gate, CI skip rule, or known-divergence table rebaselined. | [Seam-cleanup decision record](assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md); branch `feat/fpe-seam-cleanup`, squashed `b2e3579ce8b8691482dfb4d3ac9c36ddd0983743`, [PR #58](https://github.com/whepper/ferrite/pull/58), merged by the owner as `04b12003a072e796ff21c38db77d0ac70c4bd586` (6 December 2026). |
+
+**OD-27 is a movement disposition, not a scope extension:** it covers only the monitor/observed-value and `m4_4` re-recording named in [its decision record](assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md) §4, plus the ratification of the stored-`05` §7 pre-echo history; the C1/C2 seam removal itself had already landed under the owner's tasking. It rebaselines no pinned (right) value.
 
 **OD-5a and OD-6a are subordinate records, not new authorizations:** they do not extend OD-5 or
 OD-6, they cover only the test/monitor re-recording each one names, and they authorize nothing in
-production. **OD-9 is likewise not acceptance** and closes no gate. **OD-10 is not acceptance either**: it authorizes measurement and its archive only, and the metrics phase's listening half remains outstanding. **OD-11 is not acceptance either**: it authorizes listening-test preparation and its archive only; no trials were run and no results exist or were analyzed, and the listening phase's trials and analysis remain outstanding.
+production. **OD-9 is likewise not acceptance** and closes no gate. **OD-10 is not acceptance either**: it authorizes measurement and its archive only, and the metrics phase's listening half remains outstanding. **OD-11 is not acceptance either**: it authorizes listening-test preparation and its archive only; no trials were run and no results exist or were analyzed, and the listening phase's trials and analysis remain outstanding. **OD-27 is not acceptance either**: it disposes of one movement surface and ratifies one numeric decision inside the FPE threshold chain; it closes no gate, authorizes no release, and makes no perceptual claim.
 
 **Numbering rule (from 2 December 2026):** every owner disposition is assigned a number **at the
 time it is recorded**, in this repository, together with its grant date, authority mechanism and
@@ -527,3 +530,83 @@ independently of this re-record. Test-only; result 35/35 green.
 - **G1/G2 remains BLOCKED/PARTIAL** — the full §4-stage/§6-corpus comparison, the `tol_C_FPE` per-band envelope, and the IS-probe inputs remain outstanding. Result record: [Tier-B-provisioning-result-2026-12-03.md](assessment/Tier-B-provisioning-result-2026-12-03.md).
 - **OD-26 GRANTED (3 December 2026)** by explicit owner statement in the project conversation ("I follow your recommendations"), recorded per the OD-4 precedent, bounded by the merged [OD-26 request](assessment/TierB-OD26-authorization-request-2026-12-03.md). IS-probe disposition **(b)** (skip disposition); Option B deferred; the S2 tag→stage mapping is a reviewable deliverable. The first execution unit is delivered — see the [S2 harness report](evidence/post-m6/Tier-B-OD26-S2-harness-report-2026-12-03.md): the oracle tag→stage mapping (correcting the provisioning result's `THR0`-family vs `PSY THR` wording), the C↔FPE S2 comparison on `m2-sine-stereo-48k` f5 under the documented `tol_C_FPE` envelope with per-row classification, the C↔Q31 control arm (Q31 `thr_exp` bit-exact; band-8 THREXP divergence attributed to the documented M5 PCM-floor law; the ch1 band-16 avoid-hole flip is engine-independent), and the Tier-B driver inventory extended with the three `m9_tierb_fpe` tests. Driver verdict on x86_64-unknown-linux-gnu: **15 pass / 2 skip / 1 fail of 18** — the failure is the pre-existing `phase1i_multitone_f5_tier_b` platform finding (MS mask mismatch vs the oracle; oracle `MSD` run-to-run deterministic; S1 `SPEC` dump carries documented uninitialized-scratch garbage), recorded for owner triage, not caused by OD-26. Tier-A matrix untouched and green (792 passed / 0 failed / 12 ignored, 22 filtered). **G1/G2 remains BLOCKED/PARTIAL** (S3 delivered in the second unit — kernel parity bit-exact, FPE-input census 14/4096 flips within |Δq|≤2; S4 delivered in the third unit — kernel parity bit-exact at inv=0/1/2, FPE-input census zero scf flips; S5 delivered in the fourth unit — sectioning + noiseless bit-count kernel parity bit-exact (4+1 sections, dyn 303/14); S6/S8 delivered in the fifth unit — distribute_bits + finalize-path kernel parity bit-exact (gpe/gpecorr, grant-state evolution, totFill/align/total), S8FINAL ownership mapping verified, FPE stream census Δtotal=+64 recorded; the full §6 corpus sweep delivered in the sixth unit — 120 frame-sets across all 15 fixtures: S3Q/S4SCF/S4GAIN/S5/S6-finalize bit-exact everywhere, plus a NEW ±1-LSB S3 dist/energy divergence class (470 rows, S3Q bit-exact, scalar==SIMD, 2 downstream S4Q flips; candidate mechanism the inverse-quantization chain, pending root-cause) recorded for owner triage; driver 19 pass / 2 skip / 2 fail of 23); the root-cause unit is delivered in the seventh unit — the ±1 class is fully explained as an oracle-build `fMult` arithmetic-semantics artifact, not a port defect: the x86_64 reference build selects the generic `fixmul_DD` fallback (`((INT64)a*b)>>32)<<1`) while both the ARMv8 reference and Ferrite's `q31.rs::fmult` use `smull`+`asr #31` (`floor(a*b/2^31)`); the sole differing sub-step on the compared path is the raw `fMult` inside `CalcLdData`'s Taylor loop (`fixpoint_math.h:840`), step-isolated by a scratch C differential fuzz (replica with ARMv8 `fMult` matches Ferrite 0/100,000 mismatches; the same replica with x86_64 `fMult` matches the oracle 0/100,000; direct oracle-vs-Ferrite fuzz: 3,769/100,000 inputs differ, every one exactly 1 LSB) — see report §12 for the full evidence, the C7 cross-platform implication (the C reference's own LD-domain outputs differ by ±1 between x86_64 and ARMv8 builds), and the owner disposition options (recommended: pin as KNOWN-DIVERGENCE(oracle-platform)); no pin or classification applied pending the owner's choice; driver unchanged 19 pass / 2 skip / 2 fail of 23). **Owner disposition (a) GRANTED 3 December 2026** by explicit owner statement in the project conversation ("I follow your recommendations" toward a very high quality and bug free encoder engine), recorded per the OD-4 precedent: the ±1 S3 class is pinned as KNOWN-DIVERGENCE(oracle-platform fMult semantics), the S2 classified findings and the S6 census (Δtotal=+64) are accepted as recorded, and the consolidated close-out with a G1/G2 recommendation is authorized. The eighth (final) unit applies the classification: `tierb_s345s6_kernel_parity_corpus` now verifies every finding row against the pinned signature (S3DIST |Δ|=1, S3EN components ≤1, S4Q |Δ|=1) and records in-signature rows as KNOWN-DIVERGENCE(oracle-platform fMult) — printed loudly, never unqualified parity — while any row outside the signature still fails; corpus verdict 120 frame-sets, 472 classified rows (470 S3 ±1 + 2 downstream S4Q flips), 0 outside the signature; **driver 20 pass / 2 skip / 1 fail of 23** (the sole failure the pre-existing multitone x86_64 platform finding, §5 of the report, pending aarch64-side evidence). The consolidated Tier-B close-out with the stage-by-stage table and the **G1/G2 recommendation** (G1: satisfied-with-recorded-divergences on the pinned x86_64 oracle surface, with the multitone platform arm and the IS-probe disposition (b) as standing conditions; G2 and acceptance: owner's call; OD-11 listening trials remain the outstanding perceptual evidence) is report §13; the corpus test still self-skips in standard CI.; no gate claim.
 - **OD-26 authorization request REGISTERED (3 December 2026) — OWNER DECISION REQUESTED, NOT AUTHORIZED.** [TierB-OD26-authorization-request-2026-12-03.md](assessment/TierB-OD26-authorization-request-2026-12-03.md) requests a bounded, test-only authorization to complete the C↔FPE Tier-B comparison harness under Option A: the S2 oracle-tag→stage mapping as its own deliverable, the S2–S8 comparisons on the full `07` §6 corpus under the documented `tol_C_FPE = q31_tol + Q_b + T_b + 1.5` envelope, loud-skip (SKIP ≠ PASS, exit 2) discipline, triage with pins only on further owner approval, and a Tier-B report under `docs/fpe/evidence/`. It also records that the pinned reference `f14ad40a…` is now available in the published remote `whepper/fdk-aac-reference` (ancestor of its `main`; the proposal's Option C network question is moot), defers Option B, and requests an IS-probe sub-decision (default: skip disposition (b)). No production, pin, tolerance, CI, or monitor change; no gate claim. Estimated effort ~3–5 days to a full G1/G2 evidence run.
+
+## FPE seam cleanup — C1 single boundary quantization + C2 persistent `FpePreEchoState` (OD-27, registered 6 December 2026)
+
+**OD-27 was granted 6 December 2026 by explicit owner statement in the project
+conversation (owner: Jeroen Steenvoorde; "I follow your recommendations here",
+recorded per the OD-4 precedent, numbered retroactively at registration per the
+2 December 2026 numbering rule).** It disposes of the movement produced by
+single-boundary quantization and ratifies the numeric resolution of the C2
+pre-echo history. The seam removal itself had already landed under the owner's
+tasking; this decision covers the two items that task's stop-condition
+discipline withheld.
+
+| Artifact | Path | Status | SHA-256 |
+|---|---|---|---|
+| OD-27 seam-cleanup decision record | [assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md](assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md) | **OWNER DECIDED (OD-27)** | `abeba467d068ace3ab06590f6fbc244d586c39508530d336ff5cddb96b489bb9` |
+
+**What changed (merged `04b1200`, squash of `b2e3579`, PR #58; 15 files,
++657/−325).** *C2:* `FpeChannel.preecho` is now the persistent
+[`FpePreEchoState`](../../rust/src/aac_enc/fpe/thresholds.rs) — the Q31
+`PreEchoState` shadow, the lockstep `PreEchoState::control` call on a discarded
+snapshot, the `thr.to_vec()` clone and the per-call `FpePreEchoState::from_stored`
+`Vec` rebuild are gone, and `#[allow(dead_code)]` is removed.
+*C1:* `advance_thresholds` reads the stored lane once and runs
+clip → spreading → floor → pre-echo continuously in the f64 Q31-fraction domain,
+writing **one** `fraction_to_stored` per band per window instead of one per
+stage; `spread_energy` keeps its own single boundary write. The STOP-before /
+START-after `reset_for_transition`, `set_enabled(true)`, the LFE skip, the window
+iteration order, and both release-active guards are unchanged. **No Q31
+production file was touched**; ADR-0005 remains in force.
+
+**The numeric decision.** Memorizing the raw continuous pre-clamp `f64` in
+`prev_f`, as the brief literally specified, breached the derived `q31_tol`
+envelope — corpus audit `value=38 Ld=38`, 38 bands, worst excursion 518 stored
+LSB — because the pre-echo cap term is amplified by `2^(scaling+1)` on the
+`m_nm1` shift branch and the Q31 history it is compared against is a truncated
+stored value. `prev_f` therefore memorizes the stored `05` §7 image
+(`stored_image_f`), which is exactly representable in the stored lane: the
+M6-accepted law with the seam removed, audit back to `value=0 Ld=0`. The C1
+change alone was isolated as clean (audit 0/0 with `control` forced to the
+stored image), so the breach was attributable to C2-as-specified.
+
+**Recorded movements (old → new; no pinned value, tolerance, known-divergence
+table, or CI skip rule rebaselined — the 22-rule `ci.yml` block is byte-for-byte
+unchanged):** R2.2 baseline monitor **observed** values — `agreeing frames`
+152 → 154, `evidence population` 3159 → 3137 (× 3), `exactly one unsupported
+finding (F-01)` 1342 → 1336; the `sine-stereo: FPE ADTS byte length` signature is
+**3217 unchanged** (observed `f_hash` unchanged), with two of the 15 pinned
+streams changing content at identical length (`sine-stereo-44100`
+`0x55c7654f5f9f4446` → `0xbd60f32ca0fc7e46`, `probe-narrow-48k`
+`0xa4fa76bf34bdb2e0` → `0xe16050cb221b0682`), all 15 Q31 values unchanged;
+`m4_4` Case C band 10 **6 → 5** (delta vs Q31 **1 → 0**) while band 11 keeps the
+63-vs-62 discrimination the case exists to prove. Old values are retained
+verbatim in the monitor history block and the test doc comment; all other pinned
+values, the 12-row corpus audit, `production_api`, the doctests and the
+converter are unchanged.
+
+**Validation (merged `main @ 04b1200`).** Builds clean with and without default
+features; Tier-A **800 / 0 / 12** with 22 filtered; corpus audit
+`energy=0 value=0 Ld=0 identity=0 unsupported=0`; R2.2 gate tests 19 pass /
+6 expected divergences at the values above; `production_api` **6/6**; doctests
+**19/19**; `aac-convert` green; baseline monitor **7/7, exit 0**; licensing and
+`git diff --check` clean. PR #58 was green on every gating check (Tier-A, monitor,
+`aac-convert`, CodeQL, AVX2); `Clippy (informational, non-gating)` is red from two
+**pre-existing** `absurd_extreme_comparisons` denials (`m4_4_threshold_spreading.rs:637`,
+`m4_5_spread_energy.rs:392`) untouched by this change.
+
+**Measurement.** Allocation counts (deterministic, `aac_bench_wav` paired mode,
+5 fixtures summed): FPE **898 871 → 878 506** while Q31 stays **876 035**, so
+FPE's allocation overhead over Q31 falls from **+22 836 (+2.6 %) to +2 471
+(+0.28 %)**, an **89.2 %** reduction of the gap. Timing is noise-dominated on
+the measurement host (±1.5 pp): the largest fixture moves from **+1.71 %** to
+**+1.27 %** FPE-vs-Q31, consistent with the removed allocation, but **no recovery
+of the OD-10 +1.60 % figure is claimed**.
+
+**Boundary.** OD-27 closes no gate, authorizes no release or version bump,
+changes no default, does not touch M4.6/M7+/Tier-B, and makes no perceptual
+claim: the OD-11 listening phase remains open with its key sealed
+(`de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9`). Q31
+remains in the tree, fully functional, byte-identical, and the numerical
+reference.

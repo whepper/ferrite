@@ -310,6 +310,28 @@ authorizes no release, and does not authorize a merge.
 | Monitor script (implemented) | [../../.github/scripts/ci-baseline-monitor.sh](../../.github/scripts/ci-baseline-monitor.sh) | **IMPLEMENTATION** — six locations re-recorded in `6634e58`; old values retained verbatim in the history block (PR #23 precedent). |
 | Classifier test oracle (companion) | [../../.github/scripts/tests/ci-baseline-monitor-classifier-test.sh](../../.github/scripts/tests/ci-baseline-monitor-classifier-test.sh) | **TEST ORACLE HYGIENE** — re-aligned to the current table in `80f27fb`; not an OD-13 pin change. 35/35 checks green. |
 
+## FPE seam cleanup — C1 single boundary quantization + C2 persistent `FpePreEchoState` (OD-27, 6 December 2026)
+
+**OD-27 was granted 6 December 2026 by explicit owner statement in the project
+conversation** (owner: Jeroen Steenvoorde; "I follow your recommendations here",
+recorded per the OD-4 precedent and numbered retroactively at registration per
+the 2 December 2026 numbering rule). It **disposes of the movement** produced by
+single-boundary quantization — the R2.2 baseline-monitor *observed* values and the
+single `m4_4` Case C band-level assertion, re-recorded with old values retained
+verbatim — and **ratifies** the C1 single-boundary chain plus the C2 persistent
+`FpePreEchoState`, **including** the representable stored-`05` §7 pre-echo history
+(`stored_image_f`) in place of the task brief's raw continuous `prev_f`. Every
+pinned (right) value, tolerance, gate, CI skip rule, known-divergence table and
+quarantine is unchanged; the 22-rule `ci.yml` skip block is byte-for-byte
+identical. OD-27 closes no gate, authorizes no release, and makes no perceptual
+claim.
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| OD-27 seam-cleanup decision record | [assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md](assessment/FPE-seam-cleanup-C1-C2-decision-2026-12-06.md) | **OWNER DECIDED (OD-27, 6 December 2026)** — records the decision and its authority, the exact production scope (no Q31 file touched; ADR-0005 in force), what C2 removed (Q31 `PreEchoState` shadow, lockstep `control` on a discarded snapshot, `thr.to_vec()` clone, per-call `from_stored` `Vec`, `#[allow(dead_code)]`) and what C1 removed (four boundary quantizations per window → one `fraction_to_stored` per band), the numeric decision with its measured basis (raw continuous history: audit `value=38 Ld=38`, 38 bands, up to 518 stored LSB, amplification `2^(scaling+1)` across the `m_nm1` shift branch → stored-§7 image adopted, audit `value=0 Ld=0`, C1 isolated as clean), the full old→new movement tables (monitor 152→154, 3159→3137 ×3, 1342→1336, byte length 3217 unchanged with two same-length hash changes, `m4_4` Case C band 10 6→5 / delta 1→0), validation on merged `main @ 04b1200` (Tier-A 800/0/12/22, audit 0/0, `production_api` 6/6, doctests 19/19, monitor 7/7 exit 0), the allocation measurement (898 871 → 878 506 vs Q31 876 035; FPE−Q31 gap −89.2 %) with the timing caveat (no OD-10 +1.60 % recovery claimed), and the authority boundary. Not a listening result, closes no gate, authorizes no release. Baseline `main @ 5c94d3c`; merged `04b12003a072e796ff21c38db77d0ac70c4bd586` (squash of `b2e3579ce8b8691482dfb4d3ac9c36ddd0983743`). SHA-256: `abeba467d068ace3ab06590f6fbc244d586c39508530d336ff5cddb96b489bb9`. |
+| Production implementation (merged) | [../../rust/src/aac_enc/fpe/thresholds.rs](../../rust/src/aac_enc/fpe/thresholds.rs) | **IMPLEMENTATION** — C1 single boundary in `advance_thresholds`; `&mut [f64]` `apply_pcm_floor_f` / `FpePreEchoState::control`; `stored_image_f`; `preecho_control_f` deleted. Companions: [mod.rs](../../rust/src/aac_enc/fpe/mod.rs) (persistent holder), [output.rs](../../rust/src/aac_enc/fpe/output.rs) (`nm1`/`m_nm1`/`calc_pre_echo` from the holder). |
+| Monitor script (observed values re-recorded) | [../../.github/scripts/ci-baseline-monitor.sh](../../.github/scripts/ci-baseline-monitor.sh) | **IMPLEMENTATION** — four observed (left) values re-recorded under the OD-27 dated history block; pinned (right) values untouched. |
+
 ## Canonical structure for new M4 artifacts
 
 Use this structure for new material unless a milestone already has a deliberate, documented convention:
