@@ -746,4 +746,229 @@ mod wp_a_tests {
         pre_onset_trace(&bin, "speech-pauses-stereo", 48_000, 2);
         pre_onset_trace(&bin, "music-eroica-stereo", 48_000, 2);
     }
+    // ------------------------------------------------------------------
+    // C1 (OD-30): non-FDK decoder coverage. Opt-in via FFMPEG_BIN (the
+    // source-built FFmpeg native AAC decoder; a separately implemented,
+    // non-FDK-lineage decoder) plus AAC_DEC_BIN (the FDK-lineage check).
+    // Without either env the test prints WP_A_SKIP and returns — a skip
+    // is never a pass, and every report records it.
+    // ------------------------------------------------------------------
+
+    /// Chunk-walking 16-bit PCM WAV parser (FFmpeg emits LIST chunks, so
+    /// the plain 44-byte header assumption of the m5a parser must not be
+    /// used here). Returns (channels, sample_rate, interleaved samples).
+    fn parse_wav_chunks(bytes: &[u8], stem: &str) -> (usize, u32, Vec<i32>) {
+        assert!(bytes.len() > 44, "{stem}: wav too short");
+        assert_eq!(&bytes[0..4], b"RIFF", "{stem}: RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE", "{stem}: WAVE");
+        let mut off = 12usize;
+        let mut ch = 0usize;
+        let mut sr = 0u32;
+        let mut bits = 0usize;
+        let mut data: Option<(usize, usize)> = None;
+        while off + 8 <= bytes.len() {
+            let id = &bytes[off..off + 4];
+            let size = u32::from_le_bytes([
+                bytes[off + 4],
+                bytes[off + 5],
+                bytes[off + 6],
+                bytes[off + 7],
+            ]) as usize;
+            match id {
+                b"fmt " => {
+                    ch = u16::from_le_bytes([bytes[off + 10], bytes[off + 11]]) as usize;
+                    sr = u32::from_le_bytes([
+                        bytes[off + 12],
+                        bytes[off + 13],
+                        bytes[off + 14],
+                        bytes[off + 15],
+                    ]);
+                    bits = u16::from_le_bytes([bytes[off + 22], bytes[off + 23]]) as usize;
+                }
+                b"data" => {
+                    data = Some((off + 8, size));
+                }
+                _ => {}
+            }
+            off += 8 + size + (size % 2);
+        }
+        let (dstart, dsize) = data.unwrap_or_else(|| panic!("{stem}: no data chunk"));
+        assert_eq!(bits, 16, "{stem}: 16-bit PCM expected, got {bits}");
+        assert!(ch >= 1 && ch <= 2, "{stem}: channel count {ch}");
+        let n = dsize / 2;
+        let samples: Vec<i32> = bytes[dstart..dstart + n * 2]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as i32)
+            .collect();
+        assert!(!samples.is_empty(), "{stem}: empty data chunk");
+        assert_eq!(samples.len() % ch, 0, "{stem}: not interleavable");
+        (ch, sr, samples)
+    }
+
+    /// Deinterleave an interleaved sample vector into per-channel vectors.
+    fn deinterleave(samples: &[i32], ch: usize) -> Vec<Vec<i32>> {
+        (0..ch)
+            .map(|c| samples.iter().skip(c).step_by(ch).copied().collect())
+            .collect()
+    }
+
+    /// Run the FFmpeg decoder with a strict clean-decode contract
+    /// (loglevel error: exit 0 AND empty stderr), like `run_decode` for
+    /// the FDK-lineage binary.
+    fn run_ffmpeg(bin: &std::path::Path, aac: &std::path::Path, wav: &std::path::Path, stem: &str) -> Vec<u8> {
+        let out = std::process::Command::new(bin)
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-y")
+            .arg("-i")
+            .arg(aac)
+            .arg(wav)
+            .output()
+            .unwrap_or_else(|e| panic!("{stem}: failed to spawn ffmpeg: {e}"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "{stem}: ffmpeg exit {:?} stderr={stderr}",
+            out.status
+        );
+        assert!(
+            stderr.is_empty(),
+            "{stem}: ffmpeg stderr non-empty: {stderr}"
+        );
+        std::fs::read(wav).unwrap_or_else(|e| panic!("{stem}: wav unreadable: {e}"))
+    }
+
+    /// Brute-force the delay-compensating integer lag minimizing squared
+    /// error over a search prefix (per-channel); returns (lag, count).
+    fn find_best_lag(src: &[Vec<i32>], dec: &[Vec<i32>], search_len: usize) -> i64 {
+        let mut best_lag = 0i64;
+        let mut best_err = u128::MAX;
+        for lag in -2048i64..=2048i64 {
+            let mut sse = 0u128;
+            let mut count = 0usize;
+            for (sc, dc) in src.iter().zip(dec.iter()) {
+                for i in 0..search_len.min(sc.len()) {
+                    let j = i as i64 + lag;
+                    if j < 0 || j as usize >= dc.len() {
+                        continue;
+                    }
+                    let d = (sc[i] - dc[j as usize]) as i64;
+                    sse += (d * d) as u128;
+                    count += 1;
+                }
+            }
+            if count > 0 && sse < best_err {
+                best_err = sse;
+                best_lag = lag;
+            }
+        }
+        assert!(best_err < u128::MAX, "alignment search found no overlap");
+        best_lag
+    }
+
+    /// Aligned RMS error between source and one decode channel set.
+    fn aligned_rms(src: &[Vec<i32>], dec: &[Vec<i32>], lag: i64) -> f64 {
+        let mut sse = 0u128;
+        let mut c = 0usize;
+        for (sc, dc) in src.iter().zip(dec.iter()) {
+            for i in 0..sc.len() {
+                let j = i as i64 + lag;
+                if j < 0 || j as usize >= dc.len() {
+                    continue;
+                }
+                let d = (sc[i] - dc[j as usize]) as i64;
+                sse += (d * d) as u128;
+                c += 1;
+            }
+        }
+        if c == 0 { 0.0 } else { (sse as f64 / c as f64).sqrt() }
+    }
+
+    #[test]
+    fn wp_a_c1_nonfdk_decode_comparison() {
+        let Ok(ff_bin) = std::env::var("FFMPEG_BIN") else {
+            println!("WP_A_SKIP wp_a_c1_nonfdk_decode_comparison missing_env=FFMPEG_BIN");
+            return;
+        };
+        let Ok(fdk_bin) = std::env::var("AAC_DEC_BIN") else {
+            println!("WP_A_SKIP wp_a_c1_nonfdk_decode_comparison missing_env=AAC_DEC_BIN");
+            return;
+        };
+        let ff_bin = std::path::PathBuf::from(ff_bin);
+        let fdk_bin = std::path::PathBuf::from(fdk_bin);
+        assert!(ff_bin.is_file(), "WP-A C1: FFMPEG_BIN={ff_bin:?} is not a file");
+        assert!(fdk_bin.is_file(), "WP-A C1: AAC_DEC_BIN={fdk_bin:?} is not a file");
+        // The resynthesis set plus the four licensed R2.2 fixtures.
+        let fixtures: [(&str, u32); 8] = [
+            ("click-mono", 48_000),
+            ("onset-stereo", 48_000),
+            ("sine-stereo-44100", 44_100),
+            ("onset-mono-44100", 44_100),
+            ("music-stereo", 48_000),
+            ("speech-clean-stereo", 48_000),
+            ("speech-pauses-stereo", 48_000),
+            ("music-eroica-stereo", 48_000),
+        ];
+        static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("wp-a-c1-{run}"));
+        std::fs::create_dir_all(&dir).expect("mkdir wp-a-c1");
+        for (fixture, sr) in fixtures {
+            let (units, _) = encode_fixture(fixture, PsyEngineKind::Fpe, VbrMode::Vbr5);
+            let aac = dir.join(format!("{fixture}.aac"));
+            std::fs::write(&aac, concat(&units)).expect("write adts");
+            let wav_fdk = dir.join(format!("{fixture}.fdk.wav"));
+            let wav_ff = dir.join(format!("{fixture}.ff.wav"));
+            let stem = format!("wp-a-c1-{fixture}");
+            let fdk_wav = run_decode(&fdk_bin, &aac, &wav_fdk, &stem, 1);
+            let ff_wav = run_ffmpeg(&ff_bin, &aac, &wav_ff, &stem);
+            let (fdk_ch, fdk_sr, fdk_samples) = parse_wav_chunks(&fdk_wav, &stem);
+            let (ff_ch, ff_sr, ff_samples) = parse_wav_chunks(&ff_wav, &stem);
+            assert_eq!(fdk_sr, sr, "{fixture}: FDK decode rate");
+            assert_eq!(ff_sr, sr, "{fixture}: FFmpeg decode rate");
+            assert_eq!(fdk_ch, ff_ch, "{fixture}: both decoders must agree on channels");
+            let src: Vec<Vec<i32>> = testdata::fixture_samples(fixture)
+                .into_iter()
+                .map(|v| v.into_iter().map(|s| s as i32).collect())
+                .collect();
+            assert_eq!(src.len(), fdk_ch, "{fixture}: source channels");
+            let dec_fdk = deinterleave(&fdk_samples, fdk_ch);
+            let dec_ff = deinterleave(&ff_samples, ff_ch);
+            // Structural acceptance: both decodes non-empty, comparable length.
+            let per_ch = dec_fdk[0].len();
+            assert!(per_ch > 0, "{fixture}: FDK decode empty");
+            assert!(dec_ff[0].len() > 0, "{fixture}: FFmpeg decode empty");
+            // Delay-compensated alignment of each decode to the source.
+            let search = src[0].len().min(48_000);
+            let lag_fdk = find_best_lag(&src, &dec_fdk, search);
+            let lag_ff = find_best_lag(&src, &dec_ff, search);
+            let rms_fdk = aligned_rms(&src, &dec_fdk, lag_fdk);
+            let rms_ff = aligned_rms(&src, &dec_ff, lag_ff);
+            // Cross-decoder comparison on the same source-index grid.
+            let mut sse = 0u128;
+            let mut c = 0usize;
+            for ch in 0..src.len() {
+                for i in 0..src[ch].len() {
+                    let jf = i as i64 + lag_fdk;
+                    let jq = i as i64 + lag_ff;
+                    if jf < 0 || jq < 0
+                        || jf as usize >= dec_fdk[ch].len()
+                        || jq as usize >= dec_ff[ch].len()
+                    {
+                        continue;
+                    }
+                    let d = (dec_fdk[ch][jf as usize] - dec_ff[ch][jq as usize]) as i64;
+                    sse += (d * d) as u128;
+                    c += 1;
+                }
+            }
+            let rms_cross = if c == 0 { 0.0 } else { (sse as f64 / c as f64).sqrt() };
+            println!(
+                "WP-A C1 {fixture}: units={} fdk=(ch {fdk_ch}, n {per_ch}, lag {lag_fdk}, rms_vs_src {rms_fdk:.3}) ff=(n {}, lag {lag_ff}, rms_vs_src {rms_ff:.3}) cross_rms {rms_cross:.3} (n {c})",
+                units.len(),
+                dec_ff[0].len(),
+            );
+        }
+    }
 }
