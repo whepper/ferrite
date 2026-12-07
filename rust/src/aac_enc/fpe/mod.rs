@@ -156,24 +156,24 @@ impl FpeChannel {
 /// `StreamEncoder`, passed `&mut` into [`process_pair_reuse`], every field
 /// reset to its exact pre-first-read contents by the orchestration mirror
 /// and the delegated kernels; buffers that escape into outputs are not
-/// reused. **M2 (FPE-2.2 decision):** FPE owns its own copy of the Q31
-/// representation/value-lane int buffers (the `PsyScratch` field layout),
-/// so the Q31 `PsyScratch` type and its instances are untouched and there is
-/// no sharing of mutable scratch between engines. **M3 (FPE-3.1):** the
-/// float value-lane buffers (`ef_l`/`ef_r`, fraction energy per window)
-/// are added here; they are fully overwritten by the float kernel before
-/// the boundary conversion and are never read on the all-zero shortcut. No
-/// per-frame heap allocation beyond the existing output-`Vec` pattern, no
-/// globals.
+/// reused. **M2 (FPE-2.2 decision):** FPE owns its own scratch, so the Q31
+/// `PsyScratch` type and its instances are untouched and there is no sharing
+/// of mutable scratch between engines. **M3 (FPE-3.1):** the float
+/// value-lane buffers (`ef_l`/`ef_r`, fraction energy per window) live here;
+/// they are fully overwritten by the float kernel before the boundary
+/// conversion and are never read on the all-zero shortcut.
+///
+/// **Phase 1 (float-lane decoupling):** the whole-window Q31 shadow
+/// spectra (`q_l`/`q_r`), the TNS mirror scratch (`qwin`, `tns_pre`) and the
+/// per-window MS allocations are gone. The representation lane now images
+/// samples on the fly ([`energy::headroom_scan_into`],
+/// [`energy::band_energy_scan`], [`crate::aac_enc::tns::detect_f64`]), so the
+/// only stored-domain buffer left is `tns_q`, which holds one window's TNS
+/// LPC band range for the exact fixed-point merge.
+///
+/// No per-frame heap allocation beyond the output-`Vec` pattern, no globals.
 #[derive(Default)]
 pub(crate) struct FpeScratch {
-    /// Q31-mapped spectra of the integer lane (1024 ints).
-    q_l: Vec<i32>,
-    q_r: Vec<i32>,
-    /// Per-window TNS remap scratch (`tns_encode_channel`).
-    qwin: Vec<i32>,
-    /// `band_energy_long` pre-shift accumulations (per window).
-    tns_pre: Vec<i32>,
     /// Representation-lane Q31 image of the current window's TNS LPC band
     /// range (`tns::detect_f64` input for the fixed-point merge). Written
     /// and consumed window by window; sized to the TNS range, never a
