@@ -3,6 +3,14 @@
 Status: **REVIEW REQUESTED (DRAFT)**. Date: 2026-12-09.
 Baseline: `main @ b44ffd7` (PR #83 merged).
 
+**Implementation status (appended, history preserved):** Increment 1 (P3.1
+tonality) shipped in PR #85 — see §9. Increment 2 (P3.2 ISO 226 ATH) is
+implemented on `vibe/fpe-ath-iso226-3dbd01` from `main @ f28d33c` — see §10.
+Both are **default-off, opt-in, DRAFT FOR REVIEW — NOT ACCEPTED**; neither
+records a pin nor changes a gate. §10.1 additionally corrects the curve values
+quoted in §3.2/§3.3 (ISO 226:1987-era numbers vs the shipped ISO 226:2003
+Table 1); the superseded tables are retained verbatim.
+
 **This document proposes a design. It does not authorize implementation.** Per
 [AGENTS.md](../../../AGENTS.md) and [INDEX.md](../INDEX.md), a specification or
 review PASS is not an owner decision and owner acceptance is not implementation
@@ -449,3 +457,158 @@ the cost under 4 %.
 - Increment 1 is **DRAFT FOR REVIEW — NOT ACCEPTED**; no pin was recorded and no
   gate was changed.
 - Increment 2 (ISO 226 ATH, §3) is unstarted and remains a separate PR.
+
+---
+
+## 10. Increment 2 status — P3.2 ISO 226 ATH (implemented 2026-12-09)
+
+**Status: IMPLEMENTED, DRAFT FOR REVIEW — NOT ACCEPTED; NO PIN RECORDED.**
+Branch `vibe/fpe-ath-iso226-3dbd01` from `main @ f28d33c`. Default is **off**:
+`ath_enabled = false` reproduces the pre-Phase-3 law bit-identically and
+allocation-identically, so nothing in §5.1's hard gate changes.
+
+### 10.1 Curve correction (recorded, not silently rebaselined)
+
+§3.2's comparison table and §3.3's "binds below" table quote a curve whose top
+octave reads 31.0 / 45.0 / 78.0 dB SPL at 14 / 16 / 20 kHz. Those are
+**ISO 226:1987-era** values. The shipped table is the **ISO 226:2003 Table 1
+`Tf`** column (31 one-third-octave points, 20 Hz–20 kHz, 78.5 dB down to
+−6.0 dB), whose top octave is 12.3 / 18.4 / **40.2** dB. Both §3.2/§3.3 tables
+are retained verbatim above as the record; this section replaces them as the
+quantitative basis for the measurements below.
+
+The correction is material, and it runs the *opposite* way to the risk §3.3
+warned about:
+
+- the uncapped 20 kHz fraction is `10^((40.2−96)/10) = 2.63e-6`
+  (−55.8 dB re FS), not the 1.6e-2 (−17.5 dB) that 78.0 dB would have given;
+- the curve's **maximum sampled** value is at the *bottom* of the spectrum
+  (46.1 dB SPL in the 47 Hz band), not at 20 kHz;
+- and no 48 kHz long-block band centre is anywhere near 20 Hz, so the extreme
+  table entry is never sampled at all.
+
+### 10.2 The cap is a ceiling, and it is measurable
+
+`ath_max_db_re_fs` bounds the floor from above:
+`db_re_fs = min(ath_db − L_ref, cap)`, `fraction = 10^(db_re_fs/10)`. Per-band
+values at `L_ref = 96` on the 49-band 48 kHz long layout (band centres
+computed from `SfbConfig::offsets()`), i.e. the "binds only for bands quieter
+than" form of §3.3:
+
+| Band centre | ATH (dB SPL) | Fraction | Binds below `E_f` |
+|---|---|---|---|
+| 47 Hz (band 0) | 46.1 | 1.01e−5 | −49.9 dB re FS |
+| 141 Hz (band 1) | 20.1 | 2.57e−8 | −75.9 dB |
+| 516 Hz (band 5) | 4.2 | 6.63e−10 | −91.8 dB |
+| 1.03 kHz (band 10) | 2.6 | 4.52e−10 | −93.4 dB |
+| 3.94 kHz (band 22) | −5.4 | 7.18e−11 | −101.4 dB |
+| 10.1 kHz (band 32) | 13.8 | 6.04e−9 | −82.2 dB |
+| 16.1 kHz (band 40) | 19.2 | 2.07e−8 | −76.8 dB |
+| 19.9 kHz (band 45) | 39.6 | 2.28e−6 | −56.4 dB |
+
+Sampled range: **−5.9 dB SPL (3.2 kHz) … 46.1 dB SPL (47 Hz)**, fractions
+7.2e−11 … 1.01e−5. Every one of those is below the default `−40 dB` cap, which
+is why the measured cap sweep is **exactly flat from `0` to `−40 dB`** (identical
+bitstreams, not merely similar ones) and starts moving at `−50`, where the cap
+first clips the 47 Hz band (1.01e−5 ≈ −49.9 dB). The cap therefore protects
+against the *lowest* octave at VBR-4..6 and only reaches the top octave below
+`−56.4 dB`. It is a band-edge safety valve, not a routine limiter.
+
+### 10.3 What shipped (P3.2)
+
+- `sfb.rs` — `ISO226_ATH_DB` (ISO 226:2003 Table 1), `iso226_ath_db()`
+  (log-frequency interpolation, ends clamped, never extrapolated),
+  `SfbConfig::ath_db()`. The per-band table is a **fixed `[f64; MAX_SFB_BANDS]`
+  array**, following `SfbConfig::offsets`, so building a configuration allocates
+  nothing for a default-off feature.
+- `fpe/ath.rs` (new, 5 unit tests) — `AthParams { enabled, l_ref_db,
+  max_db_re_fs }`, `fraction()` (finite guards, cap, `min(1.0)`),
+  `fractions_into()`.
+- `fpe/thresholds.rs` — `apply_pcm_floor_f(thr, pcm_f, ath_f, energy_shift)`
+  gains the third `max` term, **unscaled** (decision A-2); the `ath_f` slice is
+  empty when the model is off, so the law is byte-for-byte the pre-Phase-3 one.
+- `fpe/orchestrate.rs` — one conversion per channel element (the curve is a
+  property of the band, not the window), shared by every window of the advance
+  mirror.
+- `fpe/mod.rs` — `FpeScratch::{ath, ath_f}`, `set_ath(enabled, l_ref, cap)`
+  (validates and clamps internally).
+- `EncoderConfig::{with_ath, with_ath_level_reference, with_ath_max_db_re_fs}`
+  plus getters, **all three forwarded through `Encoder::new`'s config rebuild**
+  (the §9.3 silent-no-op defect class: dropping the cap alone would leave the
+  model "enabled" with its only bandwidth protection gone).
+- `AAC_WAV_ATH` / `AAC_WAV_ATH_LREF` / `AAC_WAV_ATH_CAP` in `aac_bench_wav` and
+  `m7_audit_spectral`.
+- Tests: 5 in `fpe/ath.rs`, 2 in `sfb.rs` (table shape/interpolation and
+  per-configuration finiteness over 7 rates × 2 block kinds), 2 in
+  `m5_pcm_floor.rs`: `p3_2_empty_ath_lane_is_the_identity` (the default-off
+  proof at kernel level, against the law spelled out by hand) and
+  `p3_2_ath_term_is_unscaled_and_third_max` (a scaled ATH would fail its
+  shift-independence sweep).
+
+**Default-off identity, verified:** all five FPE VBR-6 pins
+(`35c8167c9b8262d3`, `46900cd59ef17570`, `53cc26955da0f0bc`, `8d760a384343253c`,
+`3d747d4c6d0c17a0`), the FPE VBR-5 hashes (`47177051c2ef4351`,
+`6ad93d05bcc601ae`, `d16b416c67d28a5b`, `fff0d3570a756ef5`,
+`b55c140e6f7929cb`), and the allocation counts `82 855 / 328 716` — all
+byte-identical to `main` (`git stash` A/B on the same machine). `--engine q31`
+still matches its committed pins at VBR-5 and VBR-6.
+
+**Cost of enabling, isolated:** with the model enabled but inert
+(`AAC_WAV_ATH_CAP=-1000`, output bit-identical to off) the allocation count is
+**+1 per encode** — one `ath_f` sizing, reused for every frame — and the x4
+fixture's median encode time is **−0.14 %** (6 alternating paired rounds × 8
+reps on one pinned core; i.e. under the noise floor, as expected for 49·2
+`powf` per element-frame ≈ 2 µs on a ≈210 µs frame).
+
+### 10.4 Measured bitrate (cap `−40 dB`, `L_ref` 96)
+
+Byte deltas vs the default-off baseline; `tonality` is §9's increment at
+strength 1.0, measured in the same build:
+
+| fixture | VBR-5 off | ATH | ATH+tonality | tonality | VBR-6 off | ATH | ATH+tonality | tonality |
+|---|---|---|---|---|---|---|---|---|
+| m7-music | 249 750 | −5.64 % | −3.45 % | +2.49 % | 255 570 | −6.74 % | −4.58 % | +2.49 % |
+| m7-speech-clean | 128 503 | −19.62 % | −22.18 % | −3.57 % | 130 094 | −20.48 % | −23.02 % | −3.59 % |
+| m7-speech-pauses | 126 964 | −16.62 % | −19.20 % | −3.28 % | 128 606 | −17.34 % | −19.85 % | −3.23 % |
+| m8-music-eroica | 233 301 | −3.78 % | −6.38 % | −2.96 % | 240 063 | −6.09 % | −8.62 % | −3.11 % |
+| m7-music ×4 | 993 713 | −5.50 % | −3.40 % | +2.38 % | 1 017 239 | −6.57 % | −4.47 % | +2.43 % |
+
+The two models compose without interference (the ATH acts on the floor, the
+tonality gain on the init ratio) and the combined arm is always cheaper than
+either alone on speech and cheaper than off everywhere.
+
+**These are not quality claims.** A −17…−20 % cut on speech is large, and
+decoder-backed validation remains blocked (D-6). What the numbers do establish
+is the mechanism: the ATH only raises floors for bands already below the
+standard's hearing threshold at the assumed playback level, so the discarded
+bits are the ones the model argues are inaudible — and the cap decides how
+strongly it may argue.
+
+**Cap sweep** (VBR-6 total bytes, same five fixtures): `0 dB` and `−20 dB` are
+bit-identical to `−40 dB`; `−50` moves within ±3 bytes (the 47 Hz band);
+`−60`, `−70`, `−80` recover 0.3 %, 2.1 %, 3.4 % of the baseline respectively
+(e.g. m7-music 238 343 → 239 117 → 243 274 → 248 066 against 255 570 off).
+The default therefore sits on a plateau; tightening the cap is a
+bandwidth-safety dial, not a bitrate dial.
+
+### 10.5 Top-octave retention
+
+`m7_audit_spectral` (8 segmented sines, 10 kHz…20.2 kHz, VBR-6) moves
+**11416 → 11200 bytes (−1.9 %)** at the default cap, and −2.0 % at every cap
+from `−40` to `−80`: the probe is insensitive to the cap. Per-frame ADTS sizes
+show the 19.8 kHz segment retaining ~99 % of its bytes, which is the expected
+result and the important one — a 0.5-amplitude tone is far above the ATH, so
+the model raises floors rather than deleting content. Per-segment spectral
+attribution still needs the decoder (§5.3); the tool emits PCM offsets and its
+decode-side analysis is external.
+
+### 10.6 Still open
+
+- **D-6 unchanged**: no decoder-backed quality validation has been run. The
+  large speech bitrate cuts are the specific thing to check there first.
+- Increment 2 is **DRAFT FOR REVIEW — NOT ACCEPTED**; no pin recorded, no gate
+  changed.
+- The cap default is the ratification value, not a tuned one. §10.4 says it sits
+  on a plateau at 48 kHz; a low-rate configuration (8 kHz, where the first band
+  centre is ~8 Hz) *does* reach the cap and is not covered by this measurement.
+- P3.3 (envelope retune of `max_cut_db`/`max_boost_db`) remains unstarted.

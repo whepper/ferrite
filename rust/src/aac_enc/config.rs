@@ -499,6 +499,18 @@ pub struct EncoderConfig {
     /// the threshold lane bit-identical to the pre-Phase-3 law. FPE only; the
     /// Q31 reference engine ignores it.
     tonality_strength: f64,
+    /// Phase 3 P3.2 absolute threshold of hearing (ADR-0006 §3). `false` — the
+    /// default — skips the curve conversion and keeps the threshold lane
+    /// bit-identical. FPE only; the Q31 reference engine ignores it.
+    ath_enabled: bool,
+    /// Playback level reference for the ATH: `0 dBFS ≡ ath_l_ref_db` dB SPL
+    /// (decision A-1). Meaningless unless `ath_enabled`.
+    ath_l_ref_db: f64,
+    /// Upper bound on the ATH floor in dB re full scale. Measured at 48 kHz it
+    /// is inert at the ratified `-40.0` (the sampled curve peaks at `-49.9 dB`
+    /// re FS in the 47 Hz band) and tightens from `-50` down; see
+    /// `fpe/ath.rs` and ADR-0006 §10.2.
+    ath_max_db_re_fs: f64,
 }
 
 impl EncoderConfig {
@@ -539,6 +551,9 @@ impl EncoderConfig {
         }
         Ok(Self {
             tonality_strength: 0.0,
+            ath_enabled: false,
+            ath_l_ref_db: 96.0,
+            ath_max_db_re_fs: -40.0,
             sample_rate,
             channels,
             frame_length,
@@ -552,6 +567,9 @@ impl EncoderConfig {
     pub fn stereo_48k_adts() -> Self {
         Self {
             tonality_strength: 0.0,
+            ath_enabled: false,
+            ath_l_ref_db: 96.0,
+            ath_max_db_re_fs: -40.0,
             sample_rate: 48000,
             channels: 2,
             frame_length: FRAME_LENGTH,
@@ -602,6 +620,64 @@ impl EncoderConfig {
     /// Phase 3 tonality strength (default `0.0` = disabled).
     pub fn tonality_strength(&self) -> f64 {
         self.tonality_strength
+    }
+
+    /// Builder: enable the Phase 3 P3.2 absolute threshold of hearing
+    /// (ADR-0006 §3), with the owner-ratified `L_ref = 96 dB SPL` and the
+    /// `-40 dB` re-full-scale cap.
+    ///
+    /// **FPE only** and **default-off**: the model is skipped entirely until
+    /// this is called, so committed pins are unaffected. Both knobs are sets of
+    /// the same builder chain ([`Self::with_ath_level_reference`],
+    /// [`Self::with_ath_max_db_re_fs`]).
+    pub fn with_ath(self, enabled: bool) -> Self {
+        Self {
+            ath_enabled: enabled,
+            ..self
+        }
+    }
+
+    /// Builder: playback level reference for the ATH, i.e. the dB SPL assumed
+    /// to correspond to 0 dBFS (decision A-1).
+    ///
+    /// This cannot be derived from the signal — it is a playback assumption — so
+    /// it is explicit rather than tuned. A non-finite value falls back to the
+    /// ratified `96.0`.
+    pub fn with_ath_level_reference(self, l_ref_db: f64) -> Self {
+        Self {
+            ath_l_ref_db: if l_ref_db.is_finite() { l_ref_db } else { 96.0 },
+            ..self
+        }
+    }
+
+    /// Builder: cap on the ATH floor in dB relative to full scale. Values above
+    /// `0.0` are clamped to `0.0` (the curve may never raise a band above full
+    /// scale) and a non-finite value falls back to `-40.0`.
+    pub fn with_ath_max_db_re_fs(self, max_db_re_fs: f64) -> Self {
+        Self {
+            ath_max_db_re_fs: if max_db_re_fs.is_finite() {
+                max_db_re_fs.min(0.0)
+            } else {
+                -40.0
+            },
+            ..self
+        }
+    }
+
+    /// Whether the Phase 3 P3.2 absolute threshold of hearing is enabled
+    /// (default `false`).
+    pub fn ath_enabled(&self) -> bool {
+        self.ath_enabled
+    }
+
+    /// ATH playback level reference in dB SPL for `0 dBFS` (default `96.0`).
+    pub fn ath_level_reference(&self) -> f64 {
+        self.ath_l_ref_db
+    }
+
+    /// ATH floor cap in dB re full scale (default `-40.0`).
+    pub fn ath_max_db_re_fs(&self) -> f64 {
+        self.ath_max_db_re_fs
     }
 
     /// Selected psychoacoustic engine (default FPE since OD-12; Q31 is the

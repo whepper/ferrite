@@ -793,6 +793,18 @@ pub(super) fn process_pair(
     if ws.spreadf_l.len() < n_win_l {
         ws.spreadf_l.resize(n_win_l, Vec::new());
     }
+    // P3.2 absolute threshold of hearing (ADR-0006 §3.4). The curve is a
+    // property of the band, not the window, so the conversion is computed once
+    // per channel element and shared by every window of the advance mirror.
+    // Skipped entirely when the model is off: the default path neither sizes
+    // (`ath_f` stays empty ⇒ the kernel's `unwrap_or(0.0)` identity) nor fills
+    // the lane, so it allocates nothing and reads nothing.
+    if ws.ath.enabled() {
+        ws.ath_f.resize(active_l, 0.0);
+        ws.ath
+            .fractions_into(conf_l.ath_db(), active_l, &mut ws.ath_f);
+    }
+    let ath_l = &ws.ath_f[..active_l.min(ws.ath_f.len())];
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
@@ -808,6 +820,7 @@ pub(super) fn process_pair(
         &mut ws.spread_l,
         &mut ws.spreadf_l,
         &ws.e_l,
+        ath_l,
         conf_l,
         active_l,
         m_l,
@@ -824,6 +837,14 @@ pub(super) fn process_pair(
         if ws.spreadf_r.len() < n_win_r {
             ws.spreadf_r.resize(n_win_r, Vec::new());
         }
+        // P3.2: per-element conversion again on the right channel's own band
+        // layout (a long/short pair can carry different band counts and centres).
+        if ws.ath.enabled() {
+            ws.ath_f.resize(active_r, 0.0);
+            ws.ath
+                .fractions_into(conf_r.ath_db(), active_r, &mut ws.ath_f);
+        }
+        let ath_r = &ws.ath_f[..active_r.min(ws.ath_f.len())];
         for w in 0..n_win_r {
             ws.spread_r[w].clear();
             ws.spread_r[w].resize(active_r, 0);
@@ -840,6 +861,7 @@ pub(super) fn process_pair(
             &mut ws.spread_r,
             &mut ws.spreadf_r,
             &ws.e_r,
+            ath_r,
             conf_r,
             active_r,
             m_r,

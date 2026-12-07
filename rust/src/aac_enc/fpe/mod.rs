@@ -43,6 +43,7 @@
 //! (`docs/fpe/03` §2). FPE adds no tonality/PNS/ATH (absent upstream in the
 //! LC path, stay absent; `docs/fpe/03` §4.2/§4.5).
 
+mod ath;
 mod constants;
 mod energy;
 mod orchestrate;
@@ -230,6 +231,15 @@ pub(crate) struct FpeScratch {
     /// beside the scratch rather than in `PsyTables` because `PsyTables` is
     /// shared with the Q31 engine and this knob is FPE-only.
     tonality: tonality::TonalityParams,
+    /// P3.2 per-band absolute-threshold floor, one entry per active band, fully
+    /// overwritten by [`ath::AthParams::fractions_into`] before the threshold
+    /// advance reads it. Sized and filled only when [`ath::AthParams::enabled`]
+    /// is true, so the default path allocates nothing.
+    ath_f: Vec<f64>,
+    /// P3.2 absolute-threshold configuration (ADR-0006 §3). Defaulted to **off**,
+    /// so the scratch default reproduces the pre-Phase-3 law bit-exactly. Beside
+    /// the scratch for the same reason as [`Self::tonality`].
+    ath: ath::AthParams,
 }
 
 impl FpeScratch {
@@ -244,6 +254,25 @@ impl FpeScratch {
             strength.clamp(0.0, 1.0)
         } else {
             0.0
+        };
+    }
+
+    /// Phase 3 P3.2: install the absolute-threshold configuration
+    /// (ADR-0006 §3). `enabled = false` — the scratch default — skips the curve
+    /// conversion entirely and leaves the threshold lane bit-identical.
+    ///
+    /// A non-finite `l_ref_db`/`max_db_re_fs` falls back to the ratified default
+    /// and the cap is clamped to `≤ 0 dB re FS`, so a malformed configuration can
+    /// never drive the lane non-finite or above full scale.
+    pub(crate) fn set_ath(&mut self, enabled: bool, l_ref_db: f64, max_db_re_fs: f64) {
+        self.ath = ath::AthParams {
+            enabled,
+            l_ref_db: if l_ref_db.is_finite() { l_ref_db } else { 96.0 },
+            max_db_re_fs: if max_db_re_fs.is_finite() {
+                max_db_re_fs.min(0.0)
+            } else {
+                -40.0
+            },
         };
     }
 }

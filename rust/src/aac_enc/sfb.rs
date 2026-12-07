@@ -161,6 +161,11 @@ impl std::error::Error for SfbError {}
 /// Maximum scale-factor bands (long) plus terminator.
 pub const MAX_OFFSETS: usize = 52;
 
+/// Maximum scale-factor bands, i.e. the C `MAX_SFB` bound (51). Used as the
+/// fixed capacity of the tabulated per-band ATH curve so building a
+/// configuration never allocates for a feature that is off by default.
+pub const MAX_SFB_BANDS: usize = MAX_OFFSETS - 1;
+
 /// Clip energy base as stored (`0x773593ff`, `psy_configuration.cpp:596`).
 pub const CLIP_ENERGY_Q31: i32 = 0x773593ff;
 /// PCM quantization noise density as stored (`0x00547062`,
@@ -213,6 +218,14 @@ pub struct SfbConfig {
     pcm_quant_q31: Vec<i32>,
     /// Bark value per band (for spreading factors).
     bark: Vec<f64>,
+    /// ISO 226:2003 absolute threshold of hearing at each band's centre
+    /// frequency, in dB SPL (ADR-0006 §3), `sfb_count` valid entries. Tabulated
+    /// per configuration so the FPE threshold chain never recomputes the curve;
+    /// the Q31 reference engine does not read it. A fixed array (like
+    /// [`Self::offsets`]) rather than a `Vec` so the table costs no allocation:
+    /// the model is default-off and the default path must be
+    /// allocation-identical, not merely bit-identical.
+    ath_db: [f64; MAX_SFB_BANDS],
     /// Spreading factors as stored (exact integers): threshold high/low,
     /// spread-energy high/low.
     mask_hi_q31: Vec<i32>,
@@ -309,6 +322,17 @@ impl SfbConfig {
                 ((v1 + v2) / 2.0).min(24.0)
             })
             .collect();
+        // ISO 226:2003 ATH at each band's centre frequency (ADR-0006 §3.2),
+        // interpolated linearly in log-frequency. Tabulated once per
+        // configuration; consumed only by the FPE threshold chain. Entries past
+        // `cnt` stay `0.0` and are never read (`ath_db()` slices to `sfb_count`).
+        debug_assert!(cnt <= MAX_SFB_BANDS, "sfb count {cnt} exceeds MAX_SFB");
+        let mut ath_db = [0f64; MAX_SFB_BANDS];
+        for (i, slot) in ath_db.iter_mut().take(cnt).enumerate() {
+            let centre_line = (offsets[i] as f64 + offsets[i + 1] as f64) / 2.0;
+            let f_hz = centre_line * sample_rate as f64 / (2 * lines) as f64;
+            *slot = iso226_ath_db(f_hz);
+        }
         let spread = match kind {
             BlockKind::Long => SPREAD_LONG.iter().find(|t| t.sample_rate == sample_rate),
             BlockKind::Short => SPREAD_SHORT.iter().find(|t| t.sample_rate == sample_rate),
@@ -359,6 +383,7 @@ impl SfbConfig {
             clip_energy_q31,
             pcm_quant,
             pcm_quant_q31,
+            ath_db,
             mask_hi_q31,
             mask_lo_q31,
             mask_hi_spr_q31,
@@ -438,6 +463,14 @@ impl SfbConfig {
         &self.pcm_quant_q31
     }
 
+    /// ISO 226:2003 absolute threshold of hearing per band, in **dB SPL**
+    /// (ADR-0006 §3.2). This is the curve only: it carries no playback-level
+    /// convention, so the caller supplies `L_ref` and any cap when converting it
+    /// to the Q31-fraction domain.
+    pub fn ath_db(&self) -> &[f64] {
+        &self.ath_db[..self.sfb_count]
+    }
+
     /// Bark value per band.
     pub fn bark(&self) -> &[f64] {
         &self.bark
@@ -494,6 +527,73 @@ fn bark_of_line(line: u32, sample_rate: u32, lines: usize) -> f64 {
     13.3 * x2.atan() + 3.5 * x1.atan().powi(2)
 }
 
+/// ISO 226:2003 Table 1 `Tf` — the absolute threshold of hearing in dB SPL, at
+/// the standard's one-third-octave test frequencies (ADR-0006 §3.2).
+///
+/// **Tabulated deliberately.** The analytic Terhardt form is convenient but its
+/// `10^-3 f^4` term diverges in the top octave (160.3 dB at 20 kHz against ISO's
+/// 40.2 dB), which would silently hard-zero the VBR-6 band edge. This is the
+/// same class of hazard risk R-05 already legislates against for the Bark
+/// spreading factors: consume the standard's numbers, never a float
+/// approximation of them.
+const ISO226_ATH_DB: [(f64, f64); 31] = [
+    (20.0, 78.5),
+    (25.0, 68.7),
+    (31.5, 59.5),
+    (40.0, 51.1),
+    (50.0, 44.0),
+    (63.0, 37.5),
+    (80.0, 31.5),
+    (100.0, 26.5),
+    (125.0, 22.1),
+    (160.0, 17.9),
+    (200.0, 14.4),
+    (250.0, 11.4),
+    (315.0, 8.6),
+    (400.0, 6.2),
+    (500.0, 4.4),
+    (630.0, 3.0),
+    (800.0, 2.2),
+    (1000.0, 2.4),
+    (1250.0, 3.5),
+    (1600.0, 1.7),
+    (2000.0, -1.3),
+    (2500.0, -4.2),
+    (3150.0, -6.0),
+    (4000.0, -5.4),
+    (5000.0, -1.5),
+    (6300.0, 6.0),
+    (8000.0, 12.6),
+    (10000.0, 13.9),
+    (12500.0, 12.3),
+    (16000.0, 18.4),
+    (20000.0, 40.2),
+];
+
+/// ISO 226:2003 ATH at `f_hz`, linearly interpolated in **log** frequency and
+/// clamped to the table's ends outside `[20, 20000]` Hz.
+fn iso226_ath_db(f_hz: f64) -> f64 {
+    if f_hz.is_nan() || f_hz <= 0.0 {
+        return ISO226_ATH_DB[0].1;
+    }
+    if f_hz <= ISO226_ATH_DB[0].0 {
+        return ISO226_ATH_DB[0].1;
+    }
+    let last = ISO226_ATH_DB[ISO226_ATH_DB.len() - 1];
+    if f_hz >= last.0 {
+        return last.1;
+    }
+    for w in ISO226_ATH_DB.windows(2) {
+        let (f0, d0) = w[0];
+        let (f1, d1) = w[1];
+        if f_hz <= f1 {
+            let t = (f_hz / f0).ln() / (f1 / f0).ln();
+            return d0 + (d1 - d0) * t;
+        }
+    }
+    last.1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +625,62 @@ mod tests {
             SfbConfig::new(12345, BlockKind::Long, 96000, 19293, true, true),
             Err(SfbError::UnsupportedSampleRate(12345))
         ));
+    }
+
+    /// P3.2 (§3.2): the tabulated curve is the standard's, not a float
+    /// approximation, and the per-band table is a finite image of it.
+    #[test]
+    fn ath_table_is_iso226_and_band_mapped() {
+        // 31 one-third-octave points, strictly ascending, spanning 20 Hz–20 kHz.
+        assert_eq!(ISO226_ATH_DB.len(), 31);
+        assert_eq!(ISO226_ATH_DB[0].0, 20.0);
+        assert_eq!(ISO226_ATH_DB[30].0, 20_000.0);
+        for w in ISO226_ATH_DB.windows(2) {
+            assert!(w[0].0 < w[1].0, "frequencies must ascend");
+            assert!(w[0].1.is_finite() && w[1].1.is_finite());
+        }
+        // Nodes are hit exactly; the interpolation is log-frequency linear.
+        for &(f, db) in ISO226_ATH_DB.iter() {
+            assert!((iso226_ath_db(f) - db).abs() < 1e-12, "node {f} Hz");
+        }
+        // Outside the table the ends are held (never extrapolated: the
+        // analytic forms diverge there, which is why the table exists).
+        assert_eq!(iso226_ath_db(5.0), 78.5);
+        assert_eq!(iso226_ath_db(24_000.0), 40.2);
+        assert_eq!(iso226_ath_db(0.0), 78.5);
+        assert_eq!(iso226_ath_db(-1.0), 78.5);
+        // Strictly between two nodes the value lies between them.
+        let mid = iso226_ath_db(11_000.0);
+        assert!(
+            (12.6..=13.9).contains(&mid),
+            "8–10 kHz interpolation: {mid}"
+        );
+    }
+
+    /// The per-band table is defined for every configuration, finite, and
+    /// inside the curve's own range — a malformed band centre must not be able
+    /// to produce a non-finite floor downstream.
+    #[test]
+    fn ath_band_table_is_finite_for_every_configuration() {
+        let (lo, hi) = ISO226_ATH_DB
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(_, db)| {
+                (lo.min(db), hi.max(db))
+            });
+        for rate in [8000u32, 11025, 16000, 22050, 44100, 48000, 96000] {
+            for kind in [BlockKind::Long, BlockKind::Short] {
+                let cfg = SfbConfig::new(rate, kind, 96000, 19293, true, true).unwrap();
+                let ath = cfg.ath_db();
+                assert_eq!(ath.len(), cfg.sfb_count(), "{rate} {kind:?}");
+                for (b, &db) in ath.iter().enumerate() {
+                    assert!(db.is_finite(), "{rate} {kind:?} band {b}");
+                    assert!(
+                        (lo..=hi).contains(&db),
+                        "{rate} {kind:?} band {b} db {db} outside curve range"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

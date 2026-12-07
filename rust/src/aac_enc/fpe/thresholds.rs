@@ -327,9 +327,30 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// as the Q31 kernel does — the inactive tail stays floor-driven exactly
 /// as in Q31.
 ///
+/// **P3.2 absolute threshold of hearing (ADR-0006 §3.4):** `ath_f` raises the
+/// same floor with the per-band ISO 226 curve image, one term per active band
+/// (empty when the model is off, which reproduces the pre-Phase-3 law exactly):
+///
+/// ```text
+/// T_f[b] = max(T_f[b]/16.0, floor_f[b], ath_f[b])
+/// ```
+///
+/// The ATH term is applied **unscaled** — deliberately not multiplied by the
+/// `2^(∓es)` factor the `pcm_f` term inherits. That factor exists because
+/// `pcm_quant` models quantizer noise in the stored domain; the ATH is a
+/// property of the ear and must not inherit block-exponent bookkeeping
+/// (decision A-2). The kernel zips `ath_f` positionally, so an empty slice is
+/// the identity and a shorter one floors fewer bands; the orchestration sizes
+/// it to `active` and passes exactly that prefix.
+///
 /// Upstream: `psy_main.cpp:955-971`. Q31 mirror (read-only):
 /// [`crate::aac_enc::thresholds::apply_pcm_floor`].
-pub(super) fn apply_pcm_floor_f(thr: &mut [f64], pcm_f: &[f64], energy_shift: &mut i32) {
+pub(super) fn apply_pcm_floor_f(
+    thr: &mut [f64],
+    pcm_f: &[f64],
+    ath_f: &[f64],
+    energy_shift: &mut i32,
+) {
     // Note (Phase A.2): this kernel zips `thr` against `pcm_f` and processes
     // min(len) bands, exactly as the Q31 `apply_pcm_floor` does. There is no
     // length invariant to assert here — a shorter pcm table (or a longer thr
@@ -346,8 +367,11 @@ pub(super) fn apply_pcm_floor_f(thr: &mut [f64], pcm_f: &[f64], energy_shift: &m
         *energy_shift = (-*energy_shift).min(31);
         2f64.powi(*energy_shift)
     };
-    for (t, &p) in thr.iter_mut().zip(pcm_f.iter()) {
-        *t = (*t / 16.0).max(p * floor_scale);
+    for (i, (t, &p)) in thr.iter_mut().zip(pcm_f.iter()).enumerate() {
+        // `ath_f` is empty when the model is off; `unwrap_or(0.0)` keeps that
+        // the identity rather than a branch on the whole loop.
+        let a = ath_f.get(i).copied().unwrap_or(0.0);
+        *t = (*t / 16.0).max(p * floor_scale).max(a);
     }
 }
 
@@ -591,7 +615,9 @@ impl FpePreEchoState {
 /// **M5 owns the PCM-floor stage** ([`apply_pcm_floor_f`]: the float floor
 /// law on the tabulated `pcm_quant()` fractions and the exact integer
 /// `energyShift` accumulation, which lives here exactly as in the Q31
-/// composite). **M6 owns the pre-echo stage**
+/// composite). **P3.2 owns the absolute-threshold term** layered onto that
+/// floor (the per-band ISO 226 `ath_f` image is computed once per element by
+/// the orchestration and passed in; empty when the model is off). **M6 owns the pre-echo stage**
 /// ([`FpePreEchoState::control`], `05` §6.5) on the persistent float state
 /// that [`super::FpeChannel::preecho`] holds.
 ///
@@ -614,6 +640,7 @@ pub(super) fn advance_thresholds_f(
     spread: &mut [Vec<i32>],
     spread_f: &mut [Vec<f64>],
     energies: &[Vec<i32>],
+    ath_f: &[f64],
     conf: &SfbConfig,
     active: usize,
     mdct_scale: i32,
@@ -651,10 +678,11 @@ pub(super) fn advance_thresholds_f(
         // composite), no boundary round. The fraction /16.0 keeps the
         // sub-LSB bits the C >>THR_SHIFTBITS truncates, so a band with value
         // mod 16 ≥ 8 can sit one stored LSB above the Q31 `>> 4` — the
-        // documented M5 rounding difference.
+        // documented M5 rounding difference. P3.2 raises the same floor with
+        // the per-band ISO 226 image (`ath_f`, empty when the model is off).
         #[cfg(test)]
         test_hooks::record_pcm_floor_f_call();
-        apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), &mut energy_shift);
+        apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), ath_f, &mut energy_shift);
         if !is_lfe {
             if seq == WindowSequence::Stop {
                 preecho.reset_for_transition(active);
@@ -738,6 +766,7 @@ pub(super) fn advance_thresholds(
         spread,
         &mut spread_f,
         energies,
+        &[],
         conf,
         active,
         mdct_scale,
