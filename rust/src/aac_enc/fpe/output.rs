@@ -52,7 +52,9 @@
 //! `psy.rs:1299-1551` (`group_short_channel`, `finish_channel`,
 //! `grouped_ld`, `grouped_ld_clamped`).
 
-use crate::aac_enc::psy::{self, ChannelOutput, GroupedOutput};
+use crate::aac_enc::psy;
+#[cfg(test)]
+use crate::aac_enc::psy::{ChannelOutput, GroupedOutput};
 use crate::aac_enc::q31::calc_ld_data;
 use crate::aac_enc::sfb::{SfbConfig, THRESHOLD_LD_FLOOR};
 use super::thresholds::FpePreEchoState;
@@ -144,10 +146,11 @@ pub(crate) struct FpeChannelOutput {
 
 /// Fraction `f64` → stored `i32`: the single Phase 2 conversion back to the
 /// Q31 contract, and exactly [`fraction_to_stored`] on a float lane.
-pub(super) fn stored_from_fraction(v: f64) -> i32 {
+pub(crate) fn stored_from_fraction(v: f64) -> i32 {
     fraction_to_stored(v)
 }
 
+#[cfg(test)]
 fn stored_rows_from_fraction(rows: &[Vec<f64>]) -> Vec<Vec<i32>> {
     rows.iter()
         .map(|r| r.iter().map(|&v| stored_from_fraction(v)).collect())
@@ -180,9 +183,12 @@ impl FpeMsOutput {
 }
 
 impl FpeChannelOutput {
-    /// The one conversion back to the Q31 `ChannelOutput` contract (quantizer
-    /// seam). Bit-identical to what the Phase 1 psy produced: every float lane
-    /// holds the pre-rounding value of the stored int it replaces.
+    /// The whole output converted back to the Q31 `ChannelOutput` contract in
+    /// one value. Test-only: the production frontend reads the float lanes and
+    /// applies [`stored_from_fraction`] per materialized lane, so this exists
+    /// to keep the assembly suites' comparison target (`psy::finish_channel`)
+    /// reachable.
+    #[cfg(test)]
     pub(crate) fn to_stored(&self) -> ChannelOutput {
         let mut out = ChannelOutput {
             mdct_scale: self.repr.mdct_scale,
