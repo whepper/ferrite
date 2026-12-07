@@ -15,7 +15,9 @@ use std::process::Command;
 use aac_convert::batch::{execute_plan_with_tags, plan_batch, BatchFileOutcome};
 use aac_convert::{
     convert_file, convert_file_with_format, convert_file_with_format_and_tags,
-    convert_file_with_format_tags_and_cover_art_vbr_and_engine, CoverArtMode, OutputFormat,
+    convert_file_with_format_tags_and_cover_art_vbr_and_engine,
+    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual, CoverArtMode, OutputFormat,
+    PerceptualOptions,
 };
 use common::{
     fixture, mp4_ilst_children, mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, parse_adts,
@@ -1007,6 +1009,66 @@ fn encoder_identification_names_the_lane_actually_used() {
             mp4_ilst_text(&bytes, list, b"\xa9too"),
             vec![want],
             "{label}: the ©too atom must name the engine and the crate version"
+        );
+    }
+}
+
+/// Phase 3 perceptual models are recorded in the `\u00a9too` identification.
+///
+/// The tag is a property of the *encode*, not a user tag, so an A/B pair is
+/// distinguishable from the files alone: the inactive case is byte-identical to
+/// the historical `Ferrite <version> (<engine>)`, and each active model appends
+/// its own settings.
+#[test]
+fn encoder_identification_records_the_active_perceptual_models() {
+    let cases = [
+        (PerceptualOptions::default(), "(FPE)"),
+        (
+            PerceptualOptions {
+                tonality_strength: 0.75,
+                ..PerceptualOptions::default()
+            },
+            "(FPE+tonality=0.75)",
+        ),
+        (
+            PerceptualOptions {
+                absolute_threshold: true,
+                ..PerceptualOptions::default()
+            },
+            "(FPE+ath@96)",
+        ),
+        (
+            PerceptualOptions {
+                tonality_strength: 1.0,
+                absolute_threshold: true,
+                ath_level_reference: 80.0,
+            },
+            "(FPE+tonality=1+ath@80)",
+        ),
+    ];
+    for (index, (perceptual, want_suffix)) in cases.iter().enumerate() {
+        let directory = TempDir::new(&format!("meta-perceptual-{index}"));
+        let output = directory.join("out.m4a");
+        convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+            &fixture("stereo-48k-16.flac"),
+            &output,
+            OutputFormat::M4a,
+            true,
+            CoverArtMode::Embedded,
+            VbrMode::Vbr6,
+            PsyEngineKind::Fpe,
+            *perceptual,
+        )
+        .unwrap();
+
+        let bytes = fs::read(&output).unwrap();
+        let root = parse_mp4(&bytes);
+        let list = root.require("udta").require("meta").require("ilst");
+        let want = format!("Ferrite {} {want_suffix}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            mp4_ilst_text(&bytes, list, b"\xa9too"),
+            vec![want],
+            "case {index}: the (c)too atom must name the active models"
         );
     }
 }

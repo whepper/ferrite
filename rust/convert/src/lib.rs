@@ -42,7 +42,7 @@ mod output;
 mod parallel;
 pub mod progress;
 
-pub use meta::{encoder_identification, engine_label};
+pub use meta::{encoder_identification, encoder_identification_labelled, engine_label};
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -136,6 +136,80 @@ impl fmt::Display for CoverArtMode {
             Self::External => "external",
             Self::Both => "both",
         })
+    }
+}
+
+/// FPE-only Phase 3 perceptual options ([ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md)),
+/// opt-in and **default-off**.
+///
+/// Both models live in the float psychoacoustic engine and change its threshold
+/// lane, so they are only meaningful on [`PsyEngineKind::Fpe`]; the Q31
+/// reference arm ignores them. The `Default` value is exactly the encoder's own
+/// default configuration (`tonality_strength = 0.0`, ATH off,
+/// `L_ref = 96 dB SPL`), so a default-constructed value leaves the output
+/// **bit-identical** to a build without these options.
+///
+/// Nothing here is a quality claim: neither model has decoder-backed
+/// validation yet (ADR-0006 D-6). They exist so A/B material can be produced.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerceptualOptions {
+    /// Tonality-corrected masking strength in `0.0..=1.0` (ADR-0006 §2).
+    /// `0.0` (the default) disables the model and skips its measurement.
+    pub tonality_strength: f64,
+    /// Frequency-dependent absolute threshold of hearing (ADR-0006 §3).
+    /// `false` (the default) disables it.
+    pub absolute_threshold: bool,
+    /// Playback level reference for the ATH: the dB SPL assumed for `0 dBFS`
+    /// (ADR-0006 decision A-1). Only read when `absolute_threshold` is set.
+    pub ath_level_reference: f64,
+}
+
+impl Default for PerceptualOptions {
+    fn default() -> Self {
+        Self {
+            tonality_strength: 0.0,
+            absolute_threshold: false,
+            ath_level_reference: Self::DEFAULT_ATH_LEVEL_REFERENCE,
+        }
+    }
+}
+
+impl PerceptualOptions {
+    /// Owner-ratified `0 dBFS ≡ 96 dB SPL` (ADR-0006 decision A-1).
+    pub const DEFAULT_ATH_LEVEL_REFERENCE: f64 = 96.0;
+
+    /// True when at least one model is switched on.
+    pub fn is_active(&self) -> bool {
+        self.tonality_strength > 0.0 || self.absolute_threshold
+    }
+
+    /// Identification suffix naming the active models, or `""` when off.
+    ///
+    /// Appended to the `<engine>` field of the `©too` encoder identification
+    /// and of the CLI summary, so an A/B pair is distinguishable from the
+    /// files themselves. The values are the ones actually used (strength and
+    /// level reference), printed with `{}` so `1.0` reads as `1`.
+    pub fn identification_suffix(&self) -> String {
+        let mut suffix = String::new();
+        if self.tonality_strength > 0.0 {
+            suffix.push_str(&format!("+tonality={}", self.tonality_strength));
+        }
+        if self.absolute_threshold {
+            suffix.push_str(&format!("+ath@{}", self.ath_level_reference));
+        }
+        suffix
+    }
+
+    /// Apply the options to a configuration.
+    ///
+    /// Every field is always set, including the defaults, because each setter
+    /// writes exactly the value the constructor already uses: the default
+    /// instance is therefore an identity on the configuration.
+    fn apply(self, config: EncoderConfig) -> EncoderConfig {
+        config
+            .with_tonality_strength(self.tonality_strength)
+            .with_ath(self.absolute_threshold)
+            .with_ath_level_reference(self.ath_level_reference)
     }
 }
 
@@ -491,6 +565,7 @@ pub fn convert_file_with_format_vbr(
         None,
         vbr_mode,
         PsyEngineKind::default(),
+        PerceptualOptions::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -553,6 +628,7 @@ pub fn convert_file_with_format_and_tags_vbr(
         loudness.as_ref(),
         vbr_mode,
         PsyEngineKind::default(),
+        PerceptualOptions::default(),
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -622,7 +698,6 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr(
 /// as `<crate version> (<engine>)` and reported by the CLI summary; ADTS has no
 /// metadata container, so ADTS output carries the identity only in the tool's
 /// own output.
-#[allow(clippy::too_many_arguments)]
 pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
     input: &Path,
     output: &Path,
@@ -631,6 +706,38 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
     cover_art: CoverArtMode,
     vbr_mode: VbrMode,
     engine: PsyEngineKind,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+        input,
+        output,
+        format,
+        write_tags,
+        cover_art,
+        vbr_mode,
+        engine,
+        PerceptualOptions::default(),
+    )
+}
+
+/// Convert one FLAC file with explicit cover-art control, VBR profile,
+/// psychoacoustic engine, and FPE perceptual options.
+///
+/// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`],
+/// except `perceptual` switches the opt-in Phase 3 models on (ADR-0006). Both
+/// are FPE-only and default-off: [`PerceptualOptions::default`] reproduces the
+/// call above exactly, and the active models are appended to the `©too`
+/// encoder identification (`Ferrite <version> (<engine>+tonality=<s>+ath@<L>)`)
+/// so A/B material is self-describing.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+    input: &Path,
+    output: &Path,
+    format: OutputFormat,
+    write_tags: bool,
+    cover_art: CoverArtMode,
+    vbr_mode: VbrMode,
+    engine: PsyEngineKind,
+    perceptual: PerceptualOptions,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
     let interesting = matches!(format, OutputFormat::M4a) && write_tags;
     let extract = interesting && cover_art.extracts();
@@ -728,6 +835,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
         loudness.as_ref(),
         vbr_mode,
         engine,
+        perceptual,
     )?;
     let mut reports = Vec::new();
     if let Some((file_name, bytes)) = external {
@@ -757,6 +865,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
     engine: PsyEngineKind,
+    perceptual: PerceptualOptions,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
     if matches!(format, OutputFormat::M4a) && write_tags {
         debug_assert!(
@@ -775,6 +884,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         loudness,
         vbr_mode,
         engine,
+        perceptual,
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -821,6 +931,7 @@ pub fn convert_file_m4a_experiment(
         loudness.as_ref(),
         VbrMode::Vbr6,
         PsyEngineKind::default(),
+        PerceptualOptions::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -837,6 +948,7 @@ fn convert_inner(
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
     engine: PsyEngineKind,
+    perceptual: PerceptualOptions,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
     let paths = output::resolve_paths(input, output)?;
     let mut source = flac::FlacSource::open(&paths.input)?;
@@ -852,6 +964,7 @@ fn convert_inner(
     )
     .map_err(ConvertError::EncoderConfig)?
     .with_psy_engine(engine);
+    let config = perceptual.apply(config);
     let mut encoder = Encoder::new(config).map_err(ConvertError::Encoder)?;
     let mut sink = Sink::create(format, &paths.output, properties, config)?;
 
@@ -962,7 +1075,10 @@ fn convert_inner(
     // of the generated file. It is inserted before user atoms so it cannot be
     // displaced by any source-derived metadata, and ADTS writes none.
     if is_m4a {
-        tag_ilst.insert(0, meta::encoder_identification_atom(engine)?);
+        tag_ilst.insert(
+            0,
+            meta::encoder_identification_atom(engine, &perceptual.identification_suffix())?,
+        );
     }
     if let Some(precomputed) = loudness {
         debug_assert!(
@@ -1143,6 +1259,79 @@ impl Sink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The perceptual suffix is the whole `\u00a9too`/summary contract: empty
+    /// when nothing is active (so the historical string is reproduced
+    /// byte-for-byte) and naming every active model with its settings.
+    #[test]
+    fn perceptual_suffix_names_exactly_the_active_models() {
+        let off = PerceptualOptions::default();
+        assert!(!off.is_active());
+        assert_eq!(off.identification_suffix(), "");
+
+        let tonality = PerceptualOptions {
+            tonality_strength: 0.75,
+            ..PerceptualOptions::default()
+        };
+        assert!(tonality.is_active());
+        assert_eq!(tonality.identification_suffix(), "+tonality=0.75");
+
+        let ath = PerceptualOptions {
+            absolute_threshold: true,
+            ..PerceptualOptions::default()
+        };
+        assert!(ath.is_active());
+        assert_eq!(ath.identification_suffix(), "+ath@96");
+
+        let both = PerceptualOptions {
+            tonality_strength: 1.0,
+            absolute_threshold: true,
+            ath_level_reference: 80.0,
+        };
+        assert_eq!(
+            both.identification_suffix(),
+            "+tonality=1+ath@80",
+            "a whole-number strength must not print a trailing .0"
+        );
+        assert!(both.is_active());
+
+        // The suffix is a property of the settings, not of the engine: the CLI
+        // refuses the Q31 combination before anything is encoded.
+        assert_eq!(
+            encoder_identification_labelled(PsyEngineKind::Q31, ""),
+            encoder_identification(PsyEngineKind::Q31)
+        );
+        assert_eq!(
+            encoder_identification_labelled(PsyEngineKind::Fpe, &off.identification_suffix()),
+            format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    /// The default instance must be an identity on the encoder configuration.
+    ///
+    /// `apply` always sets all three fields, so this checks the *values* it
+    /// writes against a configuration built without them: that is what makes
+    /// "default-off is bit-identical" a property of the code rather than of the
+    /// callers happening not to pass anything.
+    #[test]
+    fn default_perceptual_options_do_not_change_the_configuration() {
+        let base = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts)
+            .unwrap()
+            .with_psy_engine(PsyEngineKind::Fpe);
+        let applied = PerceptualOptions::default().apply(base);
+        assert_eq!(applied, base);
+        assert_eq!(applied.tonality_strength(), 0.0);
+        assert!(!applied.ath_enabled());
+        assert_eq!(
+            applied.ath_level_reference(),
+            PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE
+        );
+        assert_eq!(
+            applied.ath_max_db_re_fs(),
+            base.ath_max_db_re_fs(),
+            "the cap is the encoder's own default; the CLI does not override it"
+        );
+    }
 
     fn encode(pcm: &[i16], chunked: bool) -> Vec<AdtsFrame> {
         let config = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts).unwrap();

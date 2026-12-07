@@ -9,8 +9,9 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{
-    convert_file_with_format_tags_and_cover_art_vbr_and_engine, encoder_identification,
-    engine_label, CoverArtAction, CoverArtMode, CoverArtReport, OutputFormat,
+    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual,
+    encoder_identification_labelled, engine_label, CoverArtAction, CoverArtMode, CoverArtReport,
+    OutputFormat, PerceptualOptions,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -24,9 +25,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+                   [--tonality 0.0..1.0] [--ath [--ath-lref dB]]
                    [--cover-art embedded|external|both] [--no-tags]
                    <input.flac> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+                   [--tonality 0.0..1.0] [--ath [--ath-lref dB]]
                    [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
@@ -56,6 +59,20 @@ Both engines are production-supported. Every M4A file records the encoder
 identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
 independent of --no-tags. ADTS has no metadata container, so for ADTS output
 the identity appears only in this tool's summary line.
+
+Perceptual models (FPE only, opt-in and default off):
+  --tonality <0.0..=1.0>  Tonality-corrected masking strength (default: 0.0 =
+                          off). Tonal bands get tighter thresholds and
+                          noise-like bands looser ones, bounded to +/-3 dB.
+  --ath                   Enable the frequency-dependent absolute threshold of
+                          hearing (ISO 226:2003), so bands below the threshold
+                          at the assumed playback level stop receiving bits.
+  --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0);
+                          requires --ath.
+Both models are A/B tooling: neither has decoder-backed quality validation yet,
+and both are exploratory. They change the FPE threshold lane only, so
+--engine q31 rejects them. Active models are named in the M4A (c)too tag and in
+this tool's summary and batch header lines.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -191,6 +208,46 @@ fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
     Ok(jobs)
 }
 
+/// Parse `--tonality <0.0..=1.0>`: the Phase 3 tonality-corrected masking
+/// strength (ADR-0006 §2). `0.0` is the default and disables the model.
+fn parse_tonality(value: &OsStr) -> Result<f64, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--tonality requires a number in 0.0..=1.0".to_string()))?;
+    let parsed = text.parse::<f64>().map_err(|_| {
+        CliError::Usage(format!(
+            "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
+        ))
+    })?;
+    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+        return Err(CliError::Usage(format!(
+            "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
+        )));
+    }
+    Ok(parsed)
+}
+
+/// Parse `--ath-lref <dB SPL>`: the playback level assumed for `0 dBFS` by the
+/// absolute threshold of hearing (ADR-0006 decision A-1). The library clamps
+/// nothing here beyond rejecting non-finite values: the level reference is a
+/// playback assumption, not a range this tool can know better than the caller.
+fn parse_ath_lref(value: &OsStr) -> Result<f64, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--ath-lref requires a finite dB SPL value".to_string()))?;
+    let parsed = text.parse::<f64>().map_err(|_| {
+        CliError::Usage(format!(
+            "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
+        ))
+    })?;
+    if !parsed.is_finite() {
+        return Err(CliError::Usage(format!(
+            "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
+        )));
+    }
+    Ok(parsed)
+}
+
 struct Cli {
     explicit_format: Option<OutputFormat>,
     vbr_mode: VbrMode,
@@ -203,6 +260,8 @@ struct Cli {
     jobs: Option<usize>,
     verbose: bool,
     quiet: bool,
+    /// Opt-in FPE perceptual models; `Default` is off and byte-identical.
+    perceptual: PerceptualOptions,
     input: PathBuf,
     output: PathBuf,
 }
@@ -218,6 +277,9 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut cover_art = CoverArtMode::Embedded;
     let mut vbr_mode = VbrMode::Vbr6;
     let mut engine = PsyEngineKind::default();
+    let mut tonality_strength = 0.0f64;
+    let mut absolute_threshold = false;
+    let mut ath_level_reference = None;
     let mut jobs = None;
     let mut verbose = false;
     let mut quiet = false;
@@ -324,6 +386,40 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     index += 1;
                     continue;
                 }
+                Some("--tonality") => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or_else(|| {
+                        CliError::Usage("--tonality requires a number in 0.0..=1.0".into())
+                    })?;
+                    tonality_strength = parse_tonality(value)?;
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--tonality=") => {
+                    tonality_strength = parse_tonality(OsStr::new(&value["--tonality=".len()..]))?;
+                    index += 1;
+                    continue;
+                }
+                Some("--ath") => {
+                    absolute_threshold = true;
+                    index += 1;
+                    continue;
+                }
+                Some("--ath-lref") => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or_else(|| {
+                        CliError::Usage("--ath-lref requires a finite dB SPL value".into())
+                    })?;
+                    ath_level_reference = Some(parse_ath_lref(value)?);
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--ath-lref=") => {
+                    ath_level_reference =
+                        Some(parse_ath_lref(OsStr::new(&value["--ath-lref=".len()..]))?);
+                    index += 1;
+                    continue;
+                }
                 Some("--jobs") => {
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
@@ -368,6 +464,29 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
             "--verbose and --quiet conflict; choose one".to_string(),
         ));
     }
+    if ath_level_reference.is_some() && !absolute_threshold {
+        return Err(CliError::Usage(
+            "--ath-lref requires --ath: the level reference only applies to the absolute \
+             threshold of hearing"
+                .to_string(),
+        ));
+    }
+    let perceptual = PerceptualOptions {
+        tonality_strength,
+        absolute_threshold,
+        ath_level_reference: ath_level_reference
+            .unwrap_or(PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE),
+    };
+    // Both models change the FPE threshold lane only. Refusing the combination
+    // is deliberate: accepting it would silently produce Q31 output that looks
+    // like an A/B arm but differs from the reference in nothing.
+    if perceptual.is_active() && engine == PsyEngineKind::Q31 {
+        return Err(CliError::Usage(
+            "--tonality and --ath are FPE-only and cannot be combined with --engine q31 \
+             (the Q31 reference engine ignores both models)"
+                .to_string(),
+        ));
+    }
 
     Ok(Some(Cli {
         explicit_format,
@@ -381,6 +500,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         jobs,
         verbose,
         quiet,
+        perceptual,
         input: PathBuf::from(positional.remove(0)),
         output: PathBuf::from(positional.remove(0)),
     }))
@@ -487,7 +607,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         .explicit_format
         .unwrap_or_else(|| OutputFormat::from_output_path(&cli.output));
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_format_tags_and_cover_art_vbr_and_engine(
+        convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
             &cli.input,
             &cli.output,
             format,
@@ -495,6 +615,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
             cli.cover_art,
             cli.vbr_mode,
             cli.engine,
+            cli.perceptual,
         )
         .map_err(|error| CliError::Conversion {
             input: cli.input.clone(),
@@ -522,7 +643,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         cli.vbr_mode,
         nominal,
         profile.bandwidth_hz(),
-        encoder_identification(cli.engine)
+        encoder_identification_labelled(cli.engine, &cli.perceptual.identification_suffix())
     );
     Ok(())
 }
@@ -603,6 +724,7 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         jobs,
         vbr_mode: cli.vbr_mode,
         engine: cli.engine,
+        perceptual: cli.perceptual,
     };
 
     let start = std::time::Instant::now();
@@ -652,7 +774,14 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
     };
     if !cli.quiet {
         let workers = jobs_label(jobs);
-        let engine = engine_label(cli.engine);
+        // The header names the lane *and* the active opt-in models, so a dry
+        // run shows what would be produced and an A/B pair is distinguishable
+        // from the command output as well as from the files.
+        let engine = format!(
+            "{}{}",
+            engine_label(cli.engine),
+            cli.perceptual.identification_suffix()
+        );
         if cli.dry_run {
             println!(
                 "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}, dry-run, {workers}",
