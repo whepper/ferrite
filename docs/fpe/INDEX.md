@@ -368,6 +368,7 @@ registration.
 | Artifact | Path | Status / authority |
 |---|---|---|
 | Stage 2 draft plan, rev 2 | [../aac-enc-stage2-measurement-and-artifact-plan.md](../aac-enc-stage2-measurement-and-artifact-plan.md) | **DRAFT — FOR OWNER REVIEW** — not owner-accepted, no implementation authorized; audited call-graph evidence verified against `main @ 7f642e7`. Rev 1 (PR #60, `7f642e7`) is superseded by this revision within the document. |
+| Stage 2 WP-A D1–D3 authorization request | [assessment/Stage2-WPA-D1-D3-authorization-request-2026-12-07.md](assessment/Stage2-WPA-D1-D3-authorization-request-2026-12-07.md) | **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** (7 December 2026) — bounded, measurement-only request for the thin WP-A first deliverable per plan §3/§6: D1 (frozen baseline, payload accounting, one traced failure path; starts the two-maintainer-week time-box clock), D2 (failure-path selection, default (a) late attack detection / pre-echo), D3 (non-FDK decoder provision, default (b) requirement-recorded-unmet, no interoperability claim). PC-1/PC-2 harness-readiness gate and stop conditions included; WP-B and every encoder-decision change explicitly excluded. Baseline `main @ bd40d64` (PR #61 merge). |
 
 ## Canonical structure for new M4 artifacts
 
