@@ -167,6 +167,31 @@ pub(super) fn init_threshold_f(energy_f: f64) -> f64 {
     energy_f * C_RATIO_F
 }
 
+/// Tonality-modulated threshold init (P3.1, ADR-0006 §2.3).
+///
+/// `init_threshold_f` applies the flat `C_RATIO_F` masking ratio; this variant
+/// multiplies that base by [`TonalityParams::gain`] so tonal bands get a
+/// tighter threshold and noise-like bands a looser one.
+///
+/// **Bit-identical when disabled.** With `params.enabled()` false this returns
+/// `init_threshold_f(energy_f)` unchanged, and the caller skips the tonality
+/// measurement entirely, so the default path performs exactly the arithmetic it
+/// did before Phase 3 (no extra multiply, no extra load).
+///
+/// Upstream: no counterpart — FDK's tonality is PNS-gated (`tonality.cpp:129`,
+/// `docs/fpe/03` §4.2). The base law remains `psy_main.cpp:702-703`.
+pub(super) fn init_threshold_tonal_f(
+    energy_f: f64,
+    params: &super::tonality::TonalityParams,
+    tau: f64,
+) -> f64 {
+    let base = init_threshold_f(energy_f);
+    if !params.enabled() {
+        return base;
+    }
+    base * params.gain(tau)
+}
+
 /// Proven reachable `mdctScale` range at the clip call sites (M4.3
 /// runtime range proof, verified against the production call path in
 /// `psy.rs` / `fpe/orchestrate.rs` — the only suppliers of `advance_thresholds`'

@@ -49,6 +49,7 @@ mod orchestrate;
 mod output;
 mod preecho;
 mod thresholds;
+mod tonality;
 
 #[cfg(test)]
 mod tests;
@@ -217,6 +218,34 @@ pub(crate) struct FpeScratch {
     ms_side: Vec<i32>,
     ms_mid_ld: Vec<f64>,
     ms_side_ld: Vec<f64>,
+    /// P3.1 per-band tonality, one entry per active band per window, fully
+    /// overwritten by [`tonality::sfm_tonality_into`] before the threshold
+    /// init loop reads it. Only touched when
+    /// [`tonality::TonalityParams::enabled`] is true.
+    tau_l: Vec<Vec<f64>>,
+    tau_r: Vec<Vec<f64>>,
+    /// P3.1 tonality model configuration (ADR-0006 §2.5). Constant for the
+    /// encoder's lifetime and defaulted to **off** (`strength = 0.0`), so the
+    /// scratch default reproduces the pre-Phase-3 law bit-exactly. It lives
+    /// beside the scratch rather than in `PsyTables` because `PsyTables` is
+    /// shared with the Q31 engine and this knob is FPE-only.
+    tonality: tonality::TonalityParams,
+}
+
+impl FpeScratch {
+    /// Phase 3 P3.1: install the tonality-corrected masking strength
+    /// (ADR-0006). `0.0` — the scratch default — disables the model, skips its
+    /// measurement, and leaves the threshold lane bit-identical.
+    ///
+    /// Non-finite input is treated as `0.0` and out-of-range values are clamped
+    /// so the model's dB deviation can never leave its documented ±3 dB band.
+    pub(crate) fn set_tonality_strength(&mut self, strength: f64) {
+        self.tonality.strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
 }
 
 /// Process a mono element or one stereo pair through the FPE path.
