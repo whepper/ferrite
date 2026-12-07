@@ -31,7 +31,7 @@ use super::super::energy::{
 };
 use crate::aac_enc::energy as q31_energy;
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
-use crate::aac_enc::tns::{self, TnsChannel, TnsConfig};
+use crate::aac_enc::tns::{self, TnsChannel, TnsConfig, LO};
 
 /// Small deterministic LCG (no external crates).
 struct Lcg(u64);
@@ -96,6 +96,96 @@ fn vectors(len: usize) -> Vec<Vec<f64>> {
         );
     }
     out
+}
+
+/// Round-to-nearest must be **symmetric** about zero at exact halfway values.
+///
+/// The FPE lane images a line as `trunc(x ± ½)` (`x = spec·2^(31−m)`), never
+/// `trunc(x + ½)`: `f64::round` is half-away-from-zero, so an asymmetric bias
+/// would image `−k − ½` as `−k` instead of `−k − 1` and silently desynchronize
+/// the representation decisions from the Q31 lane (which uses
+/// [`q31_energy::map_spectrum_to_q31_into`] / `.round()`).
+///
+/// Both directions are pinned explicitly here: the image `detect_f64` writes
+/// into its scratch buffer, line by line, and the headroom scan on a negative
+/// halfway peak sitting exactly one LSB below a power of two — the case where
+/// a one-LSB asymmetry changes `maxScale` and therefore `finalShift`.
+#[test]
+fn halfway_rounding_is_symmetric_about_zero() {
+    let conf = long_cfg();
+    let active = conf.sfb_active();
+    let cfg = tns_config(false);
+    let m = 12;
+    let factor = 2f64.powi(31 - m);
+
+    // (1) `detect_f64`'s scratch image: every line is an exact `|k| + ½`,
+    // alternating sign, so half the lines are negative halfway values.
+    let lo = cfg.start_line[LO];
+    let stop = cfg.stop_line.min(1024);
+    assert!(stop > lo + 16, "TNS LPC range must be non-trivial");
+    let mut spec = vec![0.0f64; 1024];
+    let mut want = vec![0i32; 1024];
+    for i in lo..stop {
+        let k = 1.0f64 + (i - lo) as f64;
+        let image_target = if i % 2 == 0 { -k - 0.5f64 } else { k + 0.5f64 };
+        spec[i] = image_target / factor;
+        // Reference rule: `f64::round` (half away from zero), as the Q31 lane.
+        want[i] = (spec[i] * factor).round() as i32;
+    }
+    let mut q_state = TnsChannel::new();
+    let mut q_info = TnsChannel::new();
+    let mut q_scratch = Vec::new();
+    tns::detect_f64(
+        &mut q_state,
+        &mut q_info,
+        &cfg,
+        &spec,
+        m,
+        0,
+        0,
+        false,
+        conf.sfb_count(),
+        &mut q_scratch,
+    );
+    for i in lo..stop {
+        assert_eq!(
+            q_scratch[i], want[i],
+            "line {i}: halfway image must round away from zero"
+        );
+    }
+    // Non-vacuity: the inputs really are halfway, in both directions.
+    assert!(
+        (lo..stop).any(|i| want[i] < 0 && (spec[i] * factor).fract().abs() == 0.5),
+        "negative halfway values must be present"
+    );
+    assert!(
+        (lo..stop).any(|i| want[i] > 0 && (spec[i] * factor).fract().abs() == 0.5),
+        "positive halfway values must be present"
+    );
+
+    // (2) Headroom scan on a negative halfway peak one LSB below `2^20`:
+    // half-away-from-zero rounds it to `−2^20` (clz 11 ⇒ maxScale 10), the
+    // asymmetric form would keep `−2^20 + 1` (clz 12 ⇒ maxScale 11).
+    let scan_max_scale = |peak: f64| {
+        let mut spec = vec![0.0f64; 1024];
+        spec[0] = peak / factor;
+        let q = q31_energy::map_spectrum_to_q31(&spec, m);
+        let want = q31_energy::max_scale_spec(&q, conf.offsets(), active);
+        let mut got = Vec::new();
+        headroom_scan_into(&spec, m, conf.offsets(), active, &mut got);
+        assert_eq!(got, want, "peak {peak}: maxScale must match the Q31 lane");
+        got[0]
+    };
+    assert_eq!(
+        scan_max_scale(-(2f64.powi(20) - 0.5)),
+        10,
+        "negative halfway peak rounds to -2^20"
+    );
+    assert_eq!(
+        scan_max_scale(2f64.powi(20) - 0.5),
+        10,
+        "positive halfway peak rounds to 2^20 (symmetry)"
+    );
 }
 
 #[test]
