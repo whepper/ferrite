@@ -224,6 +224,32 @@ fn parse_tonality(raw: Option<String>) -> f64 {
     v
 }
 
+/// Phase 3 P3.2 ATH switch for A/B runs (`AAC_WAV_ATH`, default off).
+fn parse_ath(raw: Option<String>) -> bool {
+    let Some(raw) = raw else { return false };
+    match raw.trim() {
+        "1" | "true" | "on" | "yes" => true,
+        "0" | "false" | "off" | "no" | "" => false,
+        other => panic!("AAC_WAV_ATH must be 0/1 (got {other:?})"),
+    }
+}
+
+/// `AAC_WAV_ATH_LREF`: dB SPL assumed for 0 dBFS (default 96, decision A-1).
+fn parse_ath_lref(raw: Option<String>) -> f64 {
+    let Some(raw) = raw else { return 96.0 };
+    raw.trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("AAC_WAV_ATH_LREF must be a number (got {raw:?})"))
+}
+
+/// `AAC_WAV_ATH_CAP`: ATH floor cap in dB re full scale (default -40).
+fn parse_ath_cap(raw: Option<String>) -> f64 {
+    let Some(raw) = raw else { return -40.0 };
+    raw.trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("AAC_WAV_ATH_CAP must be a number (got {raw:?})"))
+}
+
 fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins: bool) -> Run {
     let cfg = EncoderConfig::new(
         fixture.sample_rate,
@@ -234,7 +260,10 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins
     .expect("benchmark config")
     .with_vbr_mode(vbr)
     .with_psy_engine(engine)
-    .with_tonality_strength(parse_tonality(std::env::var("AAC_WAV_TONALITY").ok()));
+    .with_tonality_strength(parse_tonality(std::env::var("AAC_WAV_TONALITY").ok()))
+    .with_ath(parse_ath(std::env::var("AAC_WAV_ATH").ok()))
+    .with_ath_level_reference(parse_ath_lref(std::env::var("AAC_WAV_ATH_LREF").ok()))
+    .with_ath_max_db_re_fs(parse_ath_cap(std::env::var("AAC_WAV_ATH_CAP").ok()));
     ALLOC_CALLS.store(0, Ordering::Relaxed);
     ALLOC_BYTES.store(0, Ordering::Relaxed);
     let t0 = Instant::now();

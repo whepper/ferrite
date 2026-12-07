@@ -316,7 +316,7 @@ fn m8_threshold_chain_stays_nonnegative_and_finite() {
         }
         let mut es = (rng.next_u64() % 41) as i32 - 20;
         let mut thr_f: Vec<f64> = thr.iter().map(|&t| t as f64 / Q31_DENOM).collect();
-        apply_pcm_floor_f(&mut thr_f, pcm, &mut es);
+        apply_pcm_floor_f(&mut thr_f, pcm, &[], &mut es);
         for (b, &t) in thr_f.iter().enumerate() {
             assert!(t >= 0.0, "case {ci} b{b}: floor lane negative {t}");
         }

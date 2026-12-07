@@ -1212,10 +1212,16 @@ impl StreamEncoder {
         let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
         let dist = distribute_state_init(init.mean_pe);
         let qc = QcState::new(init.max_bits);
-        let mut tonality_ws = FpeScratch::default();
-        // Phase 3 P3.1: FPE-only, default-off tonality model (ADR-0006). The Q31
-        // arm never reads this scratch, so the reference engine is unaffected.
-        tonality_ws.set_tonality_strength(cfg.tonality_strength());
+        let mut fpe_ws_seeded = FpeScratch::default();
+        // Phase 3 P3.1/P3.2: FPE-only, default-off perceptual models (ADR-0006).
+        // The Q31 arm never reads this scratch, so the reference engine is
+        // unaffected, and both defaults are off ⇒ the lane is untouched.
+        fpe_ws_seeded.set_tonality_strength(cfg.tonality_strength());
+        fpe_ws_seeded.set_ath(
+            cfg.ath_enabled(),
+            cfg.ath_level_reference(),
+            cfg.ath_max_db_re_fs(),
+        );
         Self {
             sample_rate,
             channels,
@@ -1239,7 +1245,7 @@ impl StreamEncoder {
             s4_ws: ScfWorkspace::default(),
             scratch: FrameScratch::default(),
             psy_ws: PsyScratch::default(),
-            fpe_ws: tonality_ws,
+            fpe_ws: fpe_ws_seeded,
             init,
             b2m,
             b2e,

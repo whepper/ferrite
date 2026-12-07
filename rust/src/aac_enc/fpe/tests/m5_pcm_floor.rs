@@ -112,7 +112,7 @@ fn fpe_floor_run(thr: &[i32], pcm_f: &[f64], es0: i32, windows: usize) -> (Vec<i
     let mut es = es0;
     for _ in 0..windows {
         let mut t_f: Vec<f64> = thr.iter().map(|&v| v as f64 / Q31_DENOM).collect();
-        apply_pcm_floor_f(&mut t_f, pcm_f, &mut es);
+        apply_pcm_floor_f(&mut t_f, pcm_f, &[], &mut es);
         t = t_f.iter().map(|&v| fraction_to_stored(v)).collect();
     }
     (t, es)
@@ -430,7 +430,7 @@ fn m5_shift_branch_cap_accumulation_law_vs_q31() {
             t_f = thr_seed.clone();
             apply_pcm_floor(&mut t_q, &pcm_st, &mut es_q);
             let mut t_f64: Vec<f64> = t_f.iter().map(|&v| v as f64 / Q31_DENOM).collect();
-            apply_pcm_floor_f(&mut t_f64, &pcm_f, &mut es_f);
+            apply_pcm_floor_f(&mut t_f64, &pcm_f, &[], &mut es_f);
             es_hand = es_law(es_hand);
             assert_eq!(
                 es_f, es_q,
@@ -607,6 +607,84 @@ fn m5_floor_full_window_inactive_tail() {
 }
 
 // ---------------------------------------------------------------------------
+// P3.2 absolute-threshold term (ADR-0006 §3.4)
+// ---------------------------------------------------------------------------
+
+/// **P3.2 default-off is the pre-Phase-3 kernel, bit for bit:** an empty `ath_f`
+/// slice reproduces the floor law exactly over a sweep of thresholds, PCM
+/// fractions and accumulators. This is the property that keeps every committed
+/// pin valid while the model is disabled.
+#[test]
+fn p3_2_empty_ath_lane_is_the_identity() {
+    let cases: [(f64, f64, i32); 6] = [
+        (0.0, 1e-11, 0),
+        (1e-9, 2.5e-3, 4),
+        (8e-7, 1e-5, -3),
+        (0.25, 1e-2, 31),
+        (3e-10, 0.0, -20),
+        (f64::MIN_POSITIVE, 4.6e-3, 12),
+    ];
+    for (ci, &(t, p, es0)) in cases.iter().enumerate() {
+        let mut with_empty = [t];
+        let mut with_none = [t];
+        let (mut es_a, mut es_b) = (es0, es0);
+        apply_pcm_floor_f(&mut with_empty, &[p], &[], &mut es_a);
+        // The pre-Phase-3 law, spelled out.
+        es_b += 16;
+        let floor_scale = if es_b >= 0 {
+            es_b = es_b.min(31);
+            2f64.powi(-es_b)
+        } else {
+            es_b = (-es_b).min(31);
+            2f64.powi(es_b)
+        };
+        with_none[0] = (t / 16.0).max(p * floor_scale);
+        assert_eq!(with_empty[0], with_none[0], "case {ci}: identity");
+        assert_eq!(es_a, es_b, "case {ci}: accumulator untouched by the ATH");
+    }
+}
+
+/// **The ATH term is a third `max`, and it is applied unscaled.** Both halves
+/// matter: (a) it wins only where it exceeds `T_f/16` and the PCM term, and
+/// (b) its value does not move with `energy_shift`, unlike the PCM term which
+/// is multiplied by `2^(∓es)`. A scaled ATH would show up here as a
+/// shift-dependent floor.
+#[test]
+fn p3_2_ath_term_is_unscaled_and_third_max() {
+    let ath = [3e-6f64];
+    // (a) Below both other terms ⇒ no effect.
+    let mut t = [1e-3f64];
+    let mut es = 0;
+    apply_pcm_floor_f(&mut t, &[1e-11], &ath, &mut es);
+    assert_eq!(t[0], 1e-3 / 16.0, "ATH below the threshold: untouched");
+    // (b) Above both ⇒ binds.
+    let mut t = [1e-20f64];
+    let mut es = 0;
+    apply_pcm_floor_f(&mut t, &[1e-11], &ath, &mut es);
+    assert_eq!(t[0], 3e-6, "ATH above both terms: binds exactly");
+    // (c) The same inputs at a different accumulator ⇒ the same ATH floor,
+    // even though the PCM term moved by 2^(∓es). Uses a threshold and PCM
+    // fraction far below the ATH so it is the binding term in every case.
+    for es0 in [-14i32, -8, 0, 6, 12] {
+        let mut t = [0.0f64];
+        let mut es = es0;
+        apply_pcm_floor_f(&mut t, &[1e-30], &ath, &mut es);
+        assert_eq!(t[0], 3e-6, "es0={es0}: ATH floor is shift-independent");
+    }
+    // (d) A shorter ATH slice floors only its own prefix (positional zip).
+    let mut t = [0.0f64; 3];
+    let mut es = 0;
+    apply_pcm_floor_f(&mut t, &[1e-30; 3], &[1e-5, 2e-5], &mut es);
+    assert_eq!(t[0], 1e-5);
+    assert_eq!(t[1], 2e-5);
+    assert_eq!(
+        t[2],
+        1e-30 * 2f64.powi(-16),
+        "band past the ATH slice keeps the other terms"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Determinism
 // ---------------------------------------------------------------------------
 
@@ -689,7 +767,7 @@ fn m5_floor_term_round_vs_shift_per_band() {
             tq_w = vec![0i32; n];
             tf_w = vec![0f64; n];
             apply_pcm_floor(&mut tq_w, pcm_st, &mut es_q_w);
-            apply_pcm_floor_f(&mut tf_w, pcm_f, &mut es_f_w);
+            apply_pcm_floor_f(&mut tf_w, pcm_f, &[], &mut es_f_w);
             es_hand = es_law(es_hand);
             assert_eq!(es_q_w, es_f_w, "es0={es0}: accumulators identical");
             assert_eq!(es_q_w, es_hand, "es0={es0}: accumulator == hand law");

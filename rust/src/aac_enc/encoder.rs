@@ -309,7 +309,15 @@ impl Encoder {
                 // `with_tonality_strength` a silent no-op whose only symptom is
                 // output that matches the default — the failure mode the
                 // default-off design makes invisible.
-                .with_tonality_strength(config.tonality_strength());
+                .with_tonality_strength(config.tonality_strength())
+                // Phase 3 P3.2: the absolute-threshold triple rides the same
+                // re-validation. Every one of the three is carried, because a
+                // dropped cap or level reference silently disables the model's
+                // only bandwidth protection while still "looking" enabled —
+                // the P3.1 silent-no-op failure mode, one field wider.
+                .with_ath(config.ath_enabled())
+                .with_ath_level_reference(config.ath_level_reference())
+                .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
         Ok(Self {
             feeder: PcmFeeder::new(cfg),
             inner: StreamEncoder::with_config(cfg),
