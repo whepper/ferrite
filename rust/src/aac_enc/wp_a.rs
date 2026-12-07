@@ -32,6 +32,7 @@ mod wp_a_tests {
         EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
     };
     use crate::aac_enc::pcm::PcmFeeder;
+    use crate::aac_enc::m5a_decode::m5a_tests::{dec_bin, parse_wav, run_decode};
     use crate::aac_enc::stream_driver::{FrameSnapshot, StreamEncoder};
     use crate::aac_enc::testdata;
 
@@ -531,5 +532,191 @@ mod wp_a_tests {
         // everywhere; upstream decisions and emitted sequences stay in view
         // for the trace consumer.
         assert_eq!(snaps.len(), log.len());
+    }
+
+    // ------------------------------------------------------------------
+    // Q31 <-> FPE contextual comparison census (Stage 2 plan §1: Q31 is a
+    // contextual control, never the causal comparator for a candidate;
+    // existing Q31/FPE differences are pre-existing, not attributed to any
+    // patch). Diagnostic only: structural invariants are asserted, no
+    // value pins are created.
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn wp_a_q31_fpe_contextual_census() {
+        // Four deterministic resynthesis fixtures (development set) plus
+        // one committed licensed R2.2 fixture (real music, 10 s, 471
+        // frames) so the census includes non-synthetic material.
+        let fixtures = [
+            "click-mono",
+            "onset-stereo",
+            "sine-stereo-44100",
+            "onset-mono-44100",
+            "music-stereo",
+        ];
+        let mut total_units = 0usize;
+        for f in fixtures {
+            let (q_units, _) = encode_fixture(f, PsyEngineKind::Q31, VbrMode::Vbr5);
+            let (f_units, _) = encode_fixture(f, PsyEngineKind::Fpe, VbrMode::Vbr5);
+            let cmp = compare_streams(&concat(&q_units), &concat(&f_units));
+            // Structural invariants only (framing depends only on the PCM
+            // and the shared feeder, so both arms must frame identically).
+            assert_eq!(
+                cmp.units_a, cmp.units_b,
+                "{f}: Q31/FPE must emit the same access-unit count"
+            );
+            total_units += cmp.units_a;
+            let class = cmp.outcome_class(None);
+            let n_eq_len = cmp
+                .diffs
+                .iter()
+                .filter(|(_, d)| *d == AuDiff::EqualLengthPayloadChange)
+                .count();
+            let n_len = cmp
+                .diffs
+                .iter()
+                .filter(|(_, d)| *d == AuDiff::LengthChange)
+                .count();
+            let n_transport = cmp
+                .diffs
+                .iter()
+                .filter(|(_, d)| *d == AuDiff::TransportOnly)
+                .count();
+            println!(
+                "WP-A census {f}: units={} class={:?} diffs={} (eq-len {n_eq_len}, len {n_len}, transport {n_transport}), same_totals={}",
+                cmp.units_a,
+                class,
+                cmp.diffs.len(),
+                cmp.same_totals
+            );
+        }
+        assert!(total_units > 0, "census must cover emitted access units");
+    }
+
+    // ------------------------------------------------------------------
+    // Path-(a) pre-onset decoded error (D2 selection). Opt-in via
+    // AAC_DEC_BIN (the M5.a decode discipline); without it the test
+    // prints WP_A_SKIP and returns — a skip is never a pass, and every
+    // WP-A report records this run as skipped when it occurs.
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn wp_a_pre_onset_decoded_error_click() {
+        let Ok(bin) = std::env::var("AAC_DEC_BIN") else {
+            println!("WP_A_SKIP wp_a_pre_onset_decoded_error_click missing_env=AAC_DEC_BIN");
+            return;
+        };
+        let bin = std::path::PathBuf::from(bin);
+        assert!(bin.is_file(), "WP-A: AAC_DEC_BIN={bin:?} is not a file");
+        let fixture = "click-mono";
+        let (units, _) = encode_fixture(fixture, PsyEngineKind::Fpe, VbrMode::Vbr5);
+        let dir = std::env::temp_dir().join("wp-a-preecho");
+        std::fs::create_dir_all(&dir).expect("mkdir wp-a-preecho");
+        let aac = dir.join("click-mono.aac");
+        std::fs::write(&aac, concat(&units)).expect("write adts");
+        let wav = dir.join("click-mono.dec.wav");
+        let decoded = run_decode(&bin, &aac, &wav, "wp-a-click", 1);
+        let (info, header) = parse_wav(&decoded, "wp-a-click");
+        assert_eq!(info.ch as usize, 1, "mono decode");
+        assert_eq!(info.sr, 48_000, "sample rate");
+        let n = (info.data_len / 2) as usize;
+        let dec: Vec<i32> = decoded[header..header + n * 2]
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]) as i32)
+            .collect();
+        assert!(n > 0, "decoded stream is empty");
+
+        let src: Vec<i32> = testdata::fixture_samples(fixture)
+            .into_iter()
+            .next()
+            .unwrap()
+            .into_iter()
+            .map(|s| s as i32)
+            .collect();
+
+        // Delay-compensated alignment: brute-force the integer lag with
+        // the minimum squared error over the overlap (m5b discipline;
+        // a priming/tail misalignment must never masquerade as a
+        // perceptual effect).
+        let mut best_lag = 0i64;
+        let mut best_err = u64::MAX;
+        for lag in -2048i64..=2048i64 {
+            let mut sse = 0u64;
+            let mut count = 0usize;
+            for i in 0..src.len() {
+                let j = i as i64 + lag;
+                if j < 0 || j as usize >= dec.len() {
+                    continue;
+                }
+                let d = (src[i] - dec[j as usize]) as i64;
+                sse += (d * d) as u64;
+                count += 1;
+                if count >= src.len() {
+                    break;
+                }
+            }
+            if count > 0 && sse < best_err {
+                best_err = sse;
+                best_lag = lag;
+            }
+        }
+        assert!(best_err < u64::MAX, "alignment search found no overlap");
+
+        // Per-source-frame (1024 samples) RMS error, aligned.
+        let frame_err: Vec<f64> = (0..(src.len() + 1023) / 1024)
+            .map(|f| {
+                let mut sse = 0u64;
+                let mut c = 0usize;
+                for i in f * 1024..src.len().min((f + 1) * 1024) {
+                    let j = i as i64 + best_lag;
+                    if j < 0 || j as usize >= dec.len() {
+                        continue;
+                    }
+                    let d = (src[i] - dec[j as usize]) as i64;
+                    sse += (d * d) as u64;
+                    c += 1;
+                }
+                if c == 0 {
+                    0.0
+                } else {
+                    (sse as f64 / c as f64).sqrt()
+                }
+            })
+            .collect();
+
+        // Correlate with the upstream attack log: report the error of the
+        // frames preceding an attack frame (pre-onset region — the
+        // late-detection/pre-echo failure path) against the rest.
+        let log = attack_log(fixture);
+        let mut pre_onset: Vec<f64> = Vec::new();
+        let mut other: Vec<f64> = Vec::new();
+        for (f, e) in frame_err.iter().enumerate() {
+            let next_is_attack = log
+                .get(f + 1)
+                .map(|e| e.attack)
+                .unwrap_or(false)
+                || log.get(f + 2).map(|e| e.attack).unwrap_or(false);
+            if next_is_attack {
+                pre_onset.push(*e);
+            } else {
+                other.push(*e);
+            }
+        }
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        println!(
+            "WP-A pre-onset trace {fixture}: lag={best_lag} frames={} attacks={} pre_onset_mean={:.3} (n={}) other_mean={:.3} (n={}) overall_max={:.3}",
+            frame_err.len(),
+            log.iter().filter(|e| e.attack).count(),
+            mean(&pre_onset),
+            pre_onset.len(),
+            mean(&other),
+            other.len(),
+            frame_err.iter().cloned().fold(0.0f64, f64::max),
+        );
+        // Structural assertions only: the trace must be complete and
+        // aligned; no perceptual threshold is asserted (a trace anomaly
+        // justifies diagnosis, never an audible-quality claim).
+        assert_eq!(frame_err.len(), log.len(), "one error window per frame");
+        assert!(log.iter().any(|e| e.attack), "fixture contains attacks");
     }
 }
