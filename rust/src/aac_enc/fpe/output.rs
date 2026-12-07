@@ -165,8 +165,10 @@ fn fraction_from_stored(v: i32) -> f64 {
 }
 
 impl FpeMsOutput {
-    /// Stored view of the MS lane (quantizer seam); the Ld lanes are already
-    /// float and pass through unchanged.
+    /// Stored view of the MS lane. Test-only: the production MS decision reads
+    /// the float lane through per-band accessors, so no whole-lane conversion
+    /// is materialized.
+    #[cfg(test)]
     pub(crate) fn to_stored(&self) -> super::super::psy::MsOutput {
         let rows = |r: &[Vec<f64>]| -> Vec<Vec<i32>> {
             r.iter()

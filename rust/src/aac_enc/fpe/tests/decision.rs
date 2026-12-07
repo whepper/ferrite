@@ -346,6 +346,7 @@ fn assert_live_independent(q: &TaggedLiveInputs, f: &TaggedLiveInputs) {
     }
     match (&q.fe.ms, &f.fe.ms) {
         (Some(qm), Some(fm)) => {
+            let (qm, fm) = (qm.to_stored(), fm.to_stored());
             for w in 0..qm.mid.len() {
                 assert_disjoint(&qm.mid[w], &fm.mid[w], &format!("f{frame} ms.mid w{w}"));
                 assert_disjoint(&qm.side[w], &fm.side[w], &format!("f{frame} ms.side w{w}"));

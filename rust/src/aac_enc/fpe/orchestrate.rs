@@ -732,8 +732,12 @@ pub(super) fn process_pair(
     // are fully overwritten per band by the advance mirror, reset here to
     // the exact former zeros and exact length. ---
     ws.spread_l.resize(n_win_l, Vec::new());
-    ws.tf_l.resize(n_win_l, Vec::new());
-    ws.spreadf_l.resize(n_win_l, Vec::new());
+    if ws.tf_l.len() < n_win_l {
+        ws.tf_l.resize(n_win_l, Vec::new());
+    }
+    if ws.spreadf_l.len() < n_win_l {
+        ws.spreadf_l.resize(n_win_l, Vec::new());
+    }
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
@@ -759,8 +763,12 @@ pub(super) fn process_pair(
     ws.spread_r.clear();
     if stereo {
         ws.spread_r.resize(n_win_r, Vec::new());
-        ws.tf_r.resize(n_win_r, Vec::new());
-        ws.spreadf_r.resize(n_win_r, Vec::new());
+        if ws.tf_r.len() < n_win_r {
+            ws.tf_r.resize(n_win_r, Vec::new());
+        }
+        if ws.spreadf_r.len() < n_win_r {
+            ws.spreadf_r.resize(n_win_r, Vec::new());
+        }
         for w in 0..n_win_r {
             ws.spread_r[w].clear();
             ws.spread_r[w].resize(active_r, 0);
@@ -789,9 +797,9 @@ pub(super) fn process_pair(
     // --- MS energies (stereo element-level, `psy.rs:1008-1057`,
     // psy_main:1021-1037). ---
     // The integer MS sums are still what the short-block regroup consumes
-    // (`psy::group_short_channel` is `i32`/`nrgAddSaturate` until P2.3), so the
-    // lane is built once here and read by both the float product and the
-    // regroup instead of being converted twice.
+    // (`psy::group_short_channel` is `i32`/`nrgAddSaturate` until P2.3); that
+    // lane is therefore built only on short frames, and the float lane is the
+    // product the boundary hands over.
     let mut ms_mid_lane: Vec<Vec<i32>> = Vec::new();
     let mut ms_side_lane: Vec<Vec<i32>> = Vec::new();
     let ms_out = if stereo {
@@ -801,8 +809,8 @@ pub(super) fn process_pair(
         // the float kernel consumes the f64 spectrum directly.
         let spec_r_ms = spec_r_opt.as_deref().expect("stereo spectrum");
         let calc_ld = rseq != WindowSequence::Short;
-        let mut mid = Vec::with_capacity(n_win_r);
-        let mut side = Vec::with_capacity(n_win_r);
+        let mut float_mid: Vec<Vec<f64>> = Vec::with_capacity(n_win_r);
+        let mut float_side: Vec<Vec<f64>> = Vec::with_capacity(n_win_r);
         for w in 0..n_win_r {
             // Phase 1 (M1): the kernel writes into FPE scratch buffers, so
             // only the `MsOutput`-owned copies allocate here.
@@ -821,8 +829,24 @@ pub(super) fn process_pair(
                 &mut ws.ms_mid_ld,
                 &mut ws.ms_side_ld,
             );
-            mid.push(ws.ms_mid.clone());
-            side.push(ws.ms_side.clone());
+            // The float lane is the product; the stored lane is built only
+            // when the short-block regroup (still `i32`, P2.3) will read it.
+            float_mid.push(
+                ws.ms_mid
+                    .iter()
+                    .map(|&v| f64::from(v) / 2_147_483_648.0)
+                    .collect(),
+            );
+            float_side.push(
+                ws.ms_side
+                    .iter()
+                    .map(|&v| f64::from(v) / 2_147_483_648.0)
+                    .collect(),
+            );
+            if short_r {
+                ms_mid_lane.push(ws.ms_mid.clone());
+                ms_side_lane.push(ws.ms_side.clone());
+            }
             // C leaves msLd STALE unless calcLd: store on write, read the
             // persistent arrays for output (both short-stale and init-zero
             // mirror C exactly). FPE-owned history.
@@ -843,16 +867,9 @@ pub(super) fn process_pair(
         // `nrgAddSaturate` results, carried in the fraction domain exactly
         // (`/ 2^31`); the Ld lanes are already float. P2.3 replaces the
         // integer MS energies with their continuous float sums.
-        let to_fraction = |rows: &[Vec<i32>]| -> Vec<Vec<f64>> {
-            rows.iter()
-                .map(|w| w.iter().map(|&v| f64::from(v) / 2_147_483_648.0).collect())
-                .collect()
-        };
-        ms_mid_lane = mid;
-        ms_side_lane = side;
         Some(FpeMsOutput {
-            mid: to_fraction(&ms_mid_lane),
-            side: to_fraction(&ms_side_lane),
+            mid: float_mid,
+            side: float_side,
             mid_ld,
             side_ld,
         })
@@ -887,8 +904,8 @@ pub(super) fn process_pair(
         &ws.eld_l,
         &ws.spread_l,
         &ws.ef_l,
-        &ws.tf_l,
-        &ws.spreadf_l,
+        &ws.tf_l[..n_win_l],
+        &ws.spreadf_l[..n_win_l],
         &ws.maxsc_l,
         spec_l,
         conf_l,
@@ -914,8 +931,8 @@ pub(super) fn process_pair(
             &ws.eld_r,
             &ws.spread_r,
             &ws.ef_r,
-            &ws.tf_r,
-            &ws.spreadf_r,
+            &ws.tf_r[..n_win_r],
+            &ws.spreadf_r[..n_win_r],
             &ws.maxsc_r,
             spec_r_opt.as_deref().expect("stereo spectrum"),
             conf_r,
