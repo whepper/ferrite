@@ -303,7 +303,13 @@ impl Encoder {
         let cfg =
             EncoderConfig::new_with_mode(sr, ch, config.frame_length(), tp, config.vbr_mode())
                 .map_err(EncodeError::Config)?
-                .with_psy_engine(config.psy_engine());
+                .with_psy_engine(config.psy_engine())
+                // Phase 3 P3.1: carried across the re-validation exactly like the
+                // psychoacoustic engine selection. Dropping it here would make
+                // `with_tonality_strength` a silent no-op whose only symptom is
+                // output that matches the default — the failure mode the
+                // default-off design makes invisible.
+                .with_tonality_strength(config.tonality_strength());
         Ok(Self {
             feeder: PcmFeeder::new(cfg),
             inner: StreamEncoder::with_config(cfg),

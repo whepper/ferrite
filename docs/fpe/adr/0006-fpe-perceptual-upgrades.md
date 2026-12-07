@@ -361,3 +361,91 @@ ADR-0005; ADR-0006 governs only the opt-in perceptual arm.
 | **D-4** | **A-1**: `L_ref` for `0 dBFS` (proposed 96 dB SPL) and approval to plumb the absolute-level scalar |
 | **D-5** | **A-2**: ATH scaled by `energy_shift` like the PCM floor, or unscaled (recommended) |
 | **D-6** | Accept that decoder-backed validation is **blocked** until the FDK decoder binary is re-provisioned, and that increments 1–2 land on in-sandbox proxies only |
+
+---
+
+## 9. Implementation status — Increment 1 (P3.1 tonality)
+
+### 9.1 Owner ratification (2026-12-09)
+
+D-1 … D-6 were **ratified with the recommended defaults** (§8). This records the
+decision only; it is not acceptance of the implementation.
+
+### 9.2 §2.2 cost premise falsified — crest proxy SUPERSEDED by true SFM
+
+The ADR budgeted **10–19 %** of frame time for a per-line logarithm and proposed
+the log-free peak-to-mean crest proxy to avoid it. Measured on the reference host
+(`taskset -c 2`, release), `f64::log2` costs **3.14 ns**, so the stereo long-block
+worst case (2048 calls) is ~6.4 µs — the premise was **off by ~5×**.
+
+Two consequences, both taken in Increment 1:
+
+1. **True SFM replaces the crest proxy** as the production measure. It is
+   distribution-independent and needs no calibration.
+2. The proxy also had a **correctness** defect, found while designing against it:
+   `tau = ln(crest)/ln(N)` maps the expected normalized peak of *Gaussian* noise
+   (~`2 ln N`) to `tau ≈ 0.8`, i.e. it classifies noise-like bands as strongly
+   tonal — the opposite of the intent. Calibrating it would have required an
+   empirical noise-expectation fit with no principled basis.
+
+§2.2's crest proxy is **SUPERSEDED** for the production measure; it remains in the
+record as the rejected alternative. The `tau` law (§2.3), the gain, the knobs, the
+insertion point (§2.4) and the ±3 dB clamp are unchanged.
+
+### 9.3 What Increment 1 shipped (P3.1)
+
+`rust/src/aac_enc/fpe/tonality.rs` (new, 10 unit tests), plus
+`thresholds.rs::init_threshold_tonal_f`, the `orchestrate.rs` init-loop wiring,
+`FpeScratch` tau lanes, `EncoderConfig::with_tonality_strength`, and the
+`AAC_WAV_TONALITY` hook in `aac_bench_wav` / `m7_audit_spectral`.
+
+**Default-off is bit-identical *and* allocation-identical**: `tonality_strength =
+0.0` (the default) reproduces all five FPE VBR-6 pins, the FPE VBR-5 hashes,
+**and the 82 855 / 328 716 allocation counts**. `--engine q31` is untouched and
+still matches its pins byte-for-byte. The parity arm is unaffected in CI.
+
+A defect worth recording: `Encoder::new` re-validates the config by rebuilding it
+and previously carried only `psy_engine` forward, so the first implementation of
+`with_tonality_strength` was a **silent no-op whose only symptom was output
+matching the default** — exactly the failure mode a default-off feature hides.
+`tonality_strength` is now carried across the re-validation explicitly.
+
+### 9.4 Measured results (strength 1.0 unless stated)
+
+Byte deltas, 5 committed fixtures:
+
+| fixture | VBR-5 | VBR-6 |
+|---|---|---|
+| m7-music | +2.49 % | +2.49 % |
+| m7-speech-clean | −3.57 % | −3.59 % |
+| m7-speech-pauses | −3.28 % | −3.23 % |
+| m8-music-eroica | −2.96 % | −3.11 % |
+| m7-music ×4 | +2.42 % | +2.43 % |
+
+Tonal music spends more (tighter thresholds on tonal bands) and speech spends
+less; both are the intended direction. **No bitrate change is a quality claim** —
+decoder-backed validation remains blocked (D-6).
+
+`tau` by band-index third (m7-music): **0.118 / 0.300 / 0.393** (low/mid/high).
+With `Δ = 2.5 − 9·tau` dB that is **+1.4 / −0.2 / −1.0 dB**: the high third is
+*tightened*, so the model cannot by itself collapse the VBR-6 top octave. The
+`m7_audit_spectral` segmented-sine probe moves **+2.0 %** in total bytes at both
+VBR-5 and VBR-6 (more bits on pure tones, never fewer). Per-segment attribution
+is not available in-sandbox — the tool emits PCM offsets and its decode-side
+spectral analysis is external, so the 19.8 kHz retention check still needs the
+decoder (§5.3).
+
+**Cost of enabling** (paired A/B, `taskset -c 2`, 9 alternating rounds × 5 reps,
+median paired delta): **+5.10 % VBR-6**, **+6.18 % VBR-5**; per fixture +4.1…+8.0 %,
+worst on speech (more block switches). Isolating the `10^Δ` gain showed it is
+negligible — the two-pass SFM scan dominates. This exceeds the ~3 % predicted
+from the micro-benchmark; the honest figure is the end-to-end one. A single-pass
+variant is available (fixed absolute floor, or decimated lines) if the owner wants
+the cost under 4 %.
+
+### 9.5 Still open
+
+- **D-6 unchanged**: no decoder-backed quality validation has been run.
+- Increment 1 is **DRAFT FOR REVIEW — NOT ACCEPTED**; no pin was recorded and no
+  gate was changed.
+- Increment 2 (ISO 226 ATH, §3) is unstarted and remains a separate PR.

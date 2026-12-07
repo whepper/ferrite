@@ -483,7 +483,7 @@ pub enum PsyEngineKind {
 /// logic (`aacenc_lib.cpp:1173-1176`: VBR without PNS; also disabled when
 /// TNS is off), even though the AAC-LC defaults initially enable it.
 /// TNS, M/S and conditional intensity stereo follow the shared AAC-LC path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EncoderConfig {
     sample_rate: u32,
     channels: u32,
@@ -494,6 +494,11 @@ pub struct EncoderConfig {
     /// [`PsyEngineKind::default`], FPE since the OD-12 promotion). Both lanes
     /// remain explicitly selectable through [`Self::with_psy_engine`].
     psy_engine: PsyEngineKind,
+    /// Phase 3 P3.1 tonality-corrected masking strength (ADR-0006). `0.0` — the
+    /// default — disables the model, skips its measurement entirely, and keeps
+    /// the threshold lane bit-identical to the pre-Phase-3 law. FPE only; the
+    /// Q31 reference engine ignores it.
+    tonality_strength: f64,
 }
 
 impl EncoderConfig {
@@ -533,6 +538,7 @@ impl EncoderConfig {
             return Err(ConfigError::UnsupportedFrameLength(frame_length));
         }
         Ok(Self {
+            tonality_strength: 0.0,
             sample_rate,
             channels,
             frame_length,
@@ -545,6 +551,7 @@ impl EncoderConfig {
     /// Primary quality target: stereo music at 48 kHz over ADTS (VBR-6).
     pub fn stereo_48k_adts() -> Self {
         Self {
+            tonality_strength: 0.0,
             sample_rate: 48000,
             channels: 2,
             frame_length: FRAME_LENGTH,
@@ -570,6 +577,31 @@ impl EncoderConfig {
     #[doc(hidden)]
     pub fn with_psy_engine(self, psy_engine: PsyEngineKind) -> Self {
         Self { psy_engine, ..self }
+    }
+
+    /// Builder: return a copy with an explicit Phase 3 tonality strength
+    /// (ADR-0006), in `0.0..=1.0`.
+    ///
+    /// **FPE only** and **default-off**: `0.0` (the default) skips the tonality
+    /// measurement and reproduces the flat `C_RATIO_F` law bit-exactly, so
+    /// committed pins are unaffected. `1.0` applies the full Johnston masking
+    /// deviation, bounded to ±3 dB by the model's clamps. Values outside the
+    /// range are clamped, and a non-finite value is treated as `0.0`.
+    pub fn with_tonality_strength(self, strength: f64) -> Self {
+        let strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            tonality_strength: strength,
+            ..self
+        }
+    }
+
+    /// Phase 3 tonality strength (default `0.0` = disabled).
+    pub fn tonality_strength(&self) -> f64 {
+        self.tonality_strength
     }
 
     /// Selected psychoacoustic engine (default FPE since OD-12; Q31 is the

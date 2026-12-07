@@ -209,6 +209,21 @@ fn check_adts(bytes: &[u8], want_frames: usize, label: &str) {
     assert_eq!(frames, want_frames, "{label}: frame count");
 }
 
+/// Phase 3 P3.1 tonality strength for A/B runs (`AAC_WAV_TONALITY`, default
+/// `0.0` = model off). Out-of-range values are clamped, unparsable ones rejected.
+fn parse_tonality(raw: Option<String>) -> f64 {
+    let Some(raw) = raw else { return 0.0 };
+    let v: f64 = raw
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("AAC_WAV_TONALITY must be a number in 0.0..=1.0 (got {raw:?})"));
+    assert!(
+        (0.0..=1.0).contains(&v),
+        "AAC_WAV_TONALITY must be in 0.0..=1.0 (got {v})"
+    );
+    v
+}
+
 fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins: bool) -> Run {
     let cfg = EncoderConfig::new(
         fixture.sample_rate,
@@ -218,7 +233,8 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins
     )
     .expect("benchmark config")
     .with_vbr_mode(vbr)
-    .with_psy_engine(engine);
+    .with_psy_engine(engine)
+    .with_tonality_strength(parse_tonality(std::env::var("AAC_WAV_TONALITY").ok()));
     ALLOC_CALLS.store(0, Ordering::Relaxed);
     ALLOC_BYTES.store(0, Ordering::Relaxed);
     let t0 = Instant::now();
