@@ -1035,6 +1035,40 @@ impl LiveChannel {
     }
 }
 
+/// Frame-scoped working buffers owned by the encoder and rewritten at the
+/// start of every frame (M5.19 `ScfWorkspace` / `PsyScratch` precedent).
+///
+/// Each buffer below is filled from frame-local inputs only — nothing is
+/// carried between frames — so reusing the allocation is output-neutral while
+/// removing the per-frame allocator traffic. `StreamEncoder` admits mono and
+/// stereo only (asserted in `with_config`), hence the `[_; 2]` slots.
+#[derive(Default)]
+struct FrameScratch {
+    /// Per-channel intensity-stereo book decisions (`0` = not an IS band).
+    books: [Vec<i32>; 2],
+    /// Per-channel intensity-stereo scalefactors.
+    scales: [Vec<i32>; 2],
+    /// Post-IS mask vector entering the MS decision.
+    is_mask: Vec<i32>,
+    /// MS mask handed to S1 as `msMask`.
+    ms_mask: Vec<i32>,
+    /// Per-channel grouping lengths for S2.
+    group_lens: [Vec<i32>; 2],
+    /// Per-channel S2 minimum-SNR seed.
+    minsnrs: [Vec<i32>; 2],
+    /// S5 `noise` vector (always `NO_NOISE_PNS` on this path).
+    noise: Vec<i32>,
+    /// Per-channel window shape for S8 (SINE / KBD).
+    shapes: [i32; 2],
+    /// Per-channel grouping mask for S8.
+    gmasks: [i32; 2],
+    /// Post-crash `maxSfbPerGroup` per channel for S8.
+    final_max: [usize; 2],
+    /// Per-channel S4 input spectrum: a copy of the Q31 lane whose inactive
+    /// bands are zeroed in place before the search.
+    s4_spec: [Vec<i32>; 2],
+}
+
 /// Test-only streaming encoder: owns all cross-frame state.
 pub(crate) struct StreamEncoder {
     sample_rate: u32,
@@ -1057,6 +1091,8 @@ pub(crate) struct StreamEncoder {
     dist: DistributeState,
     qc: QcState,
     s4_ws: ScfWorkspace,
+    /// Frame-scoped vectors reused across frames (see [`FrameScratch`]).
+    scratch: FrameScratch,
     /// R2.2 Group A per-encoder capture gate (test-only; production builds
     /// have no such field). When false, `step_frame` skips the owned
     /// replay-snapshot clones but is otherwise bit-identical (proven by the
@@ -1197,6 +1233,7 @@ impl StreamEncoder {
             dist,
             qc,
             s4_ws: ScfWorkspace::default(),
+            scratch: FrameScratch::default(),
             psy_ws: PsyScratch::default(),
             fpe_ws: FpeScratch::default(),
             init,
@@ -1516,7 +1553,7 @@ impl StreamEncoder {
     pub(crate) fn frontend(
         &mut self,
         _frame: u32,
-        fresh1024: Vec<[i16; 1024]>,
+        fresh1024: &[[i16; 1024]],
     ) -> Result<FrontendOut, String> {
         // --- M2 frontend + sync ---
         for (sw, fr) in self.switches.iter_mut().zip(fresh1024.iter()) {
@@ -1622,10 +1659,8 @@ impl StreamEncoder {
                 }
             }
         };
-        let mut outs: Vec<&PsyOut> = vec![&out_l];
-        if let Some(r) = out_r.as_ref() {
-            outs.push(r);
-        }
+        let outs_slots = [&out_l, out_r.as_ref().unwrap_or(&out_l)];
+        let outs = &outs_slots[..self.channels];
 
         // --- Live Q31 working sets ---
         let mut live: Vec<LiveChannel> = Vec::with_capacity(self.channels);
@@ -1739,15 +1774,12 @@ impl StreamEncoder {
             ..FrameSnapshot::default()
         };
         assert_eq!(fresh.len(), self.channels);
-        let fresh1024: Vec<[i16; 1024]> = fresh
-            .iter()
-            .map(|v| {
-                assert_eq!(v.len(), FRAME_LENGTH);
-                let mut b = [0i16; 1024];
-                b.copy_from_slice(&v[..1024]);
-                b
-            })
-            .collect();
+        let mut fresh1024 = [[0i16; 1024]; 2];
+        for (ch, v) in fresh.iter().enumerate() {
+            assert_eq!(v.len(), FRAME_LENGTH);
+            fresh1024[ch].copy_from_slice(&v[..1024]);
+        }
+        let fresh1024 = &fresh1024[..self.channels];
 
         // --- M2/M3 frontend (shared helper) ---
         let fe = match self.frontend(frame, fresh1024) {
@@ -1769,9 +1801,14 @@ impl StreamEncoder {
         } = fe;
 
         let cnt = live[0].cnt;
-        let mut books: Vec<Vec<i32>> = (0..self.channels).map(|_| vec![0i32; cnt]).collect();
-        let mut scales: Vec<Vec<i32>> = (0..self.channels).map(|_| vec![0i32; cnt]).collect();
-        let mut is_mask = vec![0i32; cnt];
+        for ch in 0..self.channels {
+            self.scratch.books[ch].clear();
+            self.scratch.books[ch].resize(cnt, 0);
+            self.scratch.scales[ch].clear();
+            self.scratch.scales[ch].resize(cnt, 0);
+        }
+        self.scratch.is_mask.clear();
+        self.scratch.is_mask.resize(cnt, 0);
         let mut is_digest = 0i32;
         if self.channels == 2 {
             let allow_is = self.tables.long_cfg.allow_is();
@@ -1795,9 +1832,9 @@ impl StreamEncoder {
                 max_common,
                 allow_is,
             );
-            books[1] = res.is_book;
-            scales[1] = res.is_scale;
-            is_mask = res.ms_mask;
+            self.scratch.books[1].copy_from_slice(&res.is_book);
+            self.scratch.scales[1].copy_from_slice(&res.is_scale);
+            self.scratch.is_mask.copy_from_slice(&res.ms_mask);
             is_digest = res.ms_digest;
         }
         snap.is_digest = is_digest;
@@ -1858,7 +1895,7 @@ impl StreamEncoder {
                 per: c0.per,
                 max: max_common,
                 allow_ms: true,
-                is_book: books[1].clone(),
+                is_book: self.scratch.books[1].clone(),
                 ..MsDecisionCapture::default()
             };
             let (d, m) = ms_stereo_mirror(
@@ -1883,8 +1920,8 @@ impl StreamEncoder {
                 c0.per,
                 max_common,
                 true,
-                &books[1],
-                &is_mask,
+                &self.scratch.books[1],
+                &self.scratch.is_mask,
             );
             #[cfg(test)]
             {
@@ -1903,29 +1940,28 @@ impl StreamEncoder {
         // --- S1: form factor + PE + static bits ---
         // The IS decision is carried on the right channel only; the left
         // book/scale vectors remain zero, exactly as C does.
-        snap.is_book_any |= books.iter().flatten().any(|&b| b != 0);
+        snap.is_book_any |= self.scratch.books.iter().flatten().any(|&b| b != 0);
         if self.channels == 2 {
-            snap.is_bands = books[1].iter().filter(|&&b| b != 0).count() as u32;
-            snap.is_scale_nz = scales[1].iter().filter(|&&s| s != 0).count() as u32;
+            snap.is_bands = self.scratch.books[1].iter().filter(|&&b| b != 0).count() as u32;
+            snap.is_scale_nz = self.scratch.scales[1].iter().filter(|&&s| s != 0).count() as u32;
             #[cfg(test)]
             {
-                snap.is_scale_values = scales[1].clone();
+                snap.is_scale_values = self.scratch.scales[1].clone();
             }
             #[cfg(test)]
             {
-                snap.is_book_values = books[1].clone();
-                snap.is_mask_values = is_mask.clone();
+                snap.is_book_values = self.scratch.books[1].clone();
+                snap.is_mask_values = self.scratch.is_mask.clone();
             }
         }
         for c in live.iter_mut() {
             c.ff = form_factor(&c.spec_q31, &c.offsets, c.cnt, c.per, max_common);
         }
-        let ms_mask: Vec<i32> = if self.channels == 2 {
+        self.scratch.ms_mask.clear();
+        if self.channels == 2 {
             assert_eq!(mask_vec.len(), live[0].cnt, "mask spans channel bands");
-            mask_vec.clone()
-        } else {
-            Vec::new()
-        };
+            self.scratch.ms_mask.extend_from_slice(&mask_vec);
+        }
         let pe_inputs: Vec<PeChannelInput> = live
             .iter()
             .enumerate()
@@ -1938,8 +1974,8 @@ impl StreamEncoder {
                 sfb_cnt: c.cnt,
                 sfb_per_group: c.per,
                 max_sfb_per_group: max_common,
-                is_book: &books[ch],
-                is_scale: &scales[ch],
+                is_book: &self.scratch.books[ch],
+                is_scale: &self.scratch.scales[ch],
                 short_block: c.short,
             })
             .collect();
@@ -1960,7 +1996,7 @@ impl StreamEncoder {
         } else {
             None
         };
-        let pe = pe_calculation(&pe_inputs, &ms_mask, &mut self.ats);
+        let pe = pe_calculation(&pe_inputs, &self.scratch.ms_mask, &mut self.ats);
         snap.pe = pe.data.pe;
         // Test-only causality capture: PE inputs (rerunning PE on these
         // with a forged ATS reproduces the recorded `pe` exactly).
@@ -1982,7 +2018,7 @@ impl StreamEncoder {
                         short: c.short,
                     })
                     .collect(),
-                ms_mask: ms_mask.clone(),
+                ms_mask: self.scratch.ms_mask.clone(),
                 ats_pre: s1_ats_pre,
             });
         }
@@ -2003,11 +2039,11 @@ impl StreamEncoder {
                     per: c.per,
                     max: max_common,
                     short: c.short,
-                    is_book: books[ch].clone(),
-                    is_scale: scales[ch].clone(),
+                    is_book: self.scratch.books[ch].clone(),
+                    is_scale: self.scratch.scales[ch].clone(),
                 })
                 .collect(),
-            ms_mask: ms_mask.clone(),
+            ms_mask: self.scratch.ms_mask.clone(),
             ats_post: self.ats.clone(),
             pe: pe.data.pe,
             const_part: pe.data.const_part,
@@ -2041,24 +2077,22 @@ impl StreamEncoder {
         snap.static_bits = s1static;
 
         // --- S2: VBR threshold adjustment ---
-        let group_lens: Vec<Vec<i32>> = groupings
-            .iter()
-            .map(|(_, gl)| gl.iter().map(|&v| v as i32).collect())
-            .collect();
-        let minsnrs: Vec<Vec<i32>> = live
-            .iter()
-            .map(|c| {
-                if c.short {
-                    let mut v = Vec::with_capacity(c.cnt);
-                    for _ in 0..groupings[0].0 as usize {
-                        v.extend_from_slice(&self.min_snr_short[..c.per]);
-                    }
-                    v
-                } else {
-                    self.min_snr_long[..c.cnt].to_vec()
+        for (ch, (_, gl)) in groupings.iter().enumerate() {
+            let out = &mut self.scratch.group_lens[ch];
+            out.clear();
+            out.extend(gl.iter().map(|&v| v as i32));
+        }
+        for (ch, c) in live.iter().enumerate() {
+            let out = &mut self.scratch.minsnrs[ch];
+            out.clear();
+            if c.short {
+                for _ in 0..groupings[0].0 as usize {
+                    out.extend_from_slice(&self.min_snr_short[..c.per]);
                 }
-            })
-            .collect();
+            } else {
+                out.extend_from_slice(&self.min_snr_long[..c.cnt]);
+            }
+        }
         let s2_inputs: Vec<S2ChannelInput> = live
             .iter()
             .enumerate()
@@ -2069,11 +2103,11 @@ impl StreamEncoder {
                 threshold_ld: &pe.threshold_ld[ch],
                 form_factor_ld: &c.ff,
                 enfac_ld: &pe.enfac_ld[ch],
-                min_snr_ld: &minsnrs[ch],
+                min_snr_ld: &self.scratch.minsnrs[ch],
                 spread: &c.spread,
                 geo: SfbGeometry {
                     offsets: &c.offsets,
-                    group_len: &group_lens[ch],
+                    group_len: &self.scratch.group_lens[ch],
                     sfb_cnt: c.cnt,
                     sfb_per_group: c.per,
                     max_sfb_per_group: max_common,
@@ -2082,7 +2116,7 @@ impl StreamEncoder {
             })
             .collect();
         let ms_opt = if self.channels == 2 {
-            Some(ms_mask.as_slice())
+            Some(self.scratch.ms_mask.as_slice())
         } else {
             None
         };
@@ -2121,7 +2155,7 @@ impl StreamEncoder {
                         seq: inp.geo.seq,
                     })
                     .collect(),
-                ms_mask: ms_mask.clone(),
+                ms_mask: self.scratch.ms_mask.clone(),
             });
         }
         // R2.2 Group A: owned S2 replay snapshot (test-only pure clones).
@@ -2137,10 +2171,10 @@ impl StreamEncoder {
                     threshold: pe.threshold_ld[ch].clone(),
                     ff: c.ff.clone(),
                     enfac: pe.enfac_ld[ch].clone(),
-                    min_snr0: minsnrs[ch].clone(),
+                    min_snr0: self.scratch.minsnrs[ch].clone(),
                     spread0: c.spread.clone(),
                     offsets: c.offsets.clone(),
-                    group_len: group_lens[ch].clone(),
+                    group_len: self.scratch.group_lens[ch].clone(),
                     cnt: c.cnt,
                     per: c.per,
                     max: max_common,
@@ -2174,20 +2208,22 @@ impl StreamEncoder {
         #[cfg(test)]
         let mut r22_s4ch: Vec<R22S4Channel> = Vec::new();
         for (ch, c) in live.iter().enumerate() {
-            let mut spec = c.spec_q31.clone();
+            self.scratch.s4_spec[ch].clear();
+            self.scratch.s4_spec[ch].extend_from_slice(&c.spec_q31);
+            let spec = &mut self.scratch.s4_spec[ch];
             // Per-group-stride inactive-band zeroing (S3 contract); a flat
             // `max..cnt` range would erase later groups on short blocks.
-            zero_inactive_bands(&mut spec, &c.offsets, c.cnt, c.per, max_common);
+            zero_inactive_bands(spec.as_mut_slice(), &c.offsets, c.cnt, c.per, max_common);
             // R2.2 Group A: owned S4 input spectrum (test-only). Cloned
             // after zeroing: this is the exact `&mut` operand below.
             #[cfg(test)]
             let r22_spec_pre: Option<Vec<i32>> = if self.r22_capture {
-                Some(spec.clone())
+                Some(spec.to_vec())
             } else {
                 None
             };
             let mut input = ScfChannelInput {
-                spectrum: &mut spec,
+                spectrum: spec.as_mut_slice(),
                 energy_ld: &c.e_ld,
                 threshold_ld: &s2.threshold_ld[ch],
                 form_factor_ld: &c.ff,
@@ -2250,7 +2286,9 @@ impl StreamEncoder {
         // performed only dead work. The shared `noise` vector is retained:
         // it feeds the QC inputs below, and the M5.g census (pure read, no
         // behavior change) still observes it.
-        let noise = vec![NO_NOISE_PNS; live[0].cnt];
+        self.scratch.noise.clear();
+        self.scratch.noise.resize(live[0].cnt, NO_NOISE_PNS);
+        let noise = &self.scratch.noise;
         // M5.g census (pure read, no behavior change): record any deviation
         // from the all-`NO_NOISE_PNS` vector passed at every S5 noise site.
         snap.noise_any_non_pns |= noise.iter().any(|&n| n != NO_NOISE_PNS);
@@ -2269,9 +2307,9 @@ impl StreamEncoder {
                 sfb_per_group: c.per,
                 sfb_offsets: &c.offsets,
                 block_type: seqs[ch] as i32,
-                noise_nrg: &noise,
-                is_book: &books[ch],
-                is_scale: &scales[ch],
+                noise_nrg: noise,
+                is_book: &self.scratch.books[ch],
+                is_scale: &self.scratch.scales[ch],
                 tns: &c.tns,
                 // R1b: seed QC pass 0 with S4's winning quantization.
                 // `s4outs` outlives the QC call (same borrow as `spectrum`
@@ -2393,8 +2431,8 @@ impl StreamEncoder {
                             per: c.per,
                             offsets: c.offsets.clone(),
                             block_type: seqs[ch] as i32,
-                            is_book: books[ch].clone(),
-                            is_scale: scales[ch].clone(),
+                            is_book: self.scratch.books[ch].clone(),
+                            is_scale: self.scratch.scales[ch].clone(),
                             tns: c.tns.clone(),
                             seed_quant: Some(s4outs[ch].quant_spec.clone()),
                         })
@@ -2506,7 +2544,7 @@ impl StreamEncoder {
         //     crash-recovery frames emit the loop's final pass (reduced
         //     `maxSfbPerGroup` on crash) per FDK, and the argument above
         //     covers them regardless.
-        let final_max: Vec<usize> = qc_out.final_max_sfb.clone();
+        self.scratch.final_max[..self.channels].copy_from_slice(&qc_out.final_max_sfb);
         let final_quants: Vec<Vec<i16>> = qc_out.final_quants;
         let final_qmaxs: Vec<Vec<u32>> = qc_out.final_qmaxs;
         #[cfg(test)]
@@ -2519,32 +2557,33 @@ impl StreamEncoder {
         }
 
         // --- S8 + transport ---
-        let shapes: Vec<i32> = (0..self.channels)
-            .map(|ch| {
-                if seqs[ch] == WindowSequence::Short {
-                    0 // SINE forced on short (`psy_main.cpp` build-output)
-                } else {
-                    match self.switches[ch].shape() {
-                        WindowShape::Sine => 0,
-                        WindowShape::KBD => 1,
-                        WindowShape::LowOverlap => {
-                            snap.notes.push("low-overlap shape".to_string());
-                            1
-                        }
+        for ch in 0..self.channels {
+            self.scratch.shapes[ch] = if seqs[ch] == WindowSequence::Short {
+                0 // SINE forced on short (`psy_main.cpp` build-output)
+            } else {
+                match self.switches[ch].shape() {
+                    WindowShape::Sine => 0,
+                    WindowShape::KBD => 1,
+                    WindowShape::LowOverlap => {
+                        snap.notes.push("low-overlap shape".to_string());
+                        1
                     }
                 }
-            })
-            .collect();
+            };
+        }
         if !snap.notes.is_empty() {
             return (None, snap);
         }
-        let gmasks: Vec<i32> = groupings
-            .iter()
-            .map(|(n, gl)| grouping_mask(*n, gl))
-            .collect();
+        for (ch, (n, gl)) in groupings.iter().enumerate() {
+            self.scratch.gmasks[ch] = grouping_mask(*n, gl);
+        }
         let el_type = if self.channels == 2 { ID_CPE } else { ID_SCE };
         // Static agreement first (explicit element build, like the S8 test).
-        let ms_mask_ref: &[i32] = if self.channels == 2 { &ms_mask } else { &[] };
+        let ms_mask_ref: &[i32] = if self.channels == 2 {
+            &self.scratch.ms_mask
+        } else {
+            &[]
+        };
         // Static agreement first (explicit element build, like the S8 test).
         // (Built twice — once for the probe, once for the owned block —
         // to keep borrow scopes simple.)
@@ -2552,17 +2591,17 @@ impl StreamEncoder {
             let channels_probe: Vec<ChannelFrameInput> = (0..self.channels)
                 .map(|ch| ChannelFrameInput {
                     block_type: seqs[ch] as i32,
-                    window_shape: shapes[ch],
-                    grouping_mask: gmasks[ch],
-                    max_sfb_per_group: final_max[ch] as i32,
+                    window_shape: self.scratch.shapes[ch],
+                    grouping_mask: self.scratch.gmasks[ch],
+                    max_sfb_per_group: self.scratch.final_max[ch] as i32,
                     section_data: &qc_out.final_sections[ch],
                     scf: &s4outs[ch].scf,
                     global_gain: qc_out.final_gains[ch],
                     quant_spec: &final_quants[ch],
                     max_value_in_sfb: &final_qmaxs[ch],
                     sfb_offsets: &live[ch].offsets,
-                    noise_nrg: &noise,
-                    is_scale: &scales[ch],
+                    noise_nrg: noise,
+                    is_scale: &self.scratch.scales[ch],
                     tns: &live[ch].tns,
                     mdct_scale: live[ch].mdct_scale,
                 })
@@ -2599,17 +2638,17 @@ impl StreamEncoder {
         let channels_owned: Vec<ChannelFrameInput> = (0..self.channels)
             .map(|ch| ChannelFrameInput {
                 block_type: seqs[ch] as i32,
-                window_shape: shapes[ch],
-                grouping_mask: gmasks[ch],
-                max_sfb_per_group: final_max[ch] as i32,
+                window_shape: self.scratch.shapes[ch],
+                grouping_mask: self.scratch.gmasks[ch],
+                max_sfb_per_group: self.scratch.final_max[ch] as i32,
                 section_data: &qc_out.final_sections[ch],
                 scf: &s4outs[ch].scf,
                 global_gain: qc_out.final_gains[ch],
                 quant_spec: &final_quants[ch],
                 max_value_in_sfb: &final_qmaxs[ch],
                 sfb_offsets: &live[ch].offsets,
-                noise_nrg: &noise,
-                is_scale: &scales[ch],
+                noise_nrg: noise,
+                is_scale: &self.scratch.scales[ch],
                 tns: &live[ch].tns,
                 mdct_scale: live[ch].mdct_scale,
             })
@@ -2946,7 +2985,7 @@ mod phase1_tests {
                     b
                 })
                 .collect();
-            fe_opt = Some(enc.frontend(f, fresh).expect("frontend ok"));
+            fe_opt = Some(enc.frontend(f, &fresh).expect("frontend ok"));
         }
         let fe = fe_opt.unwrap();
         assert_eq!(fe.seqs[0] as i32, 0, "f5 is LONG");
@@ -3112,7 +3151,7 @@ mod phase1_tests {
                         block
                     })
                     .collect();
-                let fe = enc.frontend(f, fresh).expect("frontend");
+                let fe = enc.frontend(f, &fresh).expect("frontend");
                 if fe.seqs[0] != WindowSequence::Short {
                     long_frames += 1;
                     assert!(

@@ -2127,8 +2127,8 @@ pub(super) fn run_f20_f22_f26_replay() -> Vec<PeReplayRow> {
                 b
             })
             .collect();
-        let q_fe_out = q_fe.frontend(frame, f1024.clone()).expect("q frontend");
-        let f_fe_out = f_fe.frontend(frame, f1024).expect("f frontend");
+        let q_fe_out = q_fe.frontend(frame, &f1024).expect("q frontend");
+        let f_fe_out = f_fe.frontend(frame, &f1024).expect("f frontend");
         let (_, q_snap) = q_full.step_frame(frame, &f);
         let (_, f_snap) = f_full.step_frame(frame, &f);
         if frame != 1 {

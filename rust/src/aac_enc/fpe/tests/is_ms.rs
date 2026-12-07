@@ -1689,11 +1689,11 @@ impl R21BHarness {
             .collect();
         let q_fe_out = self
             .q_fe
-            .frontend(frame, fresh1024.clone())
+            .frontend(frame, &fresh1024)
             .unwrap_or_else(|note| panic!("Q31 frontend f{frame}: {note}"));
         let f_fe_out = self
             .f_fe
-            .frontend(frame, fresh1024)
+            .frontend(frame, &fresh1024)
             .unwrap_or_else(|note| panic!("FPE frontend f{frame}: {note}"));
         assert_live_geometry(&q_fe_out, &f_fe_out, frame);
         let q_op = IsOperands::from_frontend(EngineTag::Q31, &q_fe_out, self.allow_is, frame);

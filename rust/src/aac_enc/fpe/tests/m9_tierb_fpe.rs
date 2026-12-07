@@ -118,7 +118,7 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
                 b
             })
             .collect();
-        fe_opt = Some(enc.frontend(f, fresh).expect("frontend ok"));
+        fe_opt = Some(enc.frontend(f, &fresh).expect("frontend ok"));
     }
     let fe = fe_opt.expect("frontend output");
     assert_eq!(fe.seqs[0] as i32, 0, "f5 is LONG");

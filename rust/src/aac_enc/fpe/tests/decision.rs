@@ -279,11 +279,11 @@ impl LiveHarness {
         let fresh = self.fresh1024(frame);
         let q_fe = self
             .q_enc
-            .frontend(frame, fresh.clone())
+            .frontend(frame, &fresh)
             .unwrap_or_else(|note| panic!("Q31 frontend f{frame}: {note}"));
         let f_fe = self
             .f_enc
-            .frontend(frame, fresh)
+            .frontend(frame, &fresh)
             .unwrap_or_else(|note| panic!("FPE frontend f{frame}: {note}"));
         let q = TaggedLiveInputs {
             tag: EngineTag::Q31,
