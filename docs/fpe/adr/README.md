@@ -7,6 +7,7 @@
 | [0003](0003-psychoacoustic-interface.md) | Psychoacoustic interface contract | Proposed |
 | [0004](0004-differential-validation.md) | Differential validation approach | Proposed |
 | [0005](0005-representation-lane-retention.md) | Retain integer representation lane | Proposed |
+| [0006](0006-fpe-perceptual-upgrades.md) | FPE-only perceptual upgrades (tonality, ATH) | **REVIEW REQUESTED (DRAFT)** |
 
 Status "Proposed" = recommended by this planning package, pending owner
 acceptance. An ADR is accepted when the owner signs off (M0/M1 review).
