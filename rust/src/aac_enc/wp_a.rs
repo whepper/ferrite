@@ -600,59 +600,58 @@ mod wp_a_tests {
     // WP-A report records this run as skipped when it occurs.
     // ------------------------------------------------------------------
 
-    #[test]
-    fn wp_a_pre_onset_decoded_error_click() {
-        let Ok(bin) = std::env::var("AAC_DEC_BIN") else {
-            println!("WP_A_SKIP wp_a_pre_onset_decoded_error_click missing_env=AAC_DEC_BIN");
-            return;
-        };
-        let bin = std::path::PathBuf::from(bin);
-        assert!(bin.is_file(), "WP-A: AAC_DEC_BIN={bin:?} is not a file");
-        let fixture = "click-mono";
+    fn pre_onset_trace(bin: &std::path::Path, fixture: &str, sr: u32, ch: usize) {
         let (units, _) = encode_fixture(fixture, PsyEngineKind::Fpe, VbrMode::Vbr5);
         let dir = std::env::temp_dir().join("wp-a-preecho");
         std::fs::create_dir_all(&dir).expect("mkdir wp-a-preecho");
-        let aac = dir.join("click-mono.aac");
+        let aac = dir.join(format!("{fixture}.aac"));
         std::fs::write(&aac, concat(&units)).expect("write adts");
-        let wav = dir.join("click-mono.dec.wav");
-        let decoded = run_decode(&bin, &aac, &wav, "wp-a-click", 1);
-        let (info, header) = parse_wav(&decoded, "wp-a-click");
-        assert_eq!(info.ch as usize, 1, "mono decode");
-        assert_eq!(info.sr, 48_000, "sample rate");
+        let wav = dir.join(format!("{fixture}.dec.wav"));
+        let stem = format!("wp-a-{fixture}");
+        let decoded = run_decode(bin, &aac, &wav, &stem, 1);
+        let (info, header) = parse_wav(&decoded, &stem);
+        assert_eq!(info.ch as usize, ch, "{fixture}: channel count");
+        assert_eq!(info.sr, sr, "{fixture}: sample rate");
         let n = (info.data_len / 2) as usize;
-        let dec: Vec<i32> = decoded[header..header + n * 2]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]) as i32)
+        assert_eq!(n % ch, 0, "{fixture}: deinterleavable");
+        let dec: Vec<Vec<i32>> = (0..ch)
+            .map(|c| {
+                decoded[header..header + n * 2]
+                    .chunks_exact(2 * ch)
+                    .map(|b| i16::from_le_bytes([b[c * 2], b[c * 2 + 1]]) as i32)
+                    .collect()
+            })
             .collect();
-        assert!(n > 0, "decoded stream is empty");
+        assert!(n / ch > 0, "{fixture}: decoded stream is empty");
 
-        let src: Vec<i32> = testdata::fixture_samples(fixture)
+        let src: Vec<Vec<i32>> = testdata::fixture_samples(fixture)
             .into_iter()
-            .next()
-            .unwrap()
-            .into_iter()
-            .map(|s| s as i32)
+            .map(|v| v.into_iter().map(|s| s as i32).collect())
             .collect();
+        assert_eq!(src.len(), ch, "{fixture}: source channels");
 
         // Delay-compensated alignment: brute-force the integer lag with
-        // the minimum squared error over the overlap (m5b discipline;
-        // a priming/tail misalignment must never masquerade as a
-        // perceptual effect).
+        // the minimum squared error over a search prefix (first 48 000
+        // samples/ch; full-length error at the found lag below). A
+        // priming/tail misalignment must never masquerade as a
+        // perceptual effect.
+        let search_len = src[0].len().min(48_000);
         let mut best_lag = 0i64;
-        let mut best_err = u64::MAX;
+        let mut best_err = u128::MAX;
         for lag in -2048i64..=2048i64 {
-            let mut sse = 0u64;
+            let mut sse = 0u128;
             let mut count = 0usize;
-            for i in 0..src.len() {
-                let j = i as i64 + lag;
-                if j < 0 || j as usize >= dec.len() {
-                    continue;
-                }
-                let d = (src[i] - dec[j as usize]) as i64;
-                sse += (d * d) as u64;
-                count += 1;
-                if count >= src.len() {
-                    break;
+            for c in 0..ch {
+                let sc = &src[c];
+                let dc = &dec[c];
+                for i in 0..search_len {
+                    let j = i as i64 + lag;
+                    if j < 0 || j as usize >= dc.len() {
+                        continue;
+                    }
+                    let d = (sc[i] - dc[j as usize]) as i64;
+                    sse += (d * d) as u128;
+                    count += 1;
                 }
             }
             if count > 0 && sse < best_err {
@@ -660,42 +659,40 @@ mod wp_a_tests {
                 best_lag = lag;
             }
         }
-        assert!(best_err < u64::MAX, "alignment search found no overlap");
+        assert!(best_err < u128::MAX, "{fixture}: alignment search found no overlap");
 
-        // Per-source-frame (1024 samples) RMS error, aligned.
-        let frame_err: Vec<f64> = (0..(src.len() + 1023) / 1024)
+        // Per-feeder-frame (1024 fresh samples) RMS error across channels,
+        // aligned: one error window per feeder frame, one per attack-log
+        // entry (the flush tail windows beyond the source length carry
+        // 0.0 and never enter the pre-onset region by construction).
+        let log = attack_log(fixture);
+        let frame_err: Vec<f64> = (0..log.len())
             .map(|f| {
-                let mut sse = 0u64;
+                let mut sse = 0u128;
                 let mut c = 0usize;
-                for i in f * 1024..src.len().min((f + 1) * 1024) {
-                    let j = i as i64 + best_lag;
-                    if j < 0 || j as usize >= dec.len() {
-                        continue;
+                for (sc, dc) in src.iter().zip(dec.iter()) {
+                    for i in f * 1024..src[0].len().min((f + 1) * 1024) {
+                        let j = i as i64 + best_lag;
+                        if j < 0 || j as usize >= dc.len() {
+                            continue;
+                        }
+                        let d = (sc[i] - dc[j as usize]) as i64;
+                        sse += (d * d) as u128;
+                        c += 1;
                     }
-                    let d = (src[i] - dec[j as usize]) as i64;
-                    sse += (d * d) as u64;
-                    c += 1;
                 }
-                if c == 0 {
-                    0.0
-                } else {
-                    (sse as f64 / c as f64).sqrt()
-                }
+                if c == 0 { 0.0 } else { (sse as f64 / c as f64).sqrt() }
             })
             .collect();
 
-        // Correlate with the upstream attack log: report the error of the
-        // frames preceding an attack frame (pre-onset region — the
+        // Correlate with the upstream attack log: report the error of
+        // the frames preceding an attack frame (pre-onset region — the
         // late-detection/pre-echo failure path) against the rest.
-        let log = attack_log(fixture);
         let mut pre_onset: Vec<f64> = Vec::new();
         let mut other: Vec<f64> = Vec::new();
         for (f, e) in frame_err.iter().enumerate() {
-            let next_is_attack = log
-                .get(f + 1)
-                .map(|e| e.attack)
-                .unwrap_or(false)
-                || log.get(f + 2).map(|e| e.attack).unwrap_or(false);
+            let next_is_attack = log.get(f + 1).map(|x| x.attack).unwrap_or(false)
+                || log.get(f + 2).map(|x| x.attack).unwrap_or(false);
             if next_is_attack {
                 pre_onset.push(*e);
             } else {
@@ -716,7 +713,26 @@ mod wp_a_tests {
         // Structural assertions only: the trace must be complete and
         // aligned; no perceptual threshold is asserted (a trace anomaly
         // justifies diagnosis, never an audible-quality claim).
-        assert_eq!(frame_err.len(), log.len(), "one error window per frame");
-        assert!(log.iter().any(|e| e.attack), "fixture contains attacks");
+        assert_eq!(frame_err.len(), log.len(), "{fixture}: one error window per frame");
+        assert!(
+            log.iter().any(|e| e.attack),
+            "{fixture}: fixture must contain attacks for the pre-onset region"
+        );
+    }
+
+    #[test]
+    #[test]
+    fn wp_a_pre_onset_decoded_error() {
+        let Ok(bin) = std::env::var("AAC_DEC_BIN") else {
+            println!("WP_A_SKIP wp_a_pre_onset_decoded_error missing_env=AAC_DEC_BIN");
+            return;
+        };
+        let bin = std::path::PathBuf::from(bin);
+        assert!(bin.is_file(), "WP-A: AAC_DEC_BIN={bin:?} is not a file");
+        // The traced fixture (transient click) plus one committed licensed
+        // real-music fixture so the pre-onset region is traced on
+        // non-synthetic material too.
+        pre_onset_trace(&bin, "click-mono", 48_000, 1);
+        pre_onset_trace(&bin, "music-stereo", 48_000, 2);
     }
 }
