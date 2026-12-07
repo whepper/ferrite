@@ -243,6 +243,131 @@ fn group_windows(groups: u8, lens: &[u8; 4]) -> Vec<(usize, usize)> {
     out
 }
 
+/// Element-level M/S lane handed to the MS decision (P2.1b).
+///
+/// The Q31 arm hands over its stored ints verbatim; the FPE arm hands over the
+/// float lane and the stored seam is applied per band as the decision reads it.
+/// The decision therefore sees one uniform accessor instead of a materialized
+/// second `MsOutput`, which is what removed the temporary MS conversion.
+pub(crate) enum MsLane {
+    Q31(MsOutput),
+    Fpe(fpe::FpeMsOutput),
+}
+
+impl MsLane {
+    /// Active bands in the per-window lane (the MS kernel's `active`).
+    #[cfg(test)]
+    fn active_bands(&self) -> usize {
+        match self {
+            MsLane::Q31(o) => o.mid[0].len(),
+            MsLane::Fpe(o) => o.mid[0].len(),
+        }
+    }
+
+    /// Mid energy, stored scale, first window (the MS decision's operand).
+    fn mid(&self, b: usize) -> i32 {
+        match self {
+            MsLane::Q31(o) => o.mid[0][b],
+            MsLane::Fpe(o) => fpe::stored_from_fraction(o.mid[0][b]),
+        }
+    }
+
+    /// Side energy, stored scale, first window.
+    fn side(&self, b: usize) -> i32 {
+        match self {
+            MsLane::Q31(o) => o.side[0][b],
+            MsLane::Fpe(o) => fpe::stored_from_fraction(o.side[0][b]),
+        }
+    }
+
+    /// Mid Ld in the Q31 stored form (`Ld·2^31`); the Ld lanes are float in
+    /// both arms, so this is the same conversion on either side.
+    fn mid_ld_q31(&self, b: usize) -> i32 {
+        match self {
+            MsLane::Q31(o) => q31_of_ld(o.mid_ld[0][b]),
+            MsLane::Fpe(o) => q31_of_ld(o.mid_ld[0][b]),
+        }
+    }
+
+    /// Side Ld in the Q31 stored form.
+    fn side_ld_q31(&self, b: usize) -> i32 {
+        match self {
+            MsLane::Q31(o) => q31_of_ld(o.side_ld[0][b]),
+            MsLane::Fpe(o) => q31_of_ld(o.side_ld[0][b]),
+        }
+    }
+
+    /// Whole lane in the Q31 `MsOutput` shape, for the differential probes
+    /// that compare per-window storage between the arms.
+    #[cfg(test)]
+    pub(crate) fn to_stored(&self) -> MsOutput {
+        match self {
+            MsLane::Q31(o) => o.clone(),
+            MsLane::Fpe(o) => o.to_stored(),
+        }
+    }
+
+    /// Per-window `(mid, side)` storage in the Q31 shape, for the regroup
+    /// oracle that replays the C `FDKaacEnc_groupShortData` loop.
+    #[cfg(test)]
+    fn stored_lanes(&self) -> (Vec<Vec<i32>>, Vec<Vec<i32>>) {
+        match self {
+            MsLane::Q31(o) => (o.mid.clone(), o.side.clone()),
+            MsLane::Fpe(o) => {
+                let conv = |rows: &[Vec<f64>]| -> Vec<Vec<i32>> {
+                    rows.iter()
+                        .map(|w| w.iter().map(|&v| fpe::stored_from_fraction(v)).collect())
+                        .collect()
+                };
+                (conv(&o.mid), conv(&o.side))
+            }
+        }
+    }
+}
+
+/// Operands of one MS decision: the canonical grouped short-block sums, or the
+/// arm's long-block MS lane. Both variants are borrowed, so selecting between
+/// them costs no allocation (unlike a boxed closure pair).
+enum MsOperands<'a> {
+    Grouped {
+        mid: &'a [i32],
+        side: &'a [i32],
+        mid_ld: &'a [i32],
+        side_ld: &'a [i32],
+    },
+    Lane(&'a MsLane),
+}
+
+impl MsOperands<'_> {
+    fn mid(&self, b: usize) -> i32 {
+        match self {
+            MsOperands::Grouped { mid, .. } => mid[b],
+            MsOperands::Lane(l) => l.mid(b),
+        }
+    }
+
+    fn side(&self, b: usize) -> i32 {
+        match self {
+            MsOperands::Grouped { side, .. } => side[b],
+            MsOperands::Lane(l) => l.side(b),
+        }
+    }
+
+    fn mid_ld(&self, b: usize) -> i32 {
+        match self {
+            MsOperands::Grouped { mid_ld, .. } => mid_ld[b],
+            MsOperands::Lane(l) => l.mid_ld_q31(b),
+        }
+    }
+
+    fn side_ld(&self, b: usize) -> i32 {
+        match self {
+            MsOperands::Grouped { side_ld, .. } => side_ld[b],
+            MsOperands::Lane(l) => l.side_ld_q31(b),
+        }
+    }
+}
+
 /// Exact integer port of `FDKaacEnc_MsStereoProcessing`
 /// (`cpp/libAACenc/src/ms_stereo.cpp:109-330`), including IS-band skipping
 /// and the C `MS_NONE`/`MS_SOME`/`MS_ALL` rules.
@@ -263,10 +388,10 @@ pub(crate) fn ms_stereo_mirror(
     eld_r: &mut [i32],
     tld_l: &mut [i32],
     tld_r: &mut [i32],
-    e_m: &[i32],
-    e_s: &[i32],
-    em_ld: &[i32],
-    es_ld: &[i32],
+    e_m: impl Fn(usize) -> i32,
+    e_s: impl Fn(usize) -> i32,
+    em_ld: impl Fn(usize) -> i32,
+    es_ld: impl Fn(usize) -> i32,
     spread_l: &mut [i32],
     spread_r: &mut [i32],
     spec_l: &mut [i32],
@@ -280,7 +405,8 @@ pub(crate) fn ms_stereo_mirror(
     initial_mask: &[i32],
 ) -> (i32, Vec<i32>) {
     // Band application shared by the first pass and the ALL upgrade.
-    fn apply(
+    #[allow(clippy::too_many_arguments)]
+    fn apply<EM, ES, ELM, ELS>(
         b: usize,
         e_l: &mut [i32],
         e_r: &mut [i32],
@@ -290,16 +416,21 @@ pub(crate) fn ms_stereo_mirror(
         eld_r: &mut [i32],
         tld_l: &mut [i32],
         tld_r: &mut [i32],
-        e_m: &[i32],
-        e_s: &[i32],
-        em_ld: &[i32],
-        es_ld: &[i32],
+        e_m: &EM,
+        e_s: &ES,
+        em_ld: &ELM,
+        es_ld: &ELS,
         spread_l: &mut [i32],
         spread_r: &mut [i32],
         spec_l: &mut [i32],
         spec_r: &mut [i32],
         offsets: &[i32],
-    ) {
+    ) where
+        EM: Fn(usize) -> i32,
+        ES: Fn(usize) -> i32,
+        ELM: Fn(usize) -> i32,
+        ELS: Fn(usize) -> i32,
+    {
         for j in offsets[b] as usize..offsets[b + 1] as usize {
             let sl = spec_l[j] >> 1;
             let sr = spec_r[j] >> 1;
@@ -312,10 +443,10 @@ pub(crate) fn ms_stereo_mirror(
         let min_tld = tld_l[b].min(tld_r[b]);
         tld_l[b] = min_tld;
         tld_r[b] = min_tld;
-        e_l[b] = e_m[b];
-        e_r[b] = e_s[b];
-        eld_l[b] = em_ld[b];
-        eld_r[b] = es_ld[b];
+        e_l[b] = e_m(b);
+        e_r[b] = e_s(b);
+        eld_l[b] = em_ld(b);
+        eld_r[b] = es_ld(b);
         let min_sp = spread_l[b].min(spread_r[b]) >> 1;
         spread_l[b] = min_sp;
         spread_r[b] = min_sp;
@@ -345,16 +476,16 @@ pub(crate) fn ms_stereo_mirror(
             pnlr += tld_r[b] >> 1;
             let tmp = eld_r[b].max(tld_r[b]);
             pnlr -= tmp >> 1;
-            let tmp = em_ld[b].max(min_tld);
+            let tmp = em_ld(b).max(min_tld);
             let mut pnms = min_tld - (tmp >> 1);
-            let tmp = es_ld[b].max(min_tld);
+            let tmp = es_ld(b).max(min_tld);
             pnms -= tmp >> 1;
             let use_ms = allow_ms && pnms > pnlr;
             if use_ms {
                 mask[b] = 1;
                 true_somewhere = true;
                 apply(
-                    b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, e_m, e_s, em_ld, es_ld,
+                    b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, &e_m, &e_s, &em_ld, &es_ld,
                     spread_l, spread_r, spec_l, spec_r, offsets,
                 );
             } else {
@@ -375,8 +506,8 @@ pub(crate) fn ms_stereo_mirror(
                     if is_book.get(b).copied().unwrap_or(0) == 0 && mask[b] == 0 {
                         mask[b] = 1;
                         apply(
-                            b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, e_m, e_s, em_ld,
-                            es_ld, spread_l, spread_r, spec_l, spec_r, offsets,
+                            b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, &e_m, &e_s, &em_ld,
+                            &es_ld, spread_l, spread_r, spec_l, spec_r, offsets,
                         );
                     }
                 }
@@ -1152,7 +1283,8 @@ pub(crate) struct GroupedMs {
 pub(crate) struct FrontendOut {
     pub seqs: Vec<WindowSequence>,
     pub groupings: Vec<(u8, [u8; 4])>,
-    pub ms: Option<MsOutput>,
+    /// Element-level M/S lane, still in the producing arm's representation.
+    pub ms: Option<MsLane>,
     pub live: Vec<LiveChannel>,
     pub max_common: usize,
     /// Canonical grouped MS vectors for the left channel (mid half).
@@ -1415,7 +1547,7 @@ impl StreamEncoder {
             grouping: groupings[0],
             is_lfe: false,
         };
-        let (out_l, out_r, ms): (PsyOut, Option<PsyOut>, Option<MsOutput>) = if self.channels == 2 {
+        let (out_l, out_r, ms): (PsyOut, Option<PsyOut>, Option<MsLane>) = if self.channels == 2 {
             let rin = ChannelInput {
                 spectrum: &mut tail[0],
                 seq: seqs[1],
@@ -1438,7 +1570,7 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.psy_ws,
                     );
-                    (PsyOut::Q31(ol), or_.map(PsyOut::Q31), m)
+                    (PsyOut::Q31(ol), or_.map(PsyOut::Q31), m.map(MsLane::Q31))
                 }
                 PsyEngineKind::Fpe => {
                     let (pl, pr) = self.fpe_ch.split_at_mut(1);
@@ -1453,11 +1585,7 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.fpe_ws,
                     );
-                    (
-                        PsyOut::Fpe(ol),
-                        or_.map(PsyOut::Fpe),
-                        m.map(|m| m.to_stored()),
-                    )
+                    (PsyOut::Fpe(ol), or_.map(PsyOut::Fpe), m.map(MsLane::Fpe))
                 }
             }
         } else {
@@ -1677,25 +1805,24 @@ impl StreamEncoder {
         let (digest, mask_vec) = if self.channels == 2 {
             let ms_out = ms.as_ref().expect("stereo ms");
             let short = seqs[0] == WindowSequence::Short;
-            let long_eml: Vec<i32>;
-            let long_esl: Vec<i32>;
-            let (em_st, es_st, em_ld, es_ld): (&[i32], &[i32], &[i32], &[i32]) = if short {
+            // Operand accessors rather than gathered vectors: the short path
+            // reads the canonical grouped sums, the long path reads the arm's
+            // MS lane through its own representation. Neither allocates.
+            let ops = if short {
                 let gl = ms_grouped_l
                     .as_ref()
                     .expect("short left grouped MS (mid half)");
                 let gr = ms_grouped_r
                     .as_ref()
                     .expect("short right grouped MS (side half)");
-                (&gl.energies, &gr.energies, &gl.ld, &gr.ld)
+                MsOperands::Grouped {
+                    mid: &gl.energies,
+                    side: &gr.energies,
+                    mid_ld: &gl.ld,
+                    side_ld: &gr.ld,
+                }
             } else {
-                long_eml = q31_of_ld_vec(&ms_out.mid_ld[0]);
-                long_esl = q31_of_ld_vec(&ms_out.side_ld[0]);
-                (
-                    &ms_out.mid[0][..],
-                    &ms_out.side[0][..],
-                    &long_eml,
-                    &long_esl,
-                )
+                MsOperands::Lane(ms_out)
             };
             let (l, r) = live.split_at_mut(1);
             let (c0, c1) = (&mut l[0], &mut r[0]);
@@ -1713,10 +1840,10 @@ impl StreamEncoder {
                 tld_r: c1.t_ld.clone(),
                 spread_l: c0.spread.clone(),
                 spread_r: c1.spread.clone(),
-                em: em_st.to_vec(),
-                es: es_st.to_vec(),
-                em_ld: em_ld.to_vec(),
-                es_ld: es_ld.to_vec(),
+                em: (0..c0.cnt).map(|b| ops.mid(b)).collect(),
+                es: (0..c0.cnt).map(|b| ops.side(b)).collect(),
+                em_ld: (0..c0.cnt).map(|b| ops.mid_ld(b)).collect(),
+                es_ld: (0..c0.cnt).map(|b| ops.side_ld(b)).collect(),
                 offsets: c0.offsets.clone(),
                 cnt: c0.cnt,
                 per: c0.per,
@@ -1734,10 +1861,10 @@ impl StreamEncoder {
                 &mut c1.e_ld,
                 &mut c0.t_ld,
                 &mut c1.t_ld,
-                em_st,
-                es_st,
-                em_ld,
-                es_ld,
+                |b| ops.mid(b),
+                |b| ops.side(b),
+                |b| ops.mid_ld(b),
+                |b| ops.side_ld(b),
                 &mut c0.spread,
                 &mut c1.spread,
                 &mut c0.spec_q31,
@@ -2982,9 +3109,10 @@ mod phase1_tests {
                 let cnt = fe.live[0].cnt;
                 assert_eq!(per, sfb_cnt, "{name} f{f} stride == short sfb count");
                 assert_eq!(cnt, groups as usize * per, "{name} f{f} cnt == groups*per");
-                let ms_active = ms.mid[0].len();
+                let ms_active = ms.active_bands();
+                let (mid_lane, side_lane) = ms.stored_lanes();
                 let (em, es, eml, esl) =
-                    grouped_ms_vectors(&ms.mid, &ms.side, groups, &lens, per, cnt, ms_active);
+                    grouped_ms_vectors(&mid_lane, &side_lane, groups, &lens, per, cnt, ms_active);
                 // Exact equivalence on the full grouped span, both halves.
                 assert_eq!(gl.energies, em, "{name} f{f} ch0 ms_energies == oracle");
                 assert_eq!(gl.ld, eml, "{name} f{f} ch0 ms_ld == oracle CalcLdData");
