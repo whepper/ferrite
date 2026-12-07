@@ -1,7 +1,7 @@
 # Stage 2 — OD-32 Bounded Authorization Request: D-4′ malformed-container verification corpus (`aac-convert`)
 
 **Date:** 2026-12-07
-**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED**
+**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** — **SUPERSEDED (7 December 2026): OD-32 GRANTED — see §6**
 **Public documentation baseline:** `main @ ef92bca` (PR #72 merge; the D-5 classification pass is registered)
 **Production/default engine:** FPE (OD-12; unchanged — **no production change requested**)
 **Precedent:** the bounded OD-4…OD-31 line (conversation-granted, recorded per the OD-4 precedent); structurally closest: the [OD-30 request](Stage2-OD30-post-deferral-work-package-request-2026-12-07.md) (measurement-only allowlist, loud discipline) and its D sub-item (docs-only survey). This request is the single follow-on the [D-5 classification register](../evidence/Stage2-D5-convert-panic-classification-2026-12-07.md) recommends (§3, D-4′).
@@ -45,3 +45,18 @@ One report under `docs/fpe/evidence/` with: the corpus table (item id, container
 ## 5. Sequencing
 
 This request completes the OD-30 D robustness thread as scoped by the D-5 register: D-3/D-5 closed with no fix; D-4′ closes with a tested contract. The remaining ranked open items (per-stage performance profiling; any future quality work) are untouched by this request.
+
+## 6. Owner decision — OD-32 GRANTED (7 December 2026)
+
+**OD-32 was granted 7 December 2026 by explicit owner statement in the
+project conversation** (owner: Jeroen Steenvoorde; "merged. please
+continue.", in response to the registered request — the same authority
+mechanism as OD-4…OD-31, recorded per the OD-4 precedent). Granted as
+requested: the test-only malformed-container verification corpus (§1.1–
+1.4), bounded by the §2 allowlist (test-only files + evidence docs; no
+production change), the §3 stop conditions (panics and silent successes
+are recorded findings, fixed only via a separate request; the census
+continues past findings), and the §4 reporting discipline. OD-32 is a
+test-only authorization: not acceptance, no production change, no
+perceptual/interoperability claim. The request's §1–§5 text is retained
+verbatim above as the granted scope.
