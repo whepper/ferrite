@@ -652,8 +652,14 @@ fn cli_single_file_tags_by_default_and_warns() {
 fn cli_no_tags_m4a_omits_atoms_and_warnings() {
     let workspace = TempDir::new("cli-meta-notags");
     let output = workspace.join("out.m4a");
+    // `--no-perceptual` because this test compares the CLI against the
+    // *library* default (`encoder_identification()`), and the CLI's FPE default
+    // deliberately differs: it runs the Phase 3 models and names them. The
+    // perceptual default has its own tests in `cli.rs`; here the subject is
+    // `--no-tags`.
     let result = run_cli(&[
         "--no-tags",
+        "--no-perceptual",
         fixture("tagged-core-48k-16.flac").to_str().unwrap(),
         output.to_str().unwrap(),
     ]);
@@ -685,8 +691,11 @@ fn cli_no_tags_m4a_omits_atoms_and_warnings() {
 fn cli_no_tags_adts_is_a_noop() {
     let workspace = TempDir::new("cli-meta-notags-adts");
     let output = workspace.join("out.aac");
+    // `--no-perceptual`: the reference below is a *library* conversion, which
+    // stays on the encoder's default-off perceptual configuration.
     let result = run_cli(&[
         "--no-tags",
+        "--no-perceptual",
         "--format",
         "adts",
         fixture("tagged-core-48k-16.flac").to_str().unwrap(),

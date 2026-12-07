@@ -25,11 +25,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
-                   [--tonality 0.0..1.0] [--ath [--ath-lref dB]]
+                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
+                   [--no-perceptual]
                    [--cover-art embedded|external|both] [--no-tags]
                    <input.flac> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
-                   [--tonality 0.0..1.0] [--ath [--ath-lref dB]]
+                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
+                   [--no-perceptual]
                    [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
@@ -60,19 +62,27 @@ identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
 independent of --no-tags. ADTS has no metadata container, so for ADTS output
 the identity appears only in this tool's summary line.
 
-Perceptual models (FPE only, opt-in and default off):
-  --tonality <0.0..=1.0>  Tonality-corrected masking strength (default: 0.0 =
-                          off). Tonal bands get tighter thresholds and
-                          noise-like bands looser ones, bounded to +/-3 dB.
+Perceptual models (FPE only; ON by default for FPE, OFF for Q31):
+  --tonality <0.0..=1.0>  Tonality-corrected masking strength. Tonal bands get
+                          tighter thresholds and noise-like bands looser ones,
+                          bounded to +/-3 dB. Default 1.0 for --engine fpe;
+                          0.0 disables the model.
   --ath                   Enable the frequency-dependent absolute threshold of
                           hearing (ISO 226:2003), so bands below the threshold
                           at the assumed playback level stop receiving bits.
-  --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0);
-                          requires --ath.
-Both models are A/B tooling: neither has decoder-backed quality validation yet,
-and both are exploratory. They change the FPE threshold lane only, so
---engine q31 rejects them. Active models are named in the M4A (c)too tag and in
-this tool's summary and batch header lines.
+                          Already on by default for --engine fpe.
+  --no-ath                Disable the ATH on FPE; tonality stays on.
+  --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0).
+                          Requires the ATH to be on.
+  --no-perceptual         One-flag opt-out: baseline FPE (tonality 0, ATH off),
+                          byte-identical to the engine's own default. Same as
+                          --tonality 0 --no-ath.
+--engine q31 keeps both models off and rejects an explicit request for them
+(exit 2), because the Q31 reference engine ignores them. Active models are
+named in the M4A (c)too tag and in this tool's summary and batch header lines,
+e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
+decoder-backed quality validation yet; --no-perceptual restores the historical
+baseline output.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -277,8 +287,15 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut cover_art = CoverArtMode::Embedded;
     let mut vbr_mode = VbrMode::Vbr6;
     let mut engine = PsyEngineKind::default();
-    let mut tonality_strength = 0.0f64;
-    let mut absolute_threshold = false;
+    // The perceptual models are *engine-aware* defaults: FPE runs both models,
+    // Q31 runs neither (it is the numerical reference and ignores them). Only
+    // what the caller actually asked for is recorded here; the resolution
+    // happens after the whole argument list is known, so flag order is
+    // irrelevant.
+    let mut tonality_strength = None;
+    let mut ath_enable = false;
+    let mut ath_disable = false;
+    let mut no_perceptual = false;
     let mut ath_level_reference = None;
     let mut jobs = None;
     let mut verbose = false;
@@ -391,17 +408,28 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     let value = arguments.get(index).ok_or_else(|| {
                         CliError::Usage("--tonality requires a number in 0.0..=1.0".into())
                     })?;
-                    tonality_strength = parse_tonality(value)?;
+                    tonality_strength = Some(parse_tonality(value)?);
                     index += 1;
                     continue;
                 }
                 Some(value) if value.starts_with("--tonality=") => {
-                    tonality_strength = parse_tonality(OsStr::new(&value["--tonality=".len()..]))?;
+                    tonality_strength =
+                        Some(parse_tonality(OsStr::new(&value["--tonality=".len()..]))?);
                     index += 1;
                     continue;
                 }
                 Some("--ath") => {
-                    absolute_threshold = true;
+                    ath_enable = true;
+                    index += 1;
+                    continue;
+                }
+                Some("--no-ath") => {
+                    ath_disable = true;
+                    index += 1;
+                    continue;
+                }
+                Some("--no-perceptual") => {
+                    no_perceptual = true;
                     index += 1;
                     continue;
                 }
@@ -464,29 +492,74 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
             "--verbose and --quiet conflict; choose one".to_string(),
         ));
     }
-    if ath_level_reference.is_some() && !absolute_threshold {
+    if ath_enable && ath_disable {
         return Err(CliError::Usage(
-            "--ath-lref requires --ath: the level reference only applies to the absolute \
-             threshold of hearing"
+            "--ath and --no-ath conflict; choose one".to_string(),
+        ));
+    }
+    if no_perceptual
+        && (tonality_strength.is_some()
+            || ath_enable
+            || ath_disable
+            || ath_level_reference.is_some())
+    {
+        return Err(CliError::Usage(
+            "--no-perceptual conflicts with --tonality, --ath, --no-ath, and --ath-lref: it is \
+             already the full opt-out"
                 .to_string(),
         ));
     }
-    let perceptual = PerceptualOptions {
-        tonality_strength,
-        absolute_threshold,
-        ath_level_reference: ath_level_reference
-            .unwrap_or(PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE),
-    };
-    // Both models change the FPE threshold lane only. Refusing the combination
-    // is deliberate: accepting it would silently produce Q31 output that looks
-    // like an A/B arm but differs from the reference in nothing.
-    if perceptual.is_active() && engine == PsyEngineKind::Q31 {
+    // Both models change the FPE threshold lane only, and the Q31 arm ignores
+    // them. Refusing an *explicit* request is deliberate: accepting it would
+    // silently produce output that looks like an A/B arm but is identical to
+    // the reference. The engine-aware default below is not an explicit request,
+    // so plain `--engine q31` is untouched.
+    if engine == PsyEngineKind::Q31
+        && (tonality_strength.is_some_and(|strength| strength > 0.0)
+            || ath_enable
+            || ath_level_reference.is_some())
+    {
         return Err(CliError::Usage(
             "--tonality and --ath are FPE-only and cannot be combined with --engine q31 \
              (the Q31 reference engine ignores both models)"
                 .to_string(),
         ));
     }
+
+    // Engine-aware defaults. FPE — the production lane — runs both models;
+    // Q31 stays exactly as the reference engine always did. `--no-perceptual`,
+    // `--tonality`, `--ath` and `--no-ath` then override, in that order of
+    // specificity.
+    let (mut resolved_tonality, mut resolved_ath) = match engine {
+        PsyEngineKind::Fpe => (1.0, true),
+        PsyEngineKind::Q31 => (0.0, false),
+    };
+    if no_perceptual {
+        resolved_tonality = 0.0;
+        resolved_ath = false;
+    }
+    if let Some(strength) = tonality_strength {
+        resolved_tonality = strength;
+    }
+    if ath_enable {
+        resolved_ath = true;
+    }
+    if ath_disable {
+        resolved_ath = false;
+    }
+    if ath_level_reference.is_some() && !resolved_ath {
+        return Err(CliError::Usage(
+            "--ath-lref requires the ATH to be on: it is disabled by --no-ath, \
+             --no-perceptual, or --engine q31"
+                .to_string(),
+        ));
+    }
+    let perceptual = PerceptualOptions {
+        tonality_strength: resolved_tonality,
+        absolute_threshold: resolved_ath,
+        ath_level_reference: ath_level_reference
+            .unwrap_or(PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE),
+    };
 
     Ok(Some(Cli {
         explicit_format,

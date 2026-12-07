@@ -83,7 +83,7 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1892 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.4.0 (FPE))
+converted input.flac -> output.m4a (14 AAC frames, 1839 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.4.0 (FPE+tonality=1+ath@96))
 ```
 
 `--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
@@ -99,36 +99,60 @@ Invalid values fail with exit 2. See
 [default engine](../docs/default-engine.md) for the promotion record and the
 deferred listening-test limitation.
 
-### Perceptual models (FPE only, opt-in, default off)
+### Perceptual models (FPE only; on by default for FPE, off for Q31)
 
-Two exploratory models from the float psychoacoustic engine can be switched on
-for A/B material. Both are **default off**: without the flags the tool produces
-the same bytes it always has.
+The two Phase 3 models (ADR-0006) are **part of the default FPE configuration**:
+`--engine fpe` runs tonality at full strength plus the absolute threshold of
+hearing at a `96 dB SPL` level reference. `--engine q31` — the numerical
+reference — keeps both off, exactly as it always did.
 
-| Flag | Default | Effect |
+The defaults are therefore a function of the engine, not of a single global
+switch:
+
+| Flag | `--engine fpe` (default lane) | `--engine q31` |
 |---|---|---|
-| `--tonality <0.0..=1.0>` | `0.0` (off) | Tonality-corrected masking strength. Tonal bands get tighter thresholds, noise-like bands looser ones, bounded to ±3 dB. `1.0` is the full deviation. |
-| `--ath` | off | Frequency-dependent absolute threshold of hearing (ISO 226:2003), so bands below the threshold at the assumed playback level stop receiving bits. |
-| `--ath-lref <dB SPL>` | `96.0` | Playback level assumed for `0 dBFS`, which is what turns a dB SPL threshold into a full-scale fraction. Requires `--ath`. |
+| `--tonality <0.0..=1.0>` | `1.0` | `0.0` |
+| `--ath` / `--no-ath` | on | off |
+| `--ath-lref <dB SPL>` | `96.0` | n/a (ATH is off) |
 
-Active models are named in the M4A `©too` atom and in the summary/header lines,
-so an A/B pair is distinguishable from the files themselves:
+| Flag | Effect |
+|---|---|
+| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength: tonal bands get tighter thresholds, noise-like bands looser ones, bounded to ±3 dB. `1.0` is the full deviation, `0.0` disables the model (the ATH stays on). |
+| `--ath` | Enable the frequency-dependent absolute threshold of hearing (ISO 226:2003), so bands below the threshold at the assumed playback level stop receiving bits. Already on for FPE; accepted as an explicit no-op. |
+| `--no-ath` | Disable the ATH on FPE. Tonality stays on. |
+| `--ath-lref <dB SPL>` | Playback level assumed for `0 dBFS`, which is what turns a dB SPL threshold into a full-scale fraction. Requires the ATH to be on. |
+| `--no-perceptual` | One-flag opt-out to baseline FPE (`tonality 0`, ATH off). Identical to `--tonality 0 --no-ath`, and byte-identical to the pre-decision output. |
 
-```text
-converted input.flac -> tonality.m4a (14 AAC frames, 1034 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.4.0 (FPE+tonality=0.5))
-```
+Active models are named in the M4A `©too` atom and in the summary and batch
+header lines, so an A/B pair is distinguishable from the files themselves:
+
+| Command (FPE) | `©too` / summary label |
+|---|---|
+| *(default)* | `Ferrite 0.4.0 (FPE+tonality=1+ath@96)` |
+| `--ath-lref 108` | `Ferrite 0.4.0 (FPE+tonality=1+ath@108)` |
+| `--no-ath` | `Ferrite 0.4.0 (FPE+tonality=1)` |
+| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 0.4.0 (FPE)` |
+| `--engine q31` | `Ferrite 0.4.0 (Q31)` |
 
 Notes and limits:
 
+- **The encoder library's own default stays off.** `ferrite-aac`'s
+  `EncoderConfig::default()` and every `aac_convert` library entry point still
+  build the baseline configuration; the default comes from this tool's CLI, so a
+  library caller opting out is not affected by this choice.
 - **These are not quality claims, and neither model is decoder-validated yet.**
-  They exist to produce comparison material; see
-  [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the model,
-  the measured bitrate deltas and the open validation item.
+  See [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the
+  models, the measured bitrate deltas and the open validation item, and
+  `docs/fpe/STATUS.md` for the record of this default decision.
+- **`--no-perceptual` restores the historical baseline byte for byte**, which is
+  the way to reproduce pre-decision output or to make a clean A/B against it.
+- Conflicting opt-outs are refused (exit 2) rather than resolved by silent
+  precedence: `--ath` with `--no-ath`, `--ath-lref` when the ATH is off, and
+  `--no-perceptual` with any explicit perceptual flag.
 - Both models change the FPE threshold lane only, so `--engine q31` **rejects**
-  them (exit 2) instead of silently ignoring them. `--tonality 0` is accepted on
-  either engine because it is the documented default.
-- `--ath-lref` without `--ath` is a usage error (exit 2): the level reference is
-  meaningless on its own.
+  an explicit request for them (exit 2) instead of silently ignoring it.
+  `--tonality 0`, `--no-ath` and `--no-perceptual` are accepted on either engine
+  because they agree with the Q31 state.
 - The ATH cap (`-40 dB` re full scale) is the encoder's ratified default and is
   not exposed here; at 48 kHz it does not bind (see ADR-0006 §10.2).
 
@@ -381,9 +405,10 @@ source FLAC file.
 no separately maintained version constant. `<engine>` is the lane the file was
 actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
 `Ferrite 0.4.0 (FPE)` and never changes when the default does but the flag
-does. The opt-in Phase 3 models (see Perceptual models) append their settings to
-the engine field — `Ferrite 0.4.0 (FPE+tonality=0.75+ath@96)` — and are omitted
-entirely when inactive, so the historical value is unchanged. This atom is
+does. The Phase 3 models (see Perceptual models) append their settings to the
+engine field — `Ferrite 0.4.0 (FPE+tonality=1+ath@96)` for the default FPE lane
+— and are omitted entirely when inactive, so the historical value is what
+`--no-perceptual` and the library default still produce. This atom is
 technical output metadata, not a copy of source tags: it is
 written for every M4A file, including with `--no-tags`, and no source Vorbis
 comment is mapped to `©too`, so a source `encoder` or `tool` tag can never
