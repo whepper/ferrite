@@ -132,6 +132,8 @@ pub(crate) mod m5g_census;
 #[cfg(test)]
 pub(crate) mod m6_migration;
 pub(crate) mod pcm;
+#[cfg(test)]
+pub(crate) mod wp_a;
 pub(crate) mod pe;
 #[cfg(test)]
 pub(crate) mod phase1b;
