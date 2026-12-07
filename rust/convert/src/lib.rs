@@ -140,14 +140,16 @@ impl fmt::Display for CoverArtMode {
 }
 
 /// FPE-only Phase 3 perceptual options ([ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md)),
-/// opt-in and **default-off**.
+/// opt-in at this API boundary and **default-off**.
 ///
 /// Both models live in the float psychoacoustic engine and change its threshold
 /// lane, so they are only meaningful on [`PsyEngineKind::Fpe`]; the Q31
 /// reference arm ignores them. The `Default` value is exactly the encoder's own
 /// default configuration (`tonality_strength = 0.0`, ATH off,
 /// `L_ref = 96 dB SPL`), so a default-constructed value leaves the output
-/// **bit-identical** to a build without these options.
+/// **bit-identical** to a build without these options — that is unchanged by
+/// the `aac-convert` CLI decision to run the models by default on its FPE arm,
+/// which is a property of the tool, not of this type (see the crate README).
 ///
 /// Nothing here is a quality claim: neither model has decoder-backed
 /// validation yet (ADR-0006 D-6). They exist so A/B material can be produced.

@@ -612,3 +612,71 @@ decode-side analysis is external.
   on a plateau at 48 kHz; a low-rate configuration (8 kHz, where the first band
   centre is ~8 Hz) *does* reach the cap and is not covered by this measurement.
 - P3.3 (envelope retune of `max_cut_db`/`max_boost_db`) remains unstarted.
+
+---
+
+## 11. `aac-convert` tool default (owner decision, 2026-12-09)
+
+**Decision: the `aac-convert` CLI runs both models by default on its FPE arm
+(`tonality_strength = 1.0`, ATH on, `L_ref = 96 dB SPL`), and keeps both off on
+`--engine q31`.** This is a **tool-level default**, not a model acceptance and
+not a change to the encoder library.
+
+What this section records, and what it deliberately does not:
+
+- **The library is unchanged.** `ferrite-aac`'s `EncoderConfig::default()` and
+  every `aac_convert` library entry point still build the baseline
+  configuration. Only the CLI's argument resolution changed, so a library
+  caller cannot be affected by this choice.
+- **Increments 1 and 2 remain DRAFT FOR REVIEW — NOT ACCEPTED** (§9, §10). No
+  gate is closed, no `q31_tol` or parity record is touched, and the
+  decoder-backed validation item (D-6) is still open — which is why the opt-out
+  exists and is byte-exact.
+- **`--no-perceptual` is the documented route back to the pre-decision output**
+  (`--tonality 0 --no-ath` is the equivalent spelling). It is verified
+  byte-identical to the baseline in `rust/convert/tests` and, in this change,
+  against a `main` build of the tool.
+- **`--engine q31` is untouched**: with no perceptual flags it produces
+  byte-identical output to the previous build and to the library reference.
+
+### 11.1 The rebaselined pins (recorded, not silently updated)
+
+Three `rust/convert/tests/batch.rs` `cli_*` assertions pinned the **default
+output size** of the tool. They are the only pins affected, and each was
+re-recorded with the new value while the historical value stays asserted through
+`--no-perceptual` (`cli_batch_no_perceptual_reproduces_the_baseline`):
+
+| Pin | Before | After | Baseline still pinned via |
+|---|---|---|---|
+| `batch:` header lane label | `FPE` | `FPE+tonality=1+ath@96` | `--no-perceptual` |
+| `ok a.flac -> a.m4a` bytes (stereo fixture) | 1884 | 1839 | `--no-perceptual` |
+| same, verbose `ok` line | 1884 | 1839 | `--no-perceptual` |
+
+Two `metadata.rs` CLI tests that compared CLI output against the *library*
+default now pass `--no-perceptual`, so they keep testing `--no-tags` semantics
+against an apples-to-apples reference instead of silently re-pinning.
+
+### 11.2 Behaviour table (what the CLI now does)
+
+| Invocation | tonality | ATH | `©too` / summary label |
+|---|---|---|---|
+| *(no flags)* | 1.0 | on @96 | `Ferrite <v> (FPE+tonality=1+ath@96)` |
+| `--ath-lref 108` | 1.0 | on @108 | `Ferrite <v> (FPE+tonality=1+ath@108)` |
+| `--no-ath` | 1.0 | off | `Ferrite <v> (FPE+tonality=1)` |
+| `--tonality 0` | 0.0 | on @96 | `Ferrite <v> (FPE+ath@96)` |
+| `--no-perceptual`, `--tonality 0 --no-ath` | 0.0 | off | `Ferrite <v> (FPE)` |
+| `--engine q31` | 0.0 | off | `Ferrite <v> (Q31)` |
+
+Conflicting opt-outs are refused (exit 2, no output file): `--ath` with
+`--no-ath`, `--ath-lref` while the ATH is off, `--no-perceptual` with any
+explicit perceptual flag, and an explicit model request on `--engine q31`.
+
+### 11.3 Open items (unchanged by this decision, now on the default path)
+
+- **D-6**: no decoder-backed quality validation has been run. The default FPE
+  arm now exercises both models on every conversion, so this is the item to
+  close first; `--no-perceptual` is the escape hatch until then.
+- The ATH cap (`-40 dB` re full scale) is not exposed as a CLI flag; §10.2
+  explains why it does not bind at 48 kHz.
+- P3.3 (envelope retune of `max_cut_db`/`max_boost_db`) remains unstarted, and
+  would change the default arm's output when it lands.

@@ -364,13 +364,14 @@ fn vbr_mono_and_stereo_report_nominal_bitrates() {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3 perceptual flags (--tonality / --ath / --ath-lref)
+// Phase 3 perceptual models: engine-aware defaults and opt-outs
 //
-// Both models are FPE-only, opt-in and default-off. These tests pin the three
-// properties the flags must have: they are inert when omitted, they reach the
-// encoder when given, and the invalid combinations are refused rather than
-// silently ignored (the silent-no-op failure mode is exactly what makes a
-// default-off feature untestable).
+// FPE — the production lane — runs both models **by default** since the
+// perceptual-default decision of 2026-12-09 (`tonality = 1`, `ath@96`). Q31 stays
+// exactly as the reference engine always did, and an explicit request for either
+// model on Q31 is refused. These tests pin the default per engine, every opt-out
+// spelling, the conflicts between them, and the fact that an opt-out restores
+// the pre-decision bytes.
 // ---------------------------------------------------------------------------
 
 /// Run one conversion and return (stdout, stderr, exit code, output bytes).
@@ -394,17 +395,33 @@ fn convert_with(label: &str, extra: &[&str]) -> (String, String, Option<i32>, Op
     )
 }
 
+/// The success summary of a conversion that must have succeeded.
+fn successful(label: &str, extra: &[&str]) -> (String, Vec<u8>) {
+    let (stdout, stderr, code, bytes) = convert_with(label, extra);
+    assert_eq!(
+        code,
+        Some(0),
+        "args {extra:?} must succeed; stderr: {stderr}"
+    );
+    (
+        stdout,
+        bytes.expect("a successful conversion writes its output"),
+    )
+}
+
 #[test]
 fn help_documents_the_perceptual_flags() {
     let output = Command::new(binary()).arg("--help").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     for needle in [
         "--tonality",
-        "--ath-lref",
         "--ath",
+        "--no-ath",
+        "--ath-lref",
+        "--no-perceptual",
         "Perceptual models",
         "FPE only",
-        "default off",
+        "ON by default",
     ] {
         assert!(
             stdout.contains(needle),
@@ -413,87 +430,135 @@ fn help_documents_the_perceptual_flags() {
     }
 }
 
-/// Omitted flags (and explicitly-default ones) are byte-identical to the
-/// historical tool: the models are off unless asked for.
+/// The defaults are a function of the engine, not a single global default: FPE
+/// runs both models, Q31 runs neither.
 #[test]
-fn perceptual_flags_default_off_is_byte_identical() {
-    let (_, _, _, off) = convert_with("cli-perceptual-off", &[]);
-    let off = off.expect("default conversion writes output");
-    let (_, _, _, explicit_zero) = convert_with("cli-perceptual-zero", &["--tonality", "0"]);
-    assert_eq!(
-        off,
-        explicit_zero.expect("--tonality 0 writes output"),
-        "--tonality 0 must be the documented default, not merely similar"
+fn perceptual_defaults_are_engine_aware() {
+    let (fpe_out, fpe) = successful("cli-perceptual-default-fpe", &[]);
+    assert!(
+        fpe_out.contains("(FPE+tonality=1+ath@96)"),
+        "the FPE default must name both models: {fpe_out}"
     );
-    // The Q31 arm is untouched by the feature's existence.
-    let (_, _, _, q31) = convert_with("cli-perceptual-q31", &["--engine", "q31"]);
-    let (_, _, _, q31_zero) = convert_with(
-        "cli-perceptual-q31-zero",
-        &["--engine", "q31", "--tonality", "0"],
+
+    let (q31_out, q31) = successful("cli-perceptual-default-q31", &["--engine", "q31"]);
+    assert!(
+        q31_out.contains("(Q31)"),
+        "the Q31 default must claim no model: {q31_out}"
+    );
+
+    // The explicit spelling of the Q31 default must agree byte for byte.
+    let (_, q31_explicit) = successful(
+        "cli-perceptual-default-q31-explicit",
+        &["--engine", "q31", "--tonality", "0", "--no-ath"],
     );
     assert_eq!(
-        q31.expect("q31 writes output"),
-        q31_zero.expect("q31 with an inactive model writes output"),
-        "--tonality 0 must leave the Q31 reference arm untouched"
+        q31, q31_explicit,
+        "--engine q31 must ignore the explicit no-op opt-outs"
+    );
+    assert_ne!(
+        fpe, q31,
+        "the two engines must produce different streams by default"
     );
 }
 
-/// Each flag must actually reach the encoder: a flag that parses but does
-/// nothing is the one failure this feature class cannot afford.
+/// `--no-perceptual` is the one-flag opt-out to baseline FPE, and it is exactly
+/// equivalent to spelling the opt-out flag by flag.
 #[test]
-fn perceptual_flags_change_the_stream_and_are_reported() {
-    let (off_out, _, _, off) = convert_with("cli-perceptual-ref", &[]);
-    let off = off.expect("default conversion writes output");
+fn no_perceptual_reproduces_baseline_fpe() {
+    let (no_perceptual_out, no_perceptual) =
+        successful("cli-perceptual-optout", &["--no-perceptual"]);
+    let (spelled_out_out, spelled_out) = successful(
+        "cli-perceptual-optout-spelled",
+        &["--tonality", "0", "--no-ath"],
+    );
+    assert_eq!(
+        no_perceptual, spelled_out,
+        "--no-perceptual and --tonality 0 --no-ath must be the same output"
+    );
+    for out in [&no_perceptual_out, &spelled_out_out] {
+        assert!(
+            out.contains("(FPE)"),
+            "the full opt-out must not claim a model: {out}"
+        );
+    }
+    // And it is genuinely different from the default, which is what makes the
+    // opt-out meaningful.
+    let (_, default) = successful("cli-perceptual-optout-ref", &[]);
+    assert_ne!(no_perceptual, default);
+}
+
+/// `--tonality 0` disables the tonality model only; the ATH stays on because it
+/// is the FPE default. This is the behaviour that keeps the flag's historical
+/// meaning intact.
+#[test]
+fn tonality_zero_disables_only_tonality() {
+    let (out, bytes) = successful("cli-perceptual-ton0", &["--tonality", "0"]);
     assert!(
-        off_out.contains("(FPE)"),
-        "the inactive summary must not claim a model: {off_out}"
+        out.contains("(FPE+ath@96)"),
+        "disabling tonality must leave the ATH active and named: {out}"
+    );
+    let (_, default) = successful("cli-perceptual-ton0-ref", &[]);
+    assert_ne!(bytes, default, "tonality 0 must change the default stream");
+}
+
+/// `--no-ath` disables the ATH only, and it is a distinct state from the full
+/// opt-out.
+#[test]
+fn no_ath_disables_only_the_ath() {
+    let (out, bytes) = successful("cli-perceptual-noath", &["--no-ath"]);
+    assert!(
+        out.contains("(FPE+tonality=1)"),
+        "the ATH must be gone and tonality kept: {out}"
+    );
+    let (_, default) = successful("cli-perceptual-noath-ref", &[]);
+    assert_ne!(bytes, default);
+    let (_, no_perceptual) = successful("cli-perceptual-noath-ref2", &["--no-perceptual"]);
+    assert_ne!(bytes, no_perceptual);
+}
+
+/// The level reference is a real knob: the default is 96, an explicit 96 is the
+/// identity, and any other value changes both the label and the stream.
+#[test]
+fn level_reference_is_reported_and_applied() {
+    let (_, default) = successful("cli-perceptual-lref-ref", &[]);
+    let (_, explicit_default) = successful("cli-perceptual-lref-96", &["--ath-lref", "96"]);
+    assert_eq!(
+        default, explicit_default,
+        "--ath-lref 96 is the default and must be the identity"
     );
 
-    let (ton_out, _, code, ton) = convert_with("cli-perceptual-ton", &["--tonality", "0.5"]);
-    assert_eq!(code, Some(0), "tonality conversion must succeed: {ton_out}");
+    let (out, custom) = successful("cli-perceptual-lref-108", &["--ath-lref", "108"]);
     assert!(
-        ton_out.contains("FPE+tonality=0.5"),
-        "the summary must name the active model: {ton_out}"
+        out.contains("(FPE+tonality=1+ath@108)"),
+        "a custom level reference must be named: {out}"
     );
-    assert_ne!(off, ton.expect("tonality conversion writes output"));
-
-    let (ath_out, _, code, ath) = convert_with("cli-perceptual-ath", &["--ath"]);
-    assert_eq!(code, Some(0), "ATH conversion must succeed: {ath_out}");
-    assert!(
-        ath_out.contains("FPE+ath@96"),
-        "the summary must name the model and its level reference: {ath_out}"
-    );
-    let ath = ath.expect("ATH conversion writes output");
-    assert_ne!(off, ath);
-
-    // The level reference is a real knob, not decoration.
-    let (lref_out, _, code, lref80) =
-        convert_with("cli-perceptual-ath80", &["--ath", "--ath-lref", "80"]);
-    assert_eq!(code, Some(0));
-    assert!(lref_out.contains("FPE+ath@80"), "{lref_out}");
-    assert_ne!(ath, lref80.expect("ATH@80 conversion writes output"));
-
-    // Both models together compose and are both named.
-    let (both_out, _, code, _) = convert_with(
-        "cli-perceptual-both",
-        &["--tonality=0.25", "--ath", "--ath-lref=100"],
-    );
-    assert_eq!(code, Some(0));
-    assert!(
-        both_out.contains("FPE+tonality=0.25+ath@100"),
-        "both models must be named together: {both_out}"
+    assert_ne!(default, custom);
+    assert_eq!(
+        custom,
+        successful("cli-perceptual-lref-108-eq", &["--ath-lref=108"]).1,
+        "the =value form must behave identically"
     );
 }
 
-/// Q31 is the numerical reference: it ignores both models, so asking for them
-/// is a usage error rather than a silently inert flag.
+/// `--ath` is already the FPE default, so asking for it changes nothing — but it
+/// must stay *accepted* rather than becoming an error.
+#[test]
+fn explicit_ath_is_idempotent_on_fpe() {
+    let (_, default) = successful("cli-perceptual-ath-ref", &[]);
+    let (out, explicit) = successful("cli-perceptual-ath", &["--ath"]);
+    assert_eq!(default, explicit);
+    assert!(out.contains("(FPE+tonality=1+ath@96)"), "{out}");
+}
+
+/// Q31 is the numerical reference: it ignores both models, so an explicit
+/// request is a usage error rather than a silently inert flag.
 #[test]
 fn perceptual_flags_are_rejected_on_the_q31_engine() {
     for extra in [
         vec!["--engine", "q31", "--ath"],
         vec!["--engine", "q31", "--tonality", "0.25"],
         vec!["--tonality=1", "--engine=q31"],
-        vec!["--engine", "q31", "--ath", "--ath-lref", "80"],
+        vec!["--engine", "q31", "--ath-lref", "80"],
     ] {
         let (_, stderr, code, bytes) = convert_with("cli-perceptual-q31-reject", &extra);
         assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
@@ -508,14 +573,43 @@ fn perceptual_flags_are_rejected_on_the_q31_engine() {
     }
 }
 
+/// The opt-out flags contradict each other and the full opt-out contradicts
+/// every explicit perceptual flag; all of it is refused instead of resolved by
+/// silent precedence.
 #[test]
-fn ath_lref_requires_ath() {
-    for extra in [vec!["--ath-lref", "80"], vec!["--ath-lref=80"]] {
-        let (_, stderr, code, bytes) = convert_with("cli-perceptual-lref", &extra);
+fn opt_out_conflicts_are_usage_errors() {
+    for (extra, needle) in [
+        (vec!["--ath", "--no-ath"], "--ath and --no-ath conflict"),
+        (
+            vec!["--ath-lref", "108", "--no-ath"],
+            "--ath-lref requires the ATH to be on",
+        ),
+        (
+            vec!["--ath-lref=108", "--no-perceptual"],
+            "--no-perceptual conflicts",
+        ),
+        (
+            vec!["--no-perceptual", "--ath"],
+            "--no-perceptual conflicts",
+        ),
+        (
+            vec!["--no-perceptual", "--tonality", "1"],
+            "--no-perceptual conflicts",
+        ),
+        (
+            vec!["--no-perceptual", "--no-ath"],
+            "--no-perceptual conflicts",
+        ),
+        (
+            vec!["--no-perceptual", "--ath-lref", "96"],
+            "--no-perceptual conflicts",
+        ),
+    ] {
+        let (_, stderr, code, bytes) = convert_with("cli-perceptual-conflict", &extra);
         assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
         assert!(
-            stderr.contains("--ath-lref requires --ath"),
-            "args {extra:?} must explain the requirement: {stderr}"
+            stderr.contains(needle),
+            "args {extra:?} must report {needle}: {stderr}"
         );
         assert!(bytes.is_none(), "args {extra:?} must not write output");
     }
@@ -528,18 +622,9 @@ fn invalid_perceptual_values_are_usage_errors() {
         (vec!["--tonality", "-0.1"], "invalid --tonality value"),
         (vec!["--tonality", "nan"], "invalid --tonality value"),
         (vec!["--tonality", "loud"], "invalid --tonality value"),
-        (
-            vec!["--ath", "--ath-lref", "nan"],
-            "invalid --ath-lref value",
-        ),
-        (
-            vec!["--ath", "--ath-lref", "inf"],
-            "invalid --ath-lref value",
-        ),
-        (
-            vec!["--ath", "--ath-lref", "eighty"],
-            "invalid --ath-lref value",
-        ),
+        (vec!["--ath-lref", "nan"], "invalid --ath-lref value"),
+        (vec!["--ath-lref", "inf"], "invalid --ath-lref value"),
+        (vec!["--ath-lref", "eighty"], "invalid --ath-lref value"),
     ] {
         let (_, stderr, code, bytes) = convert_with("cli-perceptual-bad", &extra);
         assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
@@ -567,13 +652,18 @@ fn batch_header_names_the_active_models() {
     fs::copy(fixture("stereo-48k-16.flac"), input.join("track.flac")).unwrap();
 
     for (extra, needle) in [
-        // The off case pins the exact bare label: no model is claimed.
-        (vec!["--dry-run"], ", FPE, ".to_string()),
-        (vec!["--dry-run", "--ath"], "FPE+ath@96".to_string()),
+        // The default now names both models; the bare label is the opt-out.
+        (vec!["--dry-run"], ", FPE+tonality=1+ath@96, ".to_string()),
+        (vec!["--dry-run", "--no-perceptual"], ", FPE, ".to_string()),
+        (
+            vec!["--dry-run", "--no-ath"],
+            ", FPE+tonality=1, ".to_string(),
+        ),
         (
             vec!["--dry-run", "--tonality", "0.5"],
-            "FPE+tonality=0.5".to_string(),
+            "FPE+tonality=0.5+ath@96".to_string(),
         ),
+        (vec!["--dry-run", "--engine", "q31"], ", Q31, ".to_string()),
     ] {
         let mut command = Command::new(binary());
         for argument in &extra {

@@ -1063,13 +1063,15 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         "{lines:?}"
     );
     assert_eq!(
-        // VBR-6 default (20 kHz): +2 bytes over the VBR-5 1959-byte baseline
-        // (+40 bytes over the pre-metadata baseline for the `©too` encoder
-        // identification, which names the version and the engine lane), minus
-        // the 72-byte `free` placeholder dropped by fast-start relocation
-        // (ftyp/moov/mdat with no free box).
+        // VBR-6 default *with* the FPE perceptual models, which are on by
+        // default since the perceptual-default decision of 2026-12-09
+        // (tonality 1 + ATH@96). Re-recorded from the 1884-byte baseline;
+        // `cli_batch_reports_ok_lines_and_summary_with_exit_zero` also pins
+        // that baseline through `--no-perceptual` in
+        // `cli_batch_no_perceptual_reproduces_the_baseline`, so the historical
+        // number stays verified rather than lost.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1884 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1839 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1079,6 +1081,42 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
     assert!(
         lines[3].starts_with("summary: 2 converted, 0 failed, 0 existing, 0 ignored ("),
         "{lines:?}"
+    );
+}
+
+/// The perceptual models are **on by default for FPE**, so the historical
+/// baseline output is now reached through the opt-out. This test pins that
+/// baseline (1884 bytes for the stereo fixture) so the re-recorded default
+/// above is an addition, not a loss of the older pin.
+#[test]
+fn cli_batch_no_perceptual_reproduces_the_baseline() {
+    let workspace = TempDir::new("cli-batch-no-perceptual");
+    let input = workspace.join("in");
+    seed_file(&input, "a.flac", "stereo-48k-16.flac");
+    let output = workspace.join("out");
+
+    let result = run_cli(&[
+        "--no-perceptual",
+        input.to_str().unwrap(),
+        output.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let lines = stdout_lines(&result);
+    assert!(
+        // Bare lane label: no model is active, so the header must not claim one.
+        lines[0].starts_with("batch: 1 files, format M4A, VBR-6, recursive, FPE, "),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1884 bytes)"),
+        "the opt-out must reproduce the pre-perceptual-default byte count: {lines:?}"
     );
 }
 
@@ -1549,9 +1587,11 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         "{lines:?}"
     );
     assert!(
+        // 1839 bytes: the default FPE lane now runs tonality 1 + ATH@96 (see
+        // `cli_batch_reports_ok_lines_and_summary_with_exit_zero`).
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1884 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1839 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }
@@ -2087,8 +2127,9 @@ fn default_worker_count_is_available_parallelism_and_reported() {
     };
     let lines = stdout_lines(&result);
     assert!(
+        // The header names the active perceptual models as well as the lane.
         lines[0].starts_with(&format!(
-            "batch: 1 files, format M4A, VBR-6, recursive, FPE, {label}"
+            "batch: 1 files, format M4A, VBR-6, recursive, FPE+tonality=1+ath@96, {label}"
         )),
         "{lines:?}"
     );
