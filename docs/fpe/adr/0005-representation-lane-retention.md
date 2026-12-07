@@ -1,6 +1,6 @@
 # ADR-0005 — Retain the integer representation lane
 
-Status: Proposed. Date: 2026-11-16.
+Status: Proposed (Stage-1 authority retained). **Stage-2 note SUPERSEDED 2026-12-08** — see [ADR-0005 Stage-2 supersession](#adr-0005-stage-2-supersession-2026-12-08) below. Date: 2026-11-16.
 
 ## Context
 
@@ -64,3 +64,39 @@ A pure-float representation lane (removing the integer headroom duplication)
 is a legitimate future simplification, but it changes observable representation
 decisions and requires re-validating downstream equivalence at the real-value
 level. It is explicitly **out of Stage 1**.
+
+---
+
+## ADR-0005 Stage-2 supersession (2026-12-08)
+
+**Status of this section: SUPERSEDES the [Stage-2 note](#stage-2-note) above. Nothing above is
+rewritten or withdrawn; the Stage-1 decision it records remains the reason Phase 1 (#75) landed
+bit-exactly.**
+
+The Stage-2 note deferred a pure-float representation lane as "a legitimate future simplification
+… explicitly out of Stage 1", pending "re-validating downstream equivalence at the real-value
+level". The owner has now ratified that re-validation as **Phase 2** (issue
+[#77](https://github.com/whepper/ferrite/issues/77)), with these decisions recorded verbatim in
+[Phase 2 float-boundary decision record](../assessment/Phase2-float-boundary-decision-2026-12-08.md):
+
+1. The quantizer (`quant.rs`, `quant_neon.rs`, `quant_avx2.rs`) keeps its Q31 spectrum +
+   `mdctScale` contract; one clean conversion happens at that boundary.
+2. The psy→frontend boundary becomes float-native (`f64` energies, thresholds, spread energies,
+   MS energies and `log2` values).
+3. `--engine q31` (`psy.rs`, the Q31 kernels and the Q31 output hashes) stays byte-identical.
+4. Bit-exact Q31↔FPE differential tests are **gated or replaced, never silently rebaselined**.
+
+Consequences for this ADR:
+
+- The **retention** decision above is unchanged for Stage 1 and for the Q31 reference arm. It is
+  the accepted description of the merged code up to and including Phase 1 (#75).
+- The **deferral** is closed: a pure-float representation lane is now in scope. `maxScale`,
+  `maxNrg`, `finalShift`, `nrgScaling`/`shiftBits` and `tnsShift` are scheduled for deletion from
+  the FPE path; `mdctScale` survives as the single representation scalar because the quantizer
+  contract requires it.
+- The alternative rejected above ("pure-float headroom (`ilog2`/`frexp`), drop finalShift") is
+  now the planned direction, and its stated cost — changing observable representation decisions
+  and requiring real-value re-validation — is exactly what Phase 2 is chartered to pay.
+- Implementation is **not** authorized by this ADR edit. It begins when the Phase 2 decision
+  record's §5 architecture question (one float downstream path vs two) is answered, following the
+  OD-4/OD-11/OD-12 precedent.
