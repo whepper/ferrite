@@ -309,8 +309,15 @@ pub(super) fn tns_recompute_energy_into(
 /// finite values are finite); defensively, `.min(MAXVAL_F)` caps +Inf/NaN
 /// (Rust `f64::min` returns the non-NaN operand), and `fraction_to_stored`
 /// rejects a non-finite result (e.g. −Inf) with its release-active assertion.
+///
+/// **Phase 1 (float-lane decoupling):** the `_into` form writes into
+/// caller-owned reusable buffers ([`super::FpeScratch`]'s `ms_mid` /
+/// `ms_side` / `ms_mid_ld` / `ms_side_ld`) instead of allocating four
+/// per-window `Vec`s; `clear` + `resize` reproduces the former
+/// `vec![0i32; active]` / `vec![−1.0; active]` contents exactly, so values
+/// are unchanged and the kernel no longer allocates.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn calc_ms_energies_f(
+pub(super) fn calc_ms_energies_f_into(
     spec_l: &[f64],
     spec_r: &[f64],
     offsets: &[u16],
@@ -320,7 +327,11 @@ pub(super) fn calc_ms_energies_f(
     max_sc_l: &[i32],
     max_sc_r: &[i32],
     calc_ld: bool,
-) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
+    mid: &mut Vec<i32>,
+    side: &mut Vec<i32>,
+    mid_ld: &mut Vec<f64>,
+    side_ld: &mut Vec<f64>,
+) {
     debug_assert!(active < offsets.len(), "FPE MS energy: active bands");
     debug_assert!(max_sc_l.len() >= active, "FPE MS energy: maxScale_l length");
     debug_assert!(max_sc_r.len() >= active, "FPE MS energy: maxScale_r length");
@@ -339,10 +350,17 @@ pub(super) fn calc_ms_energies_f(
     // spectrum consumed by the §6.6 formula.
     let scale_l = pow2(-mdct_scale_l);
     let scale_r = pow2(-mdct_scale_r);
-    let mut mid = vec![0i32; active];
-    let mut side = vec![0i32; active];
-    let mut mid_ld = vec![-1.0f64; active];
-    let mut side_ld = vec![-1.0f64; active];
+    // Reusable caller buffers (FPE scratch): `clear` + `resize` reproduces
+    // the former fresh `vec![0i32; active]` / `vec![-1.0f64; active]`
+    // contents exactly, so no per-window heap allocation happens here.
+    mid.clear();
+    mid.resize(active, 0);
+    side.clear();
+    side.resize(active, 0);
+    mid_ld.clear();
+    mid_ld.resize(active, -1.0);
+    side_ld.clear();
+    side_ld.resize(active, -1.0);
     for b in 0..active {
         let mut m_real = 0.0f64;
         let mut s_real = 0.0f64;
@@ -380,7 +398,6 @@ pub(super) fn calc_ms_energies_f(
             side_ld[b] = f(side_f);
         }
     }
-    (mid, side, mid_ld, side_ld)
 }
 
 /// Q31-fraction log2 of a positive fraction energy (`log2(v_f)/64`), the

@@ -688,7 +688,9 @@ pub(super) fn process_pair(
         let mut mid = Vec::with_capacity(n_win_r);
         let mut side = Vec::with_capacity(n_win_r);
         for w in 0..n_win_r {
-            let (mi, si, mil, sil) = fpe_energy::calc_ms_energies_f(
+            // Phase 1 (M1): the kernel writes into FPE scratch buffers, so
+            // only the `MsOutput`-owned copies allocate here.
+            fpe_energy::calc_ms_energies_f_into(
                 &spec_l[w * wlen_l..(w + 1) * wlen_l],
                 &spec_r_ms[w * wlen_r..(w + 1) * wlen_r],
                 conf_r.offsets(),
@@ -698,16 +700,20 @@ pub(super) fn process_pair(
                 &ws.maxsc_l[w],
                 &ws.maxsc_r[w],
                 calc_ld,
+                &mut ws.ms_mid,
+                &mut ws.ms_side,
+                &mut ws.ms_mid_ld,
+                &mut ws.ms_side_ld,
             );
-            mid.push(mi);
-            side.push(si);
+            mid.push(ws.ms_mid.clone());
+            side.push(ws.ms_side.clone());
             // C leaves msLd STALE unless calcLd: store on write, read the
             // persistent arrays for output (both short-stale and init-zero
             // mirror C exactly). FPE-owned history.
             if calc_ld {
-                left.ms_ld[w][..active_l].copy_from_slice(&mil);
+                left.ms_ld[w][..active_l].copy_from_slice(&ws.ms_mid_ld);
                 let rstate = right.as_deref_mut().expect("stereo state");
-                rstate.ms_ld[w][..active_l].copy_from_slice(&sil);
+                rstate.ms_ld[w][..active_l].copy_from_slice(&ws.ms_side_ld);
             }
         }
         let rstate = right.as_deref().expect("stereo state");

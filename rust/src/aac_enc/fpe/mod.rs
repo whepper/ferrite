@@ -170,13 +170,15 @@ pub(crate) struct FpeScratch {
     /// Q31-mapped spectra of the integer lane (1024 ints).
     q_l: Vec<i32>,
     q_r: Vec<i32>,
-    /// Post-threshold MS remap spectra (1024 ints, stereo only).
-    ql_full: Vec<i32>,
-    qr_full: Vec<i32>,
     /// Per-window TNS remap scratch (`tns_encode_channel`).
     qwin: Vec<i32>,
     /// `band_energy_long` pre-shift accumulations (per window).
     tns_pre: Vec<i32>,
+    /// Representation-lane Q31 image of the current window's TNS LPC band
+    /// range (`tns::detect_f64` input for the fixed-point merge). Written
+    /// and consumed window by window; sized to the TNS range, never a
+    /// whole-window shadow spectrum.
+    tns_q: Vec<i32>,
     maxsc_l: Vec<Vec<i32>>,
     maxsc_r: Vec<Vec<i32>>,
     e_l: Vec<Vec<i32>>,
@@ -195,6 +197,14 @@ pub(crate) struct FpeScratch {
     /// Zero MS vectors for mono elements (never written, mirroring C).
     ms_zeros_l: Vec<Vec<i32>>,
     ms_zeros_r: Vec<Vec<i32>>,
+    /// Per-window MS energy kernel outputs (float value lane, M1): one
+    /// window of `active` entries, reused across windows and frames by
+    /// [`energy::calc_ms_energies_f_into`] and copied into the per-window
+    /// `MsOutput` vectors.
+    ms_mid: Vec<i32>,
+    ms_side: Vec<i32>,
+    ms_mid_ld: Vec<f64>,
+    ms_side_ld: Vec<f64>,
 }
 
 /// Process a mono element or one stereo pair through the FPE path.
