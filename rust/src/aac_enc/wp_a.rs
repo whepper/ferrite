@@ -602,7 +602,13 @@ mod wp_a_tests {
 
     fn pre_onset_trace(bin: &std::path::Path, fixture: &str, sr: u32, ch: usize) {
         let (units, _) = encode_fixture(fixture, PsyEngineKind::Fpe, VbrMode::Vbr5);
-        let dir = std::env::temp_dir().join("wp-a-preecho");
+        // Unique temp dir per invocation: the harness never shares mutable
+        // files between runs (a stacked duplicate registration once made
+        // two concurrent copies race on the same .aac/.wav files — a
+        // harness defect, recorded in the increment-4 report).
+        static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("wp-a-preecho-{run}"));
         std::fs::create_dir_all(&dir).expect("mkdir wp-a-preecho");
         let aac = dir.join(format!("{fixture}.aac"));
         std::fs::write(&aac, concat(&units)).expect("write adts");
@@ -721,7 +727,6 @@ mod wp_a_tests {
     }
 
     #[test]
-    #[test]
     fn wp_a_pre_onset_decoded_error() {
         let Ok(bin) = std::env::var("AAC_DEC_BIN") else {
             println!("WP_A_SKIP wp_a_pre_onset_decoded_error missing_env=AAC_DEC_BIN");
@@ -729,10 +734,16 @@ mod wp_a_tests {
         };
         let bin = std::path::PathBuf::from(bin);
         assert!(bin.is_file(), "WP-A: AAC_DEC_BIN={bin:?} is not a file");
-        // The traced fixture (transient click) plus one committed licensed
-        // real-music fixture so the pre-onset region is traced on
-        // non-synthetic material too.
+        // The traced fixture (transient click) plus every committed
+        // licensed 48 kHz stereo fixture, so the pre-onset region is
+        // traced across the full registered development corpus (the
+        // recommended screening carriers included — diagnosis on
+        // development items is free per plan §4; nothing here consumes
+        // screening/confirmatory status).
         pre_onset_trace(&bin, "click-mono", 48_000, 1);
         pre_onset_trace(&bin, "music-stereo", 48_000, 2);
+        pre_onset_trace(&bin, "speech-clean-stereo", 48_000, 2);
+        pre_onset_trace(&bin, "speech-pauses-stereo", 48_000, 2);
+        pre_onset_trace(&bin, "music-eroica-stereo", 48_000, 2);
     }
 }
