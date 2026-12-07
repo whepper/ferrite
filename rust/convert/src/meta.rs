@@ -592,7 +592,7 @@ fn text_atom(name: &[u8; 4], value: &str) -> Result<Vec<u8>, ConvertError> {
 }
 
 /// Encoder identification atom for every M4A output: `©too` (Tool) with
-/// `Ferrite <version> (<engine>)`.
+/// `Ferrite <version> (<engine><perceptual suffix>)`.
 ///
 /// This is technical output metadata, not a copy of source tags: the value is
 /// built from Cargo package metadata (`CARGO_PKG_VERSION`) and the lane the
@@ -600,8 +600,18 @@ fn text_atom(name: &[u8; 4], value: &str) -> Result<Vec<u8>, ConvertError> {
 /// M4A file, including `--no-tags`. Source Vorbis comments cannot produce this
 /// atom (no source key maps to `©too`), so a source `encoder`/`tool` tag can
 /// never overwrite it. ADTS has no metadata container and never carries it.
-pub(crate) fn encoder_identification_atom(engine: PsyEngineKind) -> Result<Vec<u8>, ConvertError> {
-    text_atom(b"\xa9too", &encoder_identification(engine))
+///
+/// `perceptual_suffix` is empty when no Phase 3 model is active, so the atom is
+/// byte-identical to the historical value in that case; otherwise it names the
+/// active models (`+tonality=...`, `+ath@...`) and their settings.
+pub(crate) fn encoder_identification_atom(
+    engine: PsyEngineKind,
+    perceptual_suffix: &str,
+) -> Result<Vec<u8>, ConvertError> {
+    text_atom(
+        b"\xa9too",
+        &encoder_identification_labelled(engine, perceptual_suffix),
+    )
 }
 
 /// The single encoder identity string: `Ferrite <version> (<engine>)`.
@@ -609,10 +619,17 @@ pub(crate) fn encoder_identification_atom(engine: PsyEngineKind) -> Result<Vec<u
 /// Shared by the M4A `©too` atom and the tool's summary output so both always
 /// report the same crate version and the lane actually used.
 pub fn encoder_identification(engine: PsyEngineKind) -> String {
+    encoder_identification_labelled(engine, "")
+}
+
+/// [`encoder_identification`] with an explicit suffix for the active opt-in
+/// perceptual models (empty when none is active).
+pub fn encoder_identification_labelled(engine: PsyEngineKind, suffix: &str) -> String {
     format!(
-        "Ferrite {} ({})",
+        "Ferrite {} ({}{})",
         env!("CARGO_PKG_VERSION"),
-        engine_label(engine)
+        engine_label(engine),
+        suffix
     )
 }
 

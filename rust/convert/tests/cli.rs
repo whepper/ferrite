@@ -1,5 +1,6 @@
 mod common;
 
+use std::fs;
 use std::process::Command;
 
 use common::{fixture, TempDir};
@@ -360,4 +361,242 @@ fn vbr_mono_and_stereo_report_nominal_bitrates() {
     assert!(result.status.success());
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(stdout.contains("40000 bit/s"), "{stdout}");
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 perceptual flags (--tonality / --ath / --ath-lref)
+//
+// Both models are FPE-only, opt-in and default-off. These tests pin the three
+// properties the flags must have: they are inert when omitted, they reach the
+// encoder when given, and the invalid combinations are refused rather than
+// silently ignored (the silent-no-op failure mode is exactly what makes a
+// default-off feature untestable).
+// ---------------------------------------------------------------------------
+
+/// Run one conversion and return (stdout, stderr, exit code, output bytes).
+fn convert_with(label: &str, extra: &[&str]) -> (String, String, Option<i32>, Option<Vec<u8>>) {
+    let directory = TempDir::new(label);
+    let output = directory.join("out.aac");
+    let mut command = Command::new(binary());
+    for argument in extra {
+        command.arg(argument);
+    }
+    let result = command
+        .arg(fixture("stereo-48k-16.flac"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&result.stdout).into_owned(),
+        String::from_utf8_lossy(&result.stderr).into_owned(),
+        result.status.code(),
+        fs::read(&output).ok(),
+    )
+}
+
+#[test]
+fn help_documents_the_perceptual_flags() {
+    let output = Command::new(binary()).arg("--help").output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for needle in [
+        "--tonality",
+        "--ath-lref",
+        "--ath",
+        "Perceptual models",
+        "FPE only",
+        "default off",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "help must document {needle}: {stdout}"
+        );
+    }
+}
+
+/// Omitted flags (and explicitly-default ones) are byte-identical to the
+/// historical tool: the models are off unless asked for.
+#[test]
+fn perceptual_flags_default_off_is_byte_identical() {
+    let (_, _, _, off) = convert_with("cli-perceptual-off", &[]);
+    let off = off.expect("default conversion writes output");
+    let (_, _, _, explicit_zero) = convert_with("cli-perceptual-zero", &["--tonality", "0"]);
+    assert_eq!(
+        off,
+        explicit_zero.expect("--tonality 0 writes output"),
+        "--tonality 0 must be the documented default, not merely similar"
+    );
+    // The Q31 arm is untouched by the feature's existence.
+    let (_, _, _, q31) = convert_with("cli-perceptual-q31", &["--engine", "q31"]);
+    let (_, _, _, q31_zero) = convert_with(
+        "cli-perceptual-q31-zero",
+        &["--engine", "q31", "--tonality", "0"],
+    );
+    assert_eq!(
+        q31.expect("q31 writes output"),
+        q31_zero.expect("q31 with an inactive model writes output"),
+        "--tonality 0 must leave the Q31 reference arm untouched"
+    );
+}
+
+/// Each flag must actually reach the encoder: a flag that parses but does
+/// nothing is the one failure this feature class cannot afford.
+#[test]
+fn perceptual_flags_change_the_stream_and_are_reported() {
+    let (off_out, _, _, off) = convert_with("cli-perceptual-ref", &[]);
+    let off = off.expect("default conversion writes output");
+    assert!(
+        off_out.contains("(FPE)"),
+        "the inactive summary must not claim a model: {off_out}"
+    );
+
+    let (ton_out, _, code, ton) = convert_with("cli-perceptual-ton", &["--tonality", "0.5"]);
+    assert_eq!(code, Some(0), "tonality conversion must succeed: {ton_out}");
+    assert!(
+        ton_out.contains("FPE+tonality=0.5"),
+        "the summary must name the active model: {ton_out}"
+    );
+    assert_ne!(off, ton.expect("tonality conversion writes output"));
+
+    let (ath_out, _, code, ath) = convert_with("cli-perceptual-ath", &["--ath"]);
+    assert_eq!(code, Some(0), "ATH conversion must succeed: {ath_out}");
+    assert!(
+        ath_out.contains("FPE+ath@96"),
+        "the summary must name the model and its level reference: {ath_out}"
+    );
+    let ath = ath.expect("ATH conversion writes output");
+    assert_ne!(off, ath);
+
+    // The level reference is a real knob, not decoration.
+    let (lref_out, _, code, lref80) =
+        convert_with("cli-perceptual-ath80", &["--ath", "--ath-lref", "80"]);
+    assert_eq!(code, Some(0));
+    assert!(lref_out.contains("FPE+ath@80"), "{lref_out}");
+    assert_ne!(ath, lref80.expect("ATH@80 conversion writes output"));
+
+    // Both models together compose and are both named.
+    let (both_out, _, code, _) = convert_with(
+        "cli-perceptual-both",
+        &["--tonality=0.25", "--ath", "--ath-lref=100"],
+    );
+    assert_eq!(code, Some(0));
+    assert!(
+        both_out.contains("FPE+tonality=0.25+ath@100"),
+        "both models must be named together: {both_out}"
+    );
+}
+
+/// Q31 is the numerical reference: it ignores both models, so asking for them
+/// is a usage error rather than a silently inert flag.
+#[test]
+fn perceptual_flags_are_rejected_on_the_q31_engine() {
+    for extra in [
+        vec!["--engine", "q31", "--ath"],
+        vec!["--engine", "q31", "--tonality", "0.25"],
+        vec!["--tonality=1", "--engine=q31"],
+        vec!["--engine", "q31", "--ath", "--ath-lref", "80"],
+    ] {
+        let (_, stderr, code, bytes) = convert_with("cli-perceptual-q31-reject", &extra);
+        assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
+        assert!(
+            stderr.contains("FPE-only") && stderr.contains("--engine q31"),
+            "args {extra:?} must explain the constraint: {stderr}"
+        );
+        assert!(
+            bytes.is_none(),
+            "args {extra:?} must not write output: a refused combination produced a file"
+        );
+    }
+}
+
+#[test]
+fn ath_lref_requires_ath() {
+    for extra in [vec!["--ath-lref", "80"], vec!["--ath-lref=80"]] {
+        let (_, stderr, code, bytes) = convert_with("cli-perceptual-lref", &extra);
+        assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
+        assert!(
+            stderr.contains("--ath-lref requires --ath"),
+            "args {extra:?} must explain the requirement: {stderr}"
+        );
+        assert!(bytes.is_none(), "args {extra:?} must not write output");
+    }
+}
+
+#[test]
+fn invalid_perceptual_values_are_usage_errors() {
+    for (extra, needle) in [
+        (vec!["--tonality", "1.5"], "invalid --tonality value"),
+        (vec!["--tonality", "-0.1"], "invalid --tonality value"),
+        (vec!["--tonality", "nan"], "invalid --tonality value"),
+        (vec!["--tonality", "loud"], "invalid --tonality value"),
+        (
+            vec!["--ath", "--ath-lref", "nan"],
+            "invalid --ath-lref value",
+        ),
+        (
+            vec!["--ath", "--ath-lref", "inf"],
+            "invalid --ath-lref value",
+        ),
+        (
+            vec!["--ath", "--ath-lref", "eighty"],
+            "invalid --ath-lref value",
+        ),
+    ] {
+        let (_, stderr, code, bytes) = convert_with("cli-perceptual-bad", &extra);
+        assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
+        assert!(
+            stderr.contains(needle),
+            "args {extra:?} must report {needle}: {stderr}"
+        );
+        assert!(bytes.is_none(), "args {extra:?} must not write output");
+    }
+    // A separated option missing its value is also a usage error.
+    for flag in ["--tonality", "--ath-lref"] {
+        let result = Command::new(binary()).arg(flag).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{flag} without a value");
+    }
+}
+
+/// The batch header (and therefore `--dry-run`) names the active models, so a
+/// planned A/B run is identifiable before anything is encoded.
+#[test]
+fn batch_header_names_the_active_models() {
+    let directory = TempDir::new("cli-perceptual-batch");
+    let input = directory.join("in");
+    let output = directory.join("out");
+    fs::create_dir(&input).unwrap();
+    fs::copy(fixture("stereo-48k-16.flac"), input.join("track.flac")).unwrap();
+
+    for (extra, needle) in [
+        // The off case pins the exact bare label: no model is claimed.
+        (vec!["--dry-run"], ", FPE, ".to_string()),
+        (vec!["--dry-run", "--ath"], "FPE+ath@96".to_string()),
+        (
+            vec!["--dry-run", "--tonality", "0.5"],
+            "FPE+tonality=0.5".to_string(),
+        ),
+    ] {
+        let mut command = Command::new(binary());
+        for argument in &extra {
+            command.arg(argument);
+        }
+        let result = command.arg(&input).arg(&output).output().unwrap();
+        assert!(
+            result.status.success(),
+            "args {extra:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            stdout.contains(&needle),
+            "args {extra:?} must print {needle} in the header: {stdout}"
+        );
+        assert!(
+            stdout.contains("dry-run"),
+            "args {extra:?} must stay a dry run: {stdout}"
+        );
+    }
+    assert!(
+        !output.exists(),
+        "a dry run must not create the output root"
+    );
 }

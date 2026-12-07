@@ -99,7 +99,7 @@ use crate::parallel;
 use crate::progress::{ArtworkSource, LoudnessOutcome, ProgressEvent};
 use crate::{
     convert_file_with_format_tags_and_loudness, AudioProperties, ConvertError, CoverArtMode,
-    OutputFormat, ResolvedCover, TagDiagnostics,
+    OutputFormat, PerceptualOptions, ResolvedCover, TagDiagnostics,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -405,7 +405,10 @@ pub fn default_jobs() -> usize {
 /// which defaults to [`default_jobs`] (available logical CPUs): no dry run,
 /// no skip-existing, tags enabled, embedded cover art, and VBR-6 (the Ferrite
 /// default profile).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `PartialEq` only: [`PerceptualOptions`] carries an `f64` strength, exactly
+/// like `EncoderConfig` since the Phase 3 P3.1 landing.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatchOptions {
     /// Plan only: create nothing, decode nothing, read no metadata.
     pub dry_run: bool,
@@ -423,6 +426,8 @@ pub struct BatchOptions {
     /// Psychoacoustic engine for encoding (default [`PsyEngineKind::default`],
     /// the FPE production default since the OD-12 promotion).
     pub engine: PsyEngineKind,
+    /// Opt-in FPE perceptual models (default off: the historical output).
+    pub perceptual: PerceptualOptions,
 }
 
 impl Default for BatchOptions {
@@ -435,6 +440,7 @@ impl Default for BatchOptions {
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::default(),
+            perceptual: PerceptualOptions::default(),
         }
     }
 }
@@ -646,6 +652,7 @@ pub fn execute_plan_with_tags(
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::default(),
+            perceptual: PerceptualOptions::default(),
         },
     )
     .map(|execution| execution.outcome)
@@ -1250,6 +1257,7 @@ fn execute_entry(
         loudness,
         options.vbr_mode,
         options.engine,
+        options.perceptual,
     ) {
         Ok((summary, tags)) => BatchFileResult {
             relative_input: entry.relative_input.clone(),
