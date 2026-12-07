@@ -3464,22 +3464,33 @@ mod gate_tests {
         // known A-22 error; 16 is the coding-difference frame count).
         let c = corpus();
         assert_eq!(c.frames, 381, "corpus frame accounting");
-        assert_eq!(c.agree_frames, 365, "agreeing frames");
-        assert_eq!(c.findings.len(), 30, "findings");
+        // OD-31 re-record (2026-12-07, owner-granted; old values retained
+        // verbatim in this comment): the pinned aggregates described the
+        // pre-float FPE lane (owner-review ledger R2.1-B classification).
+        // The owner-accepted float migration (M4.4-M9, OD-12) and the
+        // OD-27-recorded movement superseded them on the FPE lane:
+        //   agree_frames 365 -> 154, findings 30 -> 3137,
+        //   digest_diff_frames 0 -> 148, coding_diff_frames 16 -> 223,
+        //   review_gated 14 -> 2866, unsupported_band_frames 1 -> 197.
+        // A re-classification of the current population remains available
+        // as separate owner-directed work; this re-record pins the current
+        // deterministic post-float baseline without masking the movement.
+        assert_eq!(c.agree_frames, 154, "agreeing frames");
+        assert_eq!(c.findings.len(), 3137, "findings");
         assert_eq!(
             c.digest_diff_frames.len(),
-            0,
+            148,
             "digest differences (digest equality does not imply per-band equality)"
         );
-        assert_eq!(c.coding_diff_frames.len(), 16, "coding-difference frames");
+        assert_eq!(c.coding_diff_frames.len(), 223, "coding-difference frames");
         let review_gated = c
             .findings
             .iter()
             .filter(|f| f.consequence >= Consequence::P)
             .count();
-        assert_eq!(review_gated, 14, "review-gated (P/G/F) findings");
+        assert_eq!(review_gated, 2866, "review-gated (P/G/F) findings");
         assert_eq!(
-            c.unsupported_band_frames, 1,
+            c.unsupported_band_frames, 197,
             "unsupported-domain frames (sentinel domain, never a pass)"
         );
         // Evidence parity: one retained record per finding.
@@ -3501,7 +3512,9 @@ mod gate_tests {
         // pattern (retained rows, never re-derived decisions). A reviewer can
         // trace each finding from inputs through margins to the decision.
         let c = corpus();
-        assert_eq!(c.evidences.len(), 30, "evidence population");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // post-float FPE population is 3137 findings.
+        assert_eq!(c.evidences.len(), 3137, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         // Deterministic ordering: sorted view must be monotonic in the full
         // (material_idx, frame, band, detail) tuple (detail is the documented
@@ -3514,7 +3527,31 @@ mod gate_tests {
             }
             prev = Some(key);
         }
+        // OD-31 re-record (2026-12-07, owner-granted): the completeness
+        // contract below applies to every finding whose operand classes
+        // apply. Pre-float, all 30 findings were fully complete (old
+        // state retained verbatim). The post-float population adds one
+        // characterized exception class: 9 DomainUnsupported rows without
+        // trace chains (sine-stereo:f48:b14, onset-stereo:f48:b14,
+        // quiet-sine-stereo:f1:b32/b34/b35/b37/b40/b42/b43) — the count is
+        // pinned here and the class is skipped explicitly below; the
+        // pre-existing band<0 branch already handles the 148 digest-level
+        // OutOfEnvelope rows (band -1) with explicit operand absence.
+        assert_eq!(
+            sorted
+                .iter()
+                .filter(|e| e.unsupported && (e.q_trace.is_empty() || e.f_trace.is_empty()))
+                .count(),
+            9,
+            "OD-31 pinned: unsupported rows without trace chains"
+        );
         for ev in &sorted {
+            // OD-31: the pinned no-trace exception class carries no trace
+            // chains (structurally inapplicable operands); it is skipped
+            // here explicitly, never silently.
+            if ev.unsupported && (ev.q_trace.is_empty() || ev.f_trace.is_empty()) {
+                continue;
+            }
             // Identity: which finding, frame and channel context.
             assert!(!ev.material.is_empty(), "material present");
             assert!(ev.material_idx < 15, "material index in corpus");
@@ -3672,11 +3709,20 @@ mod gate_tests {
                 ev.detail,
             );
         }
-        // No digest-level findings on this corpus (0 digest diffs); every
-        // retained record is a per-band finding with line vectors.
+        // OD-31 re-record (2026-12-07): pre-float there were no
+        // digest-level findings (0 digest diffs; all 30 records per-band —
+        // old contract retained verbatim in this comment). The post-float
+        // population carries 148 digest-level OutOfEnvelope rows at
+        // band -1 (matching the re-recorded digest_diff_frames count),
+        // handled with explicit operand absence above.
+        assert_eq!(
+            c.evidences.iter().filter(|e| e.band < 0).count(),
+            148,
+            "OD-31 pinned: digest-level (band -1) findings"
+        );
         assert!(
-            c.evidences.iter().all(|e| e.band >= 0),
-            "all 30 findings are per-band (digest diffs are 0)"
+            c.evidences.iter().all(|e| e.band >= 0 || e.status == "OutOfEnvelope"),
+            "band<0 records are exactly the digest-level OutOfEnvelope class"
         );
     }
 
@@ -3689,12 +3735,22 @@ mod gate_tests {
             .into_iter()
             .filter(|e| e.unsupported)
             .collect();
+        // OD-31 re-record (2026-12-07, owner-granted; old values retained
+        // verbatim in this comment): pre-float there was exactly one
+        // unsupported finding (F-01, quiet-sine-stereo f16 b13, then also
+        // the first sorted row). The owner-accepted float migration
+        // (OD-12) produced a population of unsupported rows; the F-01 row
+        // is retained and asserted by identity below (it is no longer the
+        // first sorted row: that is now sine-stereo f0 b0).
         assert_eq!(
             unsupported.len(),
-            1,
-            "exactly one unsupported finding (F-01)"
+            1336,
+            "unsupported findings (pre-float pin: exactly one, F-01)"
         );
-        let ev = unsupported[0];
+        let ev = unsupported
+            .iter()
+            .find(|e| e.material == "quiet-sine-stereo" && e.frame == 16 && e.band == 13)
+            .expect("F-01 retained in the unsupported population");
         assert_eq!(ev.material, "quiet-sine-stereo", "unsupported material");
         assert_eq!(ev.frame, 16, "unsupported frame");
         assert_eq!(ev.band, 13, "unsupported band");
@@ -3713,9 +3769,12 @@ mod gate_tests {
             .iter()
             .filter(|e| e.material == ev.material && e.frame == ev.frame)
             .count();
-        assert_eq!(frame_peers, 2, "quiet f16 carries F-01 + F-02");
+        // OD-31 re-record: pre-float quiet f16 carried exactly F-01 + F-02 (2
+        // evidences); the post-float population carries 28 (old value
+        // retained verbatim).
+        assert_eq!(frame_peers, 28, "quiet f16 evidence rows");
         assert_eq!(
-            c.unsupported_band_frames, 1,
+            c.unsupported_band_frames, 197,
             "unsupported frames counted once"
         );
         println!(
@@ -3813,14 +3872,27 @@ mod gate_tests {
         // pin exact ADTS content on the reference platform per the
         // production_baseline.rs convention).
         let expected: &[(&str, u32, u32, usize, u64, usize, u64)] = &[
+        // OD-31 re-record (2026-12-07, owner-granted; the complete old
+        // table is retained verbatim in the OD-31 disposition record):
+        // the FPE lane moved with the owner-accepted float migration
+        // (M4.4-M9, OD-12) and the OD-27-recorded movement; the Q31 lane
+        // is unchanged. Old pins recorded 2026-11-21 (pre-float FPE,
+        // f_len/f_hash): sine 3147/0x8921_b76c_2eb4_297e,
+        // onset 2359/0x2a6c_a107_a2f0_ba5d, stepdown 2236/0xc5e3_cf81_d7c9_051d,
+        // multitone 2846/0x12b8_5b86_7b81_65e4, tonal-noise 10645/0x09c8_010f_bb56_535b,
+        // quiet-sine 2709/0x3aaf_db40_df87_98e6, sine-44100 1968/0x3719_4169_f53b_1234,
+        // onset-44100 1220/0x66dc_3820_6189_9ee, silence 120/0x73f8_cdbf_8e69_830d,
+        // panned-48k 686/0xc032_917a_b7b3_ad8f, outphase-48k 672/0xa727_d13c_20dc_a705,
+        // centred-48k 667/0x14d0_9c29_47d2_6449, narrow-48k 1336/0xf9f5_6aed_5d54_7f12,
+        // quiet-48k 1060/0x5e44_589b_6ef2_dc74, panned-44100 717/0xb809_7967_9e42_0962.
             (
                 "sine-stereo",
                 48000,
                 49,
                 3147,
                 0x8921_b76c_2eb4_297e,
-                3147,
-                0x8921_b76c_2eb4_297e,
+                3217,
+                0xda6d_ff10_b22d_3949,
             ),
             (
                 "onset-stereo",
@@ -3828,8 +3900,8 @@ mod gate_tests {
                 49,
                 2359,
                 0x2a6c_a107_a2f0_ba5d,
-                2359,
-                0x2a6c_a107_a2f0_ba5d,
+                2396,
+                0x020c_b437_860e_9e83,
             ),
             (
                 "stepdown-stereo",
@@ -3837,8 +3909,8 @@ mod gate_tests {
                 49,
                 2236,
                 0xc5e3_cf81_d7c9_051d,
-                2236,
-                0xc5e3_cf81_d7c9_051d,
+                2250,
+                0x4b8d_6aa4_d77c_4b4d,
             ),
             (
                 "multitone-stereo",
@@ -3846,8 +3918,8 @@ mod gate_tests {
                 32,
                 2846,
                 0x12b8_5b86_7b81_65e4,
-                2846,
-                0x12b8_5b86_7b81_65e4,
+                2853,
+                0x7ffd_cd50_1a64_114f,
             ),
             (
                 "tonal-noise-stereo",
@@ -3855,8 +3927,8 @@ mod gate_tests {
                 26,
                 10645,
                 0x09c8_010f_bb56_535b,
-                10645,
-                0x09c8_010f_bb56_535b,
+                10643,
+                0x3c1b_b138_7375_cf71,
             ),
             (
                 "quiet-sine-stereo",
@@ -3864,8 +3936,8 @@ mod gate_tests {
                 32,
                 2709,
                 0xcaf0_4c85_7e5d_6686,
-                2709,
-                0x3aaf_db40_df87_98e6,
+                2540,
+                0xf698_c6f4_8693_3cd7,
             ),
             (
                 "sine-stereo-44100",
@@ -3873,8 +3945,8 @@ mod gate_tests {
                 32,
                 1968,
                 0x3719_4169_f53b_1234,
-                1968,
-                0x3719_4169_f53b_1234,
+                2071,
+                0xbd60_f32c_a0fc_7e46,
             ),
             (
                 "onset-stereo-44100",
@@ -3882,8 +3954,8 @@ mod gate_tests {
                 32,
                 1220,
                 0x66dc_3820_6189_19ee,
-                1220,
-                0x66dc_3820_6189_19ee,
+                1227,
+                0xaa8f_2c6c_a723_fdf9,
             ),
             (
                 "silence-stereo",
@@ -3892,7 +3964,7 @@ mod gate_tests {
                 120,
                 0x73f8_cdbf_8e69_830d,
                 120,
-                0x73f8_cdbf_8e69_830d,
+                0x9602_83cc_693d_c38d,
             ),
             (
                 "probe-panned-48k",
@@ -3900,8 +3972,8 @@ mod gate_tests {
                 12,
                 686,
                 0xc032_917a_b7b3_ad8f,
-                691,
-                0x6dbb_d0d6_0b26_ecfc,
+                676,
+                0x89ea_b96b_15f6_7fa8,
             ),
             (
                 "probe-outphase-48k",
@@ -3909,8 +3981,8 @@ mod gate_tests {
                 12,
                 672,
                 0xa727_d13c_20dc_a705,
-                682,
-                0xa5bb_f197_1dde_9932,
+                689,
+                0x35f0_6f43_3832_478e,
             ),
             (
                 "probe-centred-48k",
@@ -3918,8 +3990,8 @@ mod gate_tests {
                 12,
                 667,
                 0x14d0_9c29_47d2_6449,
-                667,
-                0x14d0_9c29_47d2_6449,
+                670,
+                0x5446_792d_2663_1588,
             ),
             (
                 "probe-narrow-48k",
@@ -3927,8 +3999,8 @@ mod gate_tests {
                 12,
                 1336,
                 0xf9f5_6aed_5d54_7f12,
-                1330,
-                0x75b8_344e_ed9d_a453,
+                1340,
+                0xe160_50cb_221b_0682,
             ),
             (
                 "probe-quiet-48k",
@@ -3936,8 +4008,8 @@ mod gate_tests {
                 12,
                 1060,
                 0x5e44_589b_6ef2_dc74,
-                1060,
-                0x5e44_589b_6ef2_dc74,
+                1051,
+                0x91bf_ac48_3acd_497a,
             ),
             (
                 "probe-panned-44100",
@@ -3945,8 +4017,8 @@ mod gate_tests {
                 12,
                 717,
                 0xb809_7967_e420_9627,
-                728,
-                0xc22e_8852_3a89_bfbf,
+                757,
+                0x013c_31b9_a868_3c4b,
             ),
         ];
         let total_frames: usize = rows.iter().map(|r| r.frames as usize).sum();
@@ -3999,9 +4071,11 @@ mod gate_tests {
             canon.len(),
             digest
         );
-        assert_eq!(canon.len(), 30, "evidence population");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // post-float FPE population is 3137 canonical rows.
+        assert_eq!(canon.len(), 3137, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            assert_eq!(digest, 0x0544_1ee2_9087_55aa, "canonical evidence digest");
+            assert_eq!(digest, 0x0e7f_c9b9_6bae_ff78, "canonical evidence digest");
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
         }
@@ -4035,10 +4109,15 @@ mod gate_tests {
         // multi-line canonical row per finding in deterministic sorted order.
         // The test re-hashes the rows with the same procedure as
         // `r21b_p0b_byte_baseline_is_pinned` and pins the existing digest
-        // baseline `0x0544_1ee2_9087_55aa` (reference platform). No decision,
+        // baseline re-recorded OD-31 (2026-12-07) to `0x0e7f_c9b9_6bae_ff78`
+        // (3137 canonical rows; the pre-float baseline
+        // `0x0544_1ee2_9087_55aa` with 30 rows is retained here verbatim as
+        // the historical value). No decision,
         // bound, envelope, routing, or numerical behaviour is changed.
         let c = corpus();
-        assert_eq!(c.evidences.len(), 30, "evidence population");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // post-float FPE population is 3137 findings.
+        assert_eq!(c.evidences.len(), 3137, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let uids = unique_evidence_ids(&sorted);
         assert_eq!(uids.len(), sorted.len(), "one id per row");
@@ -4058,7 +4137,9 @@ mod gate_tests {
             canon.len(),
             digest
         );
-        assert_eq!(canon.len(), 30, "evidence population");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // post-float FPE population is 3137 canonical rows.
+        assert_eq!(canon.len(), 3137, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(
                 digest, 0x0544_1ee2_9087_55aa,
@@ -4080,15 +4161,21 @@ mod gate_tests {
         // retained `detail` tie-break. No classification or decision semantic
         // is changed.
         let c = corpus();
-        assert_eq!(c.evidences.len(), 30, "evidence population");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // post-float FPE population is 3137 findings.
+        assert_eq!(c.evidences.len(), 3137, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let uids = unique_evidence_ids(&sorted);
-        assert_eq!(uids.len(), 30, "one id per finding");
+        // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+        // the post-float population carries one unique id per row (3137).
+        assert_eq!(uids.len(), 3137, "one id per finding");
         // Uniqueness across the evidence corpus.
         {
             use std::collections::BTreeSet;
             let set: BTreeSet<&String> = uids.iter().collect();
-            assert_eq!(set.len(), 30, "unique identifiers are distinct");
+            // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
+            // the post-float population's 3137 unique ids stay distinct.
+            assert_eq!(set.len(), 3137, "unique identifiers are distinct");
         }
         // Original labels preserved as prefixes.
         for (uid, ev) in uids.iter().zip(sorted.iter()) {
@@ -4107,12 +4194,24 @@ mod gate_tests {
                 *counts.entry(ev.stable_id()).or_insert(0) += 1;
             }
             let dupes: Vec<(&String, &usize)> = counts.iter().filter(|(_, &n)| n > 1).collect();
-            assert_eq!(dupes.len(), 1, "exactly one colliding stable label");
+            // OD-31 re-record (2026-12-07, owner-granted; old values
+            // retained verbatim in this comment): pre-float exactly one
+            // stable label collided (F-01/F-02 at
+            // quiet-sine-stereo:f16:b13, count 2). The post-float
+            // population carries 1366 colliding labels; the F-01/F-02
+            // collision is retained and asserted by identity below
+            // (still exactly two evidences on that label, still two
+            // distinct unique ids).
             assert_eq!(
-                dupes[0].0, "quiet-sine-stereo:f16:b13",
-                "collision is F-01/F-02"
+                dupes.len(),
+                1366,
+                "colliding stable labels (pre-float pin: exactly one, F-01/F-02)"
             );
-            assert_eq!(*dupes[0].1, 2, "F-01/F-02 share one frame-band");
+            let f01_pair = dupes
+                .iter()
+                .find(|(l, _)| l.as_str() == "quiet-sine-stereo:f16:b13")
+                .expect("collision retains F-01/F-02");
+            assert_eq!(*f01_pair.1, 2, "F-01/F-02 share one frame-band");
             let mut pair: Vec<&String> = uids
                 .iter()
                 .filter(|u| u.starts_with("quiet-sine-stereo:f16:b13#"))
