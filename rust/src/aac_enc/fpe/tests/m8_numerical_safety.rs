@@ -11,13 +11,49 @@
 //! code is exercised differently; this is a test-only safety net.
 
 use super::super::energy::{
-    calc_ms_energies_f, rescale_band_energy_into, tns_recompute_energy_into,
+    calc_ms_energies_f_into, rescale_band_energy_into, tns_recompute_energy_into,
 };
 use super::super::output::fraction_to_stored;
 use super::super::thresholds::{apply_pcm_floor_f, clip_cap_f, spreading_max_f, FpePreEchoState};
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
 
 const Q31_DENOM: f64 = 2_147_483_648.0;
+
+/// Test-local wrapper around the allocation-free [`calc_ms_energies_f_into`]
+/// kernel (fresh output buffers, former call shape).
+#[allow(clippy::too_many_arguments)]
+fn calc_ms_energies_f(
+    spec_l: &[f64],
+    spec_r: &[f64],
+    offsets: &[u16],
+    active: usize,
+    mdct_scale_l: i32,
+    mdct_scale_r: i32,
+    max_sc_l: &[i32],
+    max_sc_r: &[i32],
+    calc_ld: bool,
+) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
+    let mut mid = Vec::new();
+    let mut side = Vec::new();
+    let mut mid_ld = Vec::new();
+    let mut side_ld = Vec::new();
+    calc_ms_energies_f_into(
+        spec_l,
+        spec_r,
+        offsets,
+        active,
+        mdct_scale_l,
+        mdct_scale_r,
+        max_sc_l,
+        max_sc_r,
+        calc_ld,
+        &mut mid,
+        &mut side,
+        &mut mid_ld,
+        &mut side_ld,
+    );
+    (mid, side, mid_ld, side_ld)
+}
 
 /// Small deterministic LCG (no external crates).
 struct Lcg(u64);

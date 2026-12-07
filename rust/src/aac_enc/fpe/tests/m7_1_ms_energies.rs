@@ -23,11 +23,49 @@
 //! differential sample). The tests below pin the law and the envelope,
 //! never an exact Q31 identity.
 
-use super::super::energy::calc_ms_energies_f;
+use super::super::energy::calc_ms_energies_f_into;
 use super::super::output::fraction_to_stored;
 use crate::aac_enc::energy as q31_energy;
 
 const Q31_DENOM: f64 = 2_147_483_648.0;
+
+/// Test-local wrapper around the allocation-free [`calc_ms_energies_f_into`]
+/// kernel: fresh output buffers, same call shape and results as the former
+/// returning form. The kernel itself writes into caller scratch on the
+/// production path.
+#[allow(clippy::too_many_arguments)]
+fn calc_ms_energies_f(
+    spec_l: &[f64],
+    spec_r: &[f64],
+    offsets: &[u16],
+    active: usize,
+    mdct_scale_l: i32,
+    mdct_scale_r: i32,
+    max_sc_l: &[i32],
+    max_sc_r: &[i32],
+    calc_ld: bool,
+) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
+    let mut mid = Vec::new();
+    let mut side = Vec::new();
+    let mut mid_ld = Vec::new();
+    let mut side_ld = Vec::new();
+    calc_ms_energies_f_into(
+        spec_l,
+        spec_r,
+        offsets,
+        active,
+        mdct_scale_l,
+        mdct_scale_r,
+        max_sc_l,
+        max_sc_r,
+        calc_ld,
+        &mut mid,
+        &mut side,
+        &mut mid_ld,
+        &mut side_ld,
+    );
+    (mid, side, mid_ld, side_ld)
+}
 
 fn lf(v_f: f64) -> f64 {
     v_f / Q31_DENOM

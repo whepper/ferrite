@@ -49,6 +49,30 @@
 //! pre-finalShift fraction energy `E_raw_f = E_real·2^(−2m+2scale0)` for the
 //! base and preserves the guard and the unconditional correction exactly.
 //!
+//! # Phase 1 — FPE-owned representation scan
+//!
+//! The rescale-stage **decision** inputs (`maxScale`, the scaled band-energy
+//! sums behind `maxNrg`, the TNS `shiftBits`) used to be produced by a Q31
+//! shadow pass: both windows were imaged into `FpeScratch::q_l`/`q_r`, the
+//! Q31 headroom and raw-energy kernels ran over them, and the same energies
+//! were then recomputed in f64. Phase 1 removed that duplication. The
+//! kernels below ([`headroom_scan_into`], [`band_energy_scan`],
+//! [`max_nrg_for_shift`], [`rescale_shift`], [`tns_shift_bits`]) read the
+//! physical f64 spectrum directly and image each line on the fly.
+//!
+//! **Why the stored domain remains.** The image is the contract, not a
+//! leftover: the frontend re-images the (TNS-filtered) f64 spectrum with
+//! [`crate::aac_enc::energy::map_spectrum_to_q31_into`] at the final
+//! `mdctScale`, and the quantizer consumes those ints. `maxScale`,
+//! `minSpecShift`, `maxNrg`, `finalShift` and `shiftBits` therefore have to
+//! describe *that* image (ADR-0005), and the headroom/energy rules are the
+//! FDK integer ones (clz headroom, halved-square accumulation, the `2/64`
+//! step counter). What Phase 1 removes is the duplicated buffers and
+//! traversals — including the Q31↔FPE mirror-then-replace discipline — not
+//! the decision values. A pure-float headroom lane (`ilogb`/`frexp`) is the
+//! remaining Stage-2 item recorded in ADR-0005; it changes observable
+//! representation decisions and is out of scope here.
+//!
 //! Planned content still outstanding: **FPE-7.1** float MS energies
 //! (`05` §6.6).
 //!
@@ -70,6 +94,7 @@
 
 use super::constants::MAXVAL_F;
 use super::output::fraction_to_stored;
+use crate::aac_enc::q31::{count_leading_bits, count_leading_zeros, fpow2_add_div2, shift_int};
 
 /// Exact power-of-two scaling for the small exponents of the fraction
 /// domain. Every value produced here is a normal f64 power of two, so the
@@ -159,6 +184,239 @@ pub(super) fn rescale_band_energy_into(
         energies_f.push(e_f);
         ld.push(v);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 — FPE-owned representation scan
+// ---------------------------------------------------------------------------
+//
+// Until Phase 1 the FPE path materialized the whole window's Q31 image
+// (`ws.q_l`/`ws.q_r`), ran the Q31 headroom kernel and the Q31 raw-energy
+// kernel on it, and then recomputed the same band energies in f64. That
+// shadow pass is gone: the two kernels below read the **physical f64
+// spectrum** directly and produce the same numbers (`ADR-0005` decision
+// values), one fused pass per concern.
+//
+// The stored domain is not a preference here — it is the contract. The
+// frontend re-images the (TNS-filtered) f64 spectrum with
+// [`crate::aac_enc::energy::map_spectrum_to_q31_into`] and the quantizer
+// consumes those ints, so `mdctScale`/`maxScale`/`finalShift` must describe
+// **that** image. Imaging a sample on the fly (`round(v·2^(31−m))`) and
+// applying the unchanged integer headroom/energy rules therefore keeps the
+// representation decisions bit-identical while removing the buffers and the
+// duplicate traversal. See the Phase 1 report for the alternatives
+// (pure-float headroom via `ilogb`) and why they are deferred.
+
+/// Q31 stored image of one f64 spectrum line: `round(v·2^(31−m))`
+/// round-to-nearest with saturation — the single approximation point of the
+/// representation lane, identical to
+/// [`crate::aac_enc::energy::map_spectrum_to_q31_into`].
+#[inline]
+fn q31_image(v: f64, factor: f64) -> i32 {
+    // `round` half-away-from-zero as `trunc(|x|±½)`: identical for every
+    // input here (the bias is exact for |x| ≤ 2^31, and `as i32` truncates
+    // toward zero, saturating at the bounds and mapping NaN to 0, exactly
+    // like the clamped `round` form it replaces). Avoids the out-of-line
+    // `f64::round` on the baseline x86-64 target.
+    let x = v * factor;
+    (if x >= 0.0 { x + 0.5 } else { x - 0.5 }) as i32
+}
+
+/// Per-band headroom (`maxScale`) from the f64 spectrum
+/// (`CalcSfbMaxScaleSpec`, `band_nrg.cpp:111-132`).
+///
+/// `maxScale[b] = min(30, clz(max_j |round(spec[j]·2^(31−m))|) − 1)`. The peak
+/// is taken on the f64 magnitudes and imaged once: `round` is monotone, so
+/// `round(max_j |v_j|·f) == max_j |round(v_j·f)|` and the imaged peak is the
+/// exact integer peak — no per-sample imaging is needed for the headroom.
+/// The one exception is a saturating band (`max|v|·f ≥ 2^31`), where the Q31
+/// kernel's `fixp_abs(MINVAL)` wrap makes the peak sign-dependent; that case
+/// falls back to the exact per-sample scan. It is unreachable through the
+/// production `mdctScale` trajectory (saturation needs a peak at or above
+/// `2^(4−m)` in the stored domain).
+///
+/// Fills `max_scale` with `active` entries (`clear` + `push`, so the
+/// caller's buffer keeps its exact contents contract).
+pub(super) fn headroom_scan_into(
+    spectrum: &[f64],
+    mdct_scale: i32,
+    offsets: &[u16],
+    active: usize,
+    max_scale: &mut Vec<i32>,
+) {
+    debug_assert!(active < offsets.len(), "FPE headroom scan: active bands");
+    debug_assert!(
+        offsets[active] as usize <= spectrum.len(),
+        "FPE headroom scan: offsets inside spectrum"
+    );
+    let factor = pow2(31 - mdct_scale);
+    let saturate_from = 2_147_483_648.0 / factor;
+    max_scale.clear();
+    max_scale.reserve(active);
+    for b in 0..active {
+        let lines = &spectrum[offsets[b] as usize..offsets[b + 1] as usize];
+        let mut peak = 0.0f64;
+        for &x in lines {
+            peak = peak.max(x.abs());
+        }
+        let peak_q31 = if peak >= saturate_from {
+            // Saturating band: the peak is the largest *wrapped* absolute
+            // image, which only a per-sample scan reproduces.
+            let mut peak_q31 = 0i32;
+            for &x in lines {
+                peak_q31 = peak_q31.max(q31_image(x, factor).wrapping_abs());
+            }
+            peak_q31
+        } else {
+            q31_image(peak, factor).wrapping_abs()
+        };
+        max_scale.push((count_leading_zeros(peak_q31) - 1).min(30));
+    }
+}
+
+/// Scaled per-band energy sums from the f64 spectrum
+/// (`CheckBandEnergyOptim`, `band_nrg.cpp:140-184`), plus the `maxNrg`
+/// operand of the same call.
+///
+/// Returns `(e_nr, scale0_nr)`: the band whose Ld is largest
+/// (`max_nrg_for_shift`'s `nr`) and its raw sum / headroom. The Ld used for
+/// the selection,
+///
+/// ```text
+/// ld = e > 0 ? log2(e/2^31)/64 − scale0·2/64 : −1.0
+/// ```
+///
+/// is independent of the joint `minSpecShift`, so the selection can be
+/// deferred past the element-global minimum without a per-window energy
+/// buffer; [`max_nrg_for_shift`] applies the scale correction once
+/// `minSpecShift` is final.
+pub(super) fn band_energy_scan(
+    spectrum: &[f64],
+    mdct_scale: i32,
+    offsets: &[u16],
+    active: usize,
+    max_scale: &[i32],
+) -> (i32, i32) {
+    debug_assert!(active < offsets.len(), "FPE band energy scan: active bands");
+    debug_assert!(
+        max_scale.len() >= active,
+        "FPE band energy scan: maxScale len"
+    );
+    debug_assert!(
+        offsets[active] as usize <= spectrum.len(),
+        "FPE band energy scan: offsets inside spectrum"
+    );
+    let factor = pow2(31 - mdct_scale);
+    let mut nr = 0usize;
+    let mut max_ld = -1.0f64;
+    let mut e_nr = 0i32;
+    for b in 0..active {
+        let scale = (max_scale[b] - 4).max(0);
+        // `scale` is non-negative by construction (`CheckBandEnergyOptim`
+        // normalizes upward), so the shift branch is hoisted out of the loop.
+        let shift = scale as u32;
+        let mut tmp = 0i32;
+        for &x in &spectrum[offsets[b] as usize..offsets[b + 1] as usize] {
+            let s = (q31_image(x, factor) as u32).wrapping_shl(shift) as i32;
+            tmp = fpow2_add_div2(tmp, s);
+        }
+        let e = tmp.wrapping_shl(1);
+        let ld = if e <= 0 {
+            -1.0
+        } else {
+            (e as f64 / 2_147_483_648.0).log2() / 64.0 - scale as f64 * 2.0 / 64.0
+        };
+        if ld > max_ld {
+            max_ld = ld;
+            nr = b;
+            e_nr = e;
+        }
+    }
+    (e_nr, (max_scale[nr] - 4).max(0))
+}
+
+/// `maxNrg` from the deferred [`band_energy_scan`] operand
+/// (`band_nrg.cpp:177-183`): `scaleValue(bandEnergy[nr],
+/// max(2·((minSpecShift−4)−scale0), −31))`.
+pub(super) fn max_nrg_for_shift(band: (i32, i32), min_spec_shift: i32) -> i32 {
+    let (e_nr, scale0) = band;
+    shift_int(e_nr, (2 * ((min_spec_shift - 4) - scale0)).max(-31))
+}
+
+/// Joint rescale decision (`psy_main.cpp:669-687`): `finalShift =
+/// min(minSpecShift, nrgShift)`, capped at `mdctScale + 3`.
+pub(super) fn rescale_shift(
+    max_nrg: i32,
+    min_spec_shift: i32,
+    is_short_element: bool,
+    mdct_scale: i32,
+) -> i32 {
+    const MAX_SHIFT_DBL: i32 = 62;
+    let mut nrg_shift = MAX_SHIFT_DBL;
+    if max_nrg != 0 {
+        nrg_shift = (count_leading_bits(max_nrg) >> 1) + (min_spec_shift - 4);
+    }
+    if is_short_element {
+        nrg_shift -= 1;
+    }
+    let final_shift = min_spec_shift.min(nrg_shift).min(mdct_scale + 3);
+    debug_assert!(final_shift >= 0, "C asserts finalShift >= 0");
+    final_shift
+}
+
+/// TNS `shiftBits` (`nrgScaling`) for one long window
+/// (`CalcBandEnergyOptimLong`, `band_nrg.cpp:192-256`), decided in the FPE
+/// lane from the post-filter f64 spectrum: the raw pre-shift accumulations
+/// are formed from the on-the-fly Q31 image (the stored ints the frontend
+/// quantizes), and the guarded Ld plus the `2/64` step counter run exactly as
+/// the Q31 kernel does.
+pub(super) fn tns_shift_bits(
+    spectrum: &[f64],
+    mdct_scale: i32,
+    offsets: &[u16],
+    active: usize,
+    max_scale: &[i32],
+) -> i32 {
+    debug_assert!(active < offsets.len(), "FPE TNS shiftBits: active bands");
+    debug_assert!(max_scale.len() >= active, "FPE TNS shiftBits: maxScale len");
+    debug_assert!(
+        offsets[active] as usize <= spectrum.len(),
+        "FPE TNS shiftBits: offsets inside spectrum"
+    );
+    let factor = pow2(31 - mdct_scale);
+    let mut max_ld = 0.0f64;
+    for b in 0..active {
+        let leading = max_scale[b] - 4;
+        let mut tmp = 0i32;
+        for &x in &spectrum[offsets[b] as usize..offsets[b + 1] as usize] {
+            tmp = fpow2_add_div2(tmp, shift_int(q31_image(x, factor), leading));
+        }
+        let pre = tmp.wrapping_shl(1);
+        let scale_diff = leading as f64 * 2.0 / 64.0;
+        let base = if pre <= 0 {
+            -1.0
+        } else {
+            (pre as f64 / 2_147_483_648.0).log2() / 64.0
+        };
+        let v = if base >= (-0.5 + scale_diff / 2.0) {
+            base - scale_diff
+        } else {
+            -1.0
+        };
+        if v > max_ld {
+            max_ld = v;
+        }
+    }
+    if max_ld <= 0.0 {
+        return 0;
+    }
+    let mut run = max_ld;
+    let mut shift_bits = 0;
+    while run > 0.0 {
+        run -= 2.0 / 64.0;
+        shift_bits += 1;
+    }
+    shift_bits
 }
 
 /// TNS energy recompute in the FPE fraction domain (`docs/fpe/05` §6.2).
@@ -309,8 +567,15 @@ pub(super) fn tns_recompute_energy_into(
 /// finite values are finite); defensively, `.min(MAXVAL_F)` caps +Inf/NaN
 /// (Rust `f64::min` returns the non-NaN operand), and `fraction_to_stored`
 /// rejects a non-finite result (e.g. −Inf) with its release-active assertion.
+///
+/// **Phase 1 (float-lane decoupling):** the `_into` form writes into
+/// caller-owned reusable buffers ([`super::FpeScratch`]'s `ms_mid` /
+/// `ms_side` / `ms_mid_ld` / `ms_side_ld`) instead of allocating four
+/// per-window `Vec`s; `clear` + `resize` reproduces the former
+/// `vec![0i32; active]` / `vec![−1.0; active]` contents exactly, so values
+/// are unchanged and the kernel no longer allocates.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn calc_ms_energies_f(
+pub(super) fn calc_ms_energies_f_into(
     spec_l: &[f64],
     spec_r: &[f64],
     offsets: &[u16],
@@ -320,7 +585,11 @@ pub(super) fn calc_ms_energies_f(
     max_sc_l: &[i32],
     max_sc_r: &[i32],
     calc_ld: bool,
-) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
+    mid: &mut Vec<i32>,
+    side: &mut Vec<i32>,
+    mid_ld: &mut Vec<f64>,
+    side_ld: &mut Vec<f64>,
+) {
     debug_assert!(active < offsets.len(), "FPE MS energy: active bands");
     debug_assert!(max_sc_l.len() >= active, "FPE MS energy: maxScale_l length");
     debug_assert!(max_sc_r.len() >= active, "FPE MS energy: maxScale_r length");
@@ -339,10 +608,17 @@ pub(super) fn calc_ms_energies_f(
     // spectrum consumed by the §6.6 formula.
     let scale_l = pow2(-mdct_scale_l);
     let scale_r = pow2(-mdct_scale_r);
-    let mut mid = vec![0i32; active];
-    let mut side = vec![0i32; active];
-    let mut mid_ld = vec![-1.0f64; active];
-    let mut side_ld = vec![-1.0f64; active];
+    // Reusable caller buffers (FPE scratch): `clear` + `resize` reproduces
+    // the former fresh `vec![0i32; active]` / `vec![-1.0f64; active]`
+    // contents exactly, so no per-window heap allocation happens here.
+    mid.clear();
+    mid.resize(active, 0);
+    side.clear();
+    side.resize(active, 0);
+    mid_ld.clear();
+    mid_ld.resize(active, -1.0);
+    side_ld.clear();
+    side_ld.resize(active, -1.0);
     for b in 0..active {
         let mut m_real = 0.0f64;
         let mut s_real = 0.0f64;
@@ -380,7 +656,6 @@ pub(super) fn calc_ms_energies_f(
             side_ld[b] = f(side_f);
         }
     }
-    (mid, side, mid_ld, side_ld)
 }
 
 /// Q31-fraction log2 of a positive fraction energy (`log2(v_f)/64`), the

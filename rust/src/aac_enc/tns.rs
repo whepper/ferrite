@@ -127,7 +127,9 @@ amm-info@iis.fraunhofer.de
 //! border. All active/inactive decisions match; filter-parameter flips
 //! keep post-recompute energies within tolerance (see M3 report).
 
-use super::q31::{fixnormz_32, fixp_abs_64, fmult_add_div2_64, fmult_div2_64, scale_value_64};
+use super::q31::{
+    fixnormz_32, fixp_abs_64, fmult_add_div2_64, fmult_div2_64, scale_value_64, shift_int,
+};
 use super::sfb_tables::{
     INV_SQRT_TAB, TNS_ACF_LONG, TNS_ACF_SHORT, TNS_COEF_3_BORDERS, TNS_COEF_4_BORDERS,
     TNS_ENC_COEF_3, TNS_ENC_COEF_4,
@@ -719,6 +721,82 @@ pub(crate) fn gain_within_tolerance(got: i32, want: i32) -> bool {
 /// (post-rescale detect input, like C); the exact integer merge runs on
 /// it directly, and only the Schur stage uses float ratios.
 pub fn detect(
+    state: &mut TnsChannel,
+    info: &mut TnsChannel,
+    config: &TnsConfig,
+    spectrum_q31: &[i32],
+    window: usize,
+    short: bool,
+    sfb_cnt: usize,
+) {
+    detect_from_q31_image(state, info, config, spectrum_q31, window, short, sfb_cnt);
+}
+
+/// TNS detect on the **physical f64 spectrum** (float-lane entry point,
+/// `aacenc_tns.cpp:766-944`).
+///
+/// The FPE path has no Q31 shadow spectrum: this images the LPC band range
+/// `[start_line[LO], stop_line)` of the f64 window into caller scratch once
+/// per window (`round(v·2^(31−m))`, the stored ints the frontend will
+/// quantize) and then runs the unchanged exact detect body
+/// ([`detect_from_q31_image`]).
+///
+/// Imaging is **not** a value-lane mirror: `FDKaacEnc_MergedAutoCorrelation`
+/// is magnitude-dependent fixed-point arithmetic (per-quarter peak scaling,
+/// summation headroom, inverse-sqrt normalization, `−2` merge weights) with
+/// no float equivalent, so the stored-domain input is part of the algorithm
+/// (`docs/fpe/03` §4.4). Consequences: filter orders, quantized coefficient
+/// indices and the `threshOn` decision are identical to the Q31 engine's,
+/// and only the Schur stage is float (as it already was).
+///
+/// `mdct_scale` is the **current** block exponent and
+/// `rescale_shift` the representation shift already folded into it, so the
+/// stored image is the one the Q31 lane hands to detect: the pre-rescale
+/// image `round(v·2^(31−m+shift))` left-shifted by `shift`
+/// (`psy.rs:734-811` shifts the mapped ints, not the input values, so the
+/// two differ below one LSB; reproducing the shifted image keeps every TNS
+/// decision and derived value bit-identical).
+///
+/// `q_scratch` is a reusable buffer (the FPE scratch's `tns_q`); it is sized
+/// to `stop_line` and only `[start_line[LO], stop_line)` is written — the
+/// merge never reads outside that range.
+#[allow(clippy::too_many_arguments)]
+pub fn detect_f64(
+    state: &mut TnsChannel,
+    info: &mut TnsChannel,
+    config: &TnsConfig,
+    spectrum: &[f64],
+    mdct_scale: i32,
+    rescale_shift: i32,
+    window: usize,
+    short: bool,
+    sfb_cnt: usize,
+    q_scratch: &mut Vec<i32>,
+) {
+    if config.active && config.max_order != 0 {
+        let lo = config.start_line[LO];
+        let stop = config.stop_line.min(spectrum.len());
+        // Only `[start_line[LO], stop_line)` is ever read by the merge, so the
+        // scratch is sized once (its capacity is reused across windows and
+        // frames) and the untouched prefix is never rewritten.
+        if q_scratch.len() < stop {
+            q_scratch.resize(stop, 0);
+        }
+        let factor = 2f64.powi(31 - (mdct_scale + rescale_shift));
+        for (dst, &src) in q_scratch[..stop].iter_mut().zip(&spectrum[..stop]).skip(lo) {
+            // `round` half-away-from-zero as `trunc(x ± ½)`: identical in this
+            // domain (|x| ≤ 2^31, so the bias is exact) and avoids the
+            // out-of-line `f64::round`.
+            let x = src * factor;
+            let image = (if x >= 0.0 { x + 0.5 } else { x - 0.5 }) as i32;
+            *dst = shift_int(image, rescale_shift);
+        }
+    }
+    detect_from_q31_image(state, info, config, q_scratch, window, short, sfb_cnt);
+}
+
+/// Shared detect body: the Q31 stored-domain spectrum in, decisions out.
+fn detect_from_q31_image(
     state: &mut TnsChannel,
     info: &mut TnsChannel,
     config: &TnsConfig,
