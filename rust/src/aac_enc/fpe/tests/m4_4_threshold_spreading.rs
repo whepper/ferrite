@@ -634,7 +634,7 @@ fn m44_kernel_max_values_no_overflow() {
     let out = fpe_spread(&seed, &lo, &hi);
     assert!(out
         .iter()
-        .all(|&v| v <= MAX_Q31 && v >= 0 && (v as f64).is_finite()));
+        .all(|&v| (0..=MAX_Q31).contains(&v) && (v as f64).is_finite()));
 }
 
 /// K10: minimum values — n=1, active=3 (long LFE), stored 0/1.

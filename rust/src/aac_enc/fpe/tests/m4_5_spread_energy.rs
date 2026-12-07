@@ -389,7 +389,7 @@ fn m45_spread_copy_fixpoint_zero_and_saturation() {
         }
         assert_eq!(sf, sq, "constant lane bit-exact vs Q31");
         assert!(
-            sf[0][..active].iter().all(|&v| v >= 0 && v <= MAX_Q31),
+            sf[0][..active].iter().all(|&v| (0..=MAX_Q31).contains(&v)),
             "no overflow/negative in the active region at value {value}"
         );
     }
