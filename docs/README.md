@@ -37,11 +37,15 @@ decisions were reached, not as current normative guidance.
   normative guidance).
 - [Stage 2 — measurement baseline and bounded artifact
   investigation](aac-enc-stage2-measurement-and-artifact-plan.md) —
-  DRAFT PLAN FOR REVIEW (not owner-accepted, no implementation
-  authorized): verified call graph of which encoder decisions FPE
-  arithmetic can move, WP-A measurement baseline and decision-flip
-  instrumentation, and the conditional WP-B artifact-fix protocol with
-  pre-registered kill rules.
+  DRAFT PLAN FOR REVIEW, rev 2 (not owner-accepted, no implementation
+  authorized): audited call graph of the paths a value-only FPE candidate
+  can and cannot move (TNS detection consumes the Q31 stored-domain
+  spectrum, not the float thresholds; block switching and grouping
+  choice are upstream), observable-outcome comparison rules with two
+  required positive controls, a thin WP-A first deliverable
+  (frozen baseline, payload accounting, one non-FDK decoder, one traced
+  failure path), and a separately authorized WP-B with pre-registered
+  discovery/screening/confirmatory sets and kill rules.
 
 ### Encoder investigations (evidence)
 

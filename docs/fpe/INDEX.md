@@ -332,26 +332,42 @@ claim.
 | Production implementation (merged) | [../../rust/src/aac_enc/fpe/thresholds.rs](../../rust/src/aac_enc/fpe/thresholds.rs) | **IMPLEMENTATION** — C1 single boundary in `advance_thresholds`; `&mut [f64]` `apply_pcm_floor_f` / `FpePreEchoState::control`; `stored_image_f`; `preecho_control_f` deleted. Companions: [mod.rs](../../rust/src/aac_enc/fpe/mod.rs) (persistent holder), [output.rs](../../rust/src/aac_enc/fpe/output.rs) (`nm1`/`m_nm1`/`calc_pre_echo` from the holder). |
 | Monitor script (observed values re-recorded) | [../../.github/scripts/ci-baseline-monitor.sh](../../.github/scripts/ci-baseline-monitor.sh) | **IMPLEMENTATION** — four observed (left) values re-recorded under the OD-27 dated history block; pinned (right) values untouched. |
 
-## Stage 2 — measurement baseline and bounded artifact investigation (draft plan, 2026-12-06)
+## Stage 2 — measurement baseline and bounded artifact investigation (draft plan rev 2, 2026-12-06)
 
 **DRAFT FOR REVIEW — NOT OWNER-ACCEPTED, NO IMPLEMENTATION AUTHORIZED.**
-Registered in response to the owner's Stage-2 direction following OD-27. The
-plan keeps the hybrid FPE/Q31 architecture; it contains no new float
-migration and no model change. Its §1 records a call-graph verification
-against `main @ ec842a2`: block switching and MDCT representation decisions
-are upstream of / decoupled from the FPE value lane (ADR-0005) and cannot be
-moved by FPE arithmetic; TNS, IS/MS, S2 VBR adaptation, PE and the S4
-scalefactor search consume FPE products and are the only movable decision
-classes. WP-A freezes the Q31/FPE/C-oracle comparison matrix and adds a
-decision-flip tracer with a payload-survival rule; WP-B is a conditional,
-time-boxed artifact-fix protocol with pre-registered kill rules (2 %
-payload-bit efficiency screen; two held-out items; one change, one
-attributable outcome). No gate, milestone, or authorization is changed by
-this registration.
+Registered in response to the owner's Stage-2 direction following OD-27; rev 2
+incorporates the owner-directed review of rev 1 (PR #60, `7f642e7`) and is
+documentation-only. The plan keeps the hybrid FPE/Q31 architecture and the
+ADR-0005 representation boundary; it contains no new float migration and no
+model change. Its §1 records the **audited paths** against `main @ 7f642e7`:
+block switching and the MDCT transform are upstream of the Q31/FPE dispatch
+(grouping is *chosen* upstream; FPE only *sums/assembles* within it); inside
+FPE, TNS detection consumes the Q31 stored-domain spectrum — not the float
+thresholds or energy lane — while TNS encode consumes and mutates the
+thresholds; downstream, IS/MS, S2 VBR adaptation, PE and the S4 scalefactor
+search consume FPE products. ADR-0005's invariance expectation is scoped to a
+value-only candidate with identical inputs and initial state, with unexpected
+representation changes treated as stop-and-investigate events. The primary
+causal comparison is frozen post-OD-27 FPE vs. candidate FPE; Q31 is a
+contextual control and the C oracle a numerical comparator, and existing
+Q31↔FPE differences are not attributed to a new patch. The rev 1 "benign flip"
+rule is replaced by observable-outcome comparison rules (complete access
+units through flush, transport/payload split, state tracing with first local
+difference recorded separately from first changed access unit, signed
+margins, three outcome classes, two required positive controls). The WP-A
+first deliverable is thin (frozen baseline, complete payload accounting, one
+pinned non-FDK decoder, one end-to-end traced failure path); interoperability
+is separated from conformance. Discovery, screening and confirmatory sets
+are separated; OD-11 is preserved as registered and is not the Stage 2
+quality test. WP-B requires a separate owner decision after WP-A evidence
+review, with two executable tracks (audibility-gated artifact fix; ≥2 %
+payload-bit efficiency screen) and a time-box whose clock starts at WP-A
+authorization. No gate, milestone, or authorization is changed by this
+registration.
 
 | Artifact | Path | Status / authority |
 |---|---|---|
-| Stage 2 draft plan | [../aac-enc-stage2-measurement-and-artifact-plan.md](../aac-enc-stage2-measurement-and-artifact-plan.md) | **DRAFT — FOR OWNER REVIEW** — not owner-accepted, no implementation authorized; call-graph evidence verified against `main @ ec842a2`. |
+| Stage 2 draft plan, rev 2 | [../aac-enc-stage2-measurement-and-artifact-plan.md](../aac-enc-stage2-measurement-and-artifact-plan.md) | **DRAFT — FOR OWNER REVIEW** — not owner-accepted, no implementation authorized; audited call-graph evidence verified against `main @ 7f642e7`. Rev 1 (PR #60, `7f642e7`) is superseded by this revision within the document. |
 
 ## Canonical structure for new M4 artifacts
 
