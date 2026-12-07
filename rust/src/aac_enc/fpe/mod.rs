@@ -194,6 +194,14 @@ pub(crate) struct FpeScratch {
     t_r: Vec<Vec<i32>>,
     spread_l: Vec<Vec<i32>>,
     spread_r: Vec<Vec<i32>>,
+    /// P2.1 float lanes: continuous pre-boundary threshold / spread energy in
+    /// the fraction domain (`E_f`), read out of the threshold chain before its
+    /// single `fraction_to_stored`. Consumed by
+    /// [`output::FpeChannelOutput`].
+    tf_l: Vec<Vec<f64>>,
+    tf_r: Vec<Vec<f64>>,
+    spreadf_l: Vec<Vec<f64>>,
+    spreadf_r: Vec<Vec<f64>>,
     /// Zero MS vectors for mono elements (never written, mirroring C).
     ms_zeros_l: Vec<Vec<i32>>,
     ms_zeros_r: Vec<Vec<i32>>,
@@ -228,6 +236,9 @@ pub(crate) struct FpeScratch {
 /// kernels, whose stored-int / f64-Ld results and the mutated f64 spectrum
 /// pass through unchanged. D-022 preconditions are asserted at entry,
 /// identically to the Q31 engine.
+/// P2.1: the float-native output is converted through the single stored-value
+/// seam ([`FpeChannelOutput::to_stored`]) until the frontend consumes the
+/// float lanes directly (the next P2.1 commit).
 pub(crate) fn process_pair_reuse(
     left: &mut FpeChannel,
     right: Option<&mut FpeChannel>,
@@ -236,5 +247,10 @@ pub(crate) fn process_pair_reuse(
     tables: &FpeTables,
     ws: &mut FpeScratch,
 ) -> (ChannelOutput, Option<ChannelOutput>, Option<MsOutput>) {
-    orchestrate::process_pair(left, right, lin, rin, tables, ws)
+    let (l, r, ms) = orchestrate::process_pair(left, right, lin, rin, tables, ws);
+    (
+        l.to_stored(),
+        r.map(|o| o.to_stored()),
+        ms.map(|m| m.to_stored()),
+    )
 }

@@ -90,15 +90,14 @@
 
 use super::energy as fpe_energy;
 use super::output;
+use super::output::{FpeChannelOutput, FpeMsOutput};
 use super::{FpeChannel, FpeScratch, FpeTables};
 use crate::aac_enc::block_switch::WindowSequence;
-use crate::aac_enc::psy::{
-    self, ChannelInput, ChannelOutput, MsOutput, MDCT_SCALE_LONG, MDCT_SCALE_SHORT,
-};
+use crate::aac_enc::psy::{self, ChannelInput, MDCT_SCALE_LONG, MDCT_SCALE_SHORT};
 use crate::aac_enc::q31::shift_int;
 use crate::aac_enc::tns;
 
-use super::thresholds::{advance_thresholds, init_threshold_f};
+use super::thresholds::{advance_thresholds_f, init_threshold_f};
 
 /// Per-pair orchestration entry (called by [`super::process_pair_reuse`]).
 ///
@@ -127,7 +126,11 @@ pub(super) fn process_pair(
     rin: Option<ChannelInput<'_>>,
     tables: &FpeTables,
     ws: &mut FpeScratch,
-) -> (ChannelOutput, Option<ChannelOutput>, Option<MsOutput>) {
+) -> (
+    FpeChannelOutput,
+    Option<FpeChannelOutput>,
+    Option<FpeMsOutput>,
+) {
     let mut right = right;
     let stereo = right.is_some();
     assert_eq!(stereo, rin.is_some(), "channel/state pairing");
@@ -378,10 +381,16 @@ pub(super) fn process_pair(
         for w in 0..n_win_l {
             ws.maxsc_l[w].clear();
             ws.maxsc_l[w].resize(active_l, 0);
+            // Silent element: the float energy lane is the exact zero the
+            // non-zero path would have produced (`E_f = 0`).
+            ws.ef_l[w].clear();
+            ws.ef_l[w].resize(active_l, 0.0);
         }
         for w in 0..n_win_r {
             ws.maxsc_r[w].clear();
             ws.maxsc_r[w].resize(active_r, 0);
+            ws.ef_r[w].clear();
+            ws.ef_r[w].resize(active_r, 0.0);
         }
         m_l = 0;
         m_r = 0;
@@ -687,6 +696,32 @@ pub(super) fn process_pair(
         }
     }
 
+    // P2.1 float-lane sync: a TNS-active window rewrites its stored energy
+    // through the integer `shiftBits`/overflow lane (`tns_recompute_energy_into`
+    // + the representation shift above), which has no continuous pre-rounding
+    // value left. Those windows carry the stored image scaled back into the
+    // fraction domain (exact: `2^31` is a power of two) until P2.2 deletes the
+    // representation lane; every other window keeps the continuous `E_f`
+    // value. (Documented in the Phase 2 P2.1 note.)
+    if !lin.is_lfe && tns_on {
+        for w in 0..n_win_l {
+            if tns_active[w] {
+                for b in 0..active_l {
+                    ws.ef_l[w][b] = f64::from(ws.e_l[w][b]) / 2_147_483_648.0;
+                }
+            }
+        }
+        if stereo {
+            for w in 0..n_win_r {
+                if tns_active[w] {
+                    for b in 0..active_r {
+                        ws.ef_r[w][b] = f64::from(ws.e_r[w][b]) / 2_147_483_648.0;
+                    }
+                }
+            }
+        }
+    }
+
     // --- Threshold advance per channel (`psy.rs:965-1006`,
     // psy_main:922-1019 minus MS). M4.2 (A-13 seam): the FPE-owned
     // composite mirror `super::thresholds::advance_thresholds` owns the
@@ -697,14 +732,22 @@ pub(super) fn process_pair(
     // are fully overwritten per band by the advance mirror, reset here to
     // the exact former zeros and exact length. ---
     ws.spread_l.resize(n_win_l, Vec::new());
+    ws.tf_l.resize(n_win_l, Vec::new());
+    ws.spreadf_l.resize(n_win_l, Vec::new());
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
+        ws.tf_l[w].clear();
+        ws.tf_l[w].resize(active_l, 0.0);
+        ws.spreadf_l[w].clear();
+        ws.spreadf_l[w].resize(active_l, 0.0);
     }
-    advance_thresholds(
+    advance_thresholds_f(
         &mut left.preecho,
         &mut ws.t_l,
+        &mut ws.tf_l,
         &mut ws.spread_l,
+        &mut ws.spreadf_l,
         &ws.e_l,
         conf_l,
         active_l,
@@ -716,15 +759,23 @@ pub(super) fn process_pair(
     ws.spread_r.clear();
     if stereo {
         ws.spread_r.resize(n_win_r, Vec::new());
+        ws.tf_r.resize(n_win_r, Vec::new());
+        ws.spreadf_r.resize(n_win_r, Vec::new());
         for w in 0..n_win_r {
             ws.spread_r[w].clear();
             ws.spread_r[w].resize(active_r, 0);
+            ws.tf_r[w].clear();
+            ws.tf_r[w].resize(active_r, 0.0);
+            ws.spreadf_r[w].clear();
+            ws.spreadf_r[w].resize(active_r, 0.0);
         }
         let rstate = right.as_deref_mut().expect("stereo state");
-        advance_thresholds(
+        advance_thresholds_f(
             &mut rstate.preecho,
             &mut ws.t_r,
+            &mut ws.tf_r,
             &mut ws.spread_r,
+            &mut ws.spreadf_r,
             &ws.e_r,
             conf_r,
             active_r,
@@ -737,6 +788,12 @@ pub(super) fn process_pair(
 
     // --- MS energies (stereo element-level, `psy.rs:1008-1057`,
     // psy_main:1021-1037). ---
+    // The integer MS sums are still what the short-block regroup consumes
+    // (`psy::group_short_channel` is `i32`/`nrgAddSaturate` until P2.3), so the
+    // lane is built once here and read by both the float product and the
+    // regroup instead of being converted twice.
+    let mut ms_mid_lane: Vec<Vec<i32>> = Vec::new();
+    let mut ms_side_lane: Vec<Vec<i32>> = Vec::new();
     let ms_out = if stereo {
         // M7.1 (FPE-7.1): native-f64 MS energies (`05` §6.6) from the
         // physical spectra and each channel's block exponent. The Q31
@@ -782,9 +839,20 @@ pub(super) fn process_pair(
             mid_ld.push(left.ms_ld[w][..active_l].to_vec());
             side_ld.push(rstate.ms_ld[w][..active_l].to_vec());
         }
-        Some(MsOutput {
-            mid,
-            side,
+        // P2.1 placeholder: the MS energies are still the integer
+        // `nrgAddSaturate` results, carried in the fraction domain exactly
+        // (`/ 2^31`); the Ld lanes are already float. P2.3 replaces the
+        // integer MS energies with their continuous float sums.
+        let to_fraction = |rows: &[Vec<i32>]| -> Vec<Vec<f64>> {
+            rows.iter()
+                .map(|w| w.iter().map(|&v| f64::from(v) / 2_147_483_648.0).collect())
+                .collect()
+        };
+        ms_mid_lane = mid;
+        ms_side_lane = side;
+        Some(FpeMsOutput {
+            mid: to_fraction(&ms_mid_lane),
+            side: to_fraction(&ms_side_lane),
             mid_ld,
             side_ld,
         })
@@ -805,16 +873,22 @@ pub(super) fn process_pair(
         ws.ms_zeros_r[w].clear();
         ws.ms_zeros_r[w].resize(active_r, 0);
     }
-    let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = match &ms_out {
-        Some(ms) => (&ms.mid, &ms.side),
-        None => (&ws.ms_zeros_l, &ws.ms_zeros_r),
+    // The regroup consumes the integer MS lane directly (P2.3 moves it to
+    // float); mono elements keep the zero placeholder.
+    let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = if stereo {
+        (&ms_mid_lane, &ms_side_lane)
+    } else {
+        (&ws.ms_zeros_l, &ws.ms_zeros_r)
     };
-    let mut left_out = output::assemble_channel(
+    let mut left_out = output::assemble_channel_f(
         &left.preecho,
         &ws.t_l,
         &ws.e_l,
         &ws.eld_l,
         &ws.spread_l,
+        &ws.ef_l,
+        &ws.tf_l,
+        &ws.spreadf_l,
         &ws.maxsc_l,
         spec_l,
         conf_l,
@@ -833,12 +907,15 @@ pub(super) fn process_pair(
     );
     let mut right_out = if stereo {
         let rstate = right.as_deref_mut().expect("stereo state");
-        Some(output::assemble_channel(
+        Some(output::assemble_channel_f(
             &rstate.preecho,
             &ws.t_r,
             &ws.e_r,
             &ws.eld_r,
             &ws.spread_r,
+            &ws.ef_r,
+            &ws.tf_r,
+            &ws.spreadf_r,
             &ws.maxsc_r,
             spec_r_opt.as_deref().expect("stereo spectrum"),
             conf_r,
@@ -858,9 +935,9 @@ pub(super) fn process_pair(
     } else {
         None
     };
-    left_out.nrg_scaling = nrg_scaling[0];
+    left_out.repr.nrg_scaling = nrg_scaling[0];
     if let Some(ref mut r) = right_out {
-        r.nrg_scaling = nrg_scaling[1];
+        r.repr.nrg_scaling = nrg_scaling[1];
     }
     (left_out, right_out, ms_out)
 }
