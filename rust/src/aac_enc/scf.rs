@@ -1910,7 +1910,10 @@ fn assimilate_multiple_scf2(
                             let o = offsets[b] as usize;
                             let t = &mut tmp[o..o + w];
                             t.fill(0);
-                            let _ = calc_sfb_dist(&spectrum[o..o + w], scf[b], dz, t);
+                            // Only the lines are consumed here; the distortion
+                            // is discarded, so the inverse-quantize and
+                            // accumulate chain is dead work.
+                            quantize_sfb_lines_into(&spectrum[o..o + w], scf[b], dz, t);
                             #[cfg(test)]
                             {
                                 step3_probe::record(step3_probe::Move {
