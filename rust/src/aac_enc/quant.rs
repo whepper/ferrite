@@ -658,6 +658,40 @@ pub(crate) fn calc_sfb_dist_scalar(
     calc_ld_data(xfsf)
 }
 
+/// Quantizes one band's lines without inverse quantization or distortion
+/// accumulation, writing exactly the same `quant` contents as
+/// [`calc_sfb_dist`].
+///
+/// `calc_sfb_dist` writes one line before testing it against `MAX_QUANT`,
+/// so an early-out leaves the prefix written and the remainder untouched.
+/// The AVX2/NEON kernels reproduce that prefix (exceptional groups and
+/// tails rerun the scalar loop, which returns at the same trigger line), so
+/// this scalar loop is write-identical to every backend. Callers that only
+/// need the re-quantized lines — the step-3 re-quantize pass, and cache hits
+/// in the S4 afterburner — can therefore skip the inverse-quantize plus
+/// distortion chain entirely.
+pub(crate) fn quantize_sfb_lines_into(
+    spec: &[i32],
+    gain: i32,
+    dzone_quant_enable: bool,
+    quant: &mut [i16],
+) {
+    let quantizer = QUANT_TABLE_Q[(gain.wrapping_neg() & 3) as usize];
+    let quantizer_shift = (gain.wrapping_neg() >> 2) + 1;
+    let k = if dzone_quant_enable {
+        QUANT_K1
+    } else {
+        QUANT_K0
+    };
+    for (&s, q_out) in spec.iter().zip(quant.iter_mut()) {
+        let q = quantize_line_body(quantizer, quantizer_shift, k, s);
+        *q_out = q;
+        if (q as i32).abs() > MAX_QUANT {
+            return;
+        }
+    }
+}
+
 /// `FDKaacEnc_calcSfbQuantEnergyAndDist` (`quantize.cpp:361-401`):
 /// energy (`fPow2` of the inverse values) and distortion of a band with
 /// caller-supplied quantized lines. Same `MAX_QUANT` early-out, yielding
