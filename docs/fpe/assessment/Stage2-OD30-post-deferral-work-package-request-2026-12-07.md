@@ -1,7 +1,7 @@
 # Stage 2 — OD-30 Bounded Authorization Request: post-deferral measurement and survey package (C1 non-FDK decoder coverage, C2 end-to-end performance baseline, D robustness survey)
 
 **Date:** 2026-12-07
-**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED**
+**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** — **SUPERSEDED (7 December 2026): OD-30 GRANTED — see §6**
 **Public documentation baseline:** `main @ 7f7187e` (PR #68 merge; OD-29 recorded — the Stage 2 quality track is deferred and the WP-A tooling retained)
 **Production/default engine:** FPE (OD-12; unchanged by this request — **no production change in any sub-item's first step**)
 **Precedent:** the bounded OD-4…OD-29 line (conversation-granted, recorded per the OD-4 precedent); structurally closest: the [WP-A D1–D3 request](Stage2-WPA-D1-D3-authorization-request-2026-12-07.md) (measurement-only allowlist, loud skip discipline, stop conditions). OD-29 §4 recommended exactly these three follow-on candidates.
@@ -65,3 +65,30 @@ One combined report under `docs/fpe/evidence/` with: exact commands, all commit 
 ## 5. Sequencing after this grant
 
 Nothing in this request authorizes production changes. Each D finding that the owner wants fixed becomes its own request with its own validation plan; any future measured-optimization work starts from the C2 baseline under a separate request. The Stage 2 plan's §6 D4–D7 sequence remains untouched (the quality track stays deferred per OD-29).
+
+## 6. Owner decision — OD-30 GRANTED (7 December 2026)
+
+**OD-30 was granted 7 December 2026 by explicit owner statement in the
+project conversation** (owner: Jeroen Steenvoorde; "Let's start on the
+sub-items.", in response to the registered request — the same authority
+mechanism as OD-4…OD-29, recorded per the OD-4 precedent). **All three
+sub-items are granted as one run** under the request's §2 allowlist:
+
+- **C1 GRANTED** — non-FDK decoder coverage per §1.C1 (source-built
+  FFmpeg at a pinned commit, native AAC decoder,
+  `--enable-libfdk-aac` prohibited; per-stream structural acceptance
+  and delay-compensated comparison against the FDK-lineage decode;
+  no universal interoperability claim).
+- **C2 GRANTED** — end-to-end performance baseline per §1.C2 (OD-25-style
+  interleaved paired benchmark, whole-encoder, FPE vs Q31; distribution
+  + hotspot attribution; no optimization authorized).
+- **D GRANTED (survey only)** — the robustness survey per §1.D as a
+  docs-only findings register. **No production fix is authorized by
+  OD-30**; each fix class becomes its own request.
+
+Bounded by the request's §2 allowlist, §3 stop conditions, and §4
+reporting discipline. OD-30 is a measurement-and-survey authorization
+only: not acceptance, closes no gate, makes no perceptual,
+interoperability, or optimization claim, does not modify OD-11, and
+does not reopen the Stage 2 quality track (deferred per OD-29). The
+request's §1–§5 text is retained verbatim above as the granted scope.
