@@ -529,9 +529,10 @@ pub(crate) fn ms_stereo_mirror(
 /// diagnostic readout for mask-flip causality analysis). Vectors are
 /// cloned before [`ms_stereo_mirror`] runs, so margins recomputed from
 /// them in tests reproduce the recorded `mask` bit-for-bit.
-/// Test-observability capture of the MS decision (consumed by gated tests;
-/// `allow(dead_code)` because production builds only construct it).
-#[allow(dead_code)]
+/// Test-observability capture of the MS decision. `#[cfg(test)]`: production
+/// builds never construct it, so the per-frame operand clones do not exist in a
+/// release build.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MsDecisionCapture {
     pub e_l: Vec<i32>,
@@ -562,8 +563,9 @@ pub(crate) struct MsDecisionCapture {
 /// readout for PE-divergence causality). Vectors are cloned before
 /// [`pe_calculation`] runs; rerunning it on these inputs with a forged
 /// ATS reproduces the recorded `pe` exactly.
-/// Test-observability capture (consumed by gated tests; see `MsDecisionCapture`).
-#[allow(dead_code)]
+/// Test-observability capture (see `MsDecisionCapture`); `#[cfg(test)]` for the
+/// same reason.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct S1CapChannel {
     pub energy_ld: Vec<i32>,
@@ -580,8 +582,9 @@ pub(crate) struct S1CapChannel {
 
 /// S1-stage capture: per-channel PE inputs, the MS mask consumed, and
 /// the pre-PE ATS weighting state.
-/// Test-observability capture (consumed by gated tests; see `MsDecisionCapture`).
-#[allow(dead_code)]
+/// Test-observability capture (see `MsDecisionCapture`); `#[cfg(test)]` for the
+/// same reason.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct S1Cap {
     pub ch: Vec<S1CapChannel>,
@@ -881,6 +884,7 @@ pub(crate) struct FrameSnapshot {
     pub mask_ones: u32,
     pub static_bits: i32,
     pub pe: i32,
+    #[cfg(test)]
     pub gains: Vec<i32>,
     pub side_bits: i32,
     pub huff_bits: i32,
@@ -898,9 +902,11 @@ pub(crate) struct FrameSnapshot {
     pub ms_ran: bool,
     /// Full MS decision capture (stereo only, `None` on mono or when the
     /// frame never reaches the MS stage). Test-only causality readout.
+    #[cfg(test)]
     pub ms_cap: Option<MsDecisionCapture>,
     /// S1 input capture (`None` when the frame never reaches PE).
     /// Test-only causality readout.
+    #[cfg(test)]
     pub s1_cap: Option<S1Cap>,
     /// S2 input/output capture (`None` when the frame never reaches S2).
     /// Test-only causality readout.
@@ -922,6 +928,7 @@ pub(crate) struct FrameSnapshot {
     /// Number of nonzero right-channel intensity scalefactors.
     pub is_scale_nz: u32,
     /// Right-channel intensity scalefactors (test diagnostics).
+    #[cfg(test)]
     pub is_scale_values: Vec<i32>,
     /// Right-channel IS book vector per band (R2.1-B test-only diagnostic;
     /// populated under `cfg(test)` alongside `is_scale_values`). Kept
@@ -936,6 +943,7 @@ pub(crate) struct FrameSnapshot {
     /// Initial `msDigest` supplied by the IS stage (`MS_NONE`/`MS_SOME`).
     pub is_digest: i32,
     /// Final section codebooks (S5 output) per channel, test diagnostics.
+    #[cfg(test)]
     pub section_books: Vec<Vec<i32>>,
     /// M5.g census: true if any `noise_nrg` value passed to S5 counting
     /// differed from `NO_NOISE_PNS` this frame. Pure read; the driver only
@@ -1829,6 +1837,7 @@ impl StreamEncoder {
             assert_eq!(c0.cnt, c1.cnt, "stereo cnt agree");
             // Test-only causality capture: clone every decision operand
             // before the in-place mirror consumes them.
+            #[cfg(test)]
             let mut cap = MsDecisionCapture {
                 e_l: c0.e_stored.clone(),
                 e_r: c1.e_stored.clone(),
@@ -1877,9 +1886,12 @@ impl StreamEncoder {
                 &books[1],
                 &is_mask,
             );
-            cap.digest = d;
-            cap.mask = m.clone();
-            snap.ms_cap = Some(cap);
+            #[cfg(test)]
+            {
+                cap.digest = d;
+                cap.mask = m.clone();
+                snap.ms_cap = Some(cap);
+            }
             (d, m)
         } else {
             (0, Vec::new())
@@ -1895,7 +1907,10 @@ impl StreamEncoder {
         if self.channels == 2 {
             snap.is_bands = books[1].iter().filter(|&&b| b != 0).count() as u32;
             snap.is_scale_nz = scales[1].iter().filter(|&&s| s != 0).count() as u32;
-            snap.is_scale_values = scales[1].clone();
+            #[cfg(test)]
+            {
+                snap.is_scale_values = scales[1].clone();
+            }
             #[cfg(test)]
             {
                 snap.is_book_values = books[1].clone();
@@ -1930,6 +1945,7 @@ impl StreamEncoder {
             .collect();
         // Test-only causality capture: pre-PE ATS state must be read
         // before the mutating call below.
+        #[cfg(test)]
         let s1_ats_pre = [
             self.ats.chaos_measure_en_fac[0],
             self.ats.chaos_measure_en_fac[1],
@@ -1948,25 +1964,28 @@ impl StreamEncoder {
         snap.pe = pe.data.pe;
         // Test-only causality capture: PE inputs (rerunning PE on these
         // with a forged ATS reproduces the recorded `pe` exactly).
-        snap.s1_cap = Some(S1Cap {
-            ch: live
-                .iter()
-                .map(|c| S1CapChannel {
-                    energy_ld: c.e_ld.clone(),
-                    threshold_ld: c.t_ld.clone(),
-                    energy_lin: c.e_stored.clone(),
-                    ff: c.ff.clone(),
-                    spec_q31: c.spec_q31.clone(),
-                    offsets: c.offsets.clone(),
-                    cnt: c.cnt,
-                    per: c.per,
-                    max: max_common,
-                    short: c.short,
-                })
-                .collect(),
-            ms_mask: ms_mask.clone(),
-            ats_pre: s1_ats_pre,
-        });
+        #[cfg(test)]
+        {
+            snap.s1_cap = Some(S1Cap {
+                ch: live
+                    .iter()
+                    .map(|c| S1CapChannel {
+                        energy_ld: c.e_ld.clone(),
+                        threshold_ld: c.t_ld.clone(),
+                        energy_lin: c.e_stored.clone(),
+                        ff: c.ff.clone(),
+                        spec_q31: c.spec_q31.clone(),
+                        offsets: c.offsets.clone(),
+                        cnt: c.cnt,
+                        per: c.per,
+                        max: max_common,
+                        short: c.short,
+                    })
+                    .collect(),
+                ms_mask: ms_mask.clone(),
+                ats_pre: s1_ats_pre,
+            });
+        }
         // R2.2 Group A: owned S1 replay snapshot (test-only pure clones;
         // the production `pe` above is untouched).
         #[cfg(test)]
@@ -2323,7 +2342,10 @@ impl StreamEncoder {
         snap.total = qc_out.total_bits;
         snap.npass = qc_out.passes.len();
         snap.crash = qc_out.passes.iter().map(|p| p.crash).max().unwrap_or(-1);
-        snap.gains = qc_out.final_gains.clone();
+        #[cfg(test)]
+        {
+            snap.gains = qc_out.final_gains.clone();
+        }
         // M5.i margins (pure reads of final QC state; no decision impact).
         // `last_iterations` is the inner gain-adjust count of the final pass,
         // distinct from the outer pass count `npass`.
@@ -2487,11 +2509,14 @@ impl StreamEncoder {
         let final_max: Vec<usize> = qc_out.final_max_sfb.clone();
         let final_quants: Vec<Vec<i16>> = qc_out.final_quants;
         let final_qmaxs: Vec<Vec<u32>> = qc_out.final_qmaxs;
-        snap.section_books = qc_out
-            .final_sections
-            .iter()
-            .map(|s| s.sections.iter().map(|sec| sec.code_book).collect())
-            .collect();
+        #[cfg(test)]
+        {
+            snap.section_books = qc_out
+                .final_sections
+                .iter()
+                .map(|s| s.sections.iter().map(|sec| sec.code_book).collect())
+                .collect();
+        }
 
         // --- S8 + transport ---
         let shapes: Vec<i32> = (0..self.channels)
