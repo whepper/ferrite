@@ -52,10 +52,189 @@
 //! `psy.rs:1299-1551` (`group_short_channel`, `finish_channel`,
 //! `grouped_ld`, `grouped_ld_clamped`).
 
-use crate::aac_enc::psy::{self, ChannelOutput, GroupedOutput};
+use crate::aac_enc::psy;
+#[cfg(test)]
+use crate::aac_enc::psy::{ChannelOutput, GroupedOutput};
 use crate::aac_enc::q31::calc_ld_data;
 use crate::aac_enc::sfb::{SfbConfig, THRESHOLD_LD_FLOOR};
 use super::thresholds::FpePreEchoState;
+
+// ---------------------------------------------------------------------------
+// Phase 2 (P2.1) — float-native psy output
+// ---------------------------------------------------------------------------
+//
+// The FPE valuates everything in `f64` and then threw that precision away at
+// the psy boundary (`fraction_to_stored`) so that `ChannelOutput`'s `i32`
+// lanes could feed the Q31-era downstream. Phase 2 (issue #77, owner decision
+// of 2026-12-08, option B) moves the boundary to `f64`: these types carry the
+// continuous values and [`FpeChannelOutput::to_stored`] is the **single**
+// conversion back to the Q31 contract, used only by the quantizer seam.
+//
+// Units (fixed by the P2.0 decision record §4, so that every downstream
+// constant keeps its current magnitude):
+//
+// - energies / thresholds / spread / `nm1`: the **fraction domain** `E_f`,
+//   i.e. the physical value the old `fraction_to_stored` scaled by `2^31` and
+//   rounded. This is the FPE's own domain, so no precision is lost at the
+//   boundary.
+// - Ld lanes: **`log2(E_f)/64`**, the Q31 engine's Ld value (unchanged; the
+//   stored int form is `Ld·2^31`).
+//
+// `to_stored()` is therefore exactly `fraction_to_stored` on every scalar
+// lane, so it reproduces the pre-Phase-2 `ChannelOutput` bit for bit. That is
+// asserted by the P2.1 seam test (`seam_matches_fraction_to_stored`) and by
+// the whole existing differential corpus.
+//
+// P2.1 placeholder lanes: `FpeGroupedOutput`'s short-block sums and
+// `FpeMsOutput`'s MS energies are still produced by the integer regroup, so
+// they are carried as their exact stored image scaled back into the fraction
+// domain (`i32 / 2^31`; a power-of-two division, hence lossless). P2.3
+// replaces them with the continuous float sums and float `log2`.
+
+/// Representation-lane scalars. Survives only because the quantizer contract
+/// requires `mdct_scale` (owner decision 1); every other field is deleted by
+/// P2.2 once the downstream consumes the float lanes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FpeRepr {
+    pub(crate) mdct_scale: i32,
+    pub(crate) final_shift: i32,
+    pub(crate) tns_shift: i32,
+    pub(crate) nrg_scaling: i32,
+    pub(crate) maxscale: Vec<Vec<i32>>,
+}
+
+/// Float image of one short-block grouped channel.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FpeGroupedOutput {
+    pub(crate) energies: Vec<f64>,
+    pub(crate) thresholds: Vec<f64>,
+    pub(crate) spread: Vec<f64>,
+    pub(crate) energy_ld: Vec<f64>,
+    pub(crate) threshold_ld: Vec<f64>,
+    pub(crate) offsets: Vec<i32>,
+    pub(crate) min_snr: Vec<i32>,
+    pub(crate) spectrum: Vec<f64>,
+    pub(crate) max_sfb_per_group: usize,
+    pub(crate) ms_energies: Vec<f64>,
+    pub(crate) ms_ld: Vec<f64>,
+}
+
+/// Float image of the stereo MS lane.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FpeMsOutput {
+    pub(crate) mid: Vec<Vec<f64>>,
+    pub(crate) side: Vec<Vec<f64>>,
+    pub(crate) mid_ld: Vec<Vec<f64>>,
+    pub(crate) side_ld: Vec<Vec<f64>>,
+}
+
+/// One channel's float-native psy output (see the module note for units).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FpeChannelOutput {
+    pub(crate) repr: FpeRepr,
+    pub(crate) energies: Vec<Vec<f64>>,
+    pub(crate) thresholds: Vec<Vec<f64>>,
+    pub(crate) spread: Vec<Vec<f64>>,
+    pub(crate) energy_ld: Vec<Vec<f64>>,
+    pub(crate) nm1: Vec<f64>,
+    pub(crate) m_nm1: i32,
+    pub(crate) calc_pre_echo: i32,
+    pub(crate) grouped: Option<FpeGroupedOutput>,
+    pub(crate) threshold_ld: Option<Vec<f64>>,
+    pub(crate) max_sfb_per_group: usize,
+}
+
+/// Fraction `f64` → stored `i32`: the single Phase 2 conversion back to the
+/// Q31 contract, and exactly [`fraction_to_stored`] on a float lane.
+pub(crate) fn stored_from_fraction(v: f64) -> i32 {
+    fraction_to_stored(v)
+}
+
+#[cfg(test)]
+fn stored_rows_from_fraction(rows: &[Vec<f64>]) -> Vec<Vec<i32>> {
+    rows.iter()
+        .map(|r| r.iter().map(|&v| stored_from_fraction(v)).collect())
+        .collect()
+}
+
+/// Exact `i32` → fraction-domain `f64` for the P2.1 placeholder lanes (`2^31`
+/// is a power of two, so the round trip through [`stored_from_fraction`] is
+/// the identity).
+fn fraction_from_stored(v: i32) -> f64 {
+    f64::from(v) / 2_147_483_648.0
+}
+
+impl FpeMsOutput {
+    /// Stored view of the MS lane (quantizer seam); the Ld lanes are already
+    /// float and pass through unchanged.
+    pub(crate) fn to_stored(&self) -> super::super::psy::MsOutput {
+        let rows = |r: &[Vec<f64>]| -> Vec<Vec<i32>> {
+            r.iter()
+                .map(|w| w.iter().map(|&v| stored_from_fraction(v)).collect())
+                .collect()
+        };
+        super::super::psy::MsOutput {
+            mid: rows(&self.mid),
+            side: rows(&self.side),
+            mid_ld: self.mid_ld.clone(),
+            side_ld: self.side_ld.clone(),
+        }
+    }
+}
+
+impl FpeChannelOutput {
+    /// The whole output converted back to the Q31 `ChannelOutput` contract in
+    /// one value. Test-only: the production frontend reads the float lanes and
+    /// applies [`stored_from_fraction`] per materialized lane, so this exists
+    /// to keep the assembly suites' comparison target (`psy::finish_channel`)
+    /// reachable.
+    #[cfg(test)]
+    pub(crate) fn to_stored(&self) -> ChannelOutput {
+        let mut out = ChannelOutput {
+            mdct_scale: self.repr.mdct_scale,
+            final_shift: self.repr.final_shift,
+            tns_shift: self.repr.tns_shift,
+            nrg_scaling: self.repr.nrg_scaling,
+            maxscale: self.repr.maxscale.clone(),
+            energies: stored_rows_from_fraction(&self.energies),
+            energy_ld: self.energy_ld.clone(),
+            thresholds: stored_rows_from_fraction(&self.thresholds),
+            spread: stored_rows_from_fraction(&self.spread),
+            nm1: self.nm1.iter().map(|&v| stored_from_fraction(v)).collect(),
+            m_nm1: self.m_nm1,
+            calc_pre_echo: self.calc_pre_echo,
+            max_sfb_per_group: self.max_sfb_per_group,
+            ..Default::default()
+        };
+        out.grouped = self.grouped.as_ref().map(|g| GroupedOutput {
+            energies: g
+                .energies
+                .iter()
+                .map(|&v| stored_from_fraction(v))
+                .collect(),
+            thresholds: g
+                .thresholds
+                .iter()
+                .map(|&v| stored_from_fraction(v))
+                .collect(),
+            spread: g.spread.iter().map(|&v| stored_from_fraction(v)).collect(),
+            energy_ld: g.energy_ld.clone(),
+            threshold_ld: g.threshold_ld.clone(),
+            offsets: g.offsets.clone(),
+            min_snr: g.min_snr.clone(),
+            spectrum: g.spectrum.clone(),
+            max_sfb_per_group: g.max_sfb_per_group,
+            ms_energies: g
+                .ms_energies
+                .iter()
+                .map(|&v| stored_from_fraction(v))
+                .collect(),
+            ms_ld: g.ms_ld.iter().map(|&v| stored_from_fraction(v)).collect(),
+        });
+        out.threshold_ld = self.threshold_ld.clone();
+        out
+    }
+}
 
 /// Assemble one channel's output from the stored ints / f64 Ld handed in,
 /// then run the invariant guards.
@@ -73,12 +252,15 @@ use super::thresholds::FpePreEchoState;
 /// [`crate::aac_enc::psy::finish_channel`] (asserted by the M7.2 suite);
 /// no arithmetic is introduced or changed here.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn assemble_channel(
+pub(super) fn assemble_channel_f(
     preecho: &FpePreEchoState,
     thr: &[Vec<i32>],
     en: &[Vec<i32>],
     eld_true: &[Vec<f64>],
     spread: &[Vec<i32>],
+    en_f: &[Vec<f64>],
+    thr_f: &[Vec<f64>],
+    spread_f: &[Vec<f64>],
     maxsc: &[Vec<i32>],
     spectrum: &[f64],
     conf: &SfbConfig,
@@ -90,30 +272,34 @@ pub(super) fn assemble_channel(
     grouping: (u8, [u8; 4]),
     ms: &[Vec<i32>],
     min_snr_in: &[i32],
-) -> ChannelOutput {
-    // No extra boundary rounding here: the energies were already converted
-    // by the orchestration (`fraction_to_stored`). The assembly mirrors
-    // `psy::finish_channel` element for element, reusing its integer
-    // helpers, so the output is bit-identical. The pre-echo readout
-    // (`nm1`) is the single `05` §7 image of the persistent float holder's
-    // pre-clamp history, which is exactly the `nm1` lane Q31 exposes.
-    let mut out = ChannelOutput {
-        mdct_scale,
-        final_shift,
-        tns_shift,
-        maxscale: maxsc.to_vec(),
-        energies: en.to_vec(),
+) -> FpeChannelOutput {
+    // The float lanes are the continuous fraction-domain values handed in by
+    // the orchestration (`en_f` = `E_f`, `thr_f` / `spread_f` = the pre-
+    // `fraction_to_stored` thresholds and spread energies), so no boundary
+    // rounding happens here. The stored `i32` lanes stay available in P2.1
+    // because the short-block grouping still reuses the exact integer regroup
+    // (P2.3 replaces it with float grouping and drops the stored parameters).
+    // The pre-echo readout (`nm1`) is the single `05` §7 image of the
+    // persistent float holder's pre-clamp history, which is exactly the `nm1`
+    // lane Q31 exposes.
+    let mut out = FpeChannelOutput {
+        repr: FpeRepr {
+            mdct_scale,
+            final_shift,
+            tns_shift,
+            nrg_scaling: 0,
+            maxscale: maxsc.to_vec(),
+        },
+        energies: en_f.to_vec(),
+        thresholds: thr_f.to_vec(),
+        spread: spread_f.to_vec(),
         energy_ld: eld_true.to_vec(),
-        thresholds: thr.to_vec(),
-        spread: spread.to_vec(),
-        nm1: preecho.prev_f()[..active]
-            .iter()
-            .map(|&v| fraction_to_stored(v))
-            .collect(),
+        nm1: preecho.prev_f()[..active].to_vec(),
         m_nm1: preecho.prev_scale(),
         calc_pre_echo: i32::from(preecho.is_enabled()),
+        grouped: None,
+        threshold_ld: None,
         max_sfb_per_group: 0,
-        ..Default::default()
     };
     if short_ch {
         let (no_groups, lens) = grouping;
@@ -133,18 +319,20 @@ pub(super) fn assemble_channel(
         let gms_ld: Vec<i32> = gms.iter().map(|&s| calc_ld_data(s)).collect();
         let g_energy_ld = psy::grouped_ld(&ge);
         let g_threshold_ld = psy::grouped_ld_clamped(&gt);
-        out.grouped = Some(GroupedOutput {
-            energies: ge,
-            thresholds: gt,
-            spread: gs,
+        // P2.1 carries the exact stored images as `f64`; the float-native
+        // regroup + `log2` lands in P2.3 (issue #77 M2).
+        out.grouped = Some(FpeGroupedOutput {
+            energies: ge.iter().map(|&v| fraction_from_stored(v)).collect(),
+            thresholds: gt.iter().map(|&v| fraction_from_stored(v)).collect(),
+            spread: gs.iter().map(|&v| fraction_from_stored(v)).collect(),
             energy_ld: g_energy_ld,
             threshold_ld: g_threshold_ld,
             offsets: goff,
             min_snr: gminsnr,
             spectrum: gspec,
             max_sfb_per_group: max_sfb,
-            ms_energies: gms,
-            ms_ld: gms_ld,
+            ms_energies: gms.iter().map(|&v| fraction_from_stored(v)).collect(),
+            ms_ld: gms_ld.iter().map(|&v| fraction_from_stored(v)).collect(),
         });
         out.max_sfb_per_group = max_sfb;
     } else {
@@ -169,6 +357,8 @@ pub(super) fn assemble_channel(
         out.max_sfb_per_group = max_sfb;
         out.threshold_ld = Some(psy::grouped_ld_clamped(&thr[0]));
     }
+    // Invariant guards stay active; they read the float lanes through the same
+    // seam the quantizer will use, so their meaning is unchanged.
     guard_channel_output(&out, conf, short_ch, active, grouping);
     out
 }
@@ -214,27 +404,40 @@ pub(super) fn fraction_to_stored(v_f: f64) -> i32 {
 /// construction; the guards localize any divergence introduced by a float
 /// kernel.
 fn guard_channel_output(
-    out: &ChannelOutput,
+    out: &FpeChannelOutput,
     conf: &SfbConfig,
     short_ch: bool,
     active: usize,
     grouping: (u8, [u8; 4]),
 ) {
+    // The predicates below are the pre-Phase-2 stored-int predicates
+    // (`x >= 0`, `x == 0`) applied to the float lane through the same seam
+    // conversion the quantizer uses, so the guards keep their exact meaning
+    // without materializing a `ChannelOutput` clone every frame.
+    let stored_nonneg = |v: f64| stored_from_fraction(v) >= 0;
+    let stored_zero = |v: f64| stored_from_fraction(v) == 0;
+
     // Representation lane (ADR-0005): finalShift is non-negative (C asserts
     // this; `energy::rescale_shifts` debug_asserts it). mdctScale/finalShift/
     // tnsShift/maxScale are Q31-produced and pass through exactly.
-    debug_assert!(out.final_shift >= 0, "FPE repr lane: finalShift >= 0");
+    debug_assert!(out.repr.final_shift >= 0, "FPE repr lane: finalShift >= 0");
 
     // Stored thresholds are non-negative (init/clip/spread/PCM/pre-echo all
     // preserve non-negativity). Energies are sums of squares; guard them too.
     for (w, thr) in out.thresholds.iter().enumerate() {
         for (b, &t) in thr.iter().enumerate() {
-            debug_assert!(t >= 0, "FPE invariant: threshold w{w} b{b} >= 0 (got {t})");
+            debug_assert!(
+                stored_nonneg(t),
+                "FPE invariant: threshold w{w} b{b} >= 0 (got {t})"
+            );
         }
     }
     for (w, en) in out.energies.iter().enumerate() {
         for (b, &e) in en.iter().enumerate() {
-            debug_assert!(e >= 0, "FPE invariant: energy w{w} b{b} >= 0 (got {e})");
+            debug_assert!(
+                stored_nonneg(e),
+                "FPE invariant: energy w{w} b{b} >= 0 (got {e})"
+            );
         }
     }
 
@@ -279,10 +482,19 @@ fn guard_channel_output(
             for grp in 0..no_groups {
                 for b in active..sfb_cnt {
                     let i = grp * sfb_cnt + b;
-                    debug_assert_eq!(g.energies[i], 0, "FPE grouped energies padding {i}");
-                    debug_assert_eq!(g.thresholds[i], 0, "FPE grouped thresholds padding {i}");
-                    debug_assert_eq!(g.spread[i], 0, "FPE grouped spread padding {i}");
-                    debug_assert_eq!(g.ms_energies[i], 0, "FPE grouped ms_energies padding {i}");
+                    debug_assert!(
+                        stored_zero(g.energies[i]),
+                        "FPE grouped energies padding {i}"
+                    );
+                    debug_assert!(
+                        stored_zero(g.thresholds[i]),
+                        "FPE grouped thresholds padding {i}"
+                    );
+                    debug_assert!(stored_zero(g.spread[i]), "FPE grouped spread padding {i}");
+                    debug_assert!(
+                        stored_zero(g.ms_energies[i]),
+                        "FPE grouped ms_energies padding {i}"
+                    );
                 }
             }
             // Threshold-Ld floor −33/64 (`05` §6.8) and finite Ld.
@@ -310,6 +522,61 @@ fn guard_channel_output(
             debug_assert!(v.is_finite(), "FPE long threshold_ld[{i}] finite (got {v})");
         }
     }
+}
+
+/// P2.1 compatibility wrapper: the stored-only assembly used by the output
+/// suites. Builds the float lanes from the stored inputs (`i32 / 2^31`, exact)
+/// and returns the seam view, so the comparison target
+/// (`psy::finish_channel`) is unchanged. Test-only: nothing in the production
+/// path calls the stored-only form any more.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assemble_channel(
+    preecho: &FpePreEchoState,
+    thr: &[Vec<i32>],
+    en: &[Vec<i32>],
+    eld_true: &[Vec<f64>],
+    spread: &[Vec<i32>],
+    maxsc: &[Vec<i32>],
+    spectrum: &[f64],
+    conf: &SfbConfig,
+    short_ch: bool,
+    active: usize,
+    mdct_scale: i32,
+    final_shift: i32,
+    tns_shift: i32,
+    grouping: (u8, [u8; 4]),
+    ms: &[Vec<i32>],
+    min_snr_in: &[i32],
+) -> ChannelOutput {
+    let as_f = |rows: &[Vec<i32>]| -> Vec<Vec<f64>> {
+        rows.iter()
+            .map(|r| r.iter().map(|&v| fraction_from_stored(v)).collect())
+            .collect()
+    };
+    let (en_f, thr_f, spread_f) = (as_f(en), as_f(thr), as_f(spread));
+    assemble_channel_f(
+        preecho,
+        thr,
+        en,
+        eld_true,
+        spread,
+        &en_f,
+        &thr_f,
+        &spread_f,
+        maxsc,
+        spectrum,
+        conf,
+        short_ch,
+        active,
+        mdct_scale,
+        final_shift,
+        tns_shift,
+        grouping,
+        ms,
+        min_snr_in,
+    )
+    .to_stored()
 }
 
 #[cfg(test)]
@@ -366,5 +633,45 @@ mod tests {
     #[should_panic(expected = "non-finite fraction")]
     fn fraction_to_stored_rejects_infinity() {
         let _ = fraction_to_stored(f64::INFINITY);
+    }
+
+    #[test]
+    fn seam_matches_fraction_to_stored() {
+        // Phase 2 (P2.1): the single stored seam must be exactly the boundary
+        // conversion the psy applied before the float lanes existed, over the
+        // whole finite range including the saturation ends and both signs.
+        let cases = [
+            0.0f64,
+            0.5 / Q31,
+            1.5 / Q31,
+            2.5 / Q31,
+            0.499_999 / Q31,
+            12_345.0 / Q31,
+            123_456_789.0 / Q31,
+            i32::MAX as f64 / Q31,
+            MAXVAL_F,
+            1.0,
+            1.0e9,
+            -1.0 / Q31,
+            -2.0,
+            i32::MIN as f64 / Q31,
+        ];
+        for &v in &cases {
+            assert_eq!(
+                stored_from_fraction(v),
+                fraction_to_stored(v),
+                "seam must equal fraction_to_stored at {v}"
+            );
+        }
+        // The seam must scale into the stored domain, not round in place: a
+        // band energy of a few LSB cannot round to `i32` directly (P2.1
+        // regression guard — dropping the `2^31` scale silently zeroes every
+        // sub-unity energy).
+        assert_eq!(stored_from_fraction(47_619_232.0 / Q31), 47_619_232);
+        // The P2.1 placeholder lanes carry the stored image in the fraction
+        // domain, so the seam must recover every `i32` exactly.
+        for v in [0i32, 1, -1, 47_619_232, i32::MAX, i32::MIN] {
+            assert_eq!(stored_from_fraction(fraction_from_stored(v)), v);
+        }
     }
 }

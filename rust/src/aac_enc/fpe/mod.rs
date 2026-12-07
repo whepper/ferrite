@@ -54,7 +54,11 @@ mod thresholds;
 mod tests;
 
 use self::thresholds::FpePreEchoState;
-use super::psy::{ChannelInput, ChannelOutput, MsOutput, PsyTables};
+
+pub(crate) use self::output::{stored_from_fraction, FpeChannelOutput, FpeMsOutput};
+use super::psy::{ChannelInput, PsyTables};
+#[cfg(test)]
+use super::psy::{ChannelOutput, MsOutput};
 use super::tns::TnsChannel;
 
 /// FPE init-time tables: the Q31 engine's [`PsyTables`] reused unchanged
@@ -194,6 +198,14 @@ pub(crate) struct FpeScratch {
     t_r: Vec<Vec<i32>>,
     spread_l: Vec<Vec<i32>>,
     spread_r: Vec<Vec<i32>>,
+    /// P2.1 float lanes: continuous pre-boundary threshold / spread energy in
+    /// the fraction domain (`E_f`), read out of the threshold chain before its
+    /// single `fraction_to_stored`. Consumed by
+    /// [`output::FpeChannelOutput`].
+    tf_l: Vec<Vec<f64>>,
+    tf_r: Vec<Vec<f64>>,
+    spreadf_l: Vec<Vec<f64>>,
+    spreadf_r: Vec<Vec<f64>>,
     /// Zero MS vectors for mono elements (never written, mirroring C).
     ms_zeros_l: Vec<Vec<i32>>,
     ms_zeros_r: Vec<Vec<i32>>,
@@ -228,6 +240,29 @@ pub(crate) struct FpeScratch {
 /// kernels, whose stored-int / f64-Ld results and the mutated f64 spectrum
 /// pass through unchanged. D-022 preconditions are asserted at entry,
 /// identically to the Q31 engine.
+/// P2.1 float-native entry point: the frontend reads these lanes directly and
+/// applies the single stored seam per value, so no intermediate
+/// `ChannelOutput` is materialized. Used by the FPE arm only; the Q31 arm keeps
+/// [`process_pair_reuse`].
+pub(crate) fn process_pair_f64_reuse(
+    left: &mut FpeChannel,
+    right: Option<&mut FpeChannel>,
+    lin: ChannelInput<'_>,
+    rin: Option<ChannelInput<'_>>,
+    tables: &FpeTables,
+    ws: &mut FpeScratch,
+) -> (
+    FpeChannelOutput,
+    Option<FpeChannelOutput>,
+    Option<FpeMsOutput>,
+) {
+    orchestrate::process_pair(left, right, lin, rin, tables, ws)
+}
+
+/// Stored-view entry point: the whole float output converted in one value.
+/// Test-only — the production frontend reads the float lanes directly and
+/// applies [`stored_from_fraction`] where a Q31 lane is materialized.
+#[cfg(test)]
 pub(crate) fn process_pair_reuse(
     left: &mut FpeChannel,
     right: Option<&mut FpeChannel>,
@@ -236,5 +271,10 @@ pub(crate) fn process_pair_reuse(
     tables: &FpeTables,
     ws: &mut FpeScratch,
 ) -> (ChannelOutput, Option<ChannelOutput>, Option<MsOutput>) {
-    orchestrate::process_pair(left, right, lin, rin, tables, ws)
+    let (l, r, ms) = orchestrate::process_pair(left, right, lin, rin, tables, ws);
+    (
+        l.to_stored(),
+        r.map(|o| o.to_stored()),
+        ms.map(|m| m.to_stored()),
+    )
 }

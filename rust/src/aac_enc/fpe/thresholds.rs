@@ -582,10 +582,12 @@ impl FpePreEchoState {
 /// Upstream: `psy_main.cpp:922-1019`. Q31 mirror (read-only):
 /// [`crate::aac_enc::psy::advance_thresholds`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn advance_thresholds(
+pub(super) fn advance_thresholds_f(
     preecho: &mut FpePreEchoState,
     thr: &mut [Vec<i32>],
+    thr_f: &mut [Vec<f64>],
     spread: &mut [Vec<i32>],
+    spread_f: &mut [Vec<f64>],
     energies: &[Vec<i32>],
     conf: &SfbConfig,
     active: usize,
@@ -645,6 +647,13 @@ pub(super) fn advance_thresholds(
                 preecho.reset_for_transition(active);
             }
         }
+        // Float lane readout (Phase 2, P2.1): the continuous pre-boundary
+        // threshold in the fraction domain, i.e. exactly the value the §7
+        // conversion below scales by `2^31` and rounds. Downstream consumes
+        // this instead of the rounded int once it is migrated.
+        for (o, &v) in thr_f[w].iter_mut().zip(buf[..n].iter()) {
+            *o = v;
+        }
         // Single §7 boundary write of the whole threshold lane: one
         // `fraction_to_stored` per band per window.
         for (t, &v) in thr[w].iter_mut().zip(buf[..n].iter()) {
@@ -669,7 +678,48 @@ pub(super) fn advance_thresholds(
         for (b, s) in spread[w][..active].iter_mut().enumerate() {
             *s = fraction_to_stored(spr_buf[b]);
         }
+        // Float lane readout (Phase 2, P2.1): the continuous pre-boundary
+        // spread energy in the fraction domain.
+        for (b, o) in spread_f[w][..active].iter_mut().enumerate() {
+            *o = spr_buf[b];
+        }
     }
+}
+
+/// P2.1 compatibility wrapper: the stored-only form of
+/// [`advance_thresholds_f`] (the float readouts are discarded). Test-only, so
+/// the threshold-chain suites keep exercising the same entry point; the
+/// orchestration calls [`advance_thresholds_f`] directly.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn advance_thresholds(
+    preecho: &mut FpePreEchoState,
+    thr: &mut [Vec<i32>],
+    spread: &mut [Vec<i32>],
+    energies: &[Vec<i32>],
+    conf: &SfbConfig,
+    active: usize,
+    mdct_scale: i32,
+    short_window: bool,
+    seq: WindowSequence,
+    is_lfe: bool,
+) {
+    let mut thr_f: Vec<Vec<f64>> = thr.iter().map(|w| vec![0.0f64; w.len()]).collect();
+    let mut spread_f: Vec<Vec<f64>> = spread.iter().map(|w| vec![0.0f64; w.len()]).collect();
+    advance_thresholds_f(
+        preecho,
+        thr,
+        &mut thr_f,
+        spread,
+        &mut spread_f,
+        energies,
+        conf,
+        active,
+        mdct_scale,
+        short_window,
+        seq,
+        is_lfe,
+    );
 }
 
 /// Test-only dispatch evidence (M4.2 advance mirror, M4.3 clip kernel,

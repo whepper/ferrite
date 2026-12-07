@@ -82,8 +82,7 @@ use super::pcm::PcmFeeder;
 use super::pe::PeChannelData;
 use super::pe::{form_factor, pe_calculation, AtsElement, PeChannelInput};
 use super::psy::{
-    process_pair_reuse, ChannelInput, ChannelOutput, GroupedOutput, MsOutput, PsyChannel,
-    PsyScratch, PsyTables,
+    process_pair_reuse, ChannelInput, ChannelOutput, MsOutput, PsyChannel, PsyScratch, PsyTables,
 };
 use super::psy_config::load_cfg_for_profile;
 use super::q31::calc_ld_data;
@@ -1162,29 +1161,212 @@ pub(crate) struct FrontendOut {
     pub ms_grouped_r: Option<GroupedMs>,
 }
 
-/// Move the canonical grouped MS vectors out of a [`GroupedOutput`], checking
-/// that the grouped stride layout matches the live band span. `None` for long
-/// blocks (no grouped output exists there); a layout mismatch is a structural
-/// finding, never a silent truncation.
-fn take_grouped_ms(
-    grouped: Option<GroupedOutput>,
+/// Uniform read view over the two psyche arms' outputs (P2.1, issue #77).
+///
+/// The Q31 arm hands over its stored ints verbatim; the FPE arm applies the
+/// single stored seam ([`fpe::stored_from_fraction`]) at the moment a lane is
+/// materialized. That keeps the frontend loop single-source — no second
+/// implementation of the driver for the float arm — while avoiding the
+/// intermediate `ChannelOutput` the FPE arm used to build and then copy out of.
+pub(crate) enum PsyOut {
+    Q31(ChannelOutput),
+    Fpe(fpe::FpeChannelOutput),
+}
+
+impl PsyOut {
+    fn mdct_scale(&self) -> i32 {
+        match self {
+            PsyOut::Q31(o) => o.mdct_scale,
+            PsyOut::Fpe(o) => o.repr.mdct_scale,
+        }
+    }
+
+    fn max_sfb_per_group(&self) -> usize {
+        match self {
+            PsyOut::Q31(o) => o.max_sfb_per_group,
+            PsyOut::Fpe(o) => o.max_sfb_per_group,
+        }
+    }
+
+    /// Long-block per-window lane (`energies`/`thresholds`/`spread`).
+    fn long_lane(&self, lane: Lane, cnt: usize) -> Vec<i32> {
+        let row = |rows: &[Vec<f64>]| -> Vec<i32> {
+            rows[0][..cnt]
+                .iter()
+                .map(|&v| fpe::stored_from_fraction(v))
+                .collect()
+        };
+        match self {
+            PsyOut::Q31(o) => {
+                let rows = match lane {
+                    Lane::Energy => &o.energies,
+                    Lane::Threshold => &o.thresholds,
+                    Lane::Spread => &o.spread,
+                };
+                rows[0][..cnt].to_vec()
+            }
+            PsyOut::Fpe(o) => match lane {
+                Lane::Energy => row(&o.energies),
+                Lane::Threshold => row(&o.thresholds),
+                Lane::Spread => row(&o.spread),
+            },
+        }
+    }
+
+    /// Long-block energy Ld, Q31 stored form (`psy_main.cpp:1124-1128`).
+    fn long_energy_ld_q31(&self, channel: usize, cnt: usize) -> Result<Vec<i32>, String> {
+        let rows = match self {
+            PsyOut::Q31(o) => &o.energy_ld,
+            PsyOut::Fpe(o) => &o.energy_ld,
+        };
+        if rows[0].len() != cnt {
+            return Err(format!(
+                "ch{channel} energy_ld len {} != cnt {cnt}",
+                rows[0].len()
+            ));
+        }
+        Ok(q31_of_ld_vec(&rows[0]))
+    }
+
+    /// Short-block grouped lanes, regrouped into the driver's flat layout.
+    fn short_lanes(&self, no_groups: usize, per: usize) -> ShortLanes {
+        match self {
+            PsyOut::Q31(o) => {
+                let g = o.grouped.as_ref().expect("short grouped output");
+                short_regroup(
+                    no_groups,
+                    per,
+                    g.energies.len() / no_groups,
+                    (g.offsets.len() - 1) / no_groups,
+                    |i| g.energies[i],
+                    |i| g.thresholds[i],
+                    |i| g.spread[i],
+                    &g.offsets,
+                    &g.spectrum,
+                )
+            }
+            PsyOut::Fpe(o) => {
+                let g = o.grouped.as_ref().expect("short grouped output");
+                short_regroup(
+                    no_groups,
+                    per,
+                    g.energies.len() / no_groups,
+                    (g.offsets.len() - 1) / no_groups,
+                    |i| fpe::stored_from_fraction(g.energies[i]),
+                    |i| fpe::stored_from_fraction(g.thresholds[i]),
+                    |i| fpe::stored_from_fraction(g.spread[i]),
+                    &g.offsets,
+                    &g.spectrum,
+                )
+            }
+        }
+    }
+
+    /// Move the canonical grouped MS vectors out (`grp_data.cpp:211-224` +
+    /// `psy_main.cpp:1078-1084`).
+    fn take_grouped_ms(self, channel: usize, cnt: usize) -> Result<Option<GroupedMs>, String> {
+        match self {
+            PsyOut::Q31(o) => {
+                let Some(g) = o.grouped else {
+                    return Ok(None);
+                };
+                grouped_ms_from(
+                    channel,
+                    cnt,
+                    g.ms_energies.len(),
+                    g.ms_ld.len(),
+                    g.ms_energies,
+                    g.ms_ld,
+                )
+            }
+            PsyOut::Fpe(o) => {
+                let Some(g) = o.grouped else {
+                    return Ok(None);
+                };
+                // The P2.1 placeholder lanes carry the exact stored image
+                // divided by `2^31`, so the seam recovers the ints verbatim.
+                let ms_ld: Vec<i32> = g
+                    .ms_ld
+                    .iter()
+                    .map(|&v| fpe::stored_from_fraction(v))
+                    .collect();
+                let ms_energies: Vec<i32> = g
+                    .ms_energies
+                    .iter()
+                    .map(|&v| fpe::stored_from_fraction(v))
+                    .collect();
+                grouped_ms_from(
+                    channel,
+                    cnt,
+                    ms_energies.len(),
+                    ms_ld.len(),
+                    ms_energies,
+                    ms_ld,
+                )
+            }
+        }
+    }
+}
+
+/// Flat short-block lanes handed to [`LiveChannel`]: `(offsets, energies,
+/// thresholds, spread, grouped spectrum)`.
+type ShortLanes = (Vec<i32>, Vec<i32>, Vec<i32>, Vec<i32>, Vec<f64>);
+
+/// Which per-window psy lane is being read.
+#[derive(Clone, Copy)]
+enum Lane {
+    Energy,
+    Threshold,
+    Spread,
+}
+
+/// Flat short-block regroup of the active `no_groups × per` band grid, with
+/// the trailing offset (`psy_main.cpp:1129`).
+#[allow(clippy::too_many_arguments)]
+fn short_regroup(
+    no_groups: usize,
+    per: usize,
+    e_stride: usize,
+    o_stride: usize,
+    energy: impl Fn(usize) -> i32,
+    threshold: impl Fn(usize) -> i32,
+    spread: impl Fn(usize) -> i32,
+    offsets: &[i32],
+    spectrum: &[f64],
+) -> ShortLanes {
+    let cnt = no_groups * per;
+    let mut e = Vec::with_capacity(cnt);
+    let mut t = Vec::with_capacity(cnt);
+    let mut s = Vec::with_capacity(cnt);
+    let mut off = Vec::with_capacity(cnt + 1);
+    for grp in 0..no_groups {
+        for b in 0..per {
+            let i = grp * e_stride + b;
+            e.push(energy(i));
+            t.push(threshold(i));
+            s.push(spread(i));
+            off.push(offsets[grp * o_stride + b]);
+        }
+    }
+    off.push(offsets[(no_groups - 1) * o_stride + per]);
+    (off, e, t, s, spectrum.to_vec())
+}
+
+/// Shared `GroupedMs` construction with the stride-span check.
+fn grouped_ms_from(
     channel: usize,
     cnt: usize,
+    e_len: usize,
+    ld_len: usize,
+    energies: Vec<i32>,
+    ld: Vec<i32>,
 ) -> Result<Option<GroupedMs>, String> {
-    let Some(g) = grouped else {
-        return Ok(None);
-    };
-    if g.ms_energies.len() != cnt || g.ms_ld.len() != cnt {
+    if e_len != cnt || ld_len != cnt {
         return Err(format!(
-            "ch{channel} grouped MS span e={} ld={} != cnt {cnt}",
-            g.ms_energies.len(),
-            g.ms_ld.len()
+            "ch{channel} grouped MS span e={e_len} ld={ld_len} != cnt {cnt}"
         ));
     }
-    Ok(Some(GroupedMs {
-        energies: g.ms_energies,
-        ld: g.ms_ld,
-    }))
+    Ok(Some(GroupedMs { energies, ld }))
 }
 
 impl StreamEncoder {
@@ -1233,7 +1415,7 @@ impl StreamEncoder {
             grouping: groupings[0],
             is_lfe: false,
         };
-        let (mut out_l, mut out_r, ms) = if self.channels == 2 {
+        let (out_l, out_r, ms): (PsyOut, Option<PsyOut>, Option<MsOutput>) = if self.channels == 2 {
             let rin = ChannelInput {
                 spectrum: &mut tail[0],
                 seq: seqs[1],
@@ -1256,11 +1438,14 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.psy_ws,
                     );
-                    (ol, or_, m)
+                    (PsyOut::Q31(ol), or_.map(PsyOut::Q31), m)
                 }
                 PsyEngineKind::Fpe => {
                     let (pl, pr) = self.fpe_ch.split_at_mut(1);
-                    let (ol, or_, m) = fpe::process_pair_reuse(
+                    // P2.1: consume the float-native boundary directly; the
+                    // stored seam is applied per value where a Q31 lane is
+                    // materialized, so no intermediate `ChannelOutput` exists.
+                    let (ol, or_, m) = fpe::process_pair_f64_reuse(
                         &mut pl[0],
                         Some(&mut pr[0]),
                         lin,
@@ -1268,7 +1453,11 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.fpe_ws,
                     );
-                    (ol, or_, m)
+                    (
+                        PsyOut::Fpe(ol),
+                        or_.map(PsyOut::Fpe),
+                        m.map(|m| m.to_stored()),
+                    )
                 }
             }
         } else {
@@ -1282,10 +1471,10 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.psy_ws,
                     );
-                    (ol, None, None)
+                    (PsyOut::Q31(ol), None, None)
                 }
                 PsyEngineKind::Fpe => {
-                    let (ol, _, _) = fpe::process_pair_reuse(
+                    let (ol, _, _) = fpe::process_pair_f64_reuse(
                         &mut self.fpe_ch[0],
                         None,
                         lin,
@@ -1293,11 +1482,11 @@ impl StreamEncoder {
                         &self.tables,
                         &mut self.fpe_ws,
                     );
-                    (ol, None, None)
+                    (PsyOut::Fpe(ol), None, None)
                 }
             }
         };
-        let mut outs: Vec<&ChannelOutput> = vec![&out_l];
+        let mut outs: Vec<&PsyOut> = vec![&out_l];
         if let Some(r) = out_r.as_ref() {
             outs.push(r);
         }
@@ -1318,27 +1507,7 @@ impl StreamEncoder {
                 Vec<i32>,
                 Vec<f64>,
             ) = if short {
-                let g = out.grouped.as_ref().expect("short grouped output");
-                let stride = g.energies.len() / groupings[ch].0 as usize;
-                let mut e = Vec::with_capacity(cnt);
-                let mut t = Vec::with_capacity(cnt);
-                let mut s = Vec::with_capacity(cnt);
-                for grp in 0..groupings[ch].0 as usize {
-                    for b in 0..per {
-                        e.push(g.energies[grp * stride + b]);
-                        t.push(g.thresholds[grp * stride + b]);
-                        s.push(g.spread[grp * stride + b]);
-                    }
-                }
-                let ostride = (g.offsets.len() - 1) / groupings[ch].0 as usize;
-                let mut off = Vec::with_capacity(cnt + 1);
-                for grp in 0..groupings[ch].0 as usize {
-                    for b in 0..per {
-                        off.push(g.offsets[grp * ostride + b]);
-                    }
-                }
-                off.push(g.offsets[(groupings[ch].0 as usize - 1) * ostride + per]);
-                (off, e, t, s, g.spectrum.clone())
+                out.short_lanes(groupings[ch].0 as usize, per)
             } else {
                 let off: Vec<i32> = self.tables.long_cfg.offsets()[..cnt + 1]
                     .iter()
@@ -1346,9 +1515,9 @@ impl StreamEncoder {
                     .collect();
                 (
                     off,
-                    out.energies[0][..cnt].to_vec(),
-                    out.thresholds[0][..cnt].to_vec(),
-                    out.spread[0][..cnt].to_vec(),
+                    out.long_lane(Lane::Energy, cnt),
+                    out.long_lane(Lane::Threshold, cnt),
+                    out.long_lane(Lane::Spread, cnt),
                     specs[ch].to_vec(),
                 )
             };
@@ -1359,7 +1528,7 @@ impl StreamEncoder {
                     e_stored.len()
                 ));
             }
-            let spec_q31 = energy::map_spectrum_to_q31(&spec_f64, out.mdct_scale);
+            let spec_q31 = energy::map_spectrum_to_q31(&spec_f64, out.mdct_scale());
             if spec_q31.len() != 1024 {
                 return Err(format!("ch{ch} spec len {}", spec_q31.len()));
             }
@@ -1370,13 +1539,7 @@ impl StreamEncoder {
             let e_ld = if short {
                 ld_of(&e_stored)
             } else {
-                if out.energy_ld[0].len() != cnt {
-                    return Err(format!(
-                        "ch{ch} energy_ld len {} != cnt {cnt}",
-                        out.energy_ld[0].len()
-                    ));
-                }
-                q31_of_ld_vec(&out.energy_ld[0])
+                out.long_energy_ld_q31(ch, cnt)?
             };
             // Threshold Ld carries the C floor (`psy_main.cpp:1071-1075`
             // short, `:1124-1128` long): `fixMax(LdDataVector, -0.515625)`.
@@ -1393,7 +1556,7 @@ impl StreamEncoder {
                 cnt,
                 per,
                 short,
-                mdct_scale: out.mdct_scale,
+                mdct_scale: out.mdct_scale(),
                 tns: self.psy_tns_info(ch).clone(),
             });
         }
@@ -1401,19 +1564,19 @@ impl StreamEncoder {
         // common-window max for stereo).
         let max_common = if self.channels == 2 {
             out_l
-                .max_sfb_per_group
-                .max(out_r.as_ref().expect("stereo right").max_sfb_per_group)
+                .max_sfb_per_group()
+                .max(out_r.as_ref().expect("stereo right").max_sfb_per_group())
         } else {
-            out_l.max_sfb_per_group
+            out_l.max_sfb_per_group()
         };
         // --- Canonical grouped MS vectors (short blocks) ---
         // The pre-grouping `MsOutput` Ld lane is stale by C design on short
         // frames; the fresh values are the model's `GroupedOutput` vectors.
         // Move them out here so the MS decision borrows exactly what the
         // psychoacoustic model produced (no re-regroup, no `CalcLdData`).
-        let ms_grouped_l = take_grouped_ms(out_l.grouped.take(), 0, live[0].cnt)?;
-        let ms_grouped_r = match out_r.as_mut() {
-            Some(o) => take_grouped_ms(o.grouped.take(), 1, live[1].cnt)?,
+        let ms_grouped_l = out_l.take_grouped_ms(0, live[0].cnt)?;
+        let ms_grouped_r = match out_r {
+            Some(o) => o.take_grouped_ms(1, live[1].cnt)?,
             None => None,
         };
         Ok(FrontendOut {
