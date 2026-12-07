@@ -1,7 +1,7 @@
 # Stage 2 WP-A — D1–D3 Bounded Authorization Request (thin first deliverable: frozen baseline, payload accounting, non-FDK decoder, one traced failure path)
 
 **Date:** 2026-12-07
-**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED**
+**Lifecycle:** **DRAFT — OWNER DECISION REQUESTED; NOT AUTHORIZED** — **SUPERSEDED (7 December 2026): OD-28 GRANTED — see §6**
 **Public documentation baseline:** `main @ bd40d64` (PR #61 merge; the Stage 2 rev 2 plan is registered at this revision)
 **Production/default engine:** FPE (OD-12, 2 December 2026; unchanged by this request — **no production change**)
 **Precedent:** the bounded OD-4…OD-27 line (conversation-granted, recorded per the OD-4 precedent); structurally closest: the [Tier-B OD-26 request](TierB-OD26-authorization-request-2026-12-03.md) (bounded, test-only harness work with loud skip discipline and stop conditions). Like OD-26, this request is an authorization request, not an authorization record.
@@ -60,3 +60,30 @@ This request authorizes only the WP-A first deliverable. **WP-B requires a separ
 - A WP-A report registered under `docs/fpe/evidence/` with: exact commands, both commit SHAs and build/toolchain identity, fixture/input hashes, the D2-selected path, the PC-1/PC-2 control results, the comparison results as the three outcome classes per stream ("on this stream, under this protocol" — finite-corpus statements only), payload accounting tables, decoder disposition (D3), and limitations.
 - `docs/fpe/INDEX.md` and `STATUS.md` updated per the required update discipline; raw dumps/logs with a SHA-256 manifest archived in the private workbench (batch to be recorded).
 - The report makes no perceptual claim; a trace anomaly justifies diagnosis only (plan §4).
+
+## 6. Owner decision — OD-28 GRANTED (7 December 2026)
+
+**OD-28 was granted 7 December 2026 by explicit owner statement in the project
+conversation** (owner: Jeroen Steenvoorde; "I follow your recommendations", in
+response to the registered request — the same authority mechanism as
+OD-4…OD-27, recorded per the OD-4 precedent). **D1–D3 are granted with the
+request's recommended defaults:**
+
+- **D1 GRANTED** — the thin WP-A first deliverable per §1.1, and the
+two-maintainer-week discovery time-box clock starts at this grant.
+- **D2 GRANTED, default (a)** — the first trace instruments **late attack
+detection / audible pre-echo** (selection fixes only what the first trace
+  instruments; not a candidate commitment).
+- **D3 GRANTED, default (b)** — the non-FDK decoder requirement is
+**recorded-unmet** for the first deliverable: the FDK-lineage `aac-dec` check
+runs, every WP-A report marks the interoperability requirement unmet, and no
+interoperability claim is made; option (a) can be switched to later without a
+new authorization.
+
+Bounded by this request's §2 allowlist (measurement-only), §3 WP-B exclusion,
+§4 harness-readiness gate (PC-1/PC-2 before any real comparison) and stop
+conditions, and §5 evidence discipline. OD-28 is an implementation
+authorization only: it is **not acceptance**, closes no gate, makes no
+perceptual claim, does not modify OD-11, and does not authorize WP-B or any
+encoder-decision change. The request's §1–§5 text is retained verbatim above
+as the granted scope.
