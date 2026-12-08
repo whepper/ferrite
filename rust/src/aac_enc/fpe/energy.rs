@@ -156,7 +156,15 @@ pub(super) fn peak_exponent(peak: f64) -> i32 {
     // `ceil(log2(peak))`; an exact power of two takes its own integer step
     // (`f64::log2` of a power of two is exact in this range).
     let ceil = if ex.fract() == 0.0 { ex } else { ex.floor() + 1.0 };
-    (ceil as i32 + MDCT_SCALE_MARGIN).max(0)
+    // Decision record §4.4 order: clamp `ceil(log2(peak))`, **then** add the
+    // margin. The margin is a headroom step, so folding it in before the clamp
+    // would silently drop it on every element whose peak is below `1.0` — and
+    // that is exactly the regime where a band (or the spread chain, which
+    // amplifies by up to ~9x) reaches the fraction-domain full scale and
+    // saturates. Measured on `sweep-stereo f14`: without the margin the spread
+    // lane pins at `1.0` while the reference sits at `0.31`, i.e. the lane
+    // loses 19 % of its dynamic range.
+    (ceil as i32).max(0) + MDCT_SCALE_MARGIN
 }
 
 /// Band-sum headroom step of [`peak_exponent`] (see its derivation).
@@ -575,12 +583,12 @@ mod tests {
         assert_eq!(peak_exponent(0.0), 0);
         assert_eq!(peak_exponent(-0.0), 0);
         assert_eq!(peak_exponent(f64::NAN), 0);
-        // Sub-unity peaks clamp at the zero exponent; the margin is folded in
-        // before the clamp, so a peak below `0.5` reports 0.
-        assert_eq!(peak_exponent(0.25), 0);
-        assert_eq!(peak_exponent(0.5), 0);
+        // §4.4 order: clamp `ceil(log2(peak))`, then add the margin, so every
+        // sub-unity peak resolves to the margin step and never loses it.
+        assert_eq!(peak_exponent(0.25), 1);
+        assert_eq!(peak_exponent(0.5), 1);
         assert_eq!(peak_exponent(0.75), 1);
-        assert_eq!(peak_exponent(1.0e-9), 0);
+        assert_eq!(peak_exponent(1.0e-9), 1);
         // Unnormalized (raw MDCT domain) peaks carry the rule upward.
         assert_eq!(peak_exponent(1.0), 1);
         assert_eq!(peak_exponent(2.0), 2);

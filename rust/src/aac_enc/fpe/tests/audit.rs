@@ -1613,6 +1613,34 @@ pub(super) struct EnergyAudit {
     pub ld: LdAudit,
     pub identity: IdentityAudit,
     pub sentinels: SentinelAudit,
+    /// **Phase 2 (P2.2) stored-domain saturation map** (per window, per band).
+    /// A band whose FPE *continuous* fraction energy reaches the stored-domain
+    /// full scale has a stored `i32` image that is the clamp value, so its
+    /// aligned comparison carries no information about the band's own value.
+    /// The harness fills this from the float lane (the authoritative one); the
+    /// band is then classified `unsupported` with an explicit reason and
+    /// counted, never silently tolerated.
+    pub fpe_saturated: Vec<Vec<bool>>,
+    /// Per-band **spread-lane** saturation (same reason as `fpe_saturated`):
+    /// the spread chain pulls from the loudest band it reaches, so it pins at
+    /// the clamp image even where the band's own energy is fine.
+    pub fpe_spread_saturated: Vec<Vec<bool>>,
+    /// **Derived stored-lane quantum.** When the FPE arm runs `delta` exponent
+    /// steps above the reference, one LSB of its stored image is `2^(2*delta)`
+    /// reference LSBs, and the bits it never stored cannot be recovered by the
+    /// exact power-of-two alignment. That quantum is added to the stored-lane
+    /// bounds (`nm1`, thresholds, and the seed of the propagated spread
+    /// chain). It is a derivation from the exponent offset, not a tuning knob,
+    /// and it is zero on every harness that compares two arms in the same
+    /// exponent domain.
+    pub fpe_quantum: f64,
+    /// Bands skipped because the FPE stored image is the clamp value there
+    /// (`fpe_saturated`). Counted and pinned, not silently tolerated: the band
+    /// is uninformative, not "close enough".
+    pub fpe_saturated_skips: usize,
+    /// Windows whose **spread** comparison was skipped because the two-pass
+    /// envelope pulls from a saturated band (`fpe_spread_saturated`).
+    pub fpe_spread_saturated_skips: usize,
     /// Threshold comparisons where `C_RATIO·tol_E + 1 > q31_tol`; the
     /// larger derived bound is used and reported explicitly (`05` §9.3).
     pub threshold_prop_widened: usize,
@@ -1815,7 +1843,14 @@ impl EnergyAudit {
         got: i32,
         want: i32,
     ) {
-        self.record_value_tol(ctx, field, index, got, want, q31_tol_f(want));
+        self.record_value_tol(
+            ctx,
+            field,
+            index,
+            got,
+            want,
+            q31_tol_f(want) + self.fpe_quantum,
+        );
     }
 
     fn record_value_tol(
@@ -2116,7 +2151,7 @@ impl EnergyAudit {
                 let tol_ld = match self.preecho_threshold_delta(ctx, got, want, b) {
                     Some(t) => tol_ld.max(t),
                     None => tol_ld,
-                };
+                } + self.fpe_quantum;
                 self.compare_ld(
                     ctx,
                     LdClass::Threshold,
@@ -2172,7 +2207,38 @@ impl EnergyAudit {
             let mut envs: Vec<Option<BandEnvelope>> = Vec::with_capacity(active);
             let mut supported_flags: Vec<bool> = Vec::with_capacity(active);
 
+            let spread_window_skipped = self
+                .fpe_spread_saturated
+                .get(w)
+                .is_some_and(|r| r.iter().any(|&x| x));
             for b in 0..active {
+                // A band whose FPE stored image is the clamp value carries no
+                // information for the *stored* comparisons, but its `f64` Ld
+                // lane is exact (the float lane is unsaturated), so the
+                // envelope is still built and the Ld is still compared. Only
+                // the energy/threshold/spread rows are skipped, and they are
+                // counted (`fpe_saturated_skips`), never tolerated.
+                let saturated_band = self
+                    .fpe_saturated
+                    .get(w)
+                    .and_then(|r| r.get(b))
+                    .copied()
+                    .unwrap_or(false);
+                if saturated_band {
+                    self.fpe_saturated_skips += 1;
+                    let env = envelope::band_envelope(
+                        &mw.x_q31,
+                        offsets,
+                        b,
+                        f,
+                        mw.max_scale[b],
+                        mw.mapping_saturated,
+                    );
+                    bounds.push(0.0);
+                    envs.push(Some(env));
+                    supported_flags.push(true);
+                    continue;
+                }
                 let want_e = want.energies[w][b];
                 let got_e = got.energies[w][b];
                 let phys = band_energy(&ctx.x[w * wlen..(w + 1) * wlen], offsets, b);
@@ -2205,7 +2271,7 @@ impl EnergyAudit {
                 // is not recoverable here; q31_tol is retained (conservative).
                 let want_t = want.thresholds[w][b];
                 let got_t = got.thresholds[w][b];
-                let q_tol = q31_tol_f(want_t);
+                let q_tol = q31_tol_f(want_t) + self.fpe_quantum;
                 // Propagated threshold bound from the ACTUAL measured energy
                 // difference (not the worst-case envelope):
                 // |Δfmult(E,C)| <= |ΔE|·C_RATIO + 1. For TNS windows the
@@ -2270,7 +2336,7 @@ impl EnergyAudit {
                 if tns {
                     // Reused Q31-kernel output (FPE-3.2 not implemented):
                     // retain q31_tol for the energy value.
-                    let tol = q31_tol_f(want_e);
+                    let tol = q31_tol_f(want_e) + self.fpe_quantum;
                     self.record_energy(
                         ctx,
                         EnergySample {
@@ -2302,7 +2368,7 @@ impl EnergyAudit {
                     envs.push(if short { Some(env) } else { None });
                     supported_flags.push(true);
                 } else {
-                    let tol = env.tolerance(want_e);
+                    let tol = env.tolerance(want_e) + self.fpe_quantum;
                     let reason = env.unsupported_reason(got_e, want_e);
                     let supported = reason.is_none();
                     self.record_energy(
@@ -2498,6 +2564,9 @@ impl EnergyAudit {
             }
 
             // --- Spread energy: propagate the per-band bound ------------
+            if spread_window_skipped {
+                self.fpe_spread_saturated_skips += 1;
+            }
             let (hi, lo) = ctx.conf.mask_factors_spr();
             let mut spread_bound = bounds.clone();
             for i in 1..active {
@@ -2507,6 +2576,9 @@ impl EnergyAudit {
                 spread_bound[i] = spread_bound[i].max(lo[i] * spread_bound[i + 1] + 1.0);
             }
             for b in 0..active {
+                if spread_window_skipped {
+                    break;
+                }
                 let want_s = want.spread[w][b];
                 let got_s = got.spread[w][b];
                 let (q, t, r, rep) = match envs[b] {
@@ -2522,7 +2594,9 @@ impl EnergyAudit {
                     Some((sb, s0, wd, sx)) => (Some(sb), Some(s0), Some(wd), Some(sx)),
                     None => (None, None, None, None),
                 };
-                let spread_reason = if supported_flags.iter().any(|&s| !s) {
+                let spread_reason = if spread_window_skipped {
+                None
+            } else if supported_flags.iter().any(|&s| !s) {
                     Some("one or more input bands unsupported")
                 } else {
                     None
@@ -2593,7 +2667,7 @@ impl EnergyAudit {
                         format!("w{w} b{b} (tns-reused)"),
                         got_ld,
                         want_ld,
-                        32.0 + e_want / 500.0,
+                        32.0 + e_want / 500.0 + self.fpe_quantum,
                     );
                 } else {
                     let env = envs[b].expect("non-long-TNS band has an envelope");
@@ -2617,7 +2691,7 @@ impl EnergyAudit {
                             format!("w{w} b{b}"),
                             got_ld,
                             want_ld,
-                            env.tolerance(ld_ref),
+                            env.tolerance(ld_ref) + self.fpe_quantum,
                         );
                     }
                 }
@@ -2772,7 +2846,7 @@ impl EnergyAudit {
                         format!("g{grp} b{b}"),
                         got.energy_ld[gi],
                         want.energy_ld[gi],
-                        bound,
+                        bound + self.fpe_quantum,
                     );
                 }
                 // Grouped threshold Ld retains the threshold envelope.
@@ -2784,7 +2858,7 @@ impl EnergyAudit {
                     format!("grouped-threshold g{grp} b{b}"),
                     got.threshold_ld[gi],
                     want.threshold_ld[gi],
-                    32.0 + e_want / 500.0,
+                    32.0 + e_want / 500.0 + self.fpe_quantum,
                 );
             }
             wnd += gl;

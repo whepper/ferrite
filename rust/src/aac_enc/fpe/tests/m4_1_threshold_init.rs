@@ -348,7 +348,7 @@ fn stereo_long_frame(
         // aligned to this reference's exponent before comparison (an exact
         // power of two; see `process_pair_reuse_aligned`).
         let target = [ol_q.mdct_scale, or_q.as_ref().expect("q31 right").mdct_scale];
-        let (l, r, _, _, _) = crate::aac_enc::fpe::process_pair_reuse_aligned(
+        let aligned = crate::aac_enc::fpe::process_pair_reuse_aligned(
             &mut fpe_l,
             Some(&mut fpe_r),
             lin,
@@ -359,14 +359,14 @@ fn stereo_long_frame(
             ol_q.mdct_scale - ol_q.tns_shift,
             [ol_q.m_nm1, or_q.as_ref().expect("q31 right").m_nm1],
         );
-        (l, r)
+        (aligned.left, aligned.right.expect("stereo right output"))
     };
 
     (
         ol_q,
         or_q.expect("stereo right output"),
         ol_f,
-        or_f.expect("stereo right output"),
+        or_f,
     )
 }
 

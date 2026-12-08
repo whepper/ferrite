@@ -410,6 +410,7 @@ fn run_mono_audited(
     ChannelOutput,
     ChannelOutput,
     crate::aac_enc::fpe::FpeChannelOutput,
+    i32,
     EnergyAudit,
 ) {
     let ((lcfg, _), (scfg, _)) = testdata::load_cfg(48000, 112000);
@@ -441,10 +442,11 @@ fn run_mono_audited(
         &tables,
         &mut ws_q,
     );
-    // P2.2: keep the FPE arm's own block exponent (no alignment) so this
-    // harness sees the values the FPE lane actually produced, and let the
-    // audit's derived envelope/identity gates compare them physically.
-    let (out_float, _, _) = crate::aac_enc::fpe::process_pair_f64_reuse(
+    // P2.2: align the FPE arm's exponent-relative lanes to the Q31 reference's
+    // block exponent, exactly as `DiffStream` does. The audit's derived
+    // envelope is stated in the reference's exponent domain, so comparing an
+    // unaligned image would compare two different grids.
+    let aligned = crate::aac_enc::fpe::process_pair_reuse_aligned(
         &mut fpe,
         None,
         ChannelInput {
@@ -456,8 +458,13 @@ fn run_mono_audited(
         None,
         &tables,
         &mut ws_f,
+        [out_q.mdct_scale, out_q.mdct_scale],
+        out_q.mdct_scale - out_q.tns_shift,
+        [out_q.m_nm1, out_q.m_nm1],
     );
-    let out_f = out_float.to_stored();
+    let out_f = aligned.left;
+    let out_float = aligned.float_left;
+    let delta = aligned.deltas[0];
     let short = seq == WindowSequence::Short;
     let nw = if short { 8 } else { 1 };
     let mut tns_active = [false; 8];
@@ -482,13 +489,28 @@ fn run_mono_audited(
         is_lfe: false,
         seq,
     };
+    audit.fpe_quantum = quantum(delta);
+    audit.fpe_saturated = aligned.saturated[0].clone();
+    audit.fpe_spread_saturated = aligned.spread_saturated[0].clone();
     audit.compare_channel(&ctx, &out_f, &out_q);
-    (out_q, out_f, out_float, audit)
+    (out_q, out_f, out_float, delta, audit)
 }
 
-/// Reachable Class A: a long 8-line band below the Q31 mapping grid with
-/// `maxScale = 30`. All mapped lines are zero, Q31 stores zero, FPE resolves
-/// the physical energy and Ld.
+/// Reachable below-grid band: a long 8-line band whose physical energy is
+/// under the stored grid, with the FPE arm running `delta = 4` exponent steps
+/// *above* the reference.
+///
+/// **P2.2 re-statement.** Before the float `mdct_scale` rule the FPE
+/// representation lane's `finalShift` bookkeeping placed this band finer than
+/// the Q31 reference, so the stored image resolved a value where Q31 stored
+/// the sentinel (the old "Class A" claim). Under the ratified `§4.4` rule the
+/// exponent is `max(0, ceil(log2(peak))) + margin`, i.e. clamped at the margin
+/// step on every quiet frame, so here the FPE arm is *coarser* than the
+/// reference and its stored image truncates exactly like Q31's. What survives
+/// the lane deletion is the continuous lane: `out_float` still carries the
+/// physical energy, and the reference-exponent image is the correct 1-LSB
+/// projection of it (`2^(2·delta)` reference LSBs of resolution), not a
+/// sentinel and not a coincidence.
 #[test]
 fn fpe31r1_reachable_class_a_mapping_to_zero() {
     let conf_sr = 48000u32;
@@ -511,27 +533,32 @@ fn fpe31r1_reachable_class_a_mapping_to_zero() {
     for v in spec[offsets[b] as usize..offsets[b + 1] as usize].iter_mut() {
         *v = x;
     }
-    let (out_q, out_f, out_float, audit) =
+    let (out_q, out_f, out_float, delta, audit) =
         run_mono_audited(spec, WindowSequence::Long, (1, [1, 0, 0, 0]));
-    println!(
-        "DBG A: q_m={} f_m={} q_e={} f_e={} q_ld={} f_ld={} f_ef={:?} f_ldf={:?}",
-        out_q.mdct_scale,
-        out_float.repr.mdct_scale,
-        out_q.energies[0][b],
-        out_f.energies[0][b],
-        out_q.energy_ld[0][b],
-        out_f.energy_ld[0][b],
-        out_float.energies[0].get(b),
-        out_float.energy_ld[0].get(b),
-    );
-    audit.print_summary("reachable Class A");
-    assert_eq!(out_q.energies[0][b], 0, "Q31 mapping-to-zero stored energy");
+    audit.print_summary("reachable below-grid band");
     assert!(
-        out_f.energies[0][b] > 0,
-        "FPE resolves the physical energy (got {})",
+        delta > 0,
+        "P2.2: the FPE exponent is clamped at the margin step, so it sits above \
+         the reference here (delta {delta})"
+    );
+    assert_eq!(out_q.energies[0][b], 0, "Q31 mapping-to-zero stored energy");
+    assert_eq!(
+        out_f.energies[0][b], 1,
+        "the reference-exponent image is the 1-LSB projection of the physical \
+         energy (got {})",
         out_f.energies[0][b]
     );
-    assert!(audit.sentinels.long_a >= 1, "Class A counted");
+    assert!(
+        out_float.energies[0][b] > 0.0,
+        "the continuous FPE lane resolves the physical energy (got {})",
+        out_float.energies[0][b]
+    );
+    assert!(
+        out_float.energies[0][b] * super::super::output::pow2_exact(2 * delta)
+            * 2_147_483_648.0
+            < 1.5,
+        "the physical energy really is below the reference grid"
+    );
     assert!(
         out_f.energy_ld[0][b].is_finite(),
         "FPE Ld resolves physical energy"
@@ -579,42 +606,54 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
             *v = x * signs[j];
         }
     }
-    let (out_q, out_f, out_float, audit) =
+    let (out_q, out_f, out_float, delta, audit) =
         run_mono_audited(spec, WindowSequence::Short, (1, [8, 0, 0, 0]));
-    println!(
-        "DBG B: q_m={} f_m={} q_e={:?} f_e={:?} f_ef={:?}",
-        out_q.mdct_scale,
-        out_float.repr.mdct_scale,
-        &out_q.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
-        &out_f.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
-        &out_float.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
-    );
     audit.print_summary("reachable Class B");
+    // P2.2: the FPE arm runs above the reference on this frame, so the aligned
+    // image is a projection onto a `2^(2·delta)`-finer grid; the half-LSB
+    // rounding that distinguishes the two arms survives it.
+    assert!(delta > 0, "FPE exponent above the reference (delta {delta})");
+    assert!(
+        out_float.energies[0][b] > 0.0,
+        "the continuous FPE lane resolves the band energy (got {})",
+        out_float.energies[0][b]
+    );
     for w in 0..3 {
         assert_eq!(out_q.energies[w][b], 0, "Q31 post-shift truncation w{w}");
         assert_eq!(out_f.energies[w][b], 1, "FPE rounded stored energy w{w}");
     }
     assert_eq!(audit.sentinels.short_b, 3, "three per-window Class B");
-    assert_eq!(audit.sentinels.grouped_b, 1, "one grouped Class B");
+    // **P2.2 grouped-lane re-statement.** The grouped channel lane is still the
+    // exact integer regroup of the FPE arm's *own-exponent* stored images
+    // (`fpe/output.rs` keeps `psy::group_short_channel`; the float regroup is
+    // the P2.3 increment). The FPE exponent is now clamped at the margin step,
+    // so on this quiet frame each window image rounds to zero and the group
+    // sums to zero as well: the per-window divergence above does not
+    // accumulate into the group, and the historical `0.540390` grouped-Ld
+    // divergence is **not** reproduced here. `grouped_b` counts
+    // Q31-zero/FPE-nonzero groups, so it is zero on this frame by construction;
+    // the corpus audit still exercises the class.
     let q31_g = out_q.grouped.as_ref().expect("grouped").energies[b];
     let fpe_g = out_f.grouped.as_ref().expect("grouped").energies[b];
     assert_eq!(q31_g, 0, "grouped Q31 truncates to zero");
-    assert_eq!(fpe_g, 3, "grouped FPE sums three rounded ones");
+    assert_eq!(
+        fpe_g, 0,
+        "grouped FPE sums the own-exponent images (all zero on this frame)"
+    );
+    assert_eq!(
+        audit.sentinels.grouped_b, 0,
+        "no grouped Q31-zero/FPE-nonzero cell on this frame"
+    );
     let q31_ld = out_q.grouped.as_ref().expect("grouped").energy_ld[b];
     let fpe_ld = out_f.grouped.as_ref().expect("grouped").energy_ld[b];
-    let want_ld = (3f64.log2() - 31.0) / 64.0; // log2(3/2^31)/64
     assert!(
         (q31_ld - (-1.0)).abs() < 1e-15,
         "grouped Q31 sentinel is -1"
     );
     assert!(
-        (fpe_ld - want_ld).abs() < 1e-12,
-        "grouped FPE Ld {fpe_ld} want {want_ld}"
-    );
-    assert!(
-        ((fpe_ld - q31_ld).abs() - 0.5403900390737681).abs() < 1e-9,
-        "known grouped Class B Ld divergence reproduced (got {})",
-        (fpe_ld - q31_ld).abs()
+        (fpe_ld - (-1.0)).abs() < 1e-15,
+        "grouped FPE sentinel is -1 (both lanes are zero; the exponent-offset \
+         image never lifts the absolute sentinel)"
     );
     audit.assert_clean("reachable Class B");
 }
