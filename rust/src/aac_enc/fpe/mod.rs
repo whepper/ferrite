@@ -59,6 +59,9 @@ mod tests;
 
 use self::thresholds::FpePreEchoState;
 
+#[cfg(test)]
+pub(crate) use self::thresholds::ath_probe;
+
 pub(crate) use self::output::{stored_from_fraction, FpeChannelOutput, FpeMsOutput};
 use super::psy::{ChannelInput, PsyTables};
 #[cfg(test)]

@@ -383,7 +383,9 @@ pub(super) fn apply_pcm_floor_f(
         {
             if a > 0.0 {
                 probe_saw_ath = true;
-                ath_probe::record_band(probe_bands, i, (*t / 16.0).max(p * floor_scale), a);
+                let own = (*t / 16.0).max(p * floor_scale);
+                ath_probe::record_band(probe_bands, i, own, a);
+                ath_probe::record_floor_call(i, a > own);
             }
         }
         *t = (*t / 16.0).max(p * floor_scale).max(a);
@@ -536,6 +538,58 @@ pub(crate) mod ath_probe {
             }
             group_for(&mut d, active).windows += 1;
         });
+    }
+
+    /// Per-band binding tally for the **frame currently being analysed**:
+    /// `binds(band)` counts the visits on which the ATH was the binding floor,
+    /// `calls(band)` counts every visit. Consumed once per stereo M/S decision
+    /// ([`take_floor`]), so it always describes exactly the frame that decision
+    /// sees.
+    #[derive(Clone, Default)]
+    pub(crate) struct Floor {
+        binds: Vec<u16>,
+        calls: Vec<u16>,
+    }
+
+    impl Floor {
+        /// Visits to `band` (`0` when the band never reached the floor kernel).
+        pub(crate) fn calls(&self, band: usize) -> u16 {
+            self.calls.get(band).copied().unwrap_or(0)
+        }
+
+        /// Visits to `band` on which the ATH was the binding floor.
+        pub(crate) fn binds(&self, band: usize) -> u16 {
+            self.binds.get(band).copied().unwrap_or(0)
+        }
+    }
+
+    std::thread_local! {
+        static FRAME_FLOOR: RefCell<Floor> = const {
+            RefCell::new(Floor {
+                binds: Vec::new(),
+                calls: Vec::new(),
+            })
+        };
+    }
+
+    /// One visit to band `band` of the floor kernel with a non-zero ATH term.
+    pub(crate) fn record_floor_call(band: usize, bound: bool) {
+        FRAME_FLOOR.with(|f| {
+            let mut f = f.borrow_mut();
+            if f.calls.len() <= band {
+                f.calls.resize(band + 1, 0);
+                f.binds.resize(band + 1, 0);
+            }
+            f.calls[band] = f.calls[band].saturating_add(1);
+            if bound {
+                f.binds[band] = f.binds[band].saturating_add(1);
+            }
+        });
+    }
+
+    /// Take the frame's binding tally and reset it.
+    pub(crate) fn take_floor() -> Floor {
+        FRAME_FLOOR.with(|f| std::mem::take(&mut *f.borrow_mut()))
     }
 }
 

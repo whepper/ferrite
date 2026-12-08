@@ -1,0 +1,230 @@
+MSCELLS	content=p32-tonal-decorrelated	vbr=[2, 4, 6]	channels=2	rate=48000
+MSM	content=p32-tonal-decorrelated	vbr=2	arm=ath_off	bytes=21500	frames=119	kbps=67.8	mask=2552	ms_none=0	ms_some=118	ms_all=1	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=p32-tonal-decorrelated	vbr=2	arm=ath_on_shipped	bytes=24063	frames=119	kbps=75.8	mask=2943	ms_none=0	ms_some=112	ms_all=7	d_bytes_vs_ath_off=11.92	d_mask_vs_ath_off=15.32
+MSFLOOR	content=p32-tonal-decorrelated	vbr=2	floored_band_windows=2552	band_windows=8908	share_pct=28.6	layouts=2
+MSATTR	content=p32-tonal-decorrelated	vbr=2	arm=ath_on	bands=4422	pass1_ms=2921	mask_ms=2943	upgrade_bands=43	ms_all_frames=7	floored=1214	floored_pass1_ms=436	partial_floor=82	unfloored=3208	unfloored_pass1_ms=2485	window=57	window_pass1_ms=57	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=2	arm=ath_on	both_above=3894	gap_db_p10=-17.3	p50=8.0	p90=23.5	p99=52.7
+MSWIN	content=p32-tonal-decorrelated	vbr=2	arm=ath_on	floored_pass1_share_pct=35.9	unfloored_pass1_share_pct=77.5	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.8	p50=26.4	p90=46.2	max=72.4
+MSATTR	content=p32-tonal-decorrelated	vbr=2	arm=ath_off	bands=4422	pass1_ms=2574	mask_ms=2552	upgrade_bands=0	ms_all_frames=1	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=4422	unfloored_pass1_ms=2574	window=0	window_pass1_ms=0	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=2	arm=ath_off	both_above=4071	gap_db_p10=-29.4	p50=6.3	p90=23.1	p99=51.8
+MSWIN	content=p32-tonal-decorrelated	vbr=2	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=58.2	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=p32-tonal-decorrelated	vbr=2	frames=119	higher=87	lower=1	equal=31	gain_bands=392	loss_bands=1	mode_flips=6	identical_threshold_frames=0	floored_threshold_moves=1112	unfloored_threshold_moves=45	gain_same_mode=314	loss_same_mode=1	gain_mode_flip=78	loss_mode_flip=0
+MSFLIP	content=p32-tonal-decorrelated	vbr=2	to_ms=423	to_lr=76	to_ms_floored_common=412	to_ms_floored_onesided=1	to_ms_unfloored=10	to_lr_floored_common=76	to_lr_floored_onesided=0	to_lr_unfloored=0
+MSF0	content=p32-tonal-decorrelated	vbr=2	bands=37	pass1_ms_on=26	pass1_ms_off=27	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=p32-tonal-decorrelated	vbr=2	arm=floor_neutral	bytes=22924	frames=119	kbps=72.2	mask=3045	ms_none=0	ms_some=12	ms_all=107	d_bytes_vs_ath_off=6.62	d_mask_vs_ath_off=19.32	d_bytes_vs_shipped=-4.73
+MSM	content=p32-tonal-decorrelated	vbr=2	arm=floor_neutral_count	bytes=21052	frames=119	kbps=66.3	mask=2463	ms_none=0	ms_some=118	ms_all=1	d_bytes_vs_ath_off=-2.08	d_mask_vs_ath_off=-3.49	d_bytes_vs_shipped=-12.51
+MSM	content=p32-tonal-decorrelated	vbr=2	arm=floor_neutral_any	bytes=22642	frames=119	kbps=71.4	mask=2997	ms_none=0	ms_some=9	ms_all=110	d_bytes_vs_ath_off=5.31	d_mask_vs_ath_off=17.44	d_bytes_vs_shipped=-5.91
+MSM	content=p32-tonal-decorrelated	vbr=4	arm=ath_off	bytes=24622	frames=119	kbps=77.6	mask=2702	ms_none=0	ms_some=117	ms_all=2	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=p32-tonal-decorrelated	vbr=4	arm=ath_on_shipped	bytes=26909	frames=119	kbps=84.8	mask=3334	ms_none=0	ms_some=111	ms_all=8	d_bytes_vs_ath_off=9.29	d_mask_vs_ath_off=23.39
+MSFLOOR	content=p32-tonal-decorrelated	vbr=4	floored_band_windows=3314	band_windows=9868	share_pct=33.6	layouts=2
+MSATTR	content=p32-tonal-decorrelated	vbr=4	arm=ath_on	bands=4894	pass1_ms=3308	mask_ms=3334	upgrade_bands=51	ms_all_frames=8	floored=1547	floored_pass1_ms=730	partial_floor=167	unfloored=3347	unfloored_pass1_ms=2578	window=120	window_pass1_ms=120	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=4	arm=ath_on	both_above=4307	gap_db_p10=-15.6	p50=7.8	p90=22.4	p99=50.9
+MSWIN	content=p32-tonal-decorrelated	vbr=4	arm=ath_on	floored_pass1_share_pct=47.2	unfloored_pass1_share_pct=77.0	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=7.0	p50=23.4	p90=47.1	max=119.7
+MSATTR	content=p32-tonal-decorrelated	vbr=4	arm=ath_off	bands=4894	pass1_ms=2720	mask_ms=2702	upgrade_bands=8	ms_all_frames=2	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=4894	unfloored_pass1_ms=2720	window=0	window_pass1_ms=0	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=4	arm=ath_off	both_above=4543	gap_db_p10=-28.1	p50=3.5	p90=21.8	p99=50.8
+MSWIN	content=p32-tonal-decorrelated	vbr=4	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=55.6	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=p32-tonal-decorrelated	vbr=4	frames=119	higher=111	lower=0	equal=8	gain_bands=632	loss_bands=0	mode_flips=6	identical_threshold_frames=0	floored_threshold_moves=1446	unfloored_threshold_moves=79	gain_same_mode=539	loss_same_mode=0	gain_mode_flip=93	loss_mode_flip=0
+MSFLIP	content=p32-tonal-decorrelated	vbr=4	to_ms=663	to_lr=75	to_ms_floored_common=627	to_ms_floored_onesided=20	to_ms_unfloored=16	to_lr_floored_common=75	to_lr_floored_onesided=0	to_lr_unfloored=0
+MSF0	content=p32-tonal-decorrelated	vbr=4	bands=41	pass1_ms_on=30	pass1_ms_off=31	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=p32-tonal-decorrelated	vbr=4	arm=floor_neutral	bytes=25656	frames=119	kbps=80.8	mask=3082	ms_none=0	ms_some=22	ms_all=97	d_bytes_vs_ath_off=4.20	d_mask_vs_ath_off=14.06	d_bytes_vs_shipped=-4.66
+MSM	content=p32-tonal-decorrelated	vbr=4	arm=floor_neutral_count	bytes=24340	frames=119	kbps=76.7	mask=2552	ms_none=0	ms_some=118	ms_all=1	d_bytes_vs_ath_off=-1.15	d_mask_vs_ath_off=-5.55	d_bytes_vs_shipped=-9.55
+MSM	content=p32-tonal-decorrelated	vbr=4	arm=floor_neutral_any	bytes=25443	frames=119	kbps=80.2	mask=3050	ms_none=0	ms_some=9	ms_all=110	d_bytes_vs_ath_off=3.33	d_mask_vs_ath_off=12.88	d_bytes_vs_shipped=-5.45
+MSM	content=p32-tonal-decorrelated	vbr=6	arm=ath_off	bytes=28414	frames=119	kbps=89.5	mask=2726	ms_none=0	ms_some=118	ms_all=1	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=p32-tonal-decorrelated	vbr=6	arm=ath_on_shipped	bytes=29977	frames=119	kbps=94.5	mask=3691	ms_none=0	ms_some=116	ms_all=3	d_bytes_vs_ath_off=5.50	d_mask_vs_ath_off=35.40
+MSFLOOR	content=p32-tonal-decorrelated	vbr=6	floored_band_windows=4502	band_windows=11064	share_pct=40.7	layouts=2
+MSATTR	content=p32-tonal-decorrelated	vbr=6	arm=ath_on	bands=5484	pass1_ms=3705	mask_ms=3691	upgrade_bands=15	ms_all_frames=3	floored=2137	floored_pass1_ms=1122	partial_floor=167	unfloored=3347	unfloored_pass1_ms=2583	window=224	window_pass1_ms=224	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=6	arm=ath_on	both_above=4317	gap_db_p10=-15.6	p50=7.8	p90=22.4	p99=50.9
+MSWIN	content=p32-tonal-decorrelated	vbr=6	arm=ath_on	floored_pass1_share_pct=52.5	unfloored_pass1_share_pct=77.2	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=18.2	p90=43.5	max=119.7
+MSATTR	content=p32-tonal-decorrelated	vbr=6	arm=ath_off	bands=5484	pass1_ms=2757	mask_ms=2726	upgrade_bands=0	ms_all_frames=1	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=5484	unfloored_pass1_ms=2757	window=0	window_pass1_ms=0	unfloored_window=121	unfloored_window_pass1_ms=121
+MSGAP	content=p32-tonal-decorrelated	vbr=6	arm=ath_off	both_above=5132	gap_db_p10=-27.3	p50=-0.2	p90=21.1	p99=49.7
+MSWIN	content=p32-tonal-decorrelated	vbr=6	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=50.3	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=p32-tonal-decorrelated	vbr=6	frames=119	higher=117	lower=0	equal=2	gain_bands=965	loss_bands=0	mode_flips=2	identical_threshold_frames=0	floored_threshold_moves=2036	unfloored_threshold_moves=79	gain_same_mode=938	loss_same_mode=0	gain_mode_flip=27	loss_mode_flip=0
+MSFLIP	content=p32-tonal-decorrelated	vbr=6	to_ms=1046	to_lr=98	to_ms_floored_common=1009	to_ms_floored_onesided=20	to_ms_unfloored=17	to_lr_floored_common=98	to_lr_floored_onesided=0	to_lr_unfloored=0
+MSF0	content=p32-tonal-decorrelated	vbr=6	bands=46	pass1_ms_on=34	pass1_ms_off=36	floored=2	tied=2	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1 45:0.0:0.0:0.0:0.0:0:1
+MSM	content=p32-tonal-decorrelated	vbr=6	arm=floor_neutral	bytes=28423	frames=119	kbps=89.6	mask=3083	ms_none=0	ms_some=22	ms_all=97	d_bytes_vs_ath_off=0.03	d_mask_vs_ath_off=13.10	d_bytes_vs_shipped=-5.18
+MSM	content=p32-tonal-decorrelated	vbr=6	arm=floor_neutral_count	bytes=27208	frames=119	kbps=85.7	mask=2553	ms_none=0	ms_some=118	ms_all=1	d_bytes_vs_ath_off=-4.24	d_mask_vs_ath_off=-6.35	d_bytes_vs_shipped=-9.24
+MSM	content=p32-tonal-decorrelated	vbr=6	arm=floor_neutral_any	bytes=28150	frames=119	kbps=88.7	mask=3050	ms_none=0	ms_some=9	ms_all=110	d_bytes_vs_ath_off=-0.93	d_mask_vs_ath_off=11.89	d_bytes_vs_shipped=-6.09
+MSCELLS	content=m7-music	vbr=[2, 4, 6]	channels=2	rate=48000
+MSM	content=m7-music	vbr=2	arm=ath_off	bytes=113464	frames=471	kbps=90.3	mask=16824	ms_none=0	ms_some=74	ms_all=397	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=m7-music	vbr=2	arm=ath_on_shipped	bytes=111642	frames=471	kbps=88.9	mask=16847	ms_none=0	ms_some=72	ms_all=399	d_bytes_vs_ath_off=-1.61	d_mask_vs_ath_off=0.14
+MSFLOOR	content=m7-music	vbr=2	floored_band_windows=2842	band_windows=37914	share_pct=7.5	layouts=2
+MSATTR	content=m7-music	vbr=2	arm=ath_on	bands=17997	pass1_ms=15297	mask_ms=16847	upgrade_bands=1571	ms_all_frames=399	floored=814	floored_pass1_ms=694	partial_floor=475	unfloored=17183	unfloored_pass1_ms=14603	window=41	window_pass1_ms=41	unfloored_window=40	unfloored_window_pass1_ms=40
+MSGAP	content=m7-music	vbr=2	arm=ath_on	both_above=17149	gap_db_p10=-2.1	p50=11.9	p90=43.6	p99=66.2
+MSWIN	content=m7-music	vbr=2	arm=ath_on	floored_pass1_share_pct=85.3	unfloored_pass1_share_pct=85.0	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=29.5	p90=97.9	max=184.6
+MSATTR	content=m7-music	vbr=2	arm=ath_off	bands=17997	pass1_ms=15342	mask_ms=16824	upgrade_bands=1504	ms_all_frames=397	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=17997	unfloored_pass1_ms=15342	window=0	window_pass1_ms=0	unfloored_window=49	unfloored_window_pass1_ms=49
+MSGAP	content=m7-music	vbr=2	arm=ath_off	both_above=17437	gap_db_p10=-2.3	p50=11.9	p90=43.5	p99=66.3
+MSWIN	content=m7-music	vbr=2	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=85.2	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=m7-music	vbr=2	frames=471	higher=10	lower=6	equal=455	gain_bands=39	loss_bands=16	mode_flips=4	identical_threshold_frames=278	floored_threshold_moves=798	unfloored_threshold_moves=268	gain_same_mode=9	loss_same_mode=7	gain_mode_flip=30	loss_mode_flip=9
+MSFLIP	content=m7-music	vbr=2	to_ms=71	to_lr=116	to_ms_floored_common=46	to_ms_floored_onesided=0	to_ms_unfloored=25	to_lr_floored_common=104	to_lr_floored_onesided=0	to_lr_unfloored=12
+MSF0	content=m7-music	vbr=2	bands=37	pass1_ms_on=26	pass1_ms_off=27	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=m7-music	vbr=2	arm=floor_neutral	bytes=112960	frames=471	kbps=89.9	mask=16078	ms_none=0	ms_some=69	ms_all=402	d_bytes_vs_ath_off=-0.44	d_mask_vs_ath_off=-4.43	d_bytes_vs_shipped=1.18
+MSM	content=m7-music	vbr=2	arm=floor_neutral_count	bytes=113530	frames=471	kbps=90.4	mask=15856	ms_none=0	ms_some=140	ms_all=331	d_bytes_vs_ath_off=0.06	d_mask_vs_ath_off=-5.75	d_bytes_vs_shipped=1.69
+MSM	content=m7-music	vbr=2	arm=floor_neutral_any	bytes=112936	frames=471	kbps=89.9	mask=15668	ms_none=0	ms_some=64	ms_all=407	d_bytes_vs_ath_off=-0.47	d_mask_vs_ath_off=-6.87	d_bytes_vs_shipped=1.16
+MSM	content=m7-music	vbr=4	arm=ath_off	bytes=163270	frames=471	kbps=130.0	mask=18730	ms_none=0	ms_some=71	ms_all=400	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=m7-music	vbr=4	arm=ath_on_shipped	bytes=160474	frames=471	kbps=127.8	mask=18732	ms_none=0	ms_some=71	ms_all=400	d_bytes_vs_ath_off=-1.71	d_mask_vs_ath_off=0.01
+MSFLOOR	content=m7-music	vbr=4	floored_band_windows=4396	band_windows=41922	share_pct=10.5	layouts=2
+MSATTR	content=m7-music	vbr=4	arm=ath_on	bands=19761	pass1_ms=17185	mask_ms=18732	upgrade_bands=1572	ms_all_frames=400	floored=1448	floored_pass1_ms=1318	partial_floor=549	unfloored=18313	unfloored_pass1_ms=15867	window=53	window_pass1_ms=53	unfloored_window=35	unfloored_window_pass1_ms=35
+MSGAP	content=m7-music	vbr=4	arm=ath_on	both_above=18952	gap_db_p10=-1.0	p50=12.0	p90=41.7	p99=65.2
+MSWIN	content=m7-music	vbr=4	arm=ath_on	floored_pass1_share_pct=91.0	unfloored_pass1_share_pct=86.6	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=62.6	p90=108.3	max=184.6
+MSATTR	content=m7-music	vbr=4	arm=ath_off	bands=19761	pass1_ms=17196	mask_ms=18730	upgrade_bands=1560	ms_all_frames=400	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=19761	unfloored_pass1_ms=17196	window=0	window_pass1_ms=0	unfloored_window=51	unfloored_window_pass1_ms=51
+MSGAP	content=m7-music	vbr=4	arm=ath_off	both_above=19274	gap_db_p10=-1.1	p50=11.9	p90=41.5	p99=65.2
+MSWIN	content=m7-music	vbr=4	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=87.0	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=m7-music	vbr=4	frames=471	higher=8	lower=8	equal=455	gain_bands=41	loss_bands=39	mode_flips=6	identical_threshold_frames=176	floored_threshold_moves=1427	unfloored_threshold_moves=311	gain_same_mode=10	loss_same_mode=9	gain_mode_flip=31	loss_mode_flip=30
+MSFLIP	content=m7-music	vbr=4	to_ms=102	to_lr=113	to_ms_floored_common=76	to_ms_floored_onesided=0	to_ms_unfloored=26	to_lr_floored_common=102	to_lr_floored_onesided=0	to_lr_unfloored=11
+MSF0	content=m7-music	vbr=4	bands=41	pass1_ms_on=30	pass1_ms_off=31	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=m7-music	vbr=4	arm=floor_neutral	bytes=162494	frames=471	kbps=129.4	mask=17342	ms_none=0	ms_some=67	ms_all=404	d_bytes_vs_ath_off=-0.48	d_mask_vs_ath_off=-7.41	d_bytes_vs_shipped=1.26
+MSM	content=m7-music	vbr=4	arm=floor_neutral_count	bytes=163203	frames=471	kbps=129.9	mask=16997	ms_none=0	ms_some=162	ms_all=309	d_bytes_vs_ath_off=-0.04	d_mask_vs_ath_off=-9.25	d_bytes_vs_shipped=1.70
+MSM	content=m7-music	vbr=4	arm=floor_neutral_any	bytes=162592	frames=471	kbps=129.5	mask=16858	ms_none=0	ms_some=62	ms_all=409	d_bytes_vs_ath_off=-0.42	d_mask_vs_ath_off=-9.99	d_bytes_vs_shipped=1.32
+MSM	content=m7-music	vbr=6	arm=ath_off	bytes=261993	frames=471	kbps=208.6	mask=20842	ms_none=0	ms_some=91	ms_all=380	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=m7-music	vbr=6	arm=ath_on_shipped	bytes=243866	frames=471	kbps=194.2	mask=20910	ms_none=0	ms_some=83	ms_all=388	d_bytes_vs_ath_off=-6.92	d_mask_vs_ath_off=0.33
+MSFLOOR	content=m7-music	vbr=6	floored_band_windows=8490	band_windows=46812	share_pct=18.1	layouts=2
+MSATTR	content=m7-music	vbr=6	arm=ath_on	bands=21966	pass1_ms=19190	mask_ms=20910	upgrade_bands=1749	ms_all_frames=388	floored=3354	floored_pass1_ms=2906	partial_floor=591	unfloored=18612	unfloored_pass1_ms=16284	window=130	window_pass1_ms=130	unfloored_window=36	unfloored_window_pass1_ms=36
+MSGAP	content=m7-music	vbr=6	arm=ath_on	both_above=20605	gap_db_p10=-0.3	p50=12.0	p90=40.0	p99=64.2
+MSWIN	content=m7-music	vbr=6	arm=ath_on	floored_pass1_share_pct=86.6	unfloored_pass1_share_pct=87.5	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=43.3	p90=98.9	max=184.6
+MSATTR	content=m7-music	vbr=6	arm=ath_off	bands=21966	pass1_ms=19257	mask_ms=20842	upgrade_bands=1616	ms_all_frames=380	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=21966	unfloored_pass1_ms=19257	window=0	window_pass1_ms=0	unfloored_window=70	unfloored_window_pass1_ms=70
+MSGAP	content=m7-music	vbr=6	arm=ath_off	both_above=21334	gap_db_p10=-0.6	p50=11.7	p90=39.6	p99=64.1
+MSWIN	content=m7-music	vbr=6	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=87.7	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=100.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=m7-music	vbr=6	frames=471	higher=29	lower=18	equal=424	gain_bands=150	loss_bands=82	mode_flips=20	identical_threshold_frames=1	floored_threshold_moves=3334	unfloored_threshold_moves=338	gain_same_mode=18	loss_same_mode=26	gain_mode_flip=132	loss_mode_flip=56
+MSFLIP	content=m7-music	vbr=6	to_ms=232	to_lr=299	to_ms_floored_common=205	to_ms_floored_onesided=1	to_ms_unfloored=26	to_lr_floored_common=285	to_lr_floored_onesided=1	to_lr_unfloored=13
+MSF0	content=m7-music	vbr=6	bands=46	pass1_ms_on=34	pass1_ms_off=36	floored=2	tied=2	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1 45:0.0:0.0:0.0:0.0:0:1
+MSM	content=m7-music	vbr=6	arm=floor_neutral	bytes=250599	frames=471	kbps=199.5	mask=17740	ms_none=0	ms_some=69	ms_all=402	d_bytes_vs_ath_off=-4.35	d_mask_vs_ath_off=-14.88	d_bytes_vs_shipped=2.76
+MSM	content=m7-music	vbr=6	arm=floor_neutral_count	bytes=252021	frames=471	kbps=200.7	mask=16585	ms_none=0	ms_some=360	ms_all=111	d_bytes_vs_ath_off=-3.81	d_mask_vs_ath_off=-20.43	d_bytes_vs_shipped=3.34
+MSM	content=m7-music	vbr=6	arm=floor_neutral_any	bytes=251943	frames=471	kbps=200.6	mask=17213	ms_none=0	ms_some=64	ms_all=407	d_bytes_vs_ath_off=-3.84	d_mask_vs_ath_off=-17.41	d_bytes_vs_shipped=3.31
+MSCELLS	content=eroica	vbr=[2, 4, 6]	channels=2	rate=48000
+MSM	content=eroica	vbr=2	arm=ath_off	bytes=111676	frames=471	kbps=88.9	mask=17107	ms_none=0	ms_some=29	ms_all=442	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=eroica	vbr=2	arm=ath_on_shipped	bytes=111656	frames=471	kbps=88.9	mask=17142	ms_none=0	ms_some=26	ms_all=445	d_bytes_vs_ath_off=-0.02	d_mask_vs_ath_off=0.20
+MSFLOOR	content=eroica	vbr=2	floored_band_windows=907	band_windows=34956	share_pct=2.6	layouts=2
+MSATTR	content=eroica	vbr=2	arm=ath_on	bands=17446	pass1_ms=15180	mask_ms=17142	upgrade_bands=1983	ms_all_frames=445	floored=240	floored_pass1_ms=234	partial_floor=416	unfloored=17206	unfloored_pass1_ms=14946	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=2	arm=ath_on	both_above=17397	gap_db_p10=-2.0	p50=9.3	p90=16.8	p99=29.6
+MSWIN	content=eroica	vbr=2	arm=ath_on	floored_pass1_share_pct=97.5	unfloored_pass1_share_pct=86.9	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=83.9	p50=99.1	p90=110.8	max=145.6
+MSATTR	content=eroica	vbr=2	arm=ath_off	bands=17446	pass1_ms=15103	mask_ms=17107	upgrade_bands=2026	ms_all_frames=442	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=17446	unfloored_pass1_ms=15103	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=2	arm=ath_off	both_above=17397	gap_db_p10=-2.2	p50=9.2	p90=16.8	p99=29.5
+MSWIN	content=eroica	vbr=2	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=86.6	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=eroica	vbr=2	frames=471	higher=9	lower=1	equal=461	gain_bands=44	loss_bands=9	mode_flips=5	identical_threshold_frames=180	floored_threshold_moves=227	unfloored_threshold_moves=280	gain_same_mode=8	loss_same_mode=0	gain_mode_flip=36	loss_mode_flip=9
+MSFLIP	content=eroica	vbr=2	to_ms=88	to_lr=11	to_ms_floored_common=15	to_ms_floored_onesided=6	to_ms_unfloored=67	to_lr_floored_common=1	to_lr_floored_onesided=1	to_lr_unfloored=9
+MSF0	content=eroica	vbr=2	bands=37	pass1_ms_on=26	pass1_ms_off=27	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=eroica	vbr=2	arm=floor_neutral	bytes=111597	frames=471	kbps=88.9	mask=16902	ms_none=0	ms_some=26	ms_all=445	d_bytes_vs_ath_off=-0.07	d_mask_vs_ath_off=-1.20	d_bytes_vs_shipped=-0.05
+MSM	content=eroica	vbr=2	arm=floor_neutral_count	bytes=111648	frames=471	kbps=88.9	mask=16820	ms_none=0	ms_some=38	ms_all=433	d_bytes_vs_ath_off=-0.03	d_mask_vs_ath_off=-1.68	d_bytes_vs_shipped=-0.01
+MSM	content=eroica	vbr=2	arm=floor_neutral_any	bytes=111393	frames=471	kbps=88.7	mask=16522	ms_none=0	ms_some=23	ms_all=448	d_bytes_vs_ath_off=-0.25	d_mask_vs_ath_off=-3.42	d_bytes_vs_shipped=-0.24
+MSM	content=eroica	vbr=4	arm=ath_off	bytes=156684	frames=471	kbps=124.7	mask=18446	ms_none=0	ms_some=80	ms_all=391	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=eroica	vbr=4	arm=ath_on_shipped	bytes=156526	frames=471	kbps=124.6	mask=18788	ms_none=0	ms_some=49	ms_all=422	d_bytes_vs_ath_off=-0.10	d_mask_vs_ath_off=1.85
+MSFLOOR	content=eroica	vbr=4	floored_band_windows=2997	band_windows=38732	share_pct=7.7	layouts=2
+MSATTR	content=eroica	vbr=4	arm=ath_on	bands=19326	pass1_ms=16809	mask_ms=18788	upgrade_bands=2004	ms_all_frames=422	floored=1044	floored_pass1_ms=1037	partial_floor=888	unfloored=18282	unfloored_pass1_ms=15772	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=4	arm=ath_on	both_above=19277	gap_db_p10=-2.0	p50=9.3	p90=16.3	p99=29.1
+MSWIN	content=eroica	vbr=4	arm=ath_on	floored_pass1_share_pct=99.3	unfloored_pass1_share_pct=86.3	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=66.8	p50=86.5	p90=102.0	max=145.6
+MSATTR	content=eroica	vbr=4	arm=ath_off	bands=19326	pass1_ms=16513	mask_ms=18446	upgrade_bands=1959	ms_all_frames=391	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=19326	unfloored_pass1_ms=16513	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=4	arm=ath_off	both_above=19277	gap_db_p10=-2.8	p50=8.9	p90=16.3	p99=29.0
+MSWIN	content=eroica	vbr=4	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=85.4	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=eroica	vbr=4	frames=471	higher=57	lower=2	equal=412	gain_bands=352	loss_bands=10	mode_flips=33	identical_threshold_frames=48	floored_threshold_moves=1025	unfloored_threshold_moves=671	gain_same_mode=45	loss_same_mode=1	gain_mode_flip=307	loss_mode_flip=9
+MSFLIP	content=eroica	vbr=4	to_ms=317	to_lr=21	to_ms_floored_common=115	to_ms_floored_onesided=19	to_ms_unfloored=183	to_lr_floored_common=1	to_lr_floored_onesided=0	to_lr_unfloored=20
+MSF0	content=eroica	vbr=4	bands=41	pass1_ms_on=30	pass1_ms_off=31	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=eroica	vbr=4	arm=floor_neutral	bytes=155281	frames=471	kbps=123.6	mask=17744	ms_none=0	ms_some=49	ms_all=422	d_bytes_vs_ath_off=-0.90	d_mask_vs_ath_off=-3.81	d_bytes_vs_shipped=-0.80
+MSM	content=eroica	vbr=4	arm=floor_neutral_count	bytes=156599	frames=471	kbps=124.7	mask=17036	ms_none=0	ms_some=166	ms_all=305	d_bytes_vs_ath_off=-0.05	d_mask_vs_ath_off=-7.64	d_bytes_vs_shipped=0.05
+MSM	content=eroica	vbr=4	arm=floor_neutral_any	bytes=154544	frames=471	kbps=123.0	mask=17045	ms_none=0	ms_some=31	ms_all=440	d_bytes_vs_ath_off=-1.37	d_mask_vs_ath_off=-7.60	d_bytes_vs_shipped=-1.27
+MSM	content=eroica	vbr=6	arm=ath_off	bytes=232601	frames=471	kbps=185.2	mask=19719	ms_none=0	ms_some=155	ms_all=316	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=eroica	vbr=6	arm=ath_on_shipped	bytes=219374	frames=471	kbps=174.7	mask=20698	ms_none=0	ms_some=92	ms_all=379	d_bytes_vs_ath_off=-5.69	d_mask_vs_ath_off=4.96
+MSFLOOR	content=eroica	vbr=6	floored_band_windows=7598	band_windows=43448	share_pct=17.5	layouts=2
+MSATTR	content=eroica	vbr=6	arm=ath_on	bands=21676	pass1_ms=18712	mask_ms=20698	upgrade_bands=2015	ms_all_frames=379	floored=3297	floored_pass1_ms=2847	partial_floor=975	unfloored=18379	unfloored_pass1_ms=15865	window=313	window_pass1_ms=313	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=6	arm=ath_on	both_above=20665	gap_db_p10=-1.5	p50=9.5	p90=15.9	p99=28.5
+MSWIN	content=eroica	vbr=6	arm=ath_on	floored_pass1_share_pct=86.4	unfloored_pass1_share_pct=86.3	window_pass1_share_pct=100.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=38.3	p90=93.1	max=145.6
+MSATTR	content=eroica	vbr=6	arm=ath_off	bands=21676	pass1_ms=18231	mask_ms=19719	upgrade_bands=1519	ms_all_frames=316	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=21676	unfloored_pass1_ms=18231	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=eroica	vbr=6	arm=ath_off	both_above=21626	gap_db_p10=-3.3	p50=8.4	p90=15.6	p99=28.3
+MSWIN	content=eroica	vbr=6	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=84.1	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=eroica	vbr=6	frames=471	higher=129	lower=27	equal=315	gain_bands=1127	loss_bands=148	mode_flips=93	identical_threshold_frames=0	floored_threshold_moves=3278	unfloored_threshold_moves=761	gain_same_mode=226	loss_same_mode=12	gain_mode_flip=901	loss_mode_flip=136
+MSFLIP	content=eroica	vbr=6	to_ms=825	to_lr=344	to_ms_floored_common=562	to_ms_floored_onesided=30	to_ms_unfloored=233	to_lr_floored_common=324	to_lr_floored_onesided=0	to_lr_unfloored=20
+MSF0	content=eroica	vbr=6	bands=46	pass1_ms_on=34	pass1_ms_off=36	floored=2	tied=2	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1 45:0.0:0.0:0.0:0.0:0:1
+MSM	content=eroica	vbr=6	arm=floor_neutral	bytes=217389	frames=471	kbps=173.1	mask=17823	ms_none=0	ms_some=51	ms_all=420	d_bytes_vs_ath_off=-6.54	d_mask_vs_ath_off=-9.62	d_bytes_vs_shipped=-0.90
+MSM	content=eroica	vbr=6	arm=floor_neutral_count	bytes=220960	frames=471	kbps=175.9	mask=15916	ms_none=0	ms_some=436	ms_all=35	d_bytes_vs_ath_off=-5.00	d_mask_vs_ath_off=-19.29	d_bytes_vs_shipped=0.72
+MSM	content=eroica	vbr=6	arm=floor_neutral_any	bytes=217898	frames=471	kbps=173.5	mask=17057	ms_none=0	ms_some=31	ms_all=440	d_bytes_vs_ath_off=-6.32	d_mask_vs_ath_off=-13.50	d_bytes_vs_shipped=-0.67
+MSCELLS	content=speech-clean	vbr=[2, 4, 6]	channels=2	rate=48000
+MSM	content=speech-clean	vbr=2	arm=ath_off	bytes=75807	frames=471	kbps=60.4	mask=17581	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-clean	vbr=2	arm=ath_on_shipped	bytes=64513	frames=471	kbps=51.4	mask=17581	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-14.90	d_mask_vs_ath_off=0.00
+MSFLOOR	content=speech-clean	vbr=2	floored_band_windows=6290	band_windows=37098	share_pct=17.0	layouts=2
+MSATTR	content=speech-clean	vbr=2	arm=ath_on	bands=17845	pass1_ms=16726	mask_ms=17581	upgrade_bands=855	ms_all_frames=471	floored=2808	floored_pass1_ms=2088	partial_floor=156	unfloored=15037	unfloored_pass1_ms=14638	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=2	arm=ath_on	both_above=15294	gap_db_p10=27.8	p50=54.6	p90=65.2	p99=89.1
+MSWIN	content=speech-clean	vbr=2	arm=ath_on	floored_pass1_share_pct=74.4	unfloored_pass1_share_pct=97.3	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=66.5	max=127.9
+MSATTR	content=speech-clean	vbr=2	arm=ath_off	bands=17845	pass1_ms=17267	mask_ms=17581	upgrade_bands=314	ms_all_frames=471	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=17845	unfloored_pass1_ms=17267	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=2	arm=ath_off	both_above=16894	gap_db_p10=12.6	p50=54.5	p90=64.2	p99=87.7
+MSWIN	content=speech-clean	vbr=2	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=96.8	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-clean	vbr=2	frames=471	higher=0	lower=0	equal=471	gain_bands=0	loss_bands=0	mode_flips=0	identical_threshold_frames=70	floored_threshold_moves=2747	unfloored_threshold_moves=247	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=0	loss_mode_flip=0
+MSFLIP	content=speech-clean	vbr=2	to_ms=159	to_lr=700	to_ms_floored_common=154	to_ms_floored_onesided=0	to_ms_unfloored=5	to_lr_floored_common=673	to_lr_floored_onesided=0	to_lr_unfloored=27
+MSF0	content=speech-clean	vbr=2	bands=37	pass1_ms_on=35	pass1_ms_off=35	floored=0	tied=0	window=0	window_ms=0	bands_detail=
+MSM	content=speech-clean	vbr=2	arm=floor_neutral	bytes=66631	frames=471	kbps=53.1	mask=14773	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-12.10	d_mask_vs_ath_off=-15.97	d_bytes_vs_shipped=3.28
+MSM	content=speech-clean	vbr=2	arm=floor_neutral_count	bytes=67087	frames=471	kbps=53.4	mask=14773	ms_none=0	ms_some=98	ms_all=373	d_bytes_vs_ath_off=-11.50	d_mask_vs_ath_off=-15.97	d_bytes_vs_shipped=3.99
+MSM	content=speech-clean	vbr=2	arm=floor_neutral_any	bytes=66631	frames=471	kbps=53.1	mask=14617	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-12.10	d_mask_vs_ath_off=-16.86	d_bytes_vs_shipped=3.28
+MSM	content=speech-clean	vbr=4	arm=ath_off	bytes=98202	frames=471	kbps=78.2	mask=19398	ms_none=0	ms_some=7	ms_all=464	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-clean	vbr=4	arm=ath_on_shipped	bytes=77885	frames=471	kbps=62.0	mask=19417	ms_none=0	ms_some=5	ms_all=466	d_bytes_vs_ath_off=-20.69	d_mask_vs_ath_off=0.10
+MSFLOOR	content=speech-clean	vbr=4	floored_band_windows=9518	band_windows=41042	share_pct=23.2	layouts=2
+MSATTR	content=speech-clean	vbr=4	arm=ath_on	bands=19641	pass1_ms=18226	mask_ms=19417	upgrade_bands=1191	ms_all_frames=466	floored=4322	floored_pass1_ms=3229	partial_floor=172	unfloored=15319	unfloored_pass1_ms=14997	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=4	arm=ath_on	both_above=15889	gap_db_p10=20.7	p50=54.6	p90=64.9	p99=89.6
+MSWIN	content=speech-clean	vbr=4	arm=ath_on	floored_pass1_share_pct=74.7	unfloored_pass1_share_pct=97.9	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=48.3	max=127.9
+MSATTR	content=speech-clean	vbr=4	arm=ath_off	bands=19641	pass1_ms=19228	mask_ms=19398	upgrade_bands=170	ms_all_frames=464	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=19641	unfloored_pass1_ms=19228	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=4	arm=ath_off	both_above=18984	gap_db_p10=9.0	p50=54.2	p90=63.2	p99=87.7
+MSWIN	content=speech-clean	vbr=4	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=97.9	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-clean	vbr=4	frames=471	higher=6	lower=4	equal=461	gain_bands=58	loss_bands=39	mode_flips=10	identical_threshold_frames=63	floored_threshold_moves=4219	unfloored_threshold_moves=269	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=58	loss_mode_flip=39
+MSFLIP	content=speech-clean	vbr=4	to_ms=81	to_lr=1083	to_ms_floored_common=76	to_ms_floored_onesided=0	to_ms_unfloored=5	to_lr_floored_common=1048	to_lr_floored_onesided=0	to_lr_unfloored=35
+MSF0	content=speech-clean	vbr=4	bands=41	pass1_ms_on=32	pass1_ms_off=32	floored=0	tied=0	window=0	window_ms=0	bands_detail=
+MSM	content=speech-clean	vbr=4	arm=floor_neutral	bytes=80836	frames=471	kbps=64.4	mask=15134	ms_none=0	ms_some=1	ms_all=470	d_bytes_vs_ath_off=-17.68	d_mask_vs_ath_off=-21.98	d_bytes_vs_shipped=3.79
+MSM	content=speech-clean	vbr=4	arm=floor_neutral_count	bytes=82628	frames=471	kbps=65.8	mask=15102	ms_none=0	ms_some=348	ms_all=123	d_bytes_vs_ath_off=-15.86	d_mask_vs_ath_off=-22.15	d_bytes_vs_shipped=6.09
+MSM	content=speech-clean	vbr=4	arm=floor_neutral_any	bytes=80836	frames=471	kbps=64.4	mask=14962	ms_none=0	ms_some=1	ms_all=470	d_bytes_vs_ath_off=-17.68	d_mask_vs_ath_off=-22.87	d_bytes_vs_shipped=3.79
+MSM	content=speech-clean	vbr=6	arm=ath_off	bytes=125487	frames=471	kbps=99.9	mask=21656	ms_none=0	ms_some=11	ms_all=460	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-clean	vbr=6	arm=ath_on_shipped	bytes=100142	frames=471	kbps=79.7	mask=21686	ms_none=0	ms_some=11	ms_all=460	d_bytes_vs_ath_off=-20.20	d_mask_vs_ath_off=0.14
+MSFLOOR	content=speech-clean	vbr=6	floored_band_windows=13922	band_windows=45884	share_pct=30.3	layouts=2
+MSATTR	content=speech-clean	vbr=6	arm=ath_on	bands=21886	pass1_ms=19764	mask_ms=21686	upgrade_bands=1922	ms_all_frames=460	floored=6436	floored_pass1_ms=4544	partial_floor=172	unfloored=15450	unfloored_pass1_ms=15220	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=6	arm=ath_on	both_above=16189	gap_db_p10=16.2	p50=54.5	p90=64.6	p99=89.4
+MSWIN	content=speech-clean	vbr=6	arm=ath_on	floored_pass1_share_pct=70.6	unfloored_pass1_share_pct=98.5	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=25.9	max=127.9
+MSATTR	content=speech-clean	vbr=6	arm=ath_off	bands=21886	pass1_ms=21495	mask_ms=21656	upgrade_bands=161	ms_all_frames=460	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=21886	unfloored_pass1_ms=21495	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-clean	vbr=6	arm=ath_off	both_above=21205	gap_db_p10=7.9	p50=53.9	p90=61.8	p99=86.4
+MSWIN	content=speech-clean	vbr=6	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=98.2	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-clean	vbr=6	frames=471	higher=10	lower=10	equal=451	gain_bands=133	loss_bands=103	mode_flips=20	identical_threshold_frames=28	floored_threshold_moves=6326	unfloored_threshold_moves=269	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=133	loss_mode_flip=103
+MSFLIP	content=speech-clean	vbr=6	to_ms=117	to_lr=1848	to_ms_floored_common=112	to_ms_floored_onesided=0	to_ms_unfloored=5	to_lr_floored_common=1817	to_lr_floored_onesided=0	to_lr_unfloored=31
+MSF0	content=speech-clean	vbr=6	bands=46	pass1_ms_on=37	pass1_ms_off=37	floored=3	tied=0	window=0	window_ms=0	bands_detail=43:89.1:44.5:103.9:51.9:1:1 44:72.8:36.4:103.2:51.6:1:1 45:48.0:24.0:93.4:46.7:1:1
+MSM	content=speech-clean	vbr=6	arm=floor_neutral	bytes=104421	frames=471	kbps=83.1	mask=15353	ms_none=0	ms_some=1	ms_all=470	d_bytes_vs_ath_off=-16.79	d_mask_vs_ath_off=-29.11	d_bytes_vs_shipped=4.27
+MSM	content=speech-clean	vbr=6	arm=floor_neutral_count	bytes=106656	frames=471	kbps=84.9	mask=15246	ms_none=0	ms_some=390	ms_all=81	d_bytes_vs_ath_off=-15.01	d_mask_vs_ath_off=-29.60	d_bytes_vs_shipped=6.50
+MSM	content=speech-clean	vbr=6	arm=floor_neutral_any	bytes=105245	frames=471	kbps=83.8	mask=15181	ms_none=0	ms_some=1	ms_all=470	d_bytes_vs_ath_off=-16.13	d_mask_vs_ath_off=-29.90	d_bytes_vs_shipped=5.10
+MSCELLS	content=speech-pauses	vbr=[2, 4, 6]	channels=2	rate=48000
+MSM	content=speech-pauses	vbr=2	arm=ath_off	bytes=75611	frames=471	kbps=60.2	mask=17528	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-pauses	vbr=2	arm=ath_on_shipped	bytes=65521	frames=471	kbps=52.2	mask=17528	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-13.34	d_mask_vs_ath_off=0.00
+MSFLOOR	content=speech-pauses	vbr=2	floored_band_windows=5778	band_windows=36792	share_pct=15.7	layouts=2
+MSATTR	content=speech-pauses	vbr=2	arm=ath_on	bands=17788	pass1_ms=16613	mask_ms=17528	upgrade_bands=936	ms_all_frames=471	floored=2611	floored_pass1_ms=1779	partial_floor=144	unfloored=15177	unfloored_pass1_ms=14834	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=2	arm=ath_on	both_above=15355	gap_db_p10=34.1	p50=54.8	p90=62.4	p99=84.1
+MSWIN	content=speech-pauses	vbr=2	arm=ath_on	floored_pass1_share_pct=68.1	unfloored_pass1_share_pct=97.7	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=62.2	max=123.5
+MSATTR	content=speech-pauses	vbr=2	arm=ath_off	bands=17788	pass1_ms=17198	mask_ms=17528	upgrade_bands=352	ms_all_frames=471	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=17788	unfloored_pass1_ms=17198	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=2	arm=ath_off	both_above=16810	gap_db_p10=12.8	p50=54.7	p90=61.8	p99=83.6
+MSWIN	content=speech-pauses	vbr=2	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=96.7	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-pauses	vbr=2	frames=471	higher=0	lower=0	equal=471	gain_bands=0	loss_bands=0	mode_flips=0	identical_threshold_frames=38	floored_threshold_moves=2556	unfloored_threshold_moves=196	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=0	loss_mode_flip=0
+MSFLIP	content=speech-pauses	vbr=2	to_ms=203	to_lr=788	to_ms_floored_common=191	to_ms_floored_onesided=0	to_ms_unfloored=12	to_lr_floored_common=764	to_lr_floored_onesided=0	to_lr_unfloored=24
+MSF0	content=speech-pauses	vbr=2	bands=37	pass1_ms_on=26	pass1_ms_off=27	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=speech-pauses	vbr=2	arm=floor_neutral	bytes=67298	frames=471	kbps=53.6	mask=14917	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-10.99	d_mask_vs_ath_off=-14.90	d_bytes_vs_shipped=2.71
+MSM	content=speech-pauses	vbr=2	arm=floor_neutral_count	bytes=67719	frames=471	kbps=53.9	mask=14916	ms_none=0	ms_some=91	ms_all=380	d_bytes_vs_ath_off=-10.44	d_mask_vs_ath_off=-14.90	d_bytes_vs_shipped=3.35
+MSM	content=speech-pauses	vbr=2	arm=floor_neutral_any	bytes=67298	frames=471	kbps=53.6	mask=14773	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-10.99	d_mask_vs_ath_off=-15.72	d_bytes_vs_shipped=2.71
+MSM	content=speech-pauses	vbr=4	arm=ath_off	bytes=96904	frames=471	kbps=77.2	mask=19239	ms_none=0	ms_some=18	ms_all=453	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-pauses	vbr=4	arm=ath_on_shipped	bytes=80495	frames=471	kbps=64.1	mask=19408	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-16.93	d_mask_vs_ath_off=0.88
+MSFLOOR	content=speech-pauses	vbr=4	floored_band_windows=8750	band_windows=40712	share_pct=21.5	layouts=2
+MSATTR	content=speech-pauses	vbr=4	arm=ath_on	bands=19596	pass1_ms=18144	mask_ms=19408	upgrade_bands=1289	ms_all_frames=471	floored=3997	floored_pass1_ms=2811	partial_floor=176	unfloored=15599	unfloored_pass1_ms=15333	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=4	arm=ath_on	both_above=16091	gap_db_p10=14.2	p50=54.7	p90=62.0	p99=83.3
+MSWIN	content=speech-pauses	vbr=4	arm=ath_on	floored_pass1_share_pct=70.3	unfloored_pass1_share_pct=98.3	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=31.1	max=118.2
+MSATTR	content=speech-pauses	vbr=4	arm=ath_off	bands=19596	pass1_ms=19049	mask_ms=19239	upgrade_bands=216	ms_all_frames=453	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=19596	unfloored_pass1_ms=19049	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=4	arm=ath_off	both_above=18793	gap_db_p10=9.9	p50=54.4	p90=60.9	p99=82.0
+MSWIN	content=speech-pauses	vbr=4	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=97.2	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-pauses	vbr=4	frames=471	higher=18	lower=0	equal=453	gain_bands=169	loss_bands=0	mode_flips=18	identical_threshold_frames=38	floored_threshold_moves=3920	unfloored_threshold_moves=228	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=169	loss_mode_flip=0
+MSFLIP	content=speech-pauses	vbr=4	to_ms=195	to_lr=1100	to_ms_floored_common=189	to_ms_floored_onesided=0	to_ms_unfloored=6	to_lr_floored_common=1074	to_lr_floored_onesided=0	to_lr_unfloored=26
+MSF0	content=speech-pauses	vbr=4	bands=41	pass1_ms_on=30	pass1_ms_off=31	floored=1	tied=1	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1
+MSM	content=speech-pauses	vbr=4	arm=floor_neutral	bytes=83251	frames=471	kbps=66.3	mask=15411	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-14.09	d_mask_vs_ath_off=-19.90	d_bytes_vs_shipped=3.42
+MSM	content=speech-pauses	vbr=4	arm=floor_neutral_count	bytes=84933	frames=471	kbps=67.6	mask=15374	ms_none=0	ms_some=325	ms_all=146	d_bytes_vs_ath_off=-12.35	d_mask_vs_ath_off=-20.09	d_bytes_vs_shipped=5.51
+MSM	content=speech-pauses	vbr=4	arm=floor_neutral_any	bytes=83251	frames=471	kbps=66.3	mask=15235	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-14.09	d_mask_vs_ath_off=-20.81	d_bytes_vs_shipped=3.42
+MSM	content=speech-pauses	vbr=6	arm=ath_off	bytes=124456	frames=471	kbps=99.1	mask=21325	ms_none=0	ms_some=31	ms_all=440	d_bytes_vs_ath_off=0.00	d_mask_vs_ath_off=0.00
+MSM	content=speech-pauses	vbr=6	arm=ath_on_shipped	bytes=103071	frames=471	kbps=82.1	mask=21684	ms_none=0	ms_some=6	ms_all=465	d_bytes_vs_ath_off=-17.18	d_mask_vs_ath_off=1.68
+MSFLOOR	content=speech-pauses	vbr=6	floored_band_windows=12902	band_windows=45536	share_pct=28.3	layouts=2
+MSATTR	content=speech-pauses	vbr=6	arm=ath_on	bands=21856	pass1_ms=19730	mask_ms=21684	upgrade_bands=1983	ms_all_frames=465	floored=5994	floored_pass1_ms=4059	partial_floor=180	unfloored=15862	unfloored_pass1_ms=15671	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=6	arm=ath_on	both_above=16564	gap_db_p10=12.6	p50=54.6	p90=61.7	p99=83.3
+MSWIN	content=speech-pauses	vbr=6	arm=ath_on	floored_pass1_share_pct=67.7	unfloored_pass1_share_pct=98.8	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=17.6	max=118.2
+MSATTR	content=speech-pauses	vbr=6	arm=ath_off	bands=21856	pass1_ms=21202	mask_ms=21325	upgrade_bands=154	ms_all_frames=440	floored=0	floored_pass1_ms=0	partial_floor=0	unfloored=21856	unfloored_pass1_ms=21202	window=0	window_pass1_ms=0	unfloored_window=0	unfloored_window_pass1_ms=0
+MSGAP	content=speech-pauses	vbr=6	arm=ath_off	both_above=20939	gap_db_p10=8.6	p50=54.2	p90=59.8	p99=81.2
+MSWIN	content=speech-pauses	vbr=6	arm=ath_off	floored_pass1_share_pct=0.0	unfloored_pass1_share_pct=97.0	window_pass1_share_pct=0.0	unfloored_window_pass1_share_pct=0.0	floored_lr_excess_db_p10=0.0	p50=0.0	p90=0.0	max=0.0
+MSA	content=speech-pauses	vbr=6	frames=471	higher=31	lower=6	equal=434	gain_bands=414	loss_bands=55	mode_flips=37	identical_threshold_frames=25	floored_threshold_moves=5916	unfloored_threshold_moves=231	gain_same_mode=0	loss_same_mode=0	gain_mode_flip=414	loss_mode_flip=55
+MSFLIP	content=speech-pauses	vbr=6	to_ms=303	to_lr=1775	to_ms_floored_common=297	to_ms_floored_onesided=0	to_ms_unfloored=6	to_lr_floored_common=1748	to_lr_floored_onesided=0	to_lr_unfloored=27
+MSF0	content=speech-pauses	vbr=6	bands=46	pass1_ms_on=34	pass1_ms_off=36	floored=2	tied=2	window=0	window_ms=0	bands_detail=0:0.0:0.0:0.0:0.0:0:1 45:0.0:0.0:0.0:0.0:0:1
+MSM	content=speech-pauses	vbr=6	arm=floor_neutral	bytes=107080	frames=471	kbps=85.3	mask=15746	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-13.96	d_mask_vs_ath_off=-26.16	d_bytes_vs_shipped=3.89
+MSM	content=speech-pauses	vbr=6	arm=floor_neutral_count	bytes=109133	frames=471	kbps=86.9	mask=15665	ms_none=0	ms_some=353	ms_all=118	d_bytes_vs_ath_off=-12.31	d_mask_vs_ath_off=-26.54	d_bytes_vs_shipped=5.88
+MSM	content=speech-pauses	vbr=6	arm=floor_neutral_any	bytes=107613	frames=471	kbps=85.7	mask=15566	ms_none=0	ms_some=0	ms_all=471	d_bytes_vs_ath_off=-13.53	d_mask_vs_ath_off=-27.01	d_bytes_vs_shipped=4.41
