@@ -108,7 +108,7 @@ production effect.
 | FPE bitrate, 15-material corpus aggregate | **≤ +0.5 %** | **measured, PASS — +0.1317 %** (§5) |
 | Allocations vs `main` | no regression | **measured, PASS — +3 calls, +0.0005 %** over 3 761 frames (§7) |
 | Decode cleanliness / ADTS validity | zero new failures, no sync or length regressions | **measured, PASS** — 15/15 `r21b_p0b` FPE streams and 26/26 convertible `aac-convert` fixtures decode in the independent FDK reference (§6) |
-| ViSQOL MOS-LQO vs `main` | report if `visqol` is available | **NOT AVAILABLE — no `visqol` binary and no `visqol` Python package in this environment.** Per the owner's instruction, **no SNR/segmental-SNR substitute is reported** (§8) |
+| ViSQOL MOS-LQO vs `main` | report if `visqol` is available | **MEASURED, PASS — worst ΔMOS-LQO = 0.00164** on a 0–4.7321 scale, no fixture regresses beyond −0.00045, and three of four also use fewer bits (§8). Same metric (identical-pair ceiling **4.73210** vs the protocol's 4.7321), but the binary is a third-party prebuilt rather than a Bazel build, so §8.1 discloses the provenance and upstream's conformance suite could **not** be run |
 
 ## 4. Re-recorded values — governed `r21b_p0b` gates (`is_ms.rs`)
 
@@ -292,19 +292,105 @@ spectrum later stages see, and with it the `Vec` growth pattern of already-exist
 increment allocates per window or per band, so the PR #93 discipline — `FpeScratch`, `ms_out_pool`, `recycle_ms()`
 — is intact.
 
-## 8. What is not measured here, and why
+## 8. Perceptual measurement (ViSQOL MOS-LQO)
 
-**ViSQOL MOS-LQO is not measured: `visqol` is not available in this environment** (no `visqol` binary on `PATH`, no
-`visqol` Python package, and no Bazel/bazelisk or package manager to build `google/visqol` from source). Per the
-owner's explicit instruction — *"ViSQOL MOS-LQO if `visqol` is available in the environment (do not substitute SNR
-if ViSQOL is absent)"* — **no SNR, segmental-SNR, or LSD surrogate is reported.** Where the environment does provide
-ViSQOL, the protocol is the one committed under
-[`evidence/Phase3-perceptual-visqol-matrix-2026-12-08.md`](../evidence/Phase3-perceptual-visqol-matrix-2026-12-08.md).
-**No perceptual claim is made by this record.** The bitrate envelope of §5 and the `on → off` activation direction
-are statement about *bits* and *decisions*, not about quality.
+**History:** this section originally read *"ViSQOL MOS-LQO is not measured: `visqol` is not available in this
+environment"*, and per the owner's instruction *"ViSQOL MOS-LQO if `visqol` is available (do not substitute SNR if
+ViSQOL is absent)"* no SNR, segmental-SNR, or LSD surrogate was reported in its place. **ViSQOL has since been made
+available in this environment and the measurement has now been taken**, so the substitution rule is satisfied rather
+than bypassed. The prior statement is retained here because the numbers below are the first perceptual measurement of
+this increment and the reader should know what changed.
 
-Independent decode validity is measured (neither arm's output is decoded by anything in this repository; both checks
-use the independently built FDK reference decoder from `whepper/fdk-aac-reference`, `aac-dec`):
+### 8.1 Toolchain and binary provenance — stated up front
+
+The metric is Google's ViSQOL C++ core, but **not** a build made in this environment. That difference is a
+*provenance* difference, and it is disclosed rather than glossed:
+
+| Component | Provenance |
+|---|---|
+| ViSQOL C++ core | prebuilt `visqol_lib_py_linux_py312.so`, 10 260 304 B, SHA-256 `40cbfb17…a0944fee`, shipped by the `pyvisqol` 0.0.2 wheel as a pybind11 binding and downloaded at first import from the **ModelScope hub** (`pengzhendong/visqol`), a third-party upload — **not** a Bazel build of `google/visqol` |
+| SVR quality model | `model/libsvm_nu_svr_model.txt`, 138 117 B, SHA-256 `1e8246ed33bf36dc5c859351f7110f2cd31f98661989715c0fcf974ec48d3e2e`, fetched from **`google/visqol` at the protocol's pinned commit `aeb3559fa982b9c40f4d6251c1086ba7ad34cd11`** |
+| Sample-rate / mode | audio mode, 48 kHz, `use_speech_scoring = false` — the same configuration as the Phase-3 matrix |
+
+**What validates it, and what does not.** Upstream's own conformance suite (`bazel test -c opt //:conformance_test`,
+the check behind the Phase-3 record's "conformance 333") **could not be run** — there is no Bazel or JDK in this
+environment. What *was* verified:
+
+1. **The protocol's ceiling, exactly.** An identical reference/degraded pair scores **4.73210**, against the
+   Phase-3 record's stated audio-mode SVR ceiling of **4.7321**. A different build or a wrong model would not
+   reproduce that number.
+2. **Determinism across processes**: the same pair scored in two separate processes returns bit-identical values.
+3. **The mono rule, against upstream source** (§8.2).
+4. **The priming-delay figure, against the protocol** (§8.2).
+
+So the *metric* is the same metric. The residual risk is that a third-party build could in principle differ from the
+OSS build in ways the ceiling check would not expose; that risk cannot be retired inside this sandbox, and the
+Phase-3 record's binary (SHA-256 `f778e9e0…0809cd`) remains the authoritative build. **If a perceptual acceptance
+decision is to rest on these numbers, re-score with the Phase-3 binary.** That is *not* an env-var swap: the
+committed harness talks to the C++ core through the pybind module, so a CLI build needs `measure()` re-pointed at
+`visqol --batch_input_csv`. Only the model (`P24_VISQOL_MODEL`), encoder/decoder binaries and every scratch path are
+env-overridable.
+
+### 8.2 Method parity with the Phase-3 matrix
+
+| Aspect | Phase-3 matrix | This measurement |
+|---|---|---|
+| Mode / rate | audio, 48 kHz | same |
+| SVR model | `libsvm_nu_svr_model.txt` from the same tree | same file, pinned commit |
+| Stereo → mono | ViSQOL CLI → `MiscAudio::LoadAsMono` → `MiscAudio::ToMono` | librosa `mono=True` |
+| Mono rule | **mean of all channels** (`ToMono` sums channels then divides by `NumCols`) | **verified bit-identical** to the same mean (`max abs diff = 0.0`) |
+| Priming delay | trimmed explicitly; `471×1024−1744 = 480 560` vs 480 000 frames → **560** | **560 frames on all 8 streams**, same figure |
+| Alignment | harness trim, then ViSQOL `GloballyAlign` | same (trim, then `GloballyAlign` inside `Measure`) |
+| Corpus | 6 items × 4 lanes × VBR 2/4/6 | **4 in-repo fixtures × 2 arms, VBR-6** |
+
+The mono question mattered: averaging channels and taking channel 0 differ by up to **0.2503** in amplitude on
+`m7-music-stereo-48k`, so an unverified choice would have produced incomparable numbers. `MiscAudio::ToMono` in
+`google/visqol` at the pinned commit sums every channel and divides by the channel count; `librosa.load(mono=True)`
+was checked to be exactly that operation, so the two harnesses reduce stereo the same way.
+
+**This is not a reproduction of the Phase-3 values, and should not be read as one:** the Phase-3 baseline is
+`main @ c39839b` (PR #97) and these arms are `main @ 50cf462` (PR #100, i.e. after P2.2/P2.3) versus the P2.4 branch,
+so the FPE lane differs by three increments. For orientation only: Phase-3's `fpe-dflt` VBR-6 MOS-LQO was
+4.69117 / 4.72442 / 4.71981 / 4.50939 for music / speech-clean / speech-pauses / eroica at 243 866 / 100 142 /
+103 071 / 219 374 bytes, against 4.67225 / 4.71934 / 4.71569 / 4.46932 at 236 971 / 98 283 / 100 419 / 211 920 bytes
+here — the same band and ordering, with the bitrate reduction P2.2/P2.3 delivered and a small music MOS give-back.
+
+### 8.3 Results — `main` (#100) vs P2.4, VBR-6, FPE default
+
+Reference is the in-repo 48 kHz stereo fixture; degraded is `aac-dec` output with the priming delay removed.
+
+| Fixture | main MOS-LQO | P2.4 MOS-LQO | Δ | ADTS bytes main → P2.4 | Δ bits |
+|---|---|---|---|---|---|
+| `m7-music-stereo` | 4.67225 | 4.67180 | **−0.00045** | 236 971 → 236 939 | −0.014 % |
+| `m7-speech-clean-stereo` | 4.71934 | 4.71992 | **+0.00058** | 98 283 → 98 072 | −0.215 % |
+| `m7-speech-pauses-stereo` | 4.71569 | 4.71733 | **+0.00164** | 100 419 → 100 250 | −0.168 % |
+| `m8-music-eroica-stereo` | 4.46932 | 4.46932 | **0.00000** | 211 920 → 211 920 | 0.000 % |
+
+### 8.4 Interpretation, and the limits of it
+
+* **Worst case is ΔMOS-LQO = +0.00164** (`speech-pauses`), i.e. three orders of magnitude below the scale
+  (0–4.7321) and far below any difference a listening test would resolve. **No fixture regresses** beyond
+  −0.00045.
+* **The movement has no systematic direction** — one negative, two positive, one exactly zero — which is what a
+  decision-flip change with net `on → off` activation would look like if it were perceptually neutral.
+* `m8-music-eroica-stereo` scores **identically with identical byte counts**, consistent with P2.4 leaving that
+  stream unchanged (its `aac_bench_wav` hash is unchanged between the arms); this is the expected result, not a
+  suspicious rounding.
+* **Three of four fixtures also use slightly fewer bits**, so the small positive MOS cells are not bought with
+  bitrate.
+
+**What this does not license.** Four fixtures at one VBR is not a quality claim about the encoder. It is evidence that
+P2.4's 18.06 % window-level TNS decision flip did **not** produce a measurable perceptual penalty on the music and
+speech classes at VBR-6 — which is exactly the question the `±3.0 %` per-material bitrate breach of §5 raised. The
+per-material bitrate envelope remains breached and unaccepted; this measurement speaks to quality, not to that band.
+
+Reproduced by [`evidence/p2.4/p24_visqol_ab.py`](../evidence/p2.4/p24_visqol_ab.py) (idempotent; `P24_VISQOL_MODEL`,
+`P24_CONV_MAIN`, `P24_CONV_BRANCH`, `P24_DEC`, `P24_REPO`, `P24_WORK` override every path).
+
+### 8.5 Independent decode validity
+
+Neither arm's output is decoded by anything in this repository; both checks use the independently built FDK
+reference decoder from `whepper/fdk-aac-reference`, `aac-dec`:
 
 | Set | Streams | Result |
 |---|---|---|
@@ -355,7 +441,10 @@ digest nor the twelve moved `f_hash` values can be derived on the Linux sandbox 
 | Licensing | `bash rust/tools/check-licensing.sh` | exit 0 |
 | Whitespace | `git diff --check` | clean |
 | Lint | `cargo clippy --locked --all-targets` | **457 warnings, 0 errors** — `main` measures 458, so **net −1**, no new warning class |
-| Independent decode | §8 | 15/15 + 26/26 |
+| Independent decode | §8.5 | 15/15 + 26/26 |
+| ViSQOL MOS-LQO (audio mode, 48 kHz) | §8.3 | **measured** — worst ΔMOS-LQO +0.00164, no regression beyond −0.00045 |
+| ViSQOL install validation | §8.1 | identical-pair ceiling **4.73210** (= protocol 4.7321); deterministic across processes; mono rule verified against upstream `MiscAudio::ToMono`; priming trim **560** frames (= protocol) |
+| ViSQOL conformance suite | — | **NOT RUN** (no Bazel/JDK); provenance caveat disclosed in §8.1 |
 
 ## 11. Changes in this record
 
@@ -368,6 +457,7 @@ digest nor the twelve moved `f_hash` values can be derived on the Linux sandbox 
 - `rust/src/aac_enc/fpe/tests/probe_envelope.rs` — §6.2.
 - `rust/src/aac_enc/fpe/tests/trace.rs` — §6.3.
 - `rust/convert/tests/batch.rs` — §6.4.
+- `docs/fpe/evidence/p2.4/p24_visqol_ab.py` — the committed, idempotent ViSQOL A/B harness behind §8.3.
 - `docs/fpe/INDEX.md`, `docs/fpe/STATUS.md` — registration.
 - `docs/fpe/evidence/p2.4/P2.4-implementation-report-2026-12-14.md` — §5/§6/§7 updated from "withheld" to the
   OD-36 disposition.
