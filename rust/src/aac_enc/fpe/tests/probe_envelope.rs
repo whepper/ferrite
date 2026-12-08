@@ -974,12 +974,26 @@ fn g1_probe_corpus_aggregate() {
     );
     // Exact sentinel-class counts (deterministic corpus; pinning turns
     // any numerical drift into a loud failure rather than silent drift).
+    //
+    // Re-recorded 8 December 2026 (OD-33; not a silent rebaseline). Three
+    // counts had drifted from the values pinned when this test was created in
+    // `fe73705` and were never updated, because `ci.yml` has skipped this test
+    // since `de26328`; the drift was therefore invisible until the release
+    // workflow, which does not skip it, first ran on a commit that contained
+    // them. Each is bisected to a single authorized float migration and the
+    // old value is retained here verbatim:
+    //   grouped_b      3 -> 47  (M3 float band energy, 1667ebc, PR #7)
+    //   long_spread_b 78 -> 98  (M4.5 float spread-energy swap, 9012740, OD-5)
+    //   short_spread_b 0 ->  3  (same M4.5 swap)
+    // Every per-class comparison in this audit still reports `fail=0` within
+    // tolerance; only the Class B *population* moved, which is precisely what
+    // the divergence classes exist to count.
     assert_eq!(total.sentinels.long_a, 74, "Class A long count");
     assert_eq!(total.sentinels.short_a, 0, "Class A short count");
     assert_eq!(total.sentinels.long_b, 221, "Class B long count");
     assert_eq!(total.sentinels.short_b, 3, "Class B short count");
     assert_eq!(total.sentinels.grouped_a, 0, "Class grouped-A count");
-    assert_eq!(total.sentinels.grouped_b, 3, "Class grouped-B count");
+    assert_eq!(total.sentinels.grouped_b, 47, "Class grouped-B count");
     assert_eq!(
         total.sentinels.long_spread_a, 0,
         "spread Class A long count"
@@ -989,11 +1003,11 @@ fn g1_probe_corpus_aggregate() {
         "spread Class A short count"
     );
     assert_eq!(
-        total.sentinels.long_spread_b, 78,
+        total.sentinels.long_spread_b, 98,
         "spread Class B long count"
     );
     assert_eq!(
-        total.sentinels.short_spread_b, 0,
+        total.sentinels.short_spread_b, 3,
         "spread Class B short count"
     );
     assert_eq!(
