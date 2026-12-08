@@ -242,7 +242,7 @@ aac-convert --format adts "music/" "converted-adts/"
 | `--no-recursive` | Convert only files directly inside the input directory. |
 | `--dry-run` | Preview the planned conversions without writing files or decoding audio. |
 | `--skip-existing` | Skip destinations that already exist, enabling safe reruns. |
-| `--jobs N` | Process at most `N` files concurrently. Default: available logical CPUs. `--jobs 1` is strictly sequential. |
+| `--jobs N` | Convert independent batch inputs using up to `N` worker threads. Default: available logical CPUs. `--jobs 1` disables parallel execution. Batch only; a single input file remains sequential. |
 | `--no-tags` | Omit user metadata, cover art and loudness tags from M4A. Encoder identification is retained. |
 | `--cover-art embedded` | Embed selected cover art (the default). |
 | `--cover-art external` | Write `cover.jpg`/`cover.png`/`cover.webp` beside each album's audio instead of embedding. |
@@ -303,16 +303,28 @@ These are informational; ignored entries never count as conversion failures.
 
 ### Parallel conversion
 
-Batch mode processes independent files with a bounded worker pool. By default
-the limit is the number of available logical CPUs; `--jobs N` selects a
-different limit, and `--jobs 1` restores strictly sequential processing. The
-effective count is shown in the `batch:` header line.
+Batch mode processes independent files with a bounded pool of worker threads.
+By default the limit is the number of available logical CPUs; `--jobs N`
+selects a different limit, and `--jobs 1` disables parallel execution. The
+effective count is shown in the `batch:` header line. `--jobs` is a batch-only
+option: a single input file always converts sequentially, and `--jobs` with a
+file input is a usage error.
 
 Preparation and encoding are separate stages: album artwork discovery and album
 loudness analysis finish before any audio is encoded, and each stage
-reuses the same `--jobs` limit. At most `N` files are therefore in flight at
-once. Each worker has its own decoder, encoder, metadata state and temporary
+reuses the same `--jobs` limit. Each stage runs its files on a private worker
+pool that exists only for that stage. At most `N` files are therefore in flight
+at once. Each worker has its own decoder, encoder, metadata state and temporary
 output file, so files cannot share or corrupt each other's encoder state.
+
+Parallelism is file-level only. Nothing inside a single conversion is
+parallelized: frames, channels, bands and the psychoacoustic engines stay in
+their single-threaded, bit-exact form. The worker count therefore never changes
+any file's output bytes, its metadata, or the AAC payload. Result lines and the
+final summary stay in plan order for every `--jobs` value; only the completion
+order of live progress and the wall-clock time change. A file that fails is
+reported on its own and does not stop other files, and the batch exit status is
+the same as it would be sequentially.
 
 Some work is intentionally coordinated rather than parallel:
 

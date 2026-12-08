@@ -93,10 +93,16 @@ converts only top-level files (last of the two flags wins). --dry-run prints
 the plan without writing anything. --skip-existing skips destinations that
 already exist instead of failing on them; it never overwrites anything.
 --no-tags omits user metadata from M4A output (accepted for ADTS as a no-op).
---jobs N limits preparation and encoding to N concurrent files (default:
-available logical CPUs; 1 is strictly sequential). -v/--verbose adds per-file
-detail, including why entries were ignored; -q/--quiet prints only the final
-summary (conflicts with --verbose).
+-v/--verbose adds per-file detail, including why entries were ignored;
+-q/--quiet prints only the final summary (conflicts with --verbose).
+
+Batch workers:
+  --jobs <N>    Convert independent batch inputs using up to N worker threads.
+                1 disables parallel execution. Batch use only; a single input
+                remains sequential. Default: available logical CPUs, as
+                reported in the batch header line. Result lines, summary order
+                and output bytes are identical for every N; only completion
+                order and wall-clock time change.
 
 Cover art (M4A with tags):
   --cover-art embedded   Embed selected artwork in the M4A (default)

@@ -56,6 +56,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `symphonia` (+ `symphonia-bundle-flac`, `symphonia-common`, `symphonia-core`, `symphonia-metadata`; FLAC features only) | 0.6.1 | `MPL-2.0` | `LICENSE` in each crate |
 | `shiguredo_mp4` | 2026.5.0 | `Apache-2.0` | `LICENSE` |
 | `ebur128` (direct; R128 loudness analysis) | 0.1.11 | `MIT` | `LICENSE` |
+| `rayon` (direct; batch worker pool only) | 1.12.0 | `MIT OR Apache-2.0` | `LICENSE-MIT`, `LICENSE-APACHE` |
 
 ## Transitive dependencies (linked)
 
@@ -65,6 +66,9 @@ must be assessed separately through Via Licensing or the patent owners.
 | `bitflags` | 2.13.2 | `MIT OR Apache-2.0` |
 | `bitflags` | 1.3.2 (via `ebur128`) | `MIT/Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
 | `bytemuck` | 1.25.2 | `Zlib OR Apache-2.0 OR MIT` (texts: `LICENSE-ZLIB`, `LICENSE-APACHE`, `LICENSE-MIT`) |
+| `crossbeam-deque` (via `rayon-core`) | 0.8.8 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
+| `crossbeam-epoch` (via `rayon-core`) | 0.9.21 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
+| `crossbeam-utils` (via `rayon-core`) | 0.8.23 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
 | `dasp_frame` (via `ebur128`) | 0.11.0 | `MIT OR Apache-2.0` |
 | `dasp_sample` (via `ebur128`) | 0.11.0 | `MIT OR Apache-2.0` |
 | `either` | 1.19.0 | `MIT OR Apache-2.0` |
@@ -74,6 +78,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `num-complex` | 0.4.6 | `MIT OR Apache-2.0` |
 | `num-traits` | 0.2.19 | `MIT OR Apache-2.0` |
 | `paste` (proc-macro) | 1.0.15 | `MIT OR Apache-2.0` |
+| `rayon-core` (via `rayon`) | 1.13.0 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
 | `regex-lite` | 0.1.9 | `MIT OR Apache-2.0` |
 | `smallvec` | 1.16.3 | `MIT OR Apache-2.0` |
 | `zerocopy` | 0.8.63 | `BSD-2-Clause OR Apache-2.0 OR MIT` |

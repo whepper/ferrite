@@ -14,9 +14,12 @@
 //! sub-stage uses at most [`BatchOptions::jobs`] workers and finishes before the
 //! next begins. Only then does conversion run, again with at most the same
 //! number of workers. The stages never overlap, so the global worker limit is
-//! never exceeded even though every stage reuses it. Per-file results are
-//! always collected in plan order; only progress events may arrive in
-//! completion order.
+//! never exceeded even though every stage reuses it. Each stage executes its
+//! work items on a private `rayon` thread pool built for that stage and dropped
+//! when it ends (never `rayon`'s global pool), and every item stays a whole
+//! file conversion: no frame, band, or channel work is parallelized. Per-file
+//! results are always collected in plan order; only progress events may arrive
+//! in completion order.
 //!
 //! - Traversal is recursive by default; directory symlinks are never followed;
 //!   symlinked files whose target is a regular file are accepted; hidden files
@@ -44,14 +47,15 @@
 //! - Each file converts through the existing temporary-file and atomic
 //!   hard-link publication path, so no partial output can remain and a
 //!   concurrent winner is never replaced.
-//! - Independent files are prepared and encoded by a bounded worker pool of
-//!   [`BatchOptions::jobs`] threads (default: available logical CPUs; `1`
-//!   restores strictly sequential execution). Every worker owns its decoder,
-//!   encoder, metadata state, and temporary file, so no mutable encoder state
-//!   is shared. Memory remains bounded per worker by the same streaming
-//!   profile as single-file conversion. Artwork adds at most one image (up
-//!   to the 16 MiB cover limit) per in-flight worker for embedding, plus
-//!   small per-album metadata; no per-album image bytes are retained in RAM.
+//! - Independent files are prepared and encoded by a bounded `rayon` worker
+//!   pool of [`BatchOptions::jobs`] threads (default: available logical CPUs;
+//!   `1` restores strictly sequential execution). Every worker owns its
+//!   decoder, encoder, metadata state, and temporary file, so no mutable
+//!   encoder state is shared. Memory remains bounded per worker by the same
+//!   streaming profile as single-file conversion. Artwork adds at most one
+//!   image (up to the 16 MiB cover limit) per in-flight worker for embedding,
+//!   plus small per-album metadata; no per-album image bytes are retained in
+//!   RAM.
 //!   Embedded fallback covers are spilled to a temp staging directory (one
 //!   file per album, on disk, removed on completion) and reloaded on demand.
 //! - M4A runs with tags add one streaming loudness pre-pass over source PCM

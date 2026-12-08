@@ -41,6 +41,9 @@ ebur128 = "=0.1.11"
 symphonia = { version = "0.6.1", default-features = false, features = ["flac"] }
 # Pinned to the M7.5 feasibility-spike selection; zero dependencies, Apache-2.0.
 shiguredo_mp4 = "=2026.5.0"
+# M9.1 batch worker pool: file-level parallelism only, one file per worker.
+# MIT OR Apache-2.0. See docs/aac-convert-m9.1-parallel-batch-design.md.
+rayon = "1.12.0"
 
 [[bin]]
 name = "aac-convert"

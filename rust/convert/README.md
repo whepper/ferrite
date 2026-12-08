@@ -176,10 +176,13 @@ not embed it and writes `cover.jpg` or `cover.png` beside the audio, and `both`
 does both. External files are never overwritten. Cover-art modes have no effect
 on ADTS output or when `--no-tags` is active; see Cover art.
 
-`--jobs N` limits directory batch preparation and encoding to `N` concurrent
-files. It defaults to the number of available logical CPUs; `--jobs 1` is
-strictly sequential. It is a batch-only option and is a usage error for a
-single-file input.
+`--jobs <N>` converts independent batch inputs using up to `N` worker threads.
+`--jobs 1` disables parallel execution. The default is the number of available
+logical CPUs and is reported in the batch header line. It is a batch-only
+option: a single input file always converts sequentially, and `--jobs` with a
+file input is a usage error. Worker count never changes result lines, summary
+order, metadata, or output bytes; only completion order and wall-clock time
+change. See `docs/aac-convert-m9.1-parallel-batch-design.md`.
 
 `--help`, `--version`, and `--` are supported. `--help` prints the
 application name and version in its header. `--version` prints
@@ -273,13 +276,18 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
 - **Parallel workers.** `--jobs N` is one global limit reused by two
   barrier-separated stages: preparation (album artwork discovery and album
   loudness) completes before encoding starts, and each stage uses at most `N`
-  workers, so at most `N` files are ever in flight. Every worker owns its
-  decoder, encoder, metadata state, and temporary file; no encoder state is
-  shared. Loudness analysis parallelises across albums (members of one album
-  remain sequential because they share ordered album state). Artwork discovery
-  and embedded fallback reads are parallel across albums, but conflict
-  resolution and external cover publication stay sequential after encoding.
-  Dry runs start no workers.
+  workers, so at most `N` files are ever in flight. Each stage runs its work
+  items on a private `rayon` thread pool built for that stage and dropped when
+  it ends (never `rayon`'s global pool, so no threads exist at load time).
+  Parallelism is file-level only: no frame, band, channel, or other
+  intra-file work is parallelized, and no encoder state is shared. Every
+  worker owns its decoder, encoder, metadata state, and temporary file.
+  Loudness analysis parallelises across albums (members of one album remain
+  sequential because they share ordered album state). Artwork discovery and
+  embedded fallback reads are parallel across albums, but conflict resolution
+  and external cover publication stay sequential after encoding. Dry runs
+  start no workers. Report lines stay in plan order and each file's output
+  bytes are identical at every `--jobs` value.
 - **Progress and summary.** Batch progress is live on stderr and reports both
   preparation and encoding. M4A runs with tags print
   `Preparing <n> files across <m> albums`, then counters for loudness analysis
