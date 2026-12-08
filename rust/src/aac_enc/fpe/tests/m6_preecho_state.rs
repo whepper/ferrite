@@ -141,7 +141,7 @@ fn fpe_control_stored(state: &mut FpePreEchoState, thr: &mut [i32], m: i32) {
 }
 
 /// Deterministic pseudo-random pattern (no external RNG).
-fn pattern(kind: usize, n: usize, w: usize, salt: usize) -> Vec<i32> {
+fn pattern(kind: usize, n: usize, w: usize, lane_seed: usize) -> Vec<i32> {
     (0..n)
         .map(|b| {
             let x = (b as u64)
@@ -151,7 +151,7 @@ fn pattern(kind: usize, n: usize, w: usize, salt: usize) -> Vec<i32> {
                         .wrapping_add(1)
                         .wrapping_mul(0x9E37_79B9_7F4A_7C15),
                 )
-                .wrapping_add((salt as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
+                .wrapping_add((lane_seed as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
             let mag: i32 = match kind {
                 0 => 1,
                 1 => 52_010,
