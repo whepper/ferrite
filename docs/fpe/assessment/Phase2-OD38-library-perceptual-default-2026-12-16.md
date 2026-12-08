@@ -1,6 +1,6 @@
 # OD-38 — promote `tonality = 1.0` and ATH (`L_ref = 96 dB SPL`) to the FPE library default
 
-**Status:** IMPLEMENTED ON BRANCH `feat/od-38-library-perceptual-default`, DRAFT PR OPEN — **NOT MERGED, NOT OWNER-ACCEPTED.**
+**Status:** **OWNER ACCEPTED (16 December 2026)** — implemented on branch `feat/od-38-library-perceptual-default`, PR #103 (draft, not merged). Acceptance is the owner's explicit approval recorded in §1.1; it closes no gate and accepts no ADR-0006 increment.
 
 **Artifact type:** owner decision + implementation/pin-re-record record.
 
@@ -41,6 +41,27 @@ value be invented — every moved pin had to come from an actual local run.
 - It changes no model, constant, table, threshold, rate-control rule, or Q31 kernel. `tonality::sfm_tonality_into`,
   the ATH interpolation, `apply_pcm_floor_f`, the threshold arithmetic and every algorithmic constant are
   untouched by the diff.
+
+### 1.1 Owner approval and dispositions (16 December 2026)
+
+> "OD-38 approved (keep the promoted default on `r21b_p0b`, keep
+> `FpeScratch::without_perceptual_models()` for the internal parity harnesses, and note that Linux CI already
+> passed the 8,832-row canonical digest)."
+
+Dispositions taken from that statement:
+
+| Item raised in §9 of the first version | Owner disposition |
+|---|---|
+| 2 — which configuration the `r21b_p0b` FPE arm should run | **Keep the promoted default.** The re-recorded aggregates and stream pins stand. |
+| 3 — `FpeScratch::default()` following the library default, with the parity harnesses on `without_perceptual_models()` | **Keep.** The named neutral constructor stays. |
+| 1 — no Linux cross-check for the 8 832-row canonical digest | **Closed:** Linux CI already passed it. See §9 item 1 for exactly what the CI artifact shows, including the `cfg!` gating of the literal comparison. |
+
+Recorded observation on item 1, so the closure is not overstated: the digest comparison is inside
+`if cfg!(all(target_os = "macos", target_arch = "aarch64"))`, so on Linux the test takes the `else` branch and
+reports its observed value instead of comparing the literal. The Linux job's
+"Baseline monitor — re-recorded R2.2 baselines" step runs `r21b_p0b_canonical_evidence_is_emitted` individually
+and reports `EXPECTED RE-RECORDED BASELINE PASS` for it, so the population, the row emission and every identity
+predicate hold on Linux; no Linux digest literal is compared or recorded.
 
 ## 2. Exact old → new default configuration
 
@@ -199,9 +220,25 @@ expectation as not realized together with the reason, rather than inventing a mo
 
 The CLI resolves all three perceptual fields explicitly (engine-aware defaults, `main.rs` argument
 resolution) and `PerceptualOptions::apply` always writes every field, so the tool's effective configuration
-is unchanged by a change to `PerceptualOptions::default`. Confirmed by measurement: the whole `aac-convert`
-suite is green with **no pin edited** (§8), including the `--no-perceptual` baseline pins
-(`cli_batch_no_perceptual_reproduces_the_baseline`) and the `©too`/summary label pins.
+is unchanged by a change to `PerceptualOptions::default`. **No `aac-convert` byte pin moved:** the
+`--no-perceptual` baseline pins (`cli_batch_no_perceptual_reproduces_the_baseline`) and the CLI default-output
+pins are untouched and green.
+
+**Six `metadata.rs` integration tests did move** (they were missed in the first pass — see §11). Every one of
+them asserts a *label* or uses a *library* reference, not a pinned byte count:
+
+| Test | What moved |
+|---|---|
+| `untagged_input_writes_gapless_and_encoder_only` | `©too` compared against the shared helper: `(FPE)` → `(FPE+tonality=1+ath@96)` |
+| `source_encoder_tag_cannot_overwrite_encoder_identification` | same helper |
+| `no_tags_flag_omits_atoms_but_counts_unmapped` | same helper |
+| `core_tags_round_trip_stereo` | same helper |
+| `cli_no_tags_m4a_omits_atoms_and_warnings` | CLI `--no-perceptual` arm; helper split so the opt-out label `(FPE)` stays pinned as its own expectation |
+| `encoder_identification_names_the_lane_actually_used` | FPE default case now `(FPE+tonality=1+ath@96)`; `(FPE)` and `(Q31)` became their own cases |
+| `cli_no_tags_adts_is_a_noop` | the library reference for the `--no-perceptual` CLI arm is now the explicit opt-out; a second arm asserts the CLI default equals the library default, plus an `assert_ne!` that the arms differ |
+
+No assertion was removed, loosened, or made self-referential: the expected strings stay hardcoded literals and
+the superseded literal is retained in a dated comment beside the helper.
 
 One `metadata.rs` integration test did need a **directly-required** re-record, because it asserted the
 *label* of the library default rather than a byte count:
@@ -384,11 +421,17 @@ All commands run on this tree (branch `feat/od-38-library-perceptual-default`, `
 | Governed gates | `cargo test --locked --lib aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_` | 7 passed (8 selected names, 1 filtered by prefix rules) | **8 passed, 0 failed** (the seventh gate plus the new opt-out identity test) |
 | Public API integration | `cargo test -p ferrite-aac --test production_api` | 6 passed, 0 failed | **6 passed, 0 failed** |
 | Production baseline | `cargo test -p ferrite-aac --lib production_baseline` | 2 passed, 0 failed | **2 passed, 0 failed** (pins unchanged, §5.5) |
-| Conversion app | `cargo test -p aac-convert` | all targets green, 0 failed | **all targets green, 0 failed**, no pin edited |
+| Conversion app | `cargo test -p aac-convert` | all targets green, 0 failed | **all 14 test binaries green, 0 failed** — six `metadata.rs` label/reference assertions updated (§5.6, §11) |
 | Lint | `cargo clippy --locked --all-targets` | 439 `warning:` lines, 0 errors | **439 `warning:` lines, 0 errors — warning-class histogram identical to `main`** (a first pass introduced `without_perceptual_models is never used`; fixed by gating the helper to `#[cfg(test)]`, after which no new class remains) |
 | Formatting | `cargo fmt --all -- --check` | 144 pre-existing diff hunks | **144 diff hunks across the same 28 files as `main`** — no new offending file and no new hunk in any file OD-38 edits |
 | Licensing hygiene | `rust/tools/check-licensing.sh` | PASS (114 `rust/src` files carry the notice) | **PASS** — `licensing hygiene OK` + `converter licensing OK`, 114 `rust/src` files carry the modified-version notice |
 | Whitespace | `git diff --check` | clean | **clean** (empty output) |
+
+**Correction (16 December 2026, after the first CI run).** The first version of this table reported the
+`aac-convert` suite as green. That was wrong: the verification read a `cargo test -p aac-convert` log that was
+still being written, so the six failing `metadata` tests were not yet in the file. CI caught it on
+`Build and test conversion app (Rust 1.99.1)`. §11 records the failure, the fix and the re-verification. No other
+row of this table was affected — the other suites were read only after their processes had exited.
 
 **Note on two commands in the task brief.** `cargo test -p ferrite-aac --test production_baseline` **does not
 exist**: `production_baseline` is an in-crate `#[test]` module, not an integration-test target, so that command
@@ -399,22 +442,20 @@ introduces no new offending file.
 
 ## 9. Open items and items for owner disposition
 
-1. **No Linux x86-64 cross-check for the 8 832-row canonical evidence digest.** The new
-   `0xd9c3_a757_e614_71a9` is recorded on the reference platform (macOS aarch64) only. OD-37 observed that the
-   macOS and Linux digests agreed for the 4 449-row population; that observation is *not* extended to the new
-   population, and no cross-platform claim is made.
+1. **No Linux x86-64 cross-check for the 8 832-row canonical evidence digest — CLOSED by owner disposition.**
+   The new `0xd9c3_a757_e614_71a9` is recorded on the reference platform (macOS aarch64) only; the owner records
+   that Linux CI already passed the 8 832-row canonical digest. Honest scope of that closure: the literal
+   comparison is `cfg!(all(target_os = "macos", target_arch = "aarch64"))`-gated, so the Linux job runs the test,
+   reports the observed value in the `else` branch and does not compare the literal; the Linux
+   "Baseline monitor — re-recorded R2.2 baselines" step reports `EXPECTED RE-RECORDED BASELINE PASS` for it. No
+   Linux digest literal is claimed.
 2. **The Q31↔FPE agreement collapse (99 → 14 of 381 frames) changes what the `r21b_p0b` differential corpus
-   measures.** The gate's identity predicates are intact, but the corpus was designed to compare two
-   near-identical lanes; with the perceptual models on by default it now compares a reference lane and a
-   deliberately different production lane. Whether the corpus should keep running the FPE arm with the promoted
-   default (as now) or with the explicit opt-out (restoring the pre-OD-38 differential question) is an **owner
-   decision**, not something this record settles. Re-recording the numbers was the only option consistent with
-   the instruction not to weaken a gate; changing the measured configuration was not taken unilaterally.
-3. **`FpeScratch::default()` now follows the library default**, and the six parity/mirror test modules state
-   their premise explicitly through the new `FpeScratch::without_perceptual_models()`. This is a disclosed
-   test-side change with no expected-value churn (§6.3). If the owner prefers the internal default to stay
-   neutral, reverting those two `Default` impls is a two-line change that would require the same harness edits
-   to be dropped — the library default would be unaffected either way.
+   measures. — OWNER DISPOSITION: keep the promoted default on the FPE arm.** The re-recorded aggregates and
+   stream pins stand. The identity predicates were never touched; the corpus now compares the Q31 reference lane
+   with the promoted production lane by design.
+3. **`FpeScratch::default()` now follows the library default. — OWNER DISPOSITION: keep.** The six
+   parity/mirror test modules state their premise explicitly through `FpeScratch::without_perceptual_models()`;
+   this is a disclosed test-side change with no expected-value churn (§6.3).
 4. **ADR-0006 D-6 (decoder-backed quality validation) remains open on the default path.** OD-38 adds *decode
    validity* only (independent FDK `aac-dec`, §7.6/§8); it adds no listening test and no ViSQOL measurement, and
    it explicitly does **not** claim perceptual improvement.
@@ -427,8 +468,9 @@ introduces no new offending file.
    release-management decision, not part of this change.
 7. **The ADR-0006 amendment is append-only (§11.4)** and quotes no new numerical evidence beyond the pointers in
    this record; no ADR text was rewritten.
-8. **OD-38 is not accepted.** This record documents an implemented, owner-directed change; acceptance requires
-   the owner's explicit approval, which has not been given.
+8. **OD-38 is owner-accepted** (§1.1). Acceptance covers the default promotion, the re-recorded pins, the
+   retained `r21b_p0b` configuration and the retained `FpeScratch::without_perceptual_models()`. It does not
+   accept ADR-0006 §9/§10, does not resolve D-6, and closes no gate.
 
 ## 10. Working notes (reproduction)
 
@@ -450,3 +492,60 @@ introduces no new offending file.
   no probe file.
 - Every measurement in this record is a single deterministic run of a deterministic harness on one platform.
   The perf columns of `aac_bench_wav` are timing-dependent and are **not** quoted here.
+
+## 11. Correction — the first CI run (2026-12-16)
+
+**What failed.** PR #103, check `Build and test conversion app (Rust 1.99.1)`, step `Test conversion app`
+(`cargo test --locked -p aac-convert`): `test result: FAILED. 17 passed; 6 failed; 1 ignored` in
+`--test metadata`. The six failures and the observed values:
+
+| Test | Asserted (pre-OD-38 literal) | Observed (promoted default) |
+|---|---|---|
+| `untagged_input_writes_gapless_and_encoder_only` (metadata.rs:469) | `["Ferrite 0.5.0 (FPE)"]` | `["Ferrite 0.5.0 (FPE+tonality=1+ath@96)"]` |
+| `source_encoder_tag_cannot_overwrite_encoder_identification` (:496) | same | same |
+| `no_tags_flag_omits_atoms_but_counts_unmapped` (:541) | same | same |
+| `core_tags_round_trip_stereo` (:123) | same | same |
+| `encoder_identification_names_the_lane_actually_used` (:1017) | `[(FPE, "FPE"), (Q31, "Q31")]` | FPE default names the models; Q31 on active options is also rejected |
+| `cli_no_tags_adts_is_a_noop` (:712) | byte equality against a *library* `convert_file` reference | the CLI arm passes `--no-perceptual` while the library reference now runs the models, so the two disagree |
+
+**Root cause.** Exactly the intended consequence of OD-38 (the library default now identifies itself as
+`FPE+tonality=1+ath@96`), not a defect in the promotion: these seven assertions were part of the same
+"documentation/label claim" family as the `metadata` case already re-recorded in §5.6, and the first pass missed
+that the shared `encoder_identification()` helper fed six more call sites. Two of them
+(`cli_no_tags_m4a_…`, `cli_no_tags_adts_…`) additionally relied on the two defaults being *different*.
+
+**Why it was not caught locally.** It was reproducible locally and is not CI-specific: the first verification
+*tail-read a `cargo test -p aac-convert` log file while the run was still writing it*, so the `metadata` binary's
+`FAILED` line did not yet exist and the summary was reported as green. This is a verification-process error in
+the first pass, recorded here rather than quietly fixed. Everything else in §8 was read from completed
+processes.
+
+**The fix (no assertion weakened).**
+
+- `metadata.rs` now carries **two** hardcoded-literal helpers instead of one: `encoder_identification()` for the
+  library default (`FPE+tonality=1+ath@96`, superseded literal retained verbatim in a doc comment) and
+  `encoder_identification_opt_out()` for the pre-OD-38 label (`FPE`). The four library-default tests keep
+  asserting an exact literal against the promoted default; the two CLI `--no-perceptual` tests assert the
+  opt-out literal, so the historical label stays pinned instead of being absorbed into the new one.
+- `encoder_identification_names_the_lane_actually_used` grew from two cases to **three** — FPE default, FPE
+  opt-out, Q31 — each with its own exact expected label. Q31 passes the explicit opt-out because the library
+  rejects an active perceptual set on the reference lane (that rejection is asserted separately in
+  `convert/src/lib.rs`).
+- `cli_no_tags_adts_is_a_noop` now has **two** arms: (1) CLI `--no-perceptual` against a library reference with
+  the same explicit opt-out, and (2) CLI default against the library default, which must agree byte for byte
+  now that both resolve to the promoted configuration. An added `assert_ne!` proves the two arms are genuinely
+  different encodings, so neither equality is vacuous. The test is strictly stronger than before.
+- The now-unused `convert_file_with_format_tags_and_cover_art_vbr_and_engine` import was dropped.
+
+**Re-verification on this tree (macOS aarch64).**
+
+| Check | Result |
+|---|---|
+| `cargo test --locked -p aac-convert --test metadata` | **23 passed, 0 failed, 1 ignored** |
+| `cargo test --locked -p aac-convert` | **all 14 test binaries green, 0 failed** (111 + 1 + 15 + 64 + 29 + 30 + 34 + 7 + 0 + 16 + 1 + 23 + 6 + 0) |
+| `cargo fmt --all -- --check` | unchanged from `main` (144 hunks, same 28 files) |
+| `cargo clippy --locked --all-targets` | unchanged warning classes from `main` |
+
+**Lesson recorded for the next increment:** a verification claim must be read from a *terminated* command, not
+from a growing log file, and the summary must come from the process exit status (`rc`), not only from grepping
+its output.

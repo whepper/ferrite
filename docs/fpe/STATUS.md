@@ -637,7 +637,10 @@ reference.
 ## FPE library perceptual default — OD-38 (registered 16 December 2026)
 
 **Owner decision: promote `tonality = 1.0` + ATH (`L_ref = 96 dB SPL`) to the `ferrite-aac` library
-default.** Explicit owner instruction in the project conversation of 16 December 2026. The change is a
+default. OWNER ACCEPTED 16 December 2026**, with three dispositions: keep the promoted default on the
+`r21b_p0b` FPE arm, keep `FpeScratch::without_perceptual_models()` for the internal parity harnesses, and close
+the Linux canonical-digest item (Linux CI passed the 8 832-row canonical digest; the literal comparison itself
+remains macOS-aarch64-gated by design). Acceptance accepts no ADR-0006 increment and closes no gate. Explicit owner instruction in the project conversation of 16 December 2026. The change is a
 **default-configuration promotion only**: no model, table, threshold law, rate-control rule, algorithmic
 constant, or Q31 kernel is touched, and ADR-0006 §9/§10 remain DRAFT FOR REVIEW — NOT ACCEPTED. Record:
 [assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md](assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
@@ -668,11 +671,17 @@ listening test, no ViSQOL, no SNR surrogate; ADR-0006 **D-6** remains open. Inde
 decodes **30/30** changed `r21b_p0b` streams (both arms), **26/26** convertible `aac-convert` fixtures and
 **8/8** public-API probe streams.
 
-**Open items:** (a) no Linux x86-64 cross-check exists for the 8 832-row canonical digest; (b) the Q31↔FPE
-agreement collapse changes what the `r21b_p0b` differential corpus measures and is listed for owner
-disposition; (c) the `FpeScratch` default now follows the library default, so parity harnesses state their
-premise through the new `FpeScratch::without_perceptual_models()`; (d) **OD-38 is not accepted until the
-owner approves it**, and this registration closes no gate.
+**Dispositions:** (a) the Linux canonical-digest item is **closed** — Linux CI passed the 8 832-row canonical
+digest (the literal comparison is macOS-aarch64-gated, so Linux reports rather than compares); (b) the Q31↔FPE
+agreement collapse was raised and the owner **kept the promoted default** on the `r21b_p0b` FPE arm; (c) the
+`FpeScratch` default follows the library default and `FpeScratch::without_perceptual_models()` is **kept** for
+the parity harnesses; (d) **OD-38 is owner-accepted (16 December 2026)** — the acceptance covers the default
+promotion and the re-recorded pins only, accepts no ADR-0006 increment, and closes no gate.
+
+**First CI run (16 December 2026):** `Build and test conversion app` failed on six `convert/tests/metadata.rs`
+label/reference assertions that the first pass missed; they were corrected without weakening (an extra opt-out
+label case and an extra ADTS default-arm equality plus an anti-vacuity `assert_ne!`). The record's §11 discloses
+both the failure and the first-pass verification error (a log file was read while still being written).
 
 Previous stale claim in this file — *"`ferrite-aac`'s default constructors (`EncoderConfig::new` /
 `stereo_48k_adts`) … stay default-off"* — is **SUPERSEDED-IN-PART by this section** and retained verbatim in
