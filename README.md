@@ -60,7 +60,7 @@ Ferrite does not currently resample, downmix, or change channel layouts. Other s
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 is an additional Ferrite profile. See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
-The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. The FPE arm also runs two perceptual models by default: per-band tonality at full strength plus the ISO 226 absolute threshold of hearing at a `96 dB SPL` level reference (`tonality=1.0 + ath@96`). Since the OD-38 promotion (16 December 2026) this is **also the encoder library's default**: `EncoderConfig::new` and `EncoderConfig::stereo_48k_adts` enable both models, and `--engine q31` keeps both off exactly as before. The `aac-convert` CLI exposes them as `--tonality <0.0..=1.0>`, `--ath`, `--no-ath`, and `--ath-lref <dB SPL>`, with `--no-perceptual` as the one-flag opt-out that reproduces the pre-OD-38 FPE output byte-for-byte. Every M4A file records the encoder and its active models in `Ferrite <version> (<engine>[+tonality=<s>][+ath@<dB>])` — for example `Ferrite 0.5.0 (FPE+tonality=1+ath@96)`, `Ferrite 0.5.0 (FPE)`, or `Ferrite 0.5.0 (Q31)` — in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol, and [ADR-0006](docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the perceptual models.
+The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. The FPE arm also runs two perceptual models by default: per-band tonality at full strength plus the ISO 226 absolute threshold of hearing at a `96 dB SPL` level reference (`tonality=1.0 + ath@96`). Since the OD-38 promotion (16 December 2026) this is **also the encoder library's default**: `EncoderConfig::new` and `EncoderConfig::stereo_48k_adts` enable both models, and `--engine q31` keeps both off exactly as before. The `aac-convert` CLI exposes them as `--tonality <0.0..=1.0>`, `--ath`, `--no-ath`, and `--ath-lref <dB SPL>`, with `--no-perceptual` as the one-flag opt-out that reproduces the pre-OD-38 FPE output byte-for-byte. Every M4A file records the encoder and its active models in `Ferrite <version> (<engine>[+tonality=<s>][+ath@<dB>])` — for example `Ferrite 0.6.0 (FPE+tonality=1+ath@96)`, `Ferrite 0.6.0 (FPE)`, or `Ferrite 0.6.0 (Q31)` — in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol, and [ADR-0006](docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the perceptual models.
 
 ### Supported platforms
 
@@ -82,7 +82,7 @@ Or use the encoder library directly in another Rust project:
 
 ```toml
 [dependencies]
-ferrite-aac = "0.5.0"
+ferrite-aac = "0.6.0"
 ```
 
 Building from a repository checkout gives the same result and is what CI
@@ -132,7 +132,7 @@ aac-convert --vbr 5 "track.flac" "track.m4a"
 # Select the Q31 fixed-point engine (FPE is the default)
 aac-convert --engine q31 "track.flac" "track.m4a"
 
-# Return to baseline FPE (tonality and ATH off; byte-identical to pre-0.5.0 output)
+# Return to baseline FPE (tonality and ATH off; byte-identical to the pre-OD-38 FPE output)
 aac-convert --no-perceptual "track.flac" "track.m4a"
 
 # Tune the FPE perceptual models instead of using their defaults
