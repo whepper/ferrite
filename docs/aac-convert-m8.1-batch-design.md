@@ -1,6 +1,12 @@
 # M8.1 — Batch Conversion Architecture and CLI Design
 
 > Maintained architecture: this document describes the shipped batch workflow and output-safety invariants. The original implementation-status banner is historical.
+>
+> Execution-model addendum: the batch executor now runs independent files on a
+> `rayon` worker pool (`--jobs`), which was a later milestone. Batch semantics,
+> ordering, and output-safety invariants here remain normative; only the
+> "no parallel workers" non-goal below is superseded. See
+> [M9.1 parallel batch design](aac-convert-m9.1-parallel-batch-design.md).
 
 Design-only specification. No implementation is authorized by this document.
 No Rust source, manifest, lockfile, fixture, test, or CI change is authorized.
