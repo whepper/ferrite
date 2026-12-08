@@ -1,7 +1,7 @@
 # Phase 2 — native float M/S energies: implementation report and pin-disposition request
 
 **Date:** 2026-12-10
-**Lifecycle:** **DRAFT FOR REVIEW — IMPLEMENTED ON BRANCH; NOT MERGED, NOT ACCEPTED. PINS NOT RE-RECORDED — OWNER DECISION REQUESTED (§7).**
+**Lifecycle:** **DRAFT FOR REVIEW — IMPLEMENTED ON BRANCH; NOT MERGED, NOT ACCEPTED. PIN RE-RECORD DECIDED AS [OD-34](Phase2-OD34-ms-float-pin-rerecord-2026-12-10.md) AND EXECUTED (§7).**
 **Baseline:** `main @ 251be60` (PR #94 merge; P2.1 `#79`, P2.1b `#93`, P3.2 `#94` all in).
 **Branch:** `vibe/p2-ms-float-energies-cc8e26`.
 **Scope:** production allowlist `rust/src/aac_enc/fpe/{energy,mod,orchestrate,output}.rs`; test-only
@@ -138,9 +138,9 @@ so a re-record here touches a documented guarantee and belongs in the same owner
 
 | Check | Result |
 |---|---|
-| `cargo test -p ferrite-aac --lib aac_enc::fpe::` | 441 passed / **6 failed** (the six `r21b_p0b_*` gates — §7) / 11 ignored |
-| `cargo test -p ferrite-aac --lib` | 844 passed / 17 failed / 13 ignored = baseline **850/11/13** + the same 6 gates |
-| `cargo test -p aac-convert` | all green except `batch` 61/3 (§5.3) |
+| `cargo test -p ferrite-aac --lib aac_enc::fpe::` | **447 passed / 0 failed** / 11 ignored |
+| `cargo test -p ferrite-aac --lib` | **851 passed / 11 failed** / 13 ignored — the pre-existing environment-gated failure set (baseline 850 + the new guard test) |
+| `cargo test -p aac-convert` | all 11 binaries green |
 | `cargo fmt --check` | 0 diffs |
 | `bash rust/tools/check-licensing.sh` | exit 0 (112 files carry the notice) |
 | `git diff --check` | clean |
@@ -148,29 +148,26 @@ so a re-record here touches a documented guarantee and belongs in the same owner
 
 Baseline was measured in this same environment by stashing the branch, so the failure-set delta is exact.
 
-## 7. Decision requested — pin re-record authorization
+## 7. Pin re-record — decided and executed (OD-34)
 
-Re-recording is **withheld on purpose**. The six `r21b_p0b_*` gates are the OD-31 owner-decided "post-float
-FPE baseline", and AGENTS.md requires a decision to re-record a governed pin; the `--no-perceptual` 1884-byte
-figure is a documented guarantee. Both would be re-recorded in one step, with old values retained verbatim in
-dated comments (OD-31/OD-33 precedent).
+The decision that this section previously requested has been taken: **[OD-34](Phase2-OD34-ms-float-pin-rerecord-2026-12-10.md)**
+re-records the six governed `r21b_p0b` gates and the three `aac-convert` pins, with every old value retained
+verbatim in a dated comment, the declared quality envelope recorded, and the macOS-aarch64 canonical-evidence
+digest left explicitly pending with the exact update command.
 
-That decision is **materially different from the request's framing** ("if any FPE pin legitimately shifts…
-prove `fail=0` within tolerance"): this increment is **bitstream-affecting on the FPE arm** for 8/15 materials
-plus 3 CLI pins, not a tolerance-class drift. Per issue #77 §3.1 and P2.0 §9, an FPE bitstream divergence needs
-an explicit owner decision with a declared acceptance envelope — and per acceptance criterion 3 of the same
-record, an objective quality/bitrate envelope at matched operating points, which has **not** been measured here.
+- Declared envelope (stated before measurement): per-material FPE bitrate `|Δ| ≤ 3.0 %`, corpus aggregate
+  `≤ +0.5 %`, zero new decode/ADTS failures, decoder-backed SNR within `±0.5 dB`.
+- Measured: worst per-material **+2.906 %** (`probe-panned-44100`, a 12-frame probe), corpus aggregate
+  **+0.1938 %**, ADTS validity green on all 381 frames both arms. **SNR is not measured here** — the decoder
+  provisioning that gates `m5a_decode_check`/`m55_streams_match_c_reference` is absent in this sandbox, so no
+  SNR claim is made.
+- Outstanding: the macOS-aarch64 canonical-evidence-digest value (cannot be derived on Linux because the FPE
+  findings are not portable across architectures). Linux observed `0x11ee_129c_f9dd_ab2a` for cross-check;
+  OD-34 §6 gives the exact command.
 
-The options, as implemented vs. available:
-
-- **A. Grant the re-record (recommended if the float law is wanted now).** One follow-up commit re-records
-  §5.1–§5.3 (old values verbatim), registers the OD entry, and the §5.4 quality envelope is measured before the
-  PR leaves draft. The canonical-evidence-digest pin must be re-derived on macOS by the release gate or CI.
-- **B. Keep the grouped Ld on the integer `calc_ld_data` law** (energies still float). Measured: this restores
-  4 of the 8 changed materials but **still moves 5 fixtures**, so it does not buy output neutrality — it only
-  makes short blocks inconsistent with the long-block float Ld again. Not recommended.
-- **C. Defer the whole increment** until the P2.2 divergence decision is taken as a package, keeping this
-  branch as evidence.
+Two findings from the measurement are worth carrying forward: the movement is **concentrated in the shortest
+materials** (one changed MS decision amortized over 12 frames), and it is **directionally consistent with the
+ATH finding of PR #94 F4** — extra bands moving to MS coding costs bytes on dense stereo content.
 
 ## 8. Not done / explicitly out of scope
 

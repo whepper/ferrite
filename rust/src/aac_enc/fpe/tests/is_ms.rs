@@ -3475,8 +3475,15 @@ mod gate_tests {
         // A re-classification of the current population remains available
         // as separate owner-directed work; this re-record pins the current
         // deterministic post-float baseline without masking the movement.
+        // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
+        // float M/S energies increment (PR #95) moved the FPE MS decision on
+        // short blocks, so two aggregates move again. Old values are the
+        // OD-31 row retained verbatim above: findings 3137 -> 3135,
+        // review_gated 2866 -> 2864. Unchanged: agree_frames 154,
+        // digest_diff_frames 148, coding_diff_frames 223,
+        // unsupported_band_frames 197.
         assert_eq!(c.agree_frames, 154, "agreeing frames");
-        assert_eq!(c.findings.len(), 3137, "findings");
+        assert_eq!(c.findings.len(), 3135, "findings");
         assert_eq!(
             c.digest_diff_frames.len(),
             148,
@@ -3488,7 +3495,7 @@ mod gate_tests {
             .iter()
             .filter(|f| f.consequence >= Consequence::P)
             .count();
-        assert_eq!(review_gated, 2866, "review-gated (P/G/F) findings");
+        assert_eq!(review_gated, 2864, "review-gated (P/G/F) findings");
         assert_eq!(
             c.unsupported_band_frames, 197,
             "unsupported-domain frames (sentinel domain, never a pass)"
@@ -3513,8 +3520,10 @@ mod gate_tests {
         // trace each finding from inputs through margins to the decision.
         let c = corpus();
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // post-float FPE population is 3137 findings.
-        assert_eq!(c.evidences.len(), 3137, "evidence population");
+        // post-float FPE population was 3137 findings (OD-31 value retained);
+        // OD-34 re-record (2026-12-10, owner-granted): 3137 -> 3135 with the
+        // Phase 2 native float M/S energies increment (PR #95).
+        assert_eq!(c.evidences.len(), 3135, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         // Deterministic ordering: sorted view must be monotonic in the full
         // (material_idx, frame, band, detail) tuple (detail is the documented
@@ -3742,9 +3751,12 @@ mod gate_tests {
         // (OD-12) produced a population of unsupported rows; the F-01 row
         // is retained and asserted by identity below (it is no longer the
         // first sorted row: that is now sine-stereo f0 b0).
+        // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
+        // float M/S energies increment (PR #95) moves this 1336 -> 1335
+        // (OD-31 value retained verbatim in the comment above).
         assert_eq!(
             unsupported.len(),
-            1336,
+            1335,
             "unsupported findings (pre-float pin: exactly one, F-01)"
         );
         let ev = unsupported
@@ -3885,14 +3897,26 @@ mod gate_tests {
         // panned-48k 686/0xc032_917a_b7b3_ad8f, outphase-48k 672/0xa727_d13c_20dc_a705,
         // centred-48k 667/0x14d0_9c29_47d2_6449, narrow-48k 1336/0xf9f5_6aed_5d54_7f12,
         // quiet-48k 1060/0x5e44_589b_6ef2_dc74, panned-44100 717/0xb809_7967_9e42_0962.
+        // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
+        // float M/S energies increment (PR #95) changes the FPE stream on 8
+        // of the 15 materials; the Q31 lane is unchanged on all 15. Old OD-31
+        // f_len/f_hash values retained verbatim here:
+        //   sine-stereo 3217/0xda6d_ff10_b22d_3949,
+        //   stepdown-stereo 2250/0x4b8d_6aa4_d77c_4b4d,
+        //   sine-stereo-44100 2071/0xbd60_f32c_a0fc_7e46,
+        //   probe-panned-48k 676/0x89ea_b96b_15f6_7fa8,
+        //   probe-outphase-48k 689/0x35f0_6f43_3832_478e,
+        //   probe-centred-48k 670/0x5446_792d_2663_1588,
+        //   probe-narrow-48k 1340/0xe160_50cb_221b_0682,
+        //   probe-panned-44100 757/0x013c_31b9_a868_3c4b.
             (
                 "sine-stereo",
                 48000,
                 49,
                 3147,
                 0x8921_b76c_2eb4_297e,
-                3217,
-                0xda6d_ff10_b22d_3949,
+                3224,
+                0xbd98_3c7f_f044_3e74,
             ),
             (
                 "onset-stereo",
@@ -3909,8 +3933,8 @@ mod gate_tests {
                 49,
                 2236,
                 0xc5e3_cf81_d7c9_051d,
-                2250,
-                0x4b8d_6aa4_d77c_4b4d,
+                2257,
+                0x3c14_57ac_525e_0582,
             ),
             (
                 "multitone-stereo",
@@ -3946,7 +3970,7 @@ mod gate_tests {
                 1968,
                 0x3719_4169_f53b_1234,
                 2071,
-                0xbd60_f32c_a0fc_7e46,
+                0x9a0f_cbfb_aa9c_c3c4,
             ),
             (
                 "onset-stereo-44100",
@@ -3972,8 +3996,8 @@ mod gate_tests {
                 12,
                 686,
                 0xc032_917a_b7b3_ad8f,
-                676,
-                0x89ea_b96b_15f6_7fa8,
+                692,
+                0x07d6_7a52_5952_0100,
             ),
             (
                 "probe-outphase-48k",
@@ -3981,8 +4005,8 @@ mod gate_tests {
                 12,
                 672,
                 0xa727_d13c_20dc_a705,
-                689,
-                0x35f0_6f43_3832_478e,
+                702,
+                0xb182_9629_0cd2_6878,
             ),
             (
                 "probe-centred-48k",
@@ -3990,8 +4014,8 @@ mod gate_tests {
                 12,
                 667,
                 0x14d0_9c29_47d2_6449,
-                670,
-                0x5446_792d_2663_1588,
+                668,
+                0xe6bb_a703_5cd3_e4ad,
             ),
             (
                 "probe-narrow-48k",
@@ -4000,7 +4024,7 @@ mod gate_tests {
                 1336,
                 0xf9f5_6aed_5d54_7f12,
                 1340,
-                0xe160_50cb_221b_0682,
+                0x26cf_b133_dd24_264a,
             ),
             (
                 "probe-quiet-48k",
@@ -4017,8 +4041,8 @@ mod gate_tests {
                 12,
                 717,
                 0xb809_7967_e420_9627,
-                757,
-                0x013c_31b9_a868_3c4b,
+                779,
+                0x89a4_9343_5320_117f,
             ),
         ];
         let total_frames: usize = rows.iter().map(|r| r.frames as usize).sum();
@@ -4072,9 +4096,25 @@ mod gate_tests {
             digest
         );
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // post-float FPE population is 3137 canonical rows.
-        assert_eq!(canon.len(), 3137, "evidence population");
+        // post-float FPE population was 3137 canonical rows (OD-31 value
+        // retained); OD-34 re-record (2026-12-10): 3137 -> 3135.
+        assert_eq!(canon.len(), 3135, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            // OD-34 (2026-12-10) PENDING RE-RECORD ON macOS-aarch64: the
+            // canonical evidence digest is a hash over integer-only canonical
+            // rows, but the underlying FPE findings are LSB-sensitive and not
+            // portable, so the 3135-row value CANNOT be derived on the Linux
+            // sandbox used for this re-record. The OD-31 value below is
+            // retained unchanged and still describes the 3137-row population.
+            // To update it, on the reference platform (macOS aarch64) run:
+            //   cd rust && cargo test --locked --lib \
+            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
+            //   cd rust && cargo test --locked --lib \
+            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
+            // and read `R21B-CANONICAL-DIGEST rows=3135 fnv1a64=0x...` /
+            // `R21B-EVIDENCE-DIGEST rows=3135 fnv1a64=0x...` (both sites must
+            // agree), then paste the value here and in the sibling test.
+            // Linux observed value for cross-check: 0x11ee_129c_f9dd_ab2a.
             assert_eq!(digest, 0x0e7f_c9b9_6bae_ff78, "canonical evidence digest");
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
@@ -4116,8 +4156,10 @@ mod gate_tests {
         // bound, envelope, routing, or numerical behaviour is changed.
         let c = corpus();
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // post-float FPE population is 3137 findings.
-        assert_eq!(c.evidences.len(), 3137, "evidence population");
+        // post-float FPE population was 3137 findings (OD-31 value retained);
+        // OD-34 re-record (2026-12-10, owner-granted): 3137 -> 3135 with the
+        // Phase 2 native float M/S energies increment (PR #95).
+        assert_eq!(c.evidences.len(), 3135, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let uids = unique_evidence_ids(&sorted);
         assert_eq!(uids.len(), sorted.len(), "one id per row");
@@ -4138,8 +4180,9 @@ mod gate_tests {
             digest
         );
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // post-float FPE population is 3137 canonical rows.
-        assert_eq!(canon.len(), 3137, "evidence population");
+        // post-float FPE population was 3137 canonical rows (OD-31 value
+        // retained); OD-34 re-record (2026-12-10): 3137 -> 3135.
+        assert_eq!(canon.len(), 3135, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             // Review follow-up (2026-12-08): the OD-31 re-record updated the
             // sibling `r21b_p0b_byte_baseline_is_pinned` digest but left this
@@ -4147,9 +4190,24 @@ mod gate_tests {
             // 3137-row population asserted above. Re-recorded to the value
             // printed by this test; old value retained verbatim:
             //   0x0544_1ee2_9087_55aa (30 rows, pre-float baseline)
+            // OD-34 (2026-12-10) PENDING RE-RECORD ON macOS-aarch64: the
+            // canonical evidence digest is a hash over integer-only canonical
+            // rows, but the underlying FPE findings are LSB-sensitive and not
+            // portable, so the 3135-row value CANNOT be derived on the Linux
+            // sandbox used for this re-record. The OD-31 value below is
+            // retained unchanged and still describes the 3137-row population.
+            // To update it, on the reference platform (macOS aarch64) run:
+            //   cd rust && cargo test --locked --lib \
+            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
+            //   cd rust && cargo test --locked --lib \
+            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
+            // and read `R21B-CANONICAL-DIGEST rows=3135 fnv1a64=0x...` /
+            // `R21B-EVIDENCE-DIGEST rows=3135 fnv1a64=0x...` (both sites must
+            // agree), then paste the value here and in the sibling test.
+            // Linux observed value for cross-check: 0x11ee_129c_f9dd_ab2a.
             assert_eq!(
                 digest, 0x0e7f_c9b9_6bae_ff78,
-                "canonical evidence digest (OD-31 re-record)"
+                "canonical evidence digest (OD-31 re-record; OD-34 re-record pending on macOS)"
             );
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
@@ -4168,20 +4226,24 @@ mod gate_tests {
         // is changed.
         let c = corpus();
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // post-float FPE population is 3137 findings.
-        assert_eq!(c.evidences.len(), 3137, "evidence population");
+        // post-float FPE population was 3137 findings (OD-31 value retained);
+        // OD-34 re-record (2026-12-10, owner-granted): 3137 -> 3135 with the
+        // Phase 2 native float M/S energies increment (PR #95).
+        assert_eq!(c.evidences.len(), 3135, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let uids = unique_evidence_ids(&sorted);
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-        // the post-float population carries one unique id per row (3137).
-        assert_eq!(uids.len(), 3137, "one id per finding");
+        // the post-float population carried one unique id per row (3137,
+        // OD-31 value retained); OD-34 re-record (2026-12-10): 3137 -> 3135.
+        assert_eq!(uids.len(), 3135, "one id per finding");
         // Uniqueness across the evidence corpus.
         {
             use std::collections::BTreeSet;
             let set: BTreeSet<&String> = uids.iter().collect();
             // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
-            // the post-float population's 3137 unique ids stay distinct.
-            assert_eq!(set.len(), 3137, "unique identifiers are distinct");
+            // the post-float population's 3137 unique ids stayed distinct
+            // (OD-31 value retained); OD-34 re-record (2026-12-10): 3137 -> 3135.
+            assert_eq!(set.len(), 3135, "unique identifiers are distinct");
         }
         // Original labels preserved as prefixes.
         for (uid, ev) in uids.iter().zip(sorted.iter()) {
@@ -4208,9 +4270,12 @@ mod gate_tests {
             // collision is retained and asserted by identity below
             // (still exactly two evidences on that label, still two
             // distinct unique ids).
+            // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
+            // float M/S energies increment (PR #95) moves this 1366 -> 1365
+            // (OD-31 value retained verbatim in the comment above).
             assert_eq!(
                 dupes.len(),
-                1366,
+                1365,
                 "colliding stable labels (pre-float pin: exactly one, F-01/F-02)"
             );
             let f01_pair = dupes
