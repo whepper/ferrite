@@ -2178,8 +2178,14 @@ pub(super) fn run_f20_f22_f26_replay() -> Vec<PeReplayRow> {
             // sub-grid physical energy lands at F-20 4, F-22 4, F-26 3 (the
             // OD-34 pin was `1` on all three, retained here). The mechanism
             // is unchanged in kind: Q31 stores 0, FPE stores a positive value.
+            //
+            // OD-36 re-record (2026-12-14, owner-granted): P2.4's native `f64`
+            // TNS estimator moves the FPE stored LSB root to 10 on F-20 and
+            // F-22; F-26 keeps 3 (the OD-35 values `4, 4, 3` are retained
+            // here). The mechanism is still unchanged in kind: Q31 stores 0,
+            // FPE stores a positive value.
             let want_er = match finding {
-                "F-20" | "F-22" => 4,
+                "F-20" | "F-22" => 10,
                 _ => 3,
             };
             assert_eq!(
@@ -2194,9 +2200,22 @@ pub(super) fn run_f20_f22_f26_replay() -> Vec<PeReplayRow> {
                 "{finding} FPE finite real_scale"
             );
             assert_eq!(q_book[band], 0, "{finding} Q31 direction drop");
+            // OD-36 re-record (2026-12-14, owner-granted): old assertion
+            // retained verbatim --
+            //   `assert_eq!(f_book[band], CODE_BOOK_IS_IN_PHASE_NO,
+            //              "{finding} FPE retain");`
+            // P2.4 removes the Q31 TNS imaging pass from the FPE lane, and with
+            // it the sub-grid energy that made F-20/F-22 retain (book 15). Those
+            // two bands now book 0, the same direction drop as Q31, so their
+            // arms agree on the IS book; F-26 still retains 15. The mechanism
+            // statement is therefore per finding, not global.
+            let want_book = match finding {
+                "F-20" | "F-22" => 0,
+                _ => CODE_BOOK_IS_IN_PHASE_NO,
+            };
             assert_eq!(
-                f_book[band], CODE_BOOK_IS_IN_PHASE_NO,
-                "{finding} FPE retain"
+                f_book[band], want_book,
+                "{finding} FPE retain (OD-36: 15 -> {want_book})"
             );
             rows.push(PeReplayRow {
                 finding,
@@ -2910,9 +2929,21 @@ mod tests {
             // OD-35 re-record (2026-12-13, owner-granted): the FPE stored LSB
             // is F-20 4, F-22 4, F-26 3 under the P2.2 native exponent (the
             // OD-34 pin was `1` on all three, retained here).
+            //
+            // OD-36 re-record (2026-12-14, owner-granted): P2.4's native `f64`
+            // TNS estimator moves the FPE stored LSB to 10 on F-20/F-22 (F-26
+            // keeps 3), and those two bands now drop direction (book 0) like
+            // Q31 instead of retaining. Old assertions retained verbatim:
+            //   `let want_er = match finding { "F-20" | "F-22" => 4, _ => 3 };`
+            //   `assert_eq!(f.is_book, CODE_BOOK_IS_IN_PHASE_NO,
+            //              "{finding} FPE retain");`
             let want_er = match finding {
-                "F-20" | "F-22" => 4,
+                "F-20" | "F-22" => 10,
                 _ => 3,
+            };
+            let want_book = match finding {
+                "F-20" | "F-22" => 0,
+                _ => CODE_BOOK_IS_IN_PHASE_NO,
             };
             assert_eq!(q.stored_er, 0);
             assert_eq!(f.stored_er, want_er);
@@ -2921,14 +2952,24 @@ mod tests {
             assert_eq!(q.real_scale, REAL_SCALE_MAX);
             assert_ne!(f.real_scale, REAL_SCALE_MAX);
             assert_eq!(q.is_book, 0, "{finding} Q31 direction drop");
-            assert_eq!(f.is_book, CODE_BOOK_IS_IN_PHASE_NO, "{finding} FPE retain");
+            assert_eq!(f.is_book, want_book, "{finding} FPE retain (OD-36)");
             // Per-band Ld components and direction scale recorded both arms.
             // The F-20/22/26 root is the right-channel stored LSB; the left
             // Ld is finite on both arms (recorded, not asserted unequal).
             assert_ne!(q.e_ld_l, i32::MIN, "{finding} Q31 left Ld finite");
             assert_ne!(f.e_ld_l, i32::MIN, "{finding} FPE left Ld finite");
             assert_eq!(q.is_scale, 0, "{finding} Q31 dropped band carries no scale");
-            assert_ne!(f.is_scale, 0, "{finding} FPE retained band carries a scale");
+            // OD-36 re-record (2026-12-14, owner-granted): old assertion
+            // retained verbatim --
+            //   `assert_ne!(f.is_scale, 0, "{finding} FPE retained band carries
+            //    a scale");`
+            // F-20/F-22 drop direction under P2.4, so they carry no scale
+            // either; only F-26 is still a retained band.
+            if want_book == 0 {
+                assert_eq!(f.is_scale, 0, "{finding} FPE dropped band carries no scale");
+            } else {
+                assert_ne!(f.is_scale, 0, "{finding} FPE retained band carries a scale");
+            }
             // Pre/post ATS recorded (chaos, patch, pe_offset).
             assert_eq!(q.ats_pre[2], q.ats_post[2], "pe_offset stable within frame");
             println!(

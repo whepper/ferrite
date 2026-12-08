@@ -1059,6 +1059,14 @@ struct DiffStream {
     repr_seen: Vec<(i32, i32, i32)>,
     /// Frames whose TNS detect decision diverged (the recorded P2.2 census).
     tns_diverged_frames: usize,
+    /// The frame indices behind [`Self::tns_diverged_frames`], so a suite can
+    /// assert *which* frame's value rows were displaced (OD-36 re-record of the
+    /// probe envelope: the rows a probe test pinned are absent because that
+    /// frame is TNS-divergent, not because coverage silently shrank).
+    tns_diverged_at: Vec<u32>,
+    /// Frame indices whose PCM-floor shift clamp straddled the two arms'
+    /// exponents (the second `diverged` cause, `step_inputs`).
+    floor_straddle_at: Vec<u32>,
     /// Frames whose PCM-floor shift clamp straddled the two arms' exponents.
     floor_straddle_frames: usize,
     /// Frames whose MS-Ld lane was not cross-arm comparable (exponents differ).
@@ -1133,6 +1141,8 @@ impl DiffStream {
             stale_ms_reads: 0,
             repr_seen: Vec::new(),
             tns_diverged_frames: 0,
+            tns_diverged_at: Vec::new(),
+            floor_straddle_at: Vec::new(),
             floor_straddle_frames: 0,
             ms_ld_not_comparable_frames: 0,
             last_delta: [0; 2],
@@ -1356,6 +1366,7 @@ impl DiffStream {
         let floor_straddle = ((2 * q_m + 16) > 31) != ((2 * f_m + 16) > 31);
         if floor_straddle {
             self.floor_straddle_frames += 1;
+            self.floor_straddle_at.push(self.frames_compared as u32);
         }
         let tns_diverged = (0..self.channels)
             .any(|ch| !tns_decision_eq(self.q31[ch].tns_info(), self.fpe[ch].tns_info()));
@@ -1368,6 +1379,7 @@ impl DiffStream {
             );
             note_p22_divergence_seen(&self.name);
             self.tns_diverged_frames += 1;
+            self.tns_diverged_at.push(self.frames_compared as u32);
         }
         let diverged = floor_straddle || tns_diverged;
         // M8 H-1 (OD-22): the float MS kernel must have run once per stereo

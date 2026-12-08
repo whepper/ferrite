@@ -85,7 +85,11 @@ fn onset_stereo_long_short_transitions_and_stale_ms_ld() {
     // STOP-before/START-after resets (disabled/memorize-only frames), and
     // the stale-on-short MS-Ld readout on f24.
     let s = DiffStream::run_checked("onset-stereo");
-    assert_known_divergences(&s, "onset-stereo", 4, 4); // OD-8: 4/4; P2.2 unchanged
+    // OD-36 re-record (2026-12-14, owner-granted): 4/4 -> 0/0 with the P2.4
+    // native `f64` TNS estimator (the frame's two arms now apply different
+    // filters, so its value rows are gated structurally and no longer audited;
+    // OD-8/P2.2 value retained above at the call site).
+    assert_known_divergences(&s, "onset-stereo", 0, 0); // OD-8: 4/4; P2.2 unchanged; OD-36: 0/0
     assert!(s.seen(WindowSequence::Long), "onset: long frames");
     assert!(s.seen(WindowSequence::Start), "onset: START transition");
     assert!(s.seen(WindowSequence::Short), "onset: short frames");
@@ -211,7 +215,9 @@ fn mixed_silent_active_pair() {
     // joint minSpecShift/finalShift/tnsSpecShift with an asymmetric pair,
     // one-sided MS energies, and transitions against a zero partner.
     let s = DiffStream::run_checked("fpe-mixed-pair-stereo");
-    assert_known_divergences(&s, "fpe-mixed-pair-stereo", 2, 2); // OD-8: 2/2; P2.2 unchanged
+    // OD-36 re-record (2026-12-14, owner-granted): 2/2 -> 0/0 with the P2.4
+    // native `f64` TNS estimator (same structural gating as `onset-stereo`).
+    assert_known_divergences(&s, "fpe-mixed-pair-stereo", 0, 0); // OD-8: 2/2; P2.2 unchanged; OD-36: 0/0
     assert!(s.seen(WindowSequence::Start), "mixed pair: START");
     assert!(s.seen(WindowSequence::Short), "mixed pair: SHORT");
     assert!(s.seen(WindowSequence::Stop), "mixed pair: STOP");
@@ -253,7 +259,14 @@ fn real_music_and_speech() {
                 // the pinned population is 74 M6 rows plus the 4 M5 rows this
                 // material already carried. The pin is unchanged in role — any
                 // additional row still fails.
-                assert_known_divergences(&s, name, 74, 78);
+                // OD-36 re-record (2026-12-14, owner-granted): 74/78 -> 8/12
+                // with the P2.4 native `f64` TNS estimator. The rows that
+                // disappear are the value/Ld cells of frames whose two arms now
+                // apply different TNS filters: those frames are gated
+                // structurally by `KNOWN_P22_TNS_DIVERGENCE_MATERIALS` and their
+                // value divergence is carried by the P2.4 report's envelope
+                // (OD-8 / P2.2 / P2.3 values retained above).
+                assert_known_divergences(&s, name, 8, 12);
             }
             "speech-pauses-stereo" => {
                 // The 4 M5 rows the OD-8 baseline recorded here
@@ -263,7 +276,11 @@ fn real_music_and_speech() {
                 // the branch-grid law classifies the cells instead — 24 M6
                 // rows at f429-f460 ch0/ch1, no M5 rows. The row count is
                 // still pinned, so the material cannot drift unnoticed.
-                assert_known_divergences(&s, name, 24, 24);
+                // OD-36 re-record (2026-12-14, owner-granted): 24/24 -> 20/20
+                // with the P2.4 native `f64` TNS estimator (four value rows of
+                // a now-filter-divergent frame; OD-8 / P2.3 values retained
+                // above).
+                assert_known_divergences(&s, name, 20, 20);
                 assert_eq!(
                     s.audit.m5_divergence_count(),
                     0,
@@ -358,6 +375,13 @@ fn fpe31r1_full_corpus_energy_audit() {
     // (`audit.rs::m6_branch_grid_image`, owner-directed) classifies cells the
     // table never enumerated (58 value + 52 Ld now). The population is still
     // pinned here, so the law cannot hide a new cell.
+    // OD-36 re-record (2026-12-14, owner-granted): the P2.4 native `f64` TNS
+    // estimator moves the audited population as follows (OD-35 values retained
+    // verbatim in the comment above): M6 110 -> 34, census 114 -> 38,
+    // `identity.q31.checked` 280_968 -> 225_068, `identity.fpe.checked`
+    // 140_484 -> 112_534. M5 stays 4. The falls are the value rows of frames
+    // whose two arms now apply different TNS filters: those frames are gated
+    // structurally (`KNOWN_P22_TNS_DIVERGENCE_MATERIALS`) instead of audited.
     assert_eq!(
         total.m5_divergence_count(),
         4,
@@ -367,13 +391,13 @@ fn fpe31r1_full_corpus_energy_audit() {
     );
     assert_eq!(
         total.m6_divergence_count(),
-        110,
+        34,
         "exactly the 110 M6 known-divergence rows classified (58 value + 52 Ld); \
          any other divergence still fails assert_clean"
     );
     assert_eq!(
         total.known_divergences.len(),
-        114,
+        38,
         "4 M5 rows still classified plus the 110 M6 rows"
     );
 
@@ -395,12 +419,12 @@ fn fpe31r1_full_corpus_energy_audit() {
     // skip population is counted, not silent. Frame coverage is unchanged
     // (2662 frames, asserted below).
     assert_eq!(
-        total.identity.q31.checked, 280_968,
+        total.identity.q31.checked, 225_068,
         "Q31 integrity count (two checks per band-window, minus the 72_840 \
          counted saturation skips)"
     );
     assert_eq!(
-        total.identity.fpe.checked, 140_484,
+        total.identity.fpe.checked, 112_534,
         "FPE integrity unique count (one energy recomputation per band-window, \
          minus the same 72_840 counted saturation skips)"
     );
