@@ -55,8 +55,8 @@
 use crate::aac_enc::psy;
 #[cfg(test)]
 use crate::aac_enc::psy::{ChannelOutput, GroupedOutput};
-use crate::aac_enc::q31::calc_ld_data;
 use crate::aac_enc::sfb::{SfbConfig, THRESHOLD_LD_FLOOR};
+use super::constants::{LD_ZERO, MAXVAL_F};
 use super::thresholds::FpePreEchoState;
 
 // ---------------------------------------------------------------------------
@@ -85,11 +85,13 @@ use super::thresholds::FpePreEchoState;
 // asserted by the P2.1 seam test (`seam_matches_fraction_to_stored`) and by
 // the whole existing differential corpus.
 //
-// P2.1 placeholder lanes: `FpeGroupedOutput`'s short-block sums and
-// `FpeMsOutput`'s MS energies are still produced by the integer regroup, so
-// they are carried as their exact stored image scaled back into the fraction
-// domain (`i32 / 2^31`; a power-of-two division, hence lossless). P2.3
-// replaces them with the continuous float sums and float `log2`.
+// MS lane: there is no placeholder left. `FpeMsOutput`'s `mid`/`side` are the
+// kernel's continuous fraction energies (env `energy::calc_ms_energies_f_into`)
+// and `FpeGroupedOutput`'s `ms_energies`/`ms_ld` are the native-`f64` regroup
+// of that lane ([`regroup_ms_f`]) with the `05` §6.8 `log2(E)/64` convention,
+// so the stereo MS lane never round-trips through a stored `i32` image on any
+// frame shape. The remaining per-window lanes (energy/threshold/spread) are
+// still the §7-boundary stored values the Q31 contract hands over.
 
 /// Representation-lane scalars. Survives only because the quantizer contract
 /// requires `mdct_scale` (owner decision 1); every other field is deleted by
@@ -247,12 +249,16 @@ impl FpeChannelOutput {
 /// (its memorized pre-clamp fractions quantized once here); the
 /// short-block grouping **reuses the exact integer regroup**
 /// ([`psy::group_short_channel`], `nrgAddSaturate` window sums, grouped
-/// offsets, maxSfb, spectrum interleave) and the exact `calc_ld_data`
-/// grouped MS-Ld, per `05` §6.7. The grouped/long Ld vectors use the
-/// shared [`psy::grouped_ld`] / [`psy::grouped_ld_clamped`] helpers. The
-/// whole path is **bit-identical by construction** to
-/// [`crate::aac_enc::psy::finish_channel`] (asserted by the M7.2 suite);
-/// no arithmetic is introduced or changed here.
+/// offsets, maxSfb, spectrum interleave) for the energy/threshold/spread
+/// lanes per `05` §6.7, while the **MS lane is regrouped natively in `f64`**
+/// ([`regroup_ms_f`]) from the kernel's continuous MS energies. The
+/// grouped/long Ld vectors use the shared [`psy::grouped_ld`] /
+/// [`psy::grouped_ld_clamped`] helpers. The energy/threshold/spread lanes
+/// stay **bit-identical by construction** to
+/// [`crate::aac_enc::psy::finish_channel`] (asserted by the M7.2 suite); the
+/// grouped MS energies/Ld deliberately diverge from the integer `regroup` +
+/// `calc_ld_data` pair by the float-sum/log class (see the M7.2 suite's
+/// documented envelope).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_channel_f(
     preecho: &FpePreEchoState,
@@ -273,6 +279,7 @@ pub(super) fn assemble_channel_f(
     tns_shift: i32,
     grouping: (u8, [u8; 4]),
     ms: &[Vec<i32>],
+    ms_f: &[Vec<f64>],
     min_snr_in: &[i32],
 ) -> FpeChannelOutput {
     // The float lanes are the continuous fraction-domain values handed in by
@@ -305,7 +312,11 @@ pub(super) fn assemble_channel_f(
     };
     if short_ch {
         let (no_groups, lens) = grouping;
-        let (ge, gt, gs, gms, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
+        // The shared regroup's integer `ms` result is discarded: this path's
+        // grouped MS lane is [`regroup_ms_f`]'s native-`f64` regroup of the
+        // continuous MS energies, so the `ms` argument is only the helper's
+        // shape contract (see the `FpeScratch::ms_zeros_*` note).
+        let (ge, gt, gs, _gms_int, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
             spectrum,
             thr,
             en,
@@ -316,13 +327,9 @@ pub(super) fn assemble_channel_f(
             no_groups as usize,
             &lens,
         );
-        // Fresh grouped MS-Ld refresh (`psy_main.cpp:1078-1084`): exact
-        // `calc_ld_data` of the grouped sums, never a float round trip.
-        let gms_ld: Vec<i32> = gms.iter().map(|&s| calc_ld_data(s)).collect();
         let g_energy_ld = psy::grouped_ld(&ge);
         let g_threshold_ld = psy::grouped_ld_clamped(&gt);
-        // P2.1 carries the exact stored images as `f64`; the float-native
-        // regroup + `log2` lands in P2.3 (issue #77 M2).
+        let (gms, gms_ld) = regroup_ms_f(ms_f, conf, active, no_groups as usize, &lens);
         out.grouped = Some(FpeGroupedOutput {
             energies: ge.iter().map(|&v| fraction_from_stored(v)).collect(),
             thresholds: gt.iter().map(|&v| fraction_from_stored(v)).collect(),
@@ -333,8 +340,8 @@ pub(super) fn assemble_channel_f(
             min_snr: gminsnr,
             spectrum: gspec,
             max_sfb_per_group: max_sfb,
-            ms_energies: gms.iter().map(|&v| fraction_from_stored(v)).collect(),
-            ms_ld: gms_ld.iter().map(|&v| fraction_from_stored(v)).collect(),
+            ms_energies: gms,
+            ms_ld: gms_ld,
         });
         out.max_sfb_per_group = max_sfb;
     } else {
@@ -363,6 +370,60 @@ pub(super) fn assemble_channel_f(
     // seam the quantizer will use, so their meaning is unchanged.
     guard_channel_output(&out, conf, short_ch, active, grouping);
     out
+}
+
+/// Native-`f64` short-block regroup of the MS lane (`05` §6.7,
+/// `grp_data.cpp:118-264`).
+///
+/// Mirrors the integer `regroup` inside [`psy::group_short_channel`] — one
+/// stride slot per `(group, active band)`, the group's window energies summed,
+/// the `no_of_groups · sfb_cnt` flat layout with stride padding left at zero —
+/// but accumulates the **continuous** fraction energies, so the grouped MS
+/// lane never passes through a stored `i32` image. The Ld lane is the `05`
+/// §6.8 convention (`log2(E)/64`, sentinel `≤ 0 → −1.0`), matching
+/// [`super::energy::calc_ms_energies_f_into`].
+///
+/// The per-slot cap mirrors the Q31 kernel's `nrgAddSaturate`: a group sum is
+/// bounded by `MAXVAL_F` (the fraction image of `i32::MAX`).
+fn regroup_ms_f(
+    ms_f: &[Vec<f64>],
+    conf: &SfbConfig,
+    active: usize,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+) -> (Vec<f64>, Vec<f64>) {
+    let sfb_cnt = conf.sfb_count();
+    let no_sfb = no_of_groups * sfb_cnt;
+    let mut energies = vec![0.0f64; no_sfb];
+    let total_windows: usize = group_len[..no_of_groups]
+        .iter()
+        .map(|&g| g as usize)
+        .sum();
+    // Mono elements have no MS lane at all (C leaves the placeholder zero) and
+    // the grouped MS lane is unused downstream there, so the zero lane is the
+    // exact value rather than a fallback.
+    if ms_f.len() >= total_windows {
+        let mut wnd = 0usize;
+        let mut i = 0usize;
+        for grp in 0..no_of_groups {
+            let gl = group_len[grp] as usize;
+            for sfb in 0..active {
+                let mut acc = 0.0f64;
+                for j in 0..gl {
+                    acc += ms_f[wnd + j][sfb];
+                }
+                energies[i] = acc.min(MAXVAL_F);
+                i += 1;
+            }
+            i += sfb_cnt - active;
+            wnd += gl;
+        }
+    }
+    let ld = energies
+        .iter()
+        .map(|&v| if v <= 0.0 { LD_ZERO } else { v.log2() / 64.0 })
+        .collect();
+    (energies, ld)
 }
 
 /// FPE fraction → stored `i32` boundary quantization (`docs/fpe/05` §7):
@@ -557,6 +618,9 @@ pub(super) fn assemble_channel(
             .collect()
     };
     let (en_f, thr_f, spread_f) = (as_f(en), as_f(thr), as_f(spread));
+    // The stored `ms` lane is the exact image the suites compare against; the
+    // float lane the regroup consumes is its lossless `2^31` image.
+    let ms_f = as_f(ms);
     assemble_channel_f(
         preecho,
         thr,
@@ -576,6 +640,7 @@ pub(super) fn assemble_channel(
         tns_shift,
         grouping,
         ms,
+        &ms_f,
         min_snr_in,
     )
     .to_stored()

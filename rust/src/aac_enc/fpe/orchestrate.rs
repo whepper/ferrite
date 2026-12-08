@@ -883,25 +883,11 @@ pub(super) fn process_pair(
 
     // --- MS energies (stereo element-level, `psy.rs:1008-1057`,
     // psy_main:1021-1037). ---
-    // The integer MS sums are still what the short-block regroup consumes
-    // (`psy::group_short_channel` is `i32`/`nrgAddSaturate` until P2.3); that
-    // lane is therefore built only on short frames, and the float lane is the
-    // product the boundary hands over.
-    // The integer MS sums exist only for the short-block regroup, so they are
-    // sized to the short-block maximum in scratch (the `tau_l` pattern) and
-    // borrowed by the grouping stage below: no per-window `clone`.
-    if stereo && short_r {
-        ws.ms_mid_lane.resize(MAX_WIN, Vec::new());
-        for lane in ws.ms_mid_lane.iter_mut().take(n_win_r) {
-            lane.clear();
-            lane.resize(active_l, 0);
-        }
-        ws.ms_side_lane.resize(MAX_WIN, Vec::new());
-        for lane in ws.ms_side_lane.iter_mut().take(n_win_r) {
-            lane.clear();
-            lane.resize(active_l, 0);
-        }
-    }
+    // The MS lane is float-native end to end: [`fpe_energy::calc_ms_energies_f_into`]
+    // emits the continuous fraction energies and this loop copies them
+    // verbatim, so no `i32` image is built on any frame shape (the short-block
+    // grouped lane is regrouped in `f64` by `output::regroup_ms_f`, and the
+    // shared integer regroup's result is discarded).
     let ms_out = if stereo {
         // M7.1 (FPE-7.1): native-f64 MS energies (`05` §6.6) from the
         // physical spectra and each channel's block exponent. The Q31
@@ -934,21 +920,17 @@ pub(super) fn process_pair(
                 &ws.maxsc_l[w],
                 &ws.maxsc_r[w],
                 calc_ld,
-                &mut ws.ms_mid,
-                &mut ws.ms_side,
+                &mut ws.ms_mid_f,
+                &mut ws.ms_side_f,
                 &mut ws.ms_mid_ld,
                 &mut ws.ms_side_ld,
             );
-            // The float lane is the product; the stored lane is built only
-            // when the short-block regroup (still `i32`, P2.3) will read it.
+            // The kernel's fraction energies are the product: copied
+            // verbatim, never re-derived from a stored image.
             ms_lane.mid[w].clear();
-            ms_lane.mid[w].extend(ws.ms_mid.iter().map(|&v| f64::from(v) / 2_147_483_648.0));
+            ms_lane.mid[w].extend_from_slice(&ws.ms_mid_f);
             ms_lane.side[w].clear();
-            ms_lane.side[w].extend(ws.ms_side.iter().map(|&v| f64::from(v) / 2_147_483_648.0));
-            if short_r {
-                ws.ms_mid_lane[w].copy_from_slice(&ws.ms_mid);
-                ws.ms_side_lane[w].copy_from_slice(&ws.ms_side);
-            }
+            ms_lane.side[w].extend_from_slice(&ws.ms_side_f);
             // C leaves msLd STALE unless calcLd: store on write, read the
             // persistent arrays for output (both short-stale and init-zero
             // mirror C exactly). FPE-owned history.
@@ -965,10 +947,7 @@ pub(super) fn process_pair(
             ms_lane.side_ld[w].clear();
             ms_lane.side_ld[w].extend_from_slice(&rstate.ms_ld[w][..active_l]);
         }
-        // P2.1 placeholder: the MS energies are still the integer
-        // `nrgAddSaturate` results, carried in the fraction domain exactly
-        // (`/ 2^31`); the Ld lanes are already float. P2.3 replaces the
-        // integer MS energies with their continuous float sums.
+        // Every lane is the continuous float value: energies, Ld, mid, side.
         Some(ms_lane)
     } else {
         None
@@ -987,16 +966,14 @@ pub(super) fn process_pair(
         ws.ms_zeros_r[w].clear();
         ws.ms_zeros_r[w].resize(active_r, 0);
     }
-    // The regroup consumes the integer MS lane directly (P2.3 moves it to
-    // float); mono elements keep the zero placeholder.
-    // Short stereo frames pass the scratch lanes; every other shape passes the
-    // same empty/zero views as before (`stereo` + long previously passed the
-    // empty per-frame vectors, which this preserves).
-    let n_ms = if stereo && short_r { n_win_r } else { 0 };
-    let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = if stereo {
-        (&ws.ms_mid_lane[..n_ms], &ws.ms_side_lane[..n_ms])
-    } else {
-        (&ws.ms_zeros_l, &ws.ms_zeros_r)
+    // The shared integer regroup still takes a stored-int `ms` lane, but this
+    // path discards its result (the grouped MS lane is float-native), so the
+    // zero placeholder is the entire input contract it needs. The float lane
+    // that actually feeds the grouping is taken from the MS output below.
+    let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = (&ws.ms_zeros_l, &ws.ms_zeros_r);
+    let (ms_f_l, ms_f_r): (&[Vec<f64>], &[Vec<f64>]) = match ms_out.as_ref() {
+        Some(m) if stereo && short_r => (&m.mid[..n_win_r], &m.side[..n_win_r]),
+        _ => (&[], &[]),
     };
     let mut left_out = output::assemble_channel_f(
         &left.preecho,
@@ -1017,6 +994,7 @@ pub(super) fn process_pair(
         tns_spec_shift,
         lin.grouping,
         ms_l,
+        ms_f_l,
         if short_l {
             &tables.min_snr_short
         } else {
@@ -1044,6 +1022,7 @@ pub(super) fn process_pair(
             tns_spec_shift,
             rgroup,
             ms_r,
+            ms_f_r,
             if short_r {
                 &tables.min_snr_short
             } else {

@@ -45,8 +45,8 @@ fn calc_ms_energies_f(
     max_sc_r: &[i32],
     calc_ld: bool,
 ) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
-    let mut mid = Vec::new();
-    let mut side = Vec::new();
+    let mut mid_f = Vec::new();
+    let mut side_f = Vec::new();
     let mut mid_ld = Vec::new();
     let mut side_ld = Vec::new();
     calc_ms_energies_f_into(
@@ -59,12 +59,17 @@ fn calc_ms_energies_f(
         max_sc_l,
         max_sc_r,
         calc_ld,
-        &mut mid,
-        &mut side,
+        &mut mid_f,
+        &mut side_f,
         &mut mid_ld,
         &mut side_ld,
     );
-    (mid, side, mid_ld, side_ld)
+    // The kernel emits the native fraction energies; the Q31-shaped
+    // comparison image is the single §7 seam applied here.
+    let stored = |lane: &[f64]| -> Vec<i32> {
+        lane.iter().map(|&v| fraction_to_stored(v)).collect()
+    };
+    (stored(&mid_f), stored(&side_f), mid_ld, side_ld)
 }
 
 fn lf(v_f: f64) -> f64 {
@@ -132,6 +137,46 @@ fn m71_cap_saturation_at_boundary() {
     let (mid, _side, _m, _s) =
         calc_ms_energies_f(&spec, &spec, &[0, 8], 1, 0, 0, &[0], &[0], false);
     assert_eq!(mid[0], i32::MAX, "cap saturates non-negative maximum");
+}
+
+#[test]
+fn m71_lane_is_native_float_not_a_stored_round_trip() {
+    // Phase 2 (native float MS energies): the kernel must hand back the
+    // continuous fraction energy, not its `2^31` stored image. A non-dyadic
+    // input makes the two distinguishable, so this fails if the per-band
+    // `fraction_to_stored` is ever reintroduced inside the kernel.
+    let spec = [0.3f64, 0.7, 0.11];
+    let mut mid_f = Vec::new();
+    let mut side_f = Vec::new();
+    let mut mid_ld = Vec::new();
+    let mut side_ld = Vec::new();
+    calc_ms_energies_f_into(
+        &spec,
+        &spec,
+        &[0, 3],
+        1,
+        12,
+        12,
+        &[12],
+        &[12],
+        true,
+        &mut mid_f,
+        &mut side_f,
+        &mut mid_ld,
+        &mut side_ld,
+    );
+    assert!(mid_f[0] > 0.0, "mid energy positive");
+    assert_eq!(side_f[0], 0.0, "identical channels: side zero");
+    let round_trip = f64::from(fraction_to_stored(mid_f[0])) / Q31_DENOM;
+    assert_ne!(
+        mid_f[0], round_trip,
+        "lane must keep precision the 2^31 image discards"
+    );
+    assert_eq!(
+        mid_ld[0],
+        mid_f[0].log2() / 64.0,
+        "Ld is taken from the continuous energy"
+    );
 }
 
 #[test]

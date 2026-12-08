@@ -552,11 +552,16 @@ pub(super) fn tns_recompute_energy_into(
 ///
 /// ```text
 /// x_f_l[j]  = spec_l[j]·2^(−m_l)          x_f_r[j] = spec_r[j]·2^(−m_r)
-/// mid_f[b]  = Σ_j ((x_f_l[j] + x_f_r[j]) / 2)²     // /4 convention
-/// side_f[b] = Σ_j ((x_f_l[j] − x_f_r[j]) / 2)²
-/// mid_st    = fraction_to_stored(min(mid_f, MAXVAL_F))
-/// side_st   = fraction_to_stored(min(side_f, MAXVAL_F))
+/// mid_f[b]  = min(Σ_j ((x_f_l[j] + x_f_r[j]) / 2)², MAXVAL_F)   // /4 convention
+/// side_f[b] = min(Σ_j ((x_f_l[j] − x_f_r[j]) / 2)², MAXVAL_F)
 /// ```
+///
+/// **P2.2–P2.4 increment (native float MS energies):** the kernel emits the
+/// continuous fraction energies directly. It no longer applies
+/// `fraction_to_stored` per band, so the MS lane never round-trips through
+/// the stored `i32` image. The single remaining conversion is the per-band
+/// seam (`fpe::output::stored_from_fraction`) applied where the MS decision
+/// actually reads an operand, exactly as the long-block lane already worked.
 ///
 /// The per-band `minScale` headroom scaffolding of the Q31 kernel cancels in
 /// the net value (it is only a representation normalization); the float form
@@ -571,14 +576,15 @@ pub(super) fn tns_recompute_energy_into(
 ///
 /// Non-finite inputs are not reachable from finite PCM (sums of squares of
 /// finite values are finite); defensively, `.min(MAXVAL_F)` caps +Inf/NaN
-/// (Rust `f64::min` returns the non-NaN operand), and `fraction_to_stored`
-/// rejects a non-finite result (e.g. −Inf) with its release-active assertion.
+/// (Rust `f64::min` returns the non-NaN operand), and the value seam
+/// (`fraction_to_stored`) rejects a non-finite lane entry (e.g. −Inf) with
+/// its release-active assertion.
 ///
 /// **Phase 1 (float-lane decoupling):** the `_into` form writes into
-/// caller-owned reusable buffers ([`super::FpeScratch`]'s `ms_mid` /
-/// `ms_side` / `ms_mid_ld` / `ms_side_ld`) instead of allocating four
+/// caller-owned reusable buffers ([`super::FpeScratch`]'s `ms_mid_f` /
+/// `ms_side_f` / `ms_mid_ld` / `ms_side_ld`) instead of allocating four
 /// per-window `Vec`s; `clear` + `resize` reproduces the former
-/// `vec![0i32; active]` / `vec![−1.0; active]` contents exactly, so values
+/// `vec![0.0; active]` / `vec![−1.0; active]` contents exactly, so values
 /// are unchanged and the kernel no longer allocates.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn calc_ms_energies_f_into(
@@ -591,8 +597,8 @@ pub(super) fn calc_ms_energies_f_into(
     max_sc_l: &[i32],
     max_sc_r: &[i32],
     calc_ld: bool,
-    mid: &mut Vec<i32>,
-    side: &mut Vec<i32>,
+    mid_f: &mut Vec<f64>,
+    side_f: &mut Vec<f64>,
     mid_ld: &mut Vec<f64>,
     side_ld: &mut Vec<f64>,
 ) {
@@ -615,12 +621,12 @@ pub(super) fn calc_ms_energies_f_into(
     let scale_l = pow2(-mdct_scale_l);
     let scale_r = pow2(-mdct_scale_r);
     // Reusable caller buffers (FPE scratch): `clear` + `resize` reproduces
-    // the former fresh `vec![0i32; active]` / `vec![-1.0f64; active]`
+    // the former fresh `vec![0.0f64; active]` / `vec![-1.0f64; active]`
     // contents exactly, so no per-window heap allocation happens here.
-    mid.clear();
-    mid.resize(active, 0);
-    side.clear();
-    side.resize(active, 0);
+    mid_f.clear();
+    mid_f.resize(active, 0.0);
+    side_f.clear();
+    side_f.resize(active, 0.0);
     mid_ld.clear();
     mid_ld.resize(active, -1.0);
     side_ld.clear();
@@ -637,11 +643,12 @@ pub(super) fn calc_ms_energies_f_into(
             s_real += half_diff * half_diff;
         }
         // Cap at MAXVAL_f mirrors the Q31 `fMin(Nrg, MAX>>1)<<1`
-        // (unreachable for real signals; boundary clamp guards).
-        let mid_f = m_real.min(MAXVAL_F);
-        let side_f = s_real.min(MAXVAL_F);
-        mid[b] = fraction_to_stored(mid_f);
-        side[b] = fraction_to_stored(side_f);
+        // (unreachable for real signals; boundary clamp guards). The capped
+        // fraction is the lane's value: no `fraction_to_stored` here any more.
+        let mid_e = m_real.min(MAXVAL_F);
+        let side_e = s_real.min(MAXVAL_F);
+        mid_f[b] = mid_e;
+        side_f[b] = side_e;
         if calc_ld {
             // `05` §6.8 MS Ld (long, fresh): base from the **net** fraction
             // energy, sentinel `≤0 → −1`, no sentinel lift. The Q31 kernel's
@@ -658,8 +665,8 @@ pub(super) fn calc_ms_energies_f_into(
                     v.log2() / 64.0
                 }
             };
-            mid_ld[b] = f(mid_f);
-            side_ld[b] = f(side_f);
+            mid_ld[b] = f(mid_e);
+            side_ld[b] = f(side_e);
         }
     }
 }

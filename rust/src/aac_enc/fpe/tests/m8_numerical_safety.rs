@@ -33,8 +33,8 @@ fn calc_ms_energies_f(
     max_sc_r: &[i32],
     calc_ld: bool,
 ) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
-    let mut mid = Vec::new();
-    let mut side = Vec::new();
+    let mut mid_f = Vec::new();
+    let mut side_f = Vec::new();
     let mut mid_ld = Vec::new();
     let mut side_ld = Vec::new();
     calc_ms_energies_f_into(
@@ -47,12 +47,17 @@ fn calc_ms_energies_f(
         max_sc_l,
         max_sc_r,
         calc_ld,
-        &mut mid,
-        &mut side,
+        &mut mid_f,
+        &mut side_f,
         &mut mid_ld,
         &mut side_ld,
     );
-    (mid, side, mid_ld, side_ld)
+    // The kernel emits the native fraction energies; the Q31-shaped
+    // comparison image is the single §7 seam applied here.
+    let stored = |lane: &[f64]| -> Vec<i32> {
+        lane.iter().map(|&v| fraction_to_stored(v)).collect()
+    };
+    (stored(&mid_f), stored(&side_f), mid_ld, side_ld)
 }
 
 /// Small deterministic LCG (no external crates).

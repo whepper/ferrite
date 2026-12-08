@@ -470,8 +470,8 @@ fn ms_energy_into_overwrites_dirty_buffers() {
     let spec: Vec<f64> = (0..1024).map(|i| (((i % 13) as f64) - 6.0) * 0.1).collect();
     let max_scale = vec![9i32; active];
 
-    let mut mid = vec![i32::MIN; active + 5];
-    let mut side = vec![i32::MAX; active + 5];
+    let mut mid = vec![f64::NEG_INFINITY; active + 5];
+    let mut side = vec![f64::INFINITY; active + 5];
     let mut mid_ld = vec![1234.5f64; active + 5];
     let mut side_ld = vec![-1234.5f64; active + 5];
     calc_ms_energies_f_into(
@@ -494,10 +494,14 @@ fn ms_energy_into_overwrites_dirty_buffers() {
     assert_eq!(mid_ld.len(), active, "mid Ld length");
     assert_eq!(side_ld.len(), active, "side Ld length");
     assert!(
-        side.iter().all(|&v| v == 0),
+        side.iter().all(|&v| v == 0.0),
         "identical channels: side zero"
     );
-    assert!(mid.iter().all(|&v| v > 0), "identical channels: mid > 0");
+    assert!(mid.iter().all(|&v| v > 0.0), "identical channels: mid > 0");
+    assert!(
+        mid.iter().chain(side.iter()).all(|v| v.is_finite()),
+        "every lane entry overwritten (no infinity sentinel left)"
+    );
 
     // Identical channels must give exactly the same values as a freshly
     // allocated call (buffer reuse introduces no state).

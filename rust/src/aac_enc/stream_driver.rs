@@ -1470,8 +1470,9 @@ impl PsyOut {
                 let Some(g) = o.grouped else {
                     return Ok(None);
                 };
-                // The P2.1 placeholder lanes carry the exact stored image
-                // divided by `2^31`, so the seam recovers the ints verbatim.
+                // The FPE lane carries the continuous fraction energies and
+                // the `05` §6.8 float Ld; the §7 seam converts each operand
+                // exactly where the decision reads it (no placeholder image).
                 let ms_ld: Vec<i32> = g
                     .ms_ld
                     .iter()
