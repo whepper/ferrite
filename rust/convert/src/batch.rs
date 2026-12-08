@@ -155,6 +155,7 @@ pub fn category_for(error: &ConvertError) -> &'static str {
         ConvertError::TempWrite(..) => "TempWrite",
         ConvertError::EncoderConfig(..) => "EncoderConfig",
         ConvertError::Encoder(..) => "Encoder",
+        ConvertError::PerceptualModelsRequireFpe => "PerceptualModelsRequireFpe",
         ConvertError::AdtsInvalid(..) => "AdtsInvalid",
         ConvertError::AudioSpecificConfig(..) => "AudioSpecificConfig",
         ConvertError::Muxer(..) => "Muxer",
