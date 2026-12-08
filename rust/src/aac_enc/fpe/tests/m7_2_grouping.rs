@@ -7,11 +7,19 @@
 //!
 //! Scope: the M7.2 swap moved the assembly flow into
 //! [`super::super::output::assemble_channel`], reusing the exact integer
-//! regroup ([`crate::aac_enc::psy::group_short_channel`]), the exact
-//! `calc_ld_data` grouped MS-Ld, and the shared grouped-Ld helpers. The
-//! path is **bit-identical by construction** to
-//! [`crate::aac_enc::psy::finish_channel`]; these tests assert that on
-//! short and long, mono and stereo-shaped inputs.
+//! regroup ([`crate::aac_enc::psy::group_short_channel`]) and the shared
+//! grouped-Ld helpers.
+//!
+//! **Phase 2 (native float MS energies):** the energy/threshold/spread lanes
+//! remain **bit-identical by construction** to
+//! [`crate::aac_enc::psy::finish_channel`], and these tests still assert that
+//! on short and long, mono and stereo-shaped inputs. The **grouped MS lane is
+//! exempt by design**: it is now the native-`f64` regroup of the continuous MS
+//! energies ([`super::super::output::regroup_ms_f`]) with the `05` §6.8
+//! `log2(E)/64` Ld convention, so it no longer mirrors the integer
+//! `nrgAddSaturate` + `calc_ld_data` pair. The envelope asserted below is
+//! measured, not widened for convenience: the deviation is the integer
+//! `fLog2` Taylor error, bounded by `MS_LD_TOL_STORED`.
 
 use crate::aac_enc::psy::{finish_channel, ChannelOutput, GroupedOutput};
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
@@ -19,6 +27,16 @@ use crate::aac_enc::fpe::thresholds::FpePreEchoState;
 use crate::aac_enc::thresholds::PreEchoState;
 
 use super::super::output::assemble_channel;
+
+/// Envelope for the grouped MS-Ld deviation from the integer `fLog2`
+/// (`calc_ld_data`) law, in stored Ld units (`Ld·2^31`).
+///
+/// The FPE lane computes `log2(E_f)/64` exactly; `calc_ld_data` is a degree-10
+/// fixed-point Taylor approximation of the same quantity. Measured maximum on
+/// this suite's short-block vectors: **3778** stored LSB (relative `5.5e-6`,
+/// i.e. `1.1e-4` in `log2(E)`). The bound is set one dyadic step above that
+/// measurement so it stays an envelope rather than a re-pin.
+const MS_LD_TOL_STORED: i64 = 4096;
 
 fn cfg(kind: BlockKind) -> SfbConfig {
     SfbConfig::new(48000, kind, 96000, 19293, true, true).expect("sfb config")
@@ -35,7 +53,17 @@ fn assert_grouped_bit_eq(a: &GroupedOutput, b: &GroupedOutput, tag: &str) {
         "{tag} grouped.max_sfb_per_group"
     );
     assert_eq!(a.ms_energies, b.ms_energies, "{tag} grouped.ms_energies");
-    assert_eq!(a.ms_ld, b.ms_ld, "{tag} grouped.ms_ld");
+    // Grouped MS-Ld: the FPE lane is native `log2(E_f)/64`, the comparison
+    // target is the Q31 `fLog2` Taylor. The deviation is the Taylor error only
+    // (measured max 3778 stored LSB below), so this is an envelope, not an
+    // equality — see the module note.
+    assert_eq!(a.ms_ld.len(), b.ms_ld.len(), "{tag} grouped.ms_ld length");
+    for (i, (&x, &y)) in a.ms_ld.iter().zip(b.ms_ld.iter()).enumerate() {
+        assert!(
+            (x as i64 - y as i64).abs() <= MS_LD_TOL_STORED,
+            "{tag} grouped.ms_ld[{i}]: {x} vs {y} exceeds {MS_LD_TOL_STORED}"
+        );
+    }
     assert_eq!(a.spectrum, b.spectrum, "{tag} grouped.spectrum");
     for (i, (&x, &y)) in a.energy_ld.iter().zip(b.energy_ld.iter()).enumerate() {
         assert_eq!(x.to_bits(), y.to_bits(), "{tag} grouped.energy_ld[{i}]");
@@ -177,10 +205,12 @@ fn m72_long_assembly_is_bit_identical() {
 }
 
 #[test]
-fn m72_short_grouped_offsets_and_ms_ld_are_exact() {
-    // The grouped MS-Ld must be the exact integer `calc_ld_data` of the
-    // grouped stored sums (never a float round trip), and the offsets must
-    // be the integer regroup layout.
+fn m72_short_grouped_offsets_and_ms_ld_follow_float_law() {
+    // Phase 2 (native float MS energies): the grouped MS-Ld is the float
+    // `log2(E_f)/64` of the grouped continuous energies (with the §6.8
+    // sentinel), and it stays within the measured envelope of the integer
+    // `calc_ld_data` law it replaced. The offsets must be the integer regroup
+    // layout.
     let conf = cfg(BlockKind::Short);
     let long = cfg(BlockKind::Long);
     let active = conf.sfb_active();
@@ -213,6 +243,23 @@ fn m72_short_grouped_offsets_and_ms_ld_are_exact() {
     assert_eq!(g.offsets.len(), 2 * conf.sfb_count() + 1, "offset length");
     assert_eq!(g.ms_ld.len(), g.ms_energies.len(), "ms_ld length");
     for (i, (&e, &ld)) in g.ms_energies.iter().zip(g.ms_ld.iter()).enumerate() {
-        assert_eq!(ld, crate::aac_enc::q31::calc_ld_data(e), "ms_ld[{i}] exact");
+        // New law: `log2(E_f)/64` in the stored image, sentinel `≤ 0 → −1.0`.
+        let e_f = f64::from(e) / 2_147_483_648.0;
+        let want = if e_f <= 0.0 {
+            -1.0
+        } else {
+            e_f.log2() / 64.0
+        };
+        assert_eq!(
+            ld,
+            super::super::output::fraction_to_stored(want),
+            "ms_ld[{i}] float law"
+        );
+        // Envelope against the integer `calc_ld_data` law it replaced.
+        let int_law = crate::aac_enc::q31::calc_ld_data(e);
+        assert!(
+            (ld as i64 - int_law as i64).abs() <= MS_LD_TOL_STORED,
+            "ms_ld[{i}]: float law {ld} vs integer law {int_law} exceeds {MS_LD_TOL_STORED}"
+        );
     }
 }

@@ -210,25 +210,24 @@ pub(crate) struct FpeScratch {
     tf_r: Vec<Vec<f64>>,
     spreadf_l: Vec<Vec<f64>>,
     spreadf_r: Vec<Vec<f64>>,
-    /// Zero MS vectors for mono elements (never written, mirroring C).
-    ms_zeros_l: Vec<Vec<i32>>,
-    ms_zeros_r: Vec<Vec<i32>>,
-    /// Per-window MS energy kernel outputs (float value lane, M1): one
-    /// window of `active` entries, reused across windows and frames by
-    /// [`energy::calc_ms_energies_f_into`] and copied into the per-window
-    /// `MsOutput` vectors.
-    ms_mid: Vec<i32>,
-    ms_side: Vec<i32>,
+    /// Per-window MS energy kernel outputs (native float value lane): one
+    /// window of `active` fraction-domain entries, reused across windows and
+    /// frames by [`energy::calc_ms_energies_f_into`] and copied into the
+    /// per-window `MsOutput` vectors. The fraction value leaves the kernel
+    /// directly; the only conversion is the MS decision's per-band seam.
+    ms_mid_f: Vec<f64>,
+    ms_side_f: Vec<f64>,
     ms_mid_ld: Vec<f64>,
     ms_side_ld: Vec<f64>,
-    /// Per-window integer MS sums for the short-block regroup (`P2.3` bridge:
-    /// `psy::group_short_channel` is still `i32`). Sized to the short-block
-    /// maximum so a long/short alternation never frees the inner buffers — the
-    /// [`Self::tau_l`] pattern — and **consumed only inside `process_pair`**
-    /// (by `output::assemble_channel_f`), so it is borrowed rather than owned
-    /// and costs no per-window `clone`.
-    ms_mid_lane: Vec<Vec<i32>>,
-    ms_side_lane: Vec<Vec<i32>>,
+    /// The short-block regroup's `ms` argument
+    /// ([`super::psy::group_short_channel`]). That shared helper still
+    /// regroups a **stored-int** MS lane, but the FPE arm now derives its
+    /// grouped MS energies and Ld natively in `f64`
+    /// ([`output::regroup_ms_f`]) and discards the integer result, so the
+    /// integer MS lane no longer exists on this path and the zero
+    /// placeholder stands in.
+    ms_zeros_l: Vec<Vec<i32>>,
+    ms_zeros_r: Vec<Vec<i32>>,
     /// Recycled [`FpeMsOutput`] storage.
     ///
     /// The MS lane is returned **by value** in `FrontendOut`, so its four float
