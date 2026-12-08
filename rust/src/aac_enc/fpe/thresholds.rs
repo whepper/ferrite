@@ -367,11 +367,175 @@ pub(super) fn apply_pcm_floor_f(
         *energy_shift = (-*energy_shift).min(31);
         2f64.powi(*energy_shift)
     };
+    // Characterization-only band accounting (report-only probe, `cfg(test)`;
+    // production takes neither the binding nor the local). The group key is the
+    // window's band count, which identifies the long/short layout of the
+    // calling configuration without threading a flag through the kernel.
+    #[cfg(test)]
+    let probe_bands = thr.len();
+    #[cfg(test)]
+    let mut probe_saw_ath = false;
     for (i, (t, &p)) in thr.iter_mut().zip(pcm_f.iter()).enumerate() {
         // `ath_f` is empty when the model is off; `unwrap_or(0.0)` keeps that
         // the identity rather than a branch on the whole loop.
         let a = ath_f.get(i).copied().unwrap_or(0.0);
+        #[cfg(test)]
+        {
+            if a > 0.0 {
+                probe_saw_ath = true;
+                ath_probe::record_band(probe_bands, i, (*t / 16.0).max(p * floor_scale), a);
+            }
+        }
         *t = (*t / 16.0).max(p * floor_scale).max(a);
+    }
+    #[cfg(test)]
+    if probe_saw_ath {
+        ath_probe::record_window(probe_bands);
+    }
+}
+
+/// **Characterization-only probe (P3.2 ATH matrix, report-only, never a
+/// gate).**
+///
+/// The ATH matrix needs "how many bands did the model floor, on which bands,
+/// and by how much" per encode. Reproducing the frontend outside the encoder
+/// would measure a re-implementation, not the shipped chain, so the accounting
+/// is taken at the one site that actually applies the term
+/// ([`apply_pcm_floor_f`]) and is compiled only under `cfg(test)`.
+///
+/// Thread-local for the same reason as [`test_hooks`]: the test binary drives
+/// tests on parallel threads, and only the thread that called [`start`] may
+/// accumulate. Production never reaches this module.
+#[cfg(test)]
+pub(crate) mod ath_probe {
+    use std::cell::RefCell;
+
+    /// Band-index bound for the per-band accumulators (`MAX_SFB_BANDS` is 51;
+    /// the short layouts are smaller, so 64 leaves headroom and costs nothing).
+    pub(crate) const MAX_BANDS: usize = 64;
+    /// Distinct band counts a single encode can present: long plus short
+    /// layouts, with room for a left/right mismatch in a long/short pair.
+    const MAX_GROUPS: usize = 4;
+
+    /// Accumulated ATH evidence for one window layout (one band count).
+    #[derive(Clone, Copy)]
+    pub(crate) struct Group {
+        /// Band count of the accumulating windows (`thr.len()` in the kernel).
+        pub(crate) active: usize,
+        /// Windows observed with at least one non-zero ATH term.
+        pub(crate) windows: u64,
+        /// Bands in which the ATH term was the binding term of the floor.
+        pub(crate) binds: u64,
+        /// Largest threshold raise (dB) the model induced on this layout.
+        pub(crate) raise_max_db: f64,
+        /// Binding count per band index.
+        pub(crate) band_binds: [u64; MAX_BANDS],
+        /// Summed threshold raise (dB) per band index, over binding bands only.
+        pub(crate) band_raise_db_sum: [f64; MAX_BANDS],
+    }
+
+    const EMPTY_GROUP: Group = Group {
+        active: 0,
+        windows: 0,
+        binds: 0,
+        raise_max_db: 0.0,
+        band_binds: [0; MAX_BANDS],
+        band_raise_db_sum: [0.0; MAX_BANDS],
+    };
+
+    #[derive(Clone, Copy)]
+    struct Data {
+        active: bool,
+        groups: [Group; MAX_GROUPS],
+    }
+
+    const EMPTY: Data = Data {
+        active: false,
+        groups: [EMPTY_GROUP; MAX_GROUPS],
+    };
+
+    std::thread_local! {
+        static PROBE: RefCell<Data> = const { RefCell::new(EMPTY) };
+    }
+
+    /// Start (and reset) accumulation on this thread.
+    pub(crate) fn start() {
+        PROBE.with(|p| {
+            *p.borrow_mut() = Data {
+                active: true,
+                ..EMPTY
+            }
+        });
+    }
+
+    /// Stop accumulation and return the layouts observed since [`start`].
+    pub(crate) fn stop() -> Vec<Group> {
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            let out: Vec<Group> = d.groups.iter().copied().filter(|g| g.active > 0).collect();
+            *d = EMPTY;
+            out
+        })
+    }
+
+    fn group_for(d: &mut Data, active: usize) -> &mut Group {
+        if let Some(i) = d.groups.iter().position(|g| g.active == active) {
+            return &mut d.groups[i];
+        }
+        let i = d
+            .groups
+            .iter()
+            .position(|g| g.active == 0)
+            .expect("ath probe: layout capacity");
+        d.groups[i].active = active;
+        &mut d.groups[i]
+    }
+
+    /// One band with a non-zero ATH term. `own` is the post-`/16` band
+    /// threshold the kernel would keep without the model
+    /// (`max(T_f/16, pcm_f·2^(−es))`), so `ath > own` is exactly "the ATH
+    /// is the binding floor" and `10·log10(ath/own)` is the raise in dB.
+    pub(crate) fn record_band(active: usize, band: usize, own: f64, ath: f64) {
+        if band >= MAX_BANDS {
+            return;
+        }
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            if !d.active {
+                return;
+            }
+            let binding = ath > own;
+            // A band whose own threshold is exactly zero has an unbounded
+            // raise; record a sentinel instead of an infinity so the summary
+            // stays finite and the case is visible.
+            let gain = if !binding {
+                0.0
+            } else if own > 0.0 {
+                10.0 * (ath / own).log10()
+            } else {
+                999.0
+            };
+            let g = group_for(&mut d, active);
+            if binding {
+                g.binds += 1;
+                g.band_binds[band] += 1;
+                g.band_raise_db_sum[band] += gain;
+            }
+            if gain > g.raise_max_db {
+                g.raise_max_db = gain;
+            }
+        });
+    }
+
+    /// One window that carried at least one non-zero ATH term.
+    pub(crate) fn record_window(active: usize) {
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            if !d.active {
+                return;
+            }
+            group_for(&mut d, active).windows += 1;
+        });
     }
 }
 
