@@ -103,6 +103,12 @@ validated by a **three-way differential harness** (upstream FDK C ↔ Ferrite
 Q31 ↔ FPE) reusing the existing `enc-oracle` infrastructure and committed
 reference vectors.
 
+> **Amendment (2026-12-08): SUPERSEDED by OD-12 (owner decision, 2 December 2026).**
+> FPE is the production default; Q31 remains in the tree, fully functional, and is
+> the selectable numerical reference. The paragraph above is retained as the
+> pre-OD-12 record. See [STATUS.md](STATUS.md) and
+> [the OD-12 decision record](assessment/FPE-default-promotion-decision-2026-12-02.md).
+
 Key verified facts that shape the design (details in the linked documents):
 
 1. The upstream reference is **FDK-AAC 3.0.0** (AOSP `external/fdk-aac`),
@@ -193,3 +199,8 @@ quarantine. Focused 340/7/10, Tier-A 718/0/12 GREEN. WP4b BLOCKED on
 corpus-identity; Gate 10 outstanding; acceptance PENDING. Full record:
 [assessment/M4.4-threshold-spreading-implementation-report.md](assessment/M4.4-threshold-spreading-implementation-report.md).
 Q31 remains default; M4.3 remains last accepted milestone.
+
+> **Amendment (2026-12-08):** this snapshot is historical. M4.4 was owner
+> accepted on 1 December 2026 (accept with documented limitations), and OD-12
+> promoted FPE to the production default on 2 December 2026. Current state:
+> [STATUS.md](STATUS.md).

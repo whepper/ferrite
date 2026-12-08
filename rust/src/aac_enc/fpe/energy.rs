@@ -103,10 +103,16 @@ use crate::aac_enc::q31::{count_leading_bits, count_leading_zeros, fpow2_add_div
 /// Phase B (bit-identical optimization): construct the IEEE-754 normal
 /// power-of-two directly from its exponent bits instead of calling
 /// `2f64.powi` — identical results for the whole `[-1022, 1023]` range
-/// (bias 1023, mantissa zero), no function call, no branch.
+/// (bias 1023, mantissa zero), no function call, with one release-active
+/// range guard.
 #[inline]
 fn pow2(exp: i32) -> f64 {
-    debug_assert!(
+    // Release-active guard (review finding, 2026-12-08): the proven
+    // production exponents are far inside the normal range, but an
+    // out-of-range value would otherwise silently build a wrong f64 from
+    // its exponent bits in release builds. Fail loudly instead, matching
+    // the D-022 / `fraction_to_stored` convention.
+    assert!(
         (-1022..=1023).contains(&exp),
         "FPE energy: power-of-two exponent {exp} outside normal f64 range"
     );

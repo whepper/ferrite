@@ -136,10 +136,11 @@ header lines, so an A/B pair is distinguishable from the files themselves:
 
 Notes and limits:
 
-- **The encoder library's own default stays off.** `ferrite-aac`'s
-  `EncoderConfig::default()` and every `aac_convert` library entry point still
-  build the baseline configuration; the default comes from this tool's CLI, so a
-  library caller opting out is not affected by this choice.
+- **The encoder library's own default stays off.** `ferrite-aac`'s default
+  constructors (`EncoderConfig::new` / `stereo_48k_adts`) and every
+  `aac_convert` library entry point still build the baseline configuration; the
+  default comes from this tool's CLI, so a library caller opting out is not
+  affected by this choice.
 - **These are not quality claims, and neither model is decoder-validated yet.**
   See [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the
   models, the measured bitrate deltas and the open validation item, and

@@ -624,8 +624,9 @@ not a change to the encoder library.
 
 What this section records, and what it deliberately does not:
 
-- **The library is unchanged.** `ferrite-aac`'s `EncoderConfig::default()` and
-  every `aac_convert` library entry point still build the baseline
+- **The library is unchanged.** `ferrite-aac`'s default constructors
+  (`EncoderConfig::new` / `EncoderConfig::stereo_48k_adts`) and every
+  `aac_convert` library entry point still build the baseline
   configuration. Only the CLI's argument resolution changed, so a library
   caller cannot be affected by this choice.
 - **Increments 1 and 2 remain DRAFT FOR REVIEW — NOT ACCEPTED** (§9, §10). No
@@ -680,3 +681,22 @@ explicit perceptual flag, and an explicit model request on `--engine q31`.
   explains why it does not bind at 48 kHz.
 - P3.3 (envelope retune of `max_cut_db`/`max_boost_db`) remains unstarted, and
   would change the default arm's output when it lands.
+
+---
+
+## 12. Review notes (2026-12-08)
+
+- **Tonality measurement point (deviation recorded).** §2.2 specifies spectral
+  flatness on the **post-TNS** f64 spectrum. The shipped P3.1 measures SFM in
+  the threshold-init loop of
+  [`fpe/orchestrate.rs`](../../../rust/src/aac_enc/fpe/orchestrate.rs)
+  (`sfm_tonality_into` runs before the TNS block), i.e. on the pre-TNS spectrum
+  that the init consumes. This is recorded as a deviation, not changed here:
+  moving the measurement would move the enabled arm's output and require
+  re-measurement. The default/parity path is unaffected because the model is
+  off. The same note is carried in `fpe/tonality.rs`'s module docs.
+- **Record dates.** The Phase 3 entries are dated 2026-12-09 here and in
+  STATUS.md, while the commits that carry them are timestamped 2026-12-07
+  23:41 and 2026-12-08 00:52 (+01:00), and STATUS.md's header says
+  2026-12-06. The dates are retained as recorded rather than silently
+  rewritten; an owner correction should set the authoritative date.
