@@ -41,8 +41,6 @@ fn calc_ms_energies_f(
     active: usize,
     mdct_scale_l: i32,
     mdct_scale_r: i32,
-    max_sc_l: &[i32],
-    max_sc_r: &[i32],
     calc_ld: bool,
 ) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
     let mut mid_f = Vec::new();
@@ -56,8 +54,6 @@ fn calc_ms_energies_f(
         active,
         mdct_scale_l,
         mdct_scale_r,
-        max_sc_l,
-        max_sc_r,
         calc_ld,
         &mut mid_f,
         &mut side_f,
@@ -91,7 +87,7 @@ fn m71_quarter_convention_mid_and_side() {
     // side_f = 0.
     let spec = [1.0f64, 1.0];
     let (mid, side, _mld, _sld) =
-        calc_ms_energies_f(&spec, &spec, &[0, 2], 1, 12, 12, &[12], &[12], false);
+        calc_ms_energies_f(&spec, &spec, &[0, 2], 1, 12, 12, false);
     let want_mid = fraction_to_stored(2.0 * 1.0 * 2f64.powi(-24));
     assert_eq!(mid[0], want_mid, "identical channels: mid");
     assert_eq!(side[0], 0, "identical channels: side");
@@ -99,7 +95,7 @@ fn m71_quarter_convention_mid_and_side() {
     // Opposite polarity: x_r = −x_l. mid = 0, side = Σ x² · 2^-24.
     let spec_r = [-1.0f64, -1.0];
     let (mid2, side2, _m, _s) =
-        calc_ms_energies_f(&spec, &spec_r, &[0, 2], 1, 12, 12, &[12], &[12], false);
+        calc_ms_energies_f(&spec, &spec_r, &[0, 2], 1, 12, 12, false);
     assert_eq!(mid2[0], 0, "opposite polarity: mid");
     let want_side = fraction_to_stored(2.0 * 1.0 * 2f64.powi(-24));
     assert_eq!(side2[0], want_side, "opposite polarity: side");
@@ -109,7 +105,7 @@ fn m71_quarter_convention_mid_and_side() {
 fn m71_silence_sentinel() {
     let spec = [0.0f64; 8];
     let (mid, side, mld, sld) =
-        calc_ms_energies_f(&spec, &spec, &[0, 4, 8], 2, 12, 12, &[8, 8], &[8, 8], true);
+        calc_ms_energies_f(&spec, &spec, &[0, 4, 8], 2, 12, 12, true);
     assert_eq!(mid, vec![0, 0]);
     assert_eq!(side, vec![0, 0]);
     assert_eq!(mld, vec![-1.0, -1.0], "silent mid Ld sentinel");
@@ -124,7 +120,7 @@ fn m71_short_leaves_ld_default() {
     let spec = [0.5f64, -0.25, 0.125, 0.75];
     let spec_r = [0.25f64, 0.5, -0.125, 0.5];
     let (_mid, _side, mld, sld) =
-        calc_ms_energies_f(&spec, &spec_r, &[0, 4], 1, 9, 9, &[9], &[9], false);
+        calc_ms_energies_f(&spec, &spec_r, &[0, 4], 1, 9, 9, false);
     assert_eq!(mld, vec![-1.0]);
     assert_eq!(sld, vec![-1.0]);
 }
@@ -135,7 +131,7 @@ fn m71_cap_saturation_at_boundary() {
     // MAXVAL_F and stored at i32::MAX.
     let spec = [1.0f64; 8];
     let (mid, _side, _m, _s) =
-        calc_ms_energies_f(&spec, &spec, &[0, 8], 1, 0, 0, &[0], &[0], false);
+        calc_ms_energies_f(&spec, &spec, &[0, 8], 1, 0, 0, false);
     assert_eq!(mid[0], i32::MAX, "cap saturates non-negative maximum");
 }
 
@@ -157,8 +153,6 @@ fn m71_lane_is_native_float_not_a_stored_round_trip() {
         1,
         12,
         12,
-        &[12],
-        &[12],
         true,
         &mut mid_f,
         &mut side_f,
@@ -199,7 +193,7 @@ fn m71_q31_differential_with_envelope() {
     let (qmid, qside, qmld, qsld) =
         q31_energy::calc_ms_energies(&ql, &qr, &max_l, &max_r, &offsets, active, true);
     let (fmid, fside, fmld, fsld) = calc_ms_energies_f(
-        &spec_l, &spec_r, &offsets, active, m, m, &max_l, &max_r, true,
+        &spec_l, &spec_r, &offsets, active, m, m, true,
     );
 
     let mid_delta = max_abs(&fmid, &qmid);
@@ -257,7 +251,7 @@ fn m71_per_channel_exponents_align() {
     let spec_l = [1.0f64, 1.0];
     let spec_r = [0.5f64, 0.5];
     let (mid, side, _m, _s) =
-        calc_ms_energies_f(&spec_l, &spec_r, &[0, 2], 1, 12, 11, &[12], &[11], false);
+        calc_ms_energies_f(&spec_l, &spec_r, &[0, 2], 1, 12, 11, false);
     // x_f_l = 1·2^-12, x_f_r = 0.5·2^-11 = 1·2^-12: identical fraction
     // spectra → mid = 2·(1·2^-12)², side = 0.
     let want = fraction_to_stored(2.0 * (2f64.powi(-12)).powi(2));

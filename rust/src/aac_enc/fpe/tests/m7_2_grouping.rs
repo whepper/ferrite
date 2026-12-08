@@ -74,11 +74,20 @@ fn assert_grouped_bit_eq(a: &GroupedOutput, b: &GroupedOutput, tag: &str) {
 }
 
 fn assert_channel_bit_eq(a: &ChannelOutput, b: &ChannelOutput, tag: &str) {
+    // **P2.2 gating** (`Phase2-float-boundary-decision-2026-12-08.md` §7
+    // rule 1): the representation lane (`maxScale`/`finalShift`/`tnsShift`/
+    // `nrgScaling`) ceases to exist on the FPE arm, so those fields keep their
+    // Q31 assertions and are not compared across the arms. The *value* lanes
+    // below are a pure function of the per-window inputs handed in here (both
+    // sides run at `mdct_scale = 12`), so they stay bit-identical.
+    assert!(
+        a.maxscale.is_empty()
+            && a.final_shift == 0
+            && a.tns_shift == 0
+            && a.nrg_scaling == 0,
+        "{tag}: FPE assembly must not carry a representation lane (P2.2)"
+    );
     assert_eq!(a.mdct_scale, b.mdct_scale, "{tag} mdct_scale");
-    assert_eq!(a.final_shift, b.final_shift, "{tag} final_shift");
-    assert_eq!(a.tns_shift, b.tns_shift, "{tag} tns_shift");
-    assert_eq!(a.nrg_scaling, b.nrg_scaling, "{tag} nrg_scaling");
-    assert_eq!(a.maxscale, b.maxscale, "{tag} maxscale");
     assert_eq!(a.energies, b.energies, "{tag} energies");
     assert_eq!(a.thresholds, b.thresholds, "{tag} thresholds");
     assert_eq!(a.spread, b.spread, "{tag} spread");
@@ -163,7 +172,7 @@ fn m72_short_assembly_is_bit_identical() {
     let min_snr = vec![0i32; sfb_cnt];
 
     let a = assemble_channel(
-        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &spectrum, &conf, true, active, 9,
         grouping, &ms, &min_snr,
     );
     let b = finish_channel(
@@ -194,7 +203,7 @@ fn m72_long_assembly_is_bit_identical() {
     let min_snr = vec![0i32; conf.sfb_count()];
 
     let a = assemble_channel(
-        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, false, active, 12, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &spectrum, &conf, false, active, 12,
         grouping, &ms, &min_snr,
     );
     let b = finish_channel(
@@ -236,7 +245,7 @@ fn m72_short_grouped_offsets_and_ms_ld_follow_float_law() {
     let grouping = (2u8, [4u8, 4, 0, 0]);
     let min_snr = vec![0i32; conf.sfb_count()];
     let out = assemble_channel(
-        &preecho_f, &thr, &en, &eld, &spread, &maxsc, &spectrum, &conf, true, active, 9, 0, 0,
+        &preecho_f, &thr, &en, &eld, &spread, &spectrum, &conf, true, active, 9,
         grouping, &ms, &min_snr,
     );
     let g = out.grouped.expect("grouped");

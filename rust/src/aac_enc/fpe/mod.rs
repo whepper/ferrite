@@ -190,8 +190,6 @@ pub(crate) struct FpeScratch {
     /// and consumed window by window; sized to the TNS range, never a
     /// whole-window shadow spectrum.
     tns_q: Vec<i32>,
-    maxsc_l: Vec<Vec<i32>>,
-    maxsc_r: Vec<Vec<i32>>,
     e_l: Vec<Vec<i32>>,
     e_r: Vec<Vec<i32>>,
     /// FPE-3.1 rescale fraction energies per window (`docs/fpe/05` §6.1);
@@ -345,6 +343,145 @@ pub(crate) fn process_pair_f64_reuse(
     Option<FpeMsOutput>,
 ) {
     orchestrate::process_pair(left, right, lin, rin, tables, ws)
+}
+
+/// Stored-view entry point aligned to a reference arm's block exponent.
+///
+/// **Phase 2 (P2.2):** the FPE arm derives `mdct_scale` from the element peak
+/// ([`energy::peak_exponent`]) while the Q31 reference derives it from
+/// `finalShift`, so the two arms carry different (equally valid) exponents and
+/// the *same* physical energy lands in a different fraction domain. The
+/// cross-arm differential harnesses must therefore align before comparing:
+/// `target_mdct_scale[ch]` is the reference arm's `mdct_scale` for channel
+/// `ch`, and every exponent-relative lane is rescaled by the exact power of
+/// two `2^(2·delta)` (Ld lanes by `−2·delta/64`). The MS lane is
+/// exponent-relative in the same way (the kernel scales each channel by its
+/// own block exponent, which on this path is the element-global FPE exponent),
+/// so it is aligned with the same delta. Test-only.
+///
+/// The fourth return value carries the per-channel exponent offsets
+/// (`fpe_mdct_scale - target_mdct_scale[ch]`) and the MS-lane offset. The
+/// harness needs the `channel` offsets to align the per-channel persistent
+/// state, and the MS offset to know where the `MAXVAL_F` cap sits in the
+/// compared domain (`ms_cap_stored`), because the C overflow guard is not
+/// exponent-invariant.
+#[cfg(test)]
+pub(crate) struct AlignedPair {
+    /// Reference-exponent stored view of the left channel.
+    pub(crate) left: ChannelOutput,
+    /// Reference-exponent stored view of the right channel (`None` on a mono
+    /// element).
+    pub(crate) right: Option<ChannelOutput>,
+    /// Reference-exponent stored view of the MS lane.
+    pub(crate) ms: Option<MsOutput>,
+    /// Per-channel exponent offsets (`fpe_mdct_scale - target_mdct_scale[ch]`).
+    pub(crate) deltas: [i32; 2],
+    /// MS-lane exponent offset.
+    pub(crate) ms_delta: i32,
+    /// Per-band stored-domain saturation of the energy lane.
+    pub(crate) saturated: [Vec<Vec<bool>>; 2],
+    /// Per-band stored-domain saturation of the spread lane.
+    pub(crate) spread_saturated: [Vec<Vec<bool>>; 2],
+    /// Per-**grouped-slot** stored-domain saturation of the energy lane (short
+    /// blocks only; empty on a long frame). A group sum that reached the
+    /// fraction-domain `MAXVAL_F` clamp is the clamp image in every exponent
+    /// domain, so — exactly like a saturated band — it is a known-exact class
+    /// the harness counts and skips rather than a value to compare.
+    pub(crate) grouped_saturated: [Vec<bool>; 2],
+    /// The native continuous output the FPE arm actually produced (the
+    /// authoritative lane: on P2.2 the frame exponent decides how much of the
+    /// physical value survives the stored projection, so a harness that only
+    /// sees the aligned image cannot tell "resolved" from "below the grid").
+    /// The right channel's float output is not consumed by any harness today;
+    /// add it here when the first stereo harness needs it.
+    pub(crate) float_left: FpeChannelOutput,
+}
+
+#[cfg(test)]
+pub(crate) fn process_pair_reuse_aligned(
+    left: &mut FpeChannel,
+    right: Option<&mut FpeChannel>,
+    lin: ChannelInput<'_>,
+    rin: Option<ChannelInput<'_>>,
+    tables: &FpeTables,
+    ws: &mut FpeScratch,
+    target_mdct_scale: [i32; 2],
+    ms_target_mdct_scale: i32,
+    nm1_target_scale: [i32; 2],
+) -> AlignedPair {
+    let (l, r, ms) = orchestrate::process_pair(left, right, lin, rin, tables, ws);
+    // `None` (leave the lane alone) exactly when both holders are still on the
+    // absolute `pcm_quant` initializer, which the pair test identifies without
+    // a magic scale (a held lane that happens to carry the seed scale is a real
+    // frame at that exponent and the two arms then differ).
+    let nm1_scale = |o: &FpeChannelOutput, target: i32| -> Option<i32> {
+        if o.m_nm1 == crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE
+            && target == crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE
+        {
+            None
+        } else {
+            Some(o.m_nm1 - target)
+        }
+    };
+    let align = |o: &FpeChannelOutput, target: i32, nm1_target: i32| -> ChannelOutput {
+        o.to_stored_at_offset(o.repr.mdct_scale - target, nm1_scale(o, nm1_target))
+    };
+    let deltas = [
+        l.repr.mdct_scale - target_mdct_scale[0],
+        r.as_ref()
+            .map(|o| o.repr.mdct_scale - target_mdct_scale[1])
+            .unwrap_or(l.repr.mdct_scale - target_mdct_scale[0]),
+    ];
+    // The Q31 MS lane is produced *before* the element-global overflow
+    // rescale, so its reference domain is `mdct_scale - tns_shift`, not the
+    // final output exponent; the caller passes that value.
+    let ms_delta = l.repr.mdct_scale - ms_target_mdct_scale;
+    // Bands whose FPE fraction energy reaches the stored-domain full scale.
+    // The stored `i32` image saturates there, so the aligned value is the
+    // clamp image rather than the band's own energy: a known-exact class, not
+    // a tolerance. Detected from the continuous lane (the authoritative one).
+    let saturated = |o: &FpeChannelOutput| -> Vec<Vec<bool>> {
+        o.energies
+            .iter()
+            .map(|w| w.iter().map(|&v| v >= constants::MAXVAL_F).collect())
+            .collect()
+    };
+    // The spread lane inherits saturation from the loudest band it pulls from,
+    // so it needs its own map: a band whose *spread* is the clamp image is
+    // equally uninformative, even where its own energy is fine.
+    let spread_saturated = |o: &FpeChannelOutput| -> Vec<Vec<bool>> {
+        o.spread
+            .iter()
+            .map(|w| w.iter().map(|&v| v >= constants::MAXVAL_F).collect())
+            .collect()
+    };
+    let grouped_saturated = |o: &FpeChannelOutput| -> Vec<bool> {
+        o.grouped
+            .as_ref()
+            .map(|g| g.energies.iter().map(|&v| v >= constants::MAXVAL_F).collect())
+            .unwrap_or_default()
+    };
+    let sat_l = saturated(&l);
+    let sat_r = r.as_ref().map(saturated).unwrap_or_else(|| sat_l.clone());
+    let gsat_l = grouped_saturated(&l);
+    let gsat_r = r.as_ref().map(grouped_saturated).unwrap_or_else(|| gsat_l.clone());
+    let spr_l = spread_saturated(&l);
+    let spr_r = r.as_ref().map(spread_saturated).unwrap_or_else(|| spr_l.clone());
+    let right_stored = r
+        .as_ref()
+        .map(|o| align(o, target_mdct_scale[1], nm1_target_scale[1]));
+    let ms_stored = ms.map(|m| m.to_stored_at_offset(ms_delta));
+    AlignedPair {
+        left: align(&l, target_mdct_scale[0], nm1_target_scale[0]),
+        right: right_stored,
+        ms: ms_stored,
+        deltas,
+        ms_delta,
+        saturated: [sat_l, sat_r],
+        spread_saturated: [spr_l, spr_r],
+        grouped_saturated: [gsat_l, gsat_r],
+        float_left: l,
+    }
 }
 
 /// Stored-view entry point: the whole float output converted in one value.

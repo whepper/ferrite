@@ -1074,8 +1074,11 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
         // float M/S energies increment (PR #95) moves this 1839 -> 1837
         // (old value retained verbatim in the two comment lines above).
+        // OD-35 re-record (2026-12-13, owner-granted): P2.2 (native float
+        // `mdct_scale`) + P2.3 (float short-block regroup) move this
+        // 1837 -> 1830; the 1839 and 1837 values are retained verbatim above.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1837 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1830 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1122,10 +1125,14 @@ fn cli_batch_no_perceptual_reproduces_the_baseline() {
     // verbatim in this comment as the pre-OD-34 documented baseline; the
     // opt-out still differs from the perceptual-default lane, which is what
     // this assertion exists to prove.
+    // OD-35 re-record (2026-12-13, owner-granted): P2.2 (native float
+    // `mdct_scale`) + P2.3 (float short-block regroup) move this
+    // 1886 -> 1887; 1884 and 1886 are retained verbatim above and it still
+    // differs from the perceptual-default lane (1830 bytes).
     assert!(
         lines
             .iter()
-            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1886 bytes)"),
+            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1887 bytes)"),
         "the opt-out must reproduce the pre-perceptual-default byte count: {lines:?}"
     );
 }
@@ -1602,9 +1609,11 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // OD-34 re-record (2026-12-10, owner-granted): 1839 -> 1837 with the
         // Phase 2 native float M/S energies increment (PR #95); old value
         // retained verbatim in the comment line above.
+        // OD-35 re-record (2026-12-13, owner-granted): 1837 -> 1830 with P2.2
+        // (native float `mdct_scale`) + P2.3 (float short-block regroup).
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1837 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1830 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }

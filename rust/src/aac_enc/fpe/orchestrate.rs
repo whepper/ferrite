@@ -93,7 +93,7 @@ use super::output;
 use super::output::{FpeChannelOutput, FpeMsOutput};
 use super::{FpeChannel, FpeScratch, FpeTables};
 use crate::aac_enc::block_switch::WindowSequence;
-use crate::aac_enc::psy::{self, ChannelInput, MDCT_SCALE_LONG, MDCT_SCALE_SHORT};
+use crate::aac_enc::psy::{self, ChannelInput};
 use crate::aac_enc::q31::shift_int;
 use crate::aac_enc::tns;
 
@@ -184,7 +184,6 @@ pub(super) fn process_pair(
         .unwrap_or(false);
     // C uses isShortWindow[0] element-globally for nrgShift (psy_main:676);
     // CPE pairs always agree post-sync.
-    let short_elem = short_l;
     let conf_l = if short_l {
         &tables.short_cfg
     } else {
@@ -259,118 +258,33 @@ pub(super) fn process_pair(
     let zero_r = spec_r_opt
         .as_deref_mut()
         .map(|s| psy::lowpass_and_zero_check(s, n_win_r, wlen_r, lowpass_r));
-    let mut m_l = if short_l {
-        MDCT_SCALE_SHORT
-    } else {
-        MDCT_SCALE_LONG
-    };
-    let mut m_r = if short_r {
-        MDCT_SCALE_SHORT
-    } else {
-        MDCT_SCALE_LONG
-    };
+    // **P2.2:** the block exponent is no longer seeded from the MDCT
+    // nominal (`MDCT_SCALE_LONG`/`SHORT`) and then walked by `finalShift`/
+    // `shiftBits`; it *is* the float peak rule applied to the element peak,
+    // assigned below.
+    let mut m_l;
+    let mut m_r;
 
     // --- Rescale stage, joint over the element (`psy.rs:650-685`). ---
-    // NOTE: maxScale/energies run unconditionally (zero spectra yield 30s
-    // and zeros naturally); the all-zero shortcut below applies per C only
-    // when the whole element is silent (mixed elements take the full path,
-    // including the Ld offset on zero bands).
+    // NOTE: the exponent and the energies are computed unconditionally (zero
+    // spectra yield zeros naturally); the all-zero shortcut below applies per
+    // C only when the whole element is silent (mixed elements take the full
+    // path, including the Ld offset on zero bands).
     //
-    // Phase 1 (float-lane decoupling): the Q31 shadow spectrum is gone. The
-    // headroom scan and the band-energy scan read the f64 spectrum directly
-    // and image each line once on the fly (`fpe_energy::headroom_scan_into`,
-    // `fpe_energy::band_energy_scan`), so `maxScale`/`minSpecShift`/`maxNrg`
-    // are the exact Q31 values the frontend's Q31 quantization image implies
-    // (ADR-0005) with no integer buffer and no duplicate traversal.
-    ws.maxsc_l.resize(n_win_l, Vec::new());
-    let mut min_spec_shift = i32::MAX;
-    for w in 0..n_win_l {
-        fpe_energy::headroom_scan_into(
-            &spec_l[w * wlen_l..(w + 1) * wlen_l],
-            m_l,
-            conf_l.offsets(),
-            active_l,
-            &mut ws.maxsc_l[w],
-        );
-        for &m in ws.maxsc_l[w].iter() {
-            min_spec_shift = min_spec_shift.min(m);
-        }
-    }
-    // Right channel contributes to the global minimum (when present).
-    ws.maxsc_r.resize(n_win_r, Vec::new());
+    // **Phase 2 (P2.2):** the integer representation lane is gone from this
+    // path. There is no `maxScale` headroom scan, no `maxNrg` band-energy
+    // scan, no element-global `minSpecShift` and no `finalShift`; the block
+    // exponent is the native float rule
+    // [`fpe_energy::peak_exponent`] over the element peak (decision record
+    // `Phase2-float-boundary-decision-2026-12-08.md` §4.4), and the rescale
+    // energies are the plain fraction sums at that exponent (§6.1).
+    let mut element_peak = spec_l[..n_win_l * wlen_l]
+        .chunks_exact(wlen_l)
+        .fold(0.0f64, |p, w| p.max(fpe_energy::segment_peak(w)));
     if let Some(spec_r) = spec_r_opt.as_deref() {
         for w in 0..n_win_r {
-            fpe_energy::headroom_scan_into(
-                &spec_r[w * wlen_r..(w + 1) * wlen_r],
-                m_r,
-                conf_r.offsets(),
-                active_r,
-                &mut ws.maxsc_r[w],
-            );
-            for &m in ws.maxsc_r[w].iter() {
-                min_spec_shift = min_spec_shift.min(m);
-            }
-        }
-    }
-
-    // --- Energies (stored ints) + joint maxNrg (`psy.rs:687-733`). Log
-    // energies derive from the stored values after the re-shift below. The
-    // `e_*` are fully overwritten by the helpers; the `eld_*` placeholders
-    // (-1.0) are read on the all-zero path, so both are reset to the exact
-    // former `vec![...]` contents; inner lengths stay exactly `active_*`. ---
-    ws.e_l.resize(n_win_l, Vec::new());
-    ws.eld_l.resize(n_win_l, Vec::new());
-    for w in 0..n_win_l {
-        ws.e_l[w].clear();
-        ws.e_l[w].resize(active_l, 0);
-        ws.eld_l[w].clear();
-        ws.eld_l[w].resize(active_l, -1.0);
-    }
-    // FPE-3.1 float rescale energies (fully overwritten per window in the
-    // non-zero path; never read on the all-zero shortcut).
-    ws.ef_l.resize(n_win_l, Vec::new());
-    ws.e_r.resize(n_win_r, Vec::new());
-    ws.eld_r.resize(n_win_r, Vec::new());
-    for w in 0..n_win_r {
-        ws.e_r[w].clear();
-        ws.e_r[w].resize(active_r, 0);
-        ws.eld_r[w].clear();
-        ws.eld_r[w].resize(active_r, -1.0);
-    }
-    ws.ef_r.resize(n_win_r, Vec::new());
-    // Deferred `maxNrg` operands (one per window, on the stack): the band
-    // whose Ld is largest and its raw scaled sum. The selection is
-    // independent of the joint `minSpecShift`, so it is resolved here and
-    // only the final scale correction waits for the element-global minimum.
-    let mut nrg_band_l = [(0i32, 0i32); 8];
-    let mut nrg_band_r = [(0i32, 0i32); 8];
-    for w in 0..n_win_l {
-        nrg_band_l[w] = fpe_energy::band_energy_scan(
-            &spec_l[w * wlen_l..(w + 1) * wlen_l],
-            m_l,
-            conf_l.offsets(),
-            active_l,
-            &ws.maxsc_l[w],
-        );
-    }
-    if let Some(spec_r) = spec_r_opt.as_deref() {
-        for w in 0..n_win_r {
-            nrg_band_r[w] = fpe_energy::band_energy_scan(
-                &spec_r[w * wlen_r..(w + 1) * wlen_r],
-                m_r,
-                conf_r.offsets(),
-                active_r,
-                &ws.maxsc_r[w],
-            );
-        }
-    }
-    let mut max_nrg = 0i32;
-    for band in nrg_band_l.iter().take(n_win_l) {
-        max_nrg = max_nrg.max(fpe_energy::max_nrg_for_shift(*band, min_spec_shift));
-    }
-    if spec_r_opt.is_some() {
-        for band in nrg_band_r.iter().take(n_win_r) {
-            max_nrg = max_nrg.max(fpe_energy::max_nrg_for_shift(*band, min_spec_shift));
+            element_peak =
+                element_peak.max(fpe_energy::segment_peak(&spec_r[w * wlen_r..(w + 1) * wlen_r]));
         }
     }
     // All-zero shortcut is element-global (psy_main:732): blanks and
@@ -407,34 +321,47 @@ pub(super) fn process_pair(
             lane.resize(active_r, 0.0);
         }
     }
-    let final_shift = if zero_elem {
+    // `e_l`/`e_r` are the stored images of the same fraction energies (the
+    // threshold chain, IS and the grouping still consume them); the float
+    // lanes below are the continuous values the output carries.
+    ws.e_l.resize(n_win_l, Vec::new());
+    ws.eld_l.resize(n_win_l, Vec::new());
+    for w in 0..n_win_l {
+        ws.e_l[w].clear();
+        ws.e_l[w].resize(active_l, 0);
+        ws.eld_l[w].clear();
+        ws.eld_l[w].resize(active_l, -1.0);
+    }
+    ws.ef_l.resize(n_win_l, Vec::new());
+    ws.e_r.resize(n_win_r, Vec::new());
+    ws.eld_r.resize(n_win_r, Vec::new());
+    for w in 0..n_win_r {
+        ws.e_r[w].clear();
+        ws.e_r[w].resize(active_r, 0);
+        ws.eld_r[w].clear();
+        ws.eld_r[w].resize(active_r, -1.0);
+    }
+    ws.ef_r.resize(n_win_r, Vec::new());
+    let mut mdct_scale = if zero_elem {
+        0
+    } else {
+        fpe_energy::peak_exponent(element_peak)
+    };
+    m_l = mdct_scale;
+    m_r = mdct_scale;
+    if zero_elem {
         for w in 0..n_win_l {
-            ws.maxsc_l[w].clear();
-            ws.maxsc_l[w].resize(active_l, 0);
-            // Silent element: the float energy lane is the exact zero the
-            // non-zero path would have produced (`E_f = 0`).
             ws.ef_l[w].clear();
             ws.ef_l[w].resize(active_l, 0.0);
         }
         for w in 0..n_win_r {
-            ws.maxsc_r[w].clear();
-            ws.maxsc_r[w].resize(active_r, 0);
             ws.ef_r[w].clear();
             ws.ef_r[w].resize(active_r, 0.0);
         }
-        m_l = 0;
-        m_r = 0;
-        0
     } else {
-        let f = fpe_energy::rescale_shift(max_nrg, min_spec_shift, short_elem, m_l);
-        // Value lane (FPE-3.1): native f64 rescale band energy in the
-        // fraction domain (`docs/fpe/05` §6.1). The integer raw sums above
-        // feed ONLY the joint maxNrg/finalShift decision (ADR-0005); the
-        // stored energy written here is the `05` §7 boundary image of the
-        // float sum, and the Ld vector follows the `05` §6.8 rescale
-        // conventions. The C re-shift scaffolding (`scale0` and the
-        // `2(scale0−f)` right shift) cancels in the net fraction value, so
-        // the float form needs only `m′ = mdctScale − finalShift`.
+        // Value lane: native f64 rescale band energy in the fraction domain
+        // (`docs/fpe/05` §6.1). The stored int written alongside is the
+        // `05` §7 boundary image of the same float sum.
         // P3.1: the tonality model is constant for the encoder's lifetime and
         // copying it keeps the disjoint-field borrows of `ws` intact below.
         let tonality = ws.tonality;
@@ -444,9 +371,7 @@ pub(super) fn process_pair(
                 win,
                 conf_l.offsets(),
                 active_l,
-                m_l,
-                f,
-                &ws.maxsc_l[w],
+                mdct_scale,
                 &mut ws.ef_l[w],
                 &mut ws.eld_l[w],
             );
@@ -482,9 +407,7 @@ pub(super) fn process_pair(
                     win,
                     conf_r.offsets(),
                     active_r,
-                    m_r,
-                    f,
-                    &ws.maxsc_r[w],
+                    mdct_scale,
                     &mut ws.ef_r[w],
                     &mut ws.eld_r[w],
                 );
@@ -509,39 +432,18 @@ pub(super) fn process_pair(
                 }
             }
         }
-        // Representation shift (C shifts the stored spectrum and tracks it
-        // in `mdctScale`; the f64 lane and the already-boundary-quantized
-        // energies need no rescale, so only the exponent bookkeeping moves).
-        if f != 0 {
-            for w in 0..n_win_l {
-                for m in ws.maxsc_l[w].iter_mut() {
-                    *m -= f;
-                }
-            }
-            m_l -= f;
-            if spec_r_opt.is_some() {
-                for w in 0..n_win_r {
-                    for m in ws.maxsc_r[w].iter_mut() {
-                        *m -= f;
-                    }
-                }
-                m_r -= f;
-            }
-        }
-        f
-    };
+    }
 
     // --- TNS block (skipped for LFE elements, mirroring isLFE[0])
     // (`psy.rs:813-963`). ---
     let tns_on = tconf_l.active || tconf_r.active;
     let mut tns_active = [false; 8];
-    let mut nrg_scaling = [0i32; 2];
-    let mut tns_spec_shift = 0i32;
     if !lin.is_lfe && tns_on {
         // Detect per channel/window on the physical f64 spectrum
         // ([`tns::detect_f64`]): the LPC band range is imaged into
-        // `ws.tns_q` and the unchanged exact merge runs on it — no Q31
-        // shadow spectrum.
+        // `ws.tns_q` at the current block exponent and the unchanged exact
+        // merge runs on it — no Q31 shadow spectrum and no separate
+        // `finalShift` step (P2.2: the exponent *is* `mdct_scale`).
         for w in 0..n_win_l {
             let base = w * wlen_l;
             tns::detect_f64(
@@ -549,8 +451,7 @@ pub(super) fn process_pair(
                 &mut left.tns_info,
                 tconf_l,
                 &spec_l[base..base + wlen_l],
-                m_l,
-                final_shift,
+                mdct_scale,
                 w,
                 short_l,
                 conf_l.sfb_count(),
@@ -570,8 +471,7 @@ pub(super) fn process_pair(
                     rinfo,
                     tconf_r,
                     &spec_r[base..base + wlen_r],
-                    m_r,
-                    final_shift,
+                    mdct_scale,
                     w,
                     short_r,
                     conf_r.sfb_count(),
@@ -600,27 +500,17 @@ pub(super) fn process_pair(
             // Long windows read subblock 0; short read per-window.
             tns_active[w] = l[0] || l[1] || r[0] || r[1];
         }
-        // Pre-encode scaling + filtering + energy recompute, per channel.
-        // (Two loops mirror C: encode/energy for all channels first so the
-        // element-global tnsSpecShift is final before the overflow rescale.)
+        // Filtering, per channel. (Two loops mirror C: encode for all
+        // channels first so the element-global exponent is final before the
+        // energy recompute.)
         //
-        // Phase 1 (M2): the float lane runs its own TNS stage — no
-        // `psy::tns_encode_channel` mirror call and no post-hoc value
-        // replacement. Per window: filter the f64 spectrum, recompute the
-        // headroom from the filtered spectrum, decide `shiftBits` (long) in
-        // the FPE lane and recompute the band energies directly in f64.
-        //
-        // Left channel.
-        if tns_active[0] && !short_l {
-            // Pre-encode scaling (`psy_main.cpp:818-839`): threshold
-            // quartering and the `mdctScale` step. The C stored-int halving
-            // is representation-only and has no f64 counterpart (the TNS
-            // analysis and the linear filter are scale-invariant).
-            for t in ws.t_l[0][..active_l].iter_mut() {
-                *t = shift_int(*t, -2);
-            }
-            m_l += 1;
-        }
+        // **Phase 2 (P2.2):** the C pre-encode scaling (`thresholds >>= 2`
+        // plus `mdctScale += 1`) is *not* mirrored, because there is no
+        // stored spectrum to halve: the +1 was headroom for the filter's
+        // gain and is now measured directly from the filtered peak below.
+        // The element-global overflow rescale (`shiftBits`/`tnsSpecShift`)
+        // likewise disappears: it existed to align two channels' `shiftBits`
+        // in the stored domain.
         for w in 0..n_win_l {
             let base = w * wlen_l;
             tns::encode(
@@ -630,58 +520,12 @@ pub(super) fn process_pair(
                 &mut spec_l[base..base + wlen_l],
                 w,
             );
-            if !tns_active[w] {
-                continue;
-            }
-            // Recompute headroom on the filtered spectrum
-            // (`psy_main:860-863`), then the energies. Short windows are
-            // energy-only (C takes no Ld array; short Ld stays at the
-            // rescale values).
-            fpe_energy::headroom_scan_into(
-                &spec_l[base..base + wlen_l],
-                m_l,
-                conf_l.offsets(),
-                active_l,
-                &mut ws.maxsc_l[w],
-            );
-            let shift_bits = if short_l {
-                0
-            } else {
-                let k = fpe_energy::tns_shift_bits(
-                    &spec_l[base..base + wlen_l],
-                    m_l,
-                    conf_l.offsets(),
-                    active_l,
-                    &ws.maxsc_l[w],
-                );
-                nrg_scaling[0] = k;
-                tns_spec_shift = tns_spec_shift.max(k);
-                k
-            };
-            fpe_energy::tns_recompute_energy_into(
-                &spec_l[base..base + wlen_l],
-                conf_l.offsets(),
-                active_l,
-                m_l,
-                &ws.maxsc_l[w],
-                shift_bits,
-                short_l,
-                &mut ws.e_l[w],
-                &mut ws.eld_l[w],
-            );
         }
-        // Right channel.
         if stereo {
             let (rstate, rinfo) = right
                 .as_deref_mut()
                 .map(|r| (&mut r.tns_state, &mut r.tns_info))
                 .expect("stereo state");
-            if tns_active[0] && !short_r {
-                for t in ws.t_r[0][..active_r].iter_mut() {
-                    *t = shift_int(*t, -2);
-                }
-                m_r += 1;
-            }
             for w in 0..n_win_r {
                 let base = w * wlen_r;
                 let spec_r = spec_r_opt.as_deref_mut().expect("stereo spectrum");
@@ -692,98 +536,99 @@ pub(super) fn process_pair(
                     &mut spec_r[base..base + wlen_r],
                     w,
                 );
-                if !tns_active[w] {
-                    continue;
-                }
-                let spec_r = spec_r_opt.as_deref().expect("stereo spectrum");
-                fpe_energy::headroom_scan_into(
-                    &spec_r[base..base + wlen_r],
-                    m_r,
-                    conf_r.offsets(),
-                    active_r,
-                    &mut ws.maxsc_r[w],
-                );
-                let shift_bits = if short_r {
-                    0
-                } else {
-                    let k = fpe_energy::tns_shift_bits(
-                        &spec_r[base..base + wlen_r],
-                        m_r,
-                        conf_r.offsets(),
-                        active_r,
-                        &ws.maxsc_r[w],
-                    );
-                    nrg_scaling[1] = k;
-                    tns_spec_shift = tns_spec_shift.max(k);
-                    k
-                };
-                fpe_energy::tns_recompute_energy_into(
-                    &spec_r[base..base + wlen_r],
-                    conf_r.offsets(),
-                    active_r,
-                    m_r,
-                    &ws.maxsc_r[w],
-                    shift_bits,
-                    short_r,
-                    &mut ws.e_r[w],
-                    &mut ws.eld_r[w],
-                );
             }
         }
+        // Element-global exponent from the final (TNS-filtered) peak
+        // (decision record §4.4). The deleted lane bumped `mdctScale` by
+        // the pre-halving step and the element `tnsSpecShift`; both are
+        // exact exponent steps that this single re-derivation folds in.
+        let mut filtered_peak = spec_l[..n_win_l * wlen_l]
+            .chunks_exact(wlen_l)
+            .fold(0.0f64, |p, w| p.max(fpe_energy::segment_peak(w)));
+        if let Some(spec_r) = spec_r_opt.as_deref() {
+            for w in 0..n_win_r {
+                filtered_peak = filtered_peak
+                    .max(fpe_energy::segment_peak(&spec_r[w * wlen_r..(w + 1) * wlen_r]));
+            }
+        }
+        let new_mdct = fpe_energy::peak_exponent(filtered_peak);
+        // A TNS-active window recomputes its energy from the filtered
+        // spectrum; every other window keeps the rescale value. Both lanes
+        // are brought to the final exponent (an exact power of two, so the
+        // non-TNS windows lose nothing).
+        let rescale = new_mdct - mdct_scale;
+        for w in 0..n_win_l {
+            if tns_active[w] {
+                fpe_energy::tns_recompute_energy_into(
+                    &spec_l[w * wlen_l..(w + 1) * wlen_l],
+                    conf_l.offsets(),
+                    active_l,
+                    new_mdct,
+                    short_l,
+                    &mut ws.ef_l[w],
+                    &mut ws.eld_l[w],
+                );
+            } else if rescale != 0 {
+                let scale = fpe_energy::pow2(-2 * rescale);
+                for b in 0..active_l {
+                    ws.ef_l[w][b] *= scale;
+                    ws.eld_l[w][b] = fpe_energy::ld_of_fraction(ws.ef_l[w][b]);
+                }
+            }
+            for b in 0..active_l {
+                ws.e_l[w][b] = output::fraction_to_stored(ws.ef_l[w][b]);
+            }
+        }
+        if stereo {
+            let spec_r = spec_r_opt.as_deref().expect("stereo spectrum");
+            for w in 0..n_win_r {
+                if tns_active[w] {
+                    fpe_energy::tns_recompute_energy_into(
+                        &spec_r[w * wlen_r..(w + 1) * wlen_r],
+                        conf_r.offsets(),
+                        active_r,
+                        new_mdct,
+                        short_r,
+                        &mut ws.ef_r[w],
+                        &mut ws.eld_r[w],
+                    );
+                } else if rescale != 0 {
+                    let scale = fpe_energy::pow2(-2 * rescale);
+                    for b in 0..active_r {
+                        ws.ef_r[w][b] *= scale;
+                        ws.eld_r[w][b] = fpe_energy::ld_of_fraction(ws.ef_r[w][b]);
+                    }
+                }
+                for b in 0..active_r {
+                    ws.e_r[w][b] = output::fraction_to_stored(ws.ef_r[w][b]);
+                }
+            }
+        }
+        // The threshold lane is the stored image of the pre-TNS init in the
+        // *previous* exponent; one exact integer rescale brings it into the
+        // final domain (the deleted lane spent the same shift on
+        // `tnsSpecShift`).
+        if rescale != 0 {
+            for w in 0..n_win_l {
+                for t in ws.t_l[w][..active_l].iter_mut() {
+                    *t = shift_int(*t, -2 * rescale);
+                }
+            }
+            for w in 0..n_win_r {
+                for t in ws.t_r[w][..active_r].iter_mut() {
+                    *t = shift_int(*t, -2 * rescale);
+                }
+            }
+        }
+        mdct_scale = new_mdct;
+        m_l = mdct_scale;
+        m_r = mdct_scale;
     } else {
         // TNS globally inactive: clear runtime decisions (psy_main:915-919).
         // tnsInfo keeps detect-written fields (none ran); info stays as-is.
         left.tns_state.clear_runtime();
         if let Some(r) = right.as_deref_mut() {
             r.tns_state.clear_runtime();
-        }
-    }
-    // Overflow rescale AFTER all channels (element-global tnsSpecShift,
-    // `psy_main.cpp:893-912`). Representation-only in the float lane: the
-    // f64 spectrum carries real values and needs no shift, so only the
-    // stored ints and the block exponent move.
-    if tns_spec_shift != 0 {
-        let scale = (tns_spec_shift - nrg_scaling[0]) << 1;
-        for b in 0..active_l {
-            ws.e_l[0][b] = shift_int(ws.e_l[0][b], -scale);
-            ws.t_l[0][b] = shift_int(ws.t_l[0][b], -(tns_spec_shift << 1));
-            ws.eld_l[0][b] -= scale as f64 / 64.0;
-        }
-        m_l += tns_spec_shift;
-        if stereo {
-            let scale = (tns_spec_shift - nrg_scaling[1]) << 1;
-            for b in 0..active_r {
-                ws.e_r[0][b] = shift_int(ws.e_r[0][b], -scale);
-                ws.t_r[0][b] = shift_int(ws.t_r[0][b], -(tns_spec_shift << 1));
-                ws.eld_r[0][b] -= scale as f64 / 64.0;
-            }
-            m_r += tns_spec_shift;
-        }
-    }
-
-    // P2.1 float-lane sync: a TNS-active window rewrites its stored energy
-    // through the integer `shiftBits`/overflow lane (`tns_recompute_energy_into`
-    // + the representation shift above), which has no continuous pre-rounding
-    // value left. Those windows carry the stored image scaled back into the
-    // fraction domain (exact: `2^31` is a power of two) until P2.2 deletes the
-    // representation lane; every other window keeps the continuous `E_f`
-    // value. (Documented in the Phase 2 P2.1 note.)
-    if !lin.is_lfe && tns_on {
-        for w in 0..n_win_l {
-            if tns_active[w] {
-                for b in 0..active_l {
-                    ws.ef_l[w][b] = f64::from(ws.e_l[w][b]) / 2_147_483_648.0;
-                }
-            }
-        }
-        if stereo {
-            for w in 0..n_win_r {
-                if tns_active[w] {
-                    for b in 0..active_r {
-                        ws.ef_r[w][b] = f64::from(ws.e_r[w][b]) / 2_147_483_648.0;
-                    }
-                }
-            }
         }
     }
 
@@ -917,8 +762,6 @@ pub(super) fn process_pair(
                 active_l,
                 m_l,
                 m_r,
-                &ws.maxsc_l[w],
-                &ws.maxsc_r[w],
                 calc_ld,
                 &mut ws.ms_mid_f,
                 &mut ws.ms_side_f,
@@ -975,7 +818,7 @@ pub(super) fn process_pair(
         Some(m) if stereo && short_r => (&m.mid[..n_win_r], &m.side[..n_win_r]),
         _ => (&[], &[]),
     };
-    let mut left_out = output::assemble_channel_f(
+    let left_out = output::assemble_channel_f(
         &left.preecho,
         &ws.t_l,
         &ws.e_l,
@@ -984,14 +827,11 @@ pub(super) fn process_pair(
         &ws.ef_l,
         &ws.tf_l[..n_win_l],
         &ws.spreadf_l[..n_win_l],
-        &ws.maxsc_l,
         spec_l,
         conf_l,
         short_l,
         active_l,
         m_l,
-        final_shift,
-        tns_spec_shift,
         lin.grouping,
         ms_l,
         ms_f_l,
@@ -1001,7 +841,7 @@ pub(super) fn process_pair(
             &tables.min_snr_long
         },
     );
-    let mut right_out = if stereo {
+    let right_out = if stereo {
         let rstate = right.as_deref_mut().expect("stereo state");
         Some(output::assemble_channel_f(
             &rstate.preecho,
@@ -1012,14 +852,11 @@ pub(super) fn process_pair(
             &ws.ef_r,
             &ws.tf_r[..n_win_r],
             &ws.spreadf_r[..n_win_r],
-            &ws.maxsc_r,
             spec_r_opt.as_deref().expect("stereo spectrum"),
             conf_r,
             short_r,
             active_r,
             m_r,
-            final_shift,
-            tns_spec_shift,
             rgroup,
             ms_r,
             ms_f_r,
@@ -1032,9 +869,5 @@ pub(super) fn process_pair(
     } else {
         None
     };
-    left_out.repr.nrg_scaling = nrg_scaling[0];
-    if let Some(ref mut r) = right_out {
-        r.repr.nrg_scaling = nrg_scaling[1];
-    }
     (left_out, right_out, ms_out)
 }

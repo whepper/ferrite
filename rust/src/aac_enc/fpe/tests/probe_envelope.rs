@@ -988,12 +988,21 @@ fn g1_probe_corpus_aggregate() {
     // Every per-class comparison in this audit still reports `fail=0` within
     // tolerance; only the Class B *population* moved, which is precisely what
     // the divergence classes exist to count.
+    //
+    // OD-35 re-record (2026-12-13, owner-granted): the P2.2 native exponent
+    // and the P2.3 float short-block regroup re-populate the Class B census.
+    // Old values retained verbatim (OD-33 re-record of 8 December 2026):
+    //   long_b 221 -> 176, grouped_b 47 -> 60, long_spread_b 98 -> 54.
+    // Unchanged: long_a 74, short_a 0, short_b 3, grouped_a 0,
+    // long_spread_a 0, short_spread_a 0, short_spread_b 3. Every per-class
+    // comparison still reports `fail=0` within tolerance; only the Class B
+    // population moved, which is what the divergence classes count.
     assert_eq!(total.sentinels.long_a, 74, "Class A long count");
     assert_eq!(total.sentinels.short_a, 0, "Class A short count");
-    assert_eq!(total.sentinels.long_b, 221, "Class B long count");
+    assert_eq!(total.sentinels.long_b, 176, "Class B long count");
     assert_eq!(total.sentinels.short_b, 3, "Class B short count");
     assert_eq!(total.sentinels.grouped_a, 0, "Class grouped-A count");
-    assert_eq!(total.sentinels.grouped_b, 47, "Class grouped-B count");
+    assert_eq!(total.sentinels.grouped_b, 60, "Class grouped-B count");
     assert_eq!(
         total.sentinels.long_spread_a, 0,
         "spread Class A long count"
@@ -1003,7 +1012,7 @@ fn g1_probe_corpus_aggregate() {
         "spread Class A short count"
     );
     assert_eq!(
-        total.sentinels.long_spread_b, 98,
+        total.sentinels.long_spread_b, 54,
         "spread Class B long count"
     );
     assert_eq!(
@@ -1103,12 +1112,18 @@ fn g1_maximum_rows() {
         overall.tol,
         overall.util
     );
-    assert_eq!(tag_material(overall), "probe-narrow-48k");
-    assert_eq!(tag_frame(overall), 11);
+    // OD-35 re-record (2026-12-13, owner-granted): the P2.2 native exponent
+    // rule moves the overall maximum off `probe-narrow-48k` f11 b44 ch0
+    // (Spread, util 0.162162, OD-33 value retained) onto `probe-quiet-48k`
+    // f5 b39 ch1 (Spread, util 0.140845). Both candidate rows are still the
+    // float spread-lane rounding chain; only which band consumes the largest
+    // share of its envelope moved.
+    assert_eq!(tag_material(overall), "probe-quiet-48k");
+    assert_eq!(tag_frame(overall), 5);
     assert_eq!(overall.kind, EnergyKind::Spread, "M4.5 spread-lane row");
-    assert_eq!((overall.ch, overall.w, overall.b), (0, 0, 44));
+    assert_eq!((overall.ch, overall.w, overall.b), (1, 0, 39));
     assert_eq!(overall.delta, 6);
-    assert!((overall.util - 0.162162).abs() < 1e-6, "overall max util");
+    assert!((overall.util - 0.140845).abs() < 1e-6, "overall max util");
     // The rescale row at the same band is present and strictly below the
     // new maximum: since M4.5 the overall maximum is the Spread-kind row
     // (float spread-lane rounding chain), so the pre-swap
@@ -1117,12 +1132,12 @@ fn g1_maximum_rows() {
     // doc comment and the M4.5 implementation report.
     let orow = find_rows(
         &total,
-        "probe-narrow-48k",
-        11,
+        "probe-quiet-48k",
+        5,
         EnergyKind::Rescale,
+        1,
         0,
-        0,
-        44,
+        39,
     );
     assert_eq!(orow.len(), 1, "overall-max rescale row present");
     assert!(
@@ -1154,25 +1169,28 @@ fn g1_maximum_rows() {
         pmax.tol,
         pmax.util
     );
-    assert_eq!(tag_material(pmax), "probe-narrow-48k");
-    assert_eq!(tag_frame(pmax), 11);
+    // OD-35 re-record (2026-12-13, owner-granted): 0.162162 at
+    // `probe-narrow-48k` f11 b44 ch0 (OD-33 value retained) -> 0.140845 at
+    // `probe-quiet-48k` f5 b39 ch1.
+    assert_eq!(tag_material(pmax), "probe-quiet-48k");
+    assert_eq!(tag_frame(pmax), 5);
     assert_eq!(pmax.kind, EnergyKind::Spread, "M4.5 spread-lane row");
-    assert_eq!((pmax.ch, pmax.w, pmax.b), (0, 0, 44));
+    assert_eq!((pmax.ch, pmax.w, pmax.b), (1, 0, 39));
     assert_eq!(pmax.delta, 6);
-    assert!((pmax.util - 0.162162).abs() < 1e-6, "prescribed max util");
+    assert!((pmax.util - 0.140845).abs() < 1e-6, "prescribed max util");
     // The prescribed-frame maximum coincides with the overall maximum
-    // post-swap (both at f11, inside the prescribed range); its rescale
+    // post-swap (both at f5, inside the prescribed range); its rescale
     // row is asserted present and strictly below it, as for the overall
     // row above (re-recorded — pre-swap pin: probe-quiet-48k f11 b33,
     // delta 4, util 0.079051, rescale row sharing the maximum).
     let prow = find_rows(
         &total,
-        "probe-narrow-48k",
-        11,
+        "probe-quiet-48k",
+        5,
         EnergyKind::Rescale,
+        1,
         0,
-        0,
-        44,
+        39,
     );
     assert_eq!(prow.len(), 1, "prescribed-max rescale row present");
     assert!(

@@ -29,8 +29,6 @@ fn calc_ms_energies_f(
     active: usize,
     mdct_scale_l: i32,
     mdct_scale_r: i32,
-    max_sc_l: &[i32],
-    max_sc_r: &[i32],
     calc_ld: bool,
 ) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
     let mut mid_f = Vec::new();
@@ -44,8 +42,6 @@ fn calc_ms_energies_f(
         active,
         mdct_scale_l,
         mdct_scale_r,
-        max_sc_l,
-        max_sc_r,
         calc_ld,
         &mut mid_f,
         &mut side_f,
@@ -157,39 +153,28 @@ fn m8_energy_kernels_are_finite_on_random_and_edge_spectra() {
         for (ci, spec) in cases.iter().enumerate() {
             for w in 0..n_win {
                 let win = &spec[w * wlen..(w + 1) * wlen];
-                let max_scale: Vec<i32> =
-                    (0..active).map(|_| (rng.next_u64() % 31) as i32).collect();
                 let m = 12;
-                let f = 0;
                 let mut ef = Vec::new();
                 let mut ld = Vec::new();
-                rescale_band_energy_into(
-                    win,
-                    conf.offsets(),
-                    active,
-                    m,
-                    f,
-                    &max_scale,
-                    &mut ef,
-                    &mut ld,
-                );
+                rescale_band_energy_into(win, conf.offsets(), active, m, &mut ef, &mut ld);
                 assert_energy_sane(&ef, &ld, &format!("{kind:?} rescale case {ci} w{w}"));
 
-                let mut e_st = vec![0i32; active];
+                let mut e_st = vec![0.0f64; active];
                 let mut tld = vec![0.0f64; active];
                 tns_recompute_energy_into(
                     win,
                     conf.offsets(),
                     active,
                     m,
-                    &max_scale,
-                    0,
                     matches!(kind, BlockKind::Short),
                     &mut e_st,
                     &mut tld,
                 );
                 for (b, &v) in e_st.iter().enumerate() {
-                    assert!(v >= 0, "{kind:?} tns case {ci} w{w} b{b}: {v}");
+                    assert!(
+                        v >= 0.0 && v.is_finite(),
+                        "{kind:?} tns case {ci} w{w} b{b}: {v}"
+                    );
                 }
                 if !matches!(kind, BlockKind::Short) {
                     for (b, &v) in tld.iter().enumerate() {
@@ -204,10 +189,9 @@ fn m8_energy_kernels_are_finite_on_random_and_edge_spectra() {
         // spectrum must produce zeros. A kernel returning zeros/`−1` for
         // every input would fail this.
         let ones: Vec<f64> = vec![1.0; wlen * n_win];
-        let ms: Vec<i32> = vec![12; active];
         let mut ef = Vec::new();
         let mut ld = Vec::new();
-        rescale_band_energy_into(&ones, conf.offsets(), active, 12, 0, &ms, &mut ef, &mut ld);
+        rescale_band_energy_into(&ones, conf.offsets(), active, 12, &mut ef, &mut ld);
         assert!(
             ef.iter().any(|&v| v > 0.0),
             "{kind:?}: non-vacuity — all-ones energy must be positive"
@@ -219,16 +203,7 @@ fn m8_energy_kernels_are_finite_on_random_and_edge_spectra() {
         let zeros: Vec<f64> = vec![0.0; wlen * n_win];
         let mut ef0 = Vec::new();
         let mut ld0 = Vec::new();
-        rescale_band_energy_into(
-            &zeros,
-            conf.offsets(),
-            active,
-            12,
-            0,
-            &ms,
-            &mut ef0,
-            &mut ld0,
-        );
+        rescale_band_energy_into(&zeros, conf.offsets(), active, 12, &mut ef0, &mut ld0);
         assert!(
             ef0.iter().all(|&v| v == 0.0),
             "{kind:?}: zeros must stay zero"
@@ -255,18 +230,8 @@ fn m8_ms_kernel_is_finite_on_random_and_edge_pairs() {
         ));
     }
     for (ci, (l, r)) in cases.iter().enumerate() {
-        let max_scale: Vec<i32> = (0..active).map(|_| (rng.next_u64() % 31) as i32).collect();
-        let (mid, side, mid_ld, side_ld) = calc_ms_energies_f(
-            l,
-            r,
-            conf.offsets(),
-            active,
-            12,
-            12,
-            &max_scale,
-            &max_scale,
-            true,
-        );
+        let (mid, side, mid_ld, side_ld) =
+            calc_ms_energies_f(l, r, conf.offsets(), active, 12, 12, true);
         for (b, (&m, &s)) in mid.iter().zip(side.iter()).enumerate() {
             assert!(m >= 0, "case {ci} b{b}: mid {m}");
             assert!(s >= 0, "case {ci} b{b}: side {s}");
@@ -279,13 +244,12 @@ fn m8_ms_kernel_is_finite_on_random_and_edge_pairs() {
     // side == 0; opposite polarity must give mid == 0 and side > 0.
     let ones = vec![1.0f64; 1024];
     let neg = vec![-1.0f64; 1024];
-    let ms = vec![12i32; active];
     let (mid, side, _ml, _sl) =
-        calc_ms_energies_f(&ones, &ones, conf.offsets(), active, 12, 12, &ms, &ms, true);
+        calc_ms_energies_f(&ones, &ones, conf.offsets(), active, 12, 12, true);
     assert!(mid.iter().any(|&v| v > 0), "non-vacuity: identical mid");
     assert!(side.iter().all(|&v| v == 0), "identical side must be zero");
     let (mid2, side2, _ml, _sl) =
-        calc_ms_energies_f(&ones, &neg, conf.offsets(), active, 12, 12, &ms, &ms, true);
+        calc_ms_energies_f(&ones, &neg, conf.offsets(), active, 12, 12, true);
     assert!(mid2.iter().all(|&v| v == 0), "opposite mid must be zero");
     assert!(side2.iter().any(|&v| v > 0), "non-vacuity: opposite side");
 }
