@@ -382,6 +382,12 @@ pub(crate) struct AlignedPair {
     pub(crate) saturated: [Vec<Vec<bool>>; 2],
     /// Per-band stored-domain saturation of the spread lane.
     pub(crate) spread_saturated: [Vec<Vec<bool>>; 2],
+    /// Per-**grouped-slot** stored-domain saturation of the energy lane (short
+    /// blocks only; empty on a long frame). A group sum that reached the
+    /// fraction-domain `MAXVAL_F` clamp is the clamp image in every exponent
+    /// domain, so — exactly like a saturated band — it is a known-exact class
+    /// the harness counts and skips rather than a value to compare.
+    pub(crate) grouped_saturated: [Vec<bool>; 2],
     /// The native continuous output the FPE arm actually produced (the
     /// authoritative lane: on P2.2 the frame exponent decides how much of the
     /// physical value survives the stored projection, so a harness that only
@@ -449,8 +455,16 @@ pub(crate) fn process_pair_reuse_aligned(
             .map(|w| w.iter().map(|&v| v >= constants::MAXVAL_F).collect())
             .collect()
     };
+    let grouped_saturated = |o: &FpeChannelOutput| -> Vec<bool> {
+        o.grouped
+            .as_ref()
+            .map(|g| g.energies.iter().map(|&v| v >= constants::MAXVAL_F).collect())
+            .unwrap_or_default()
+    };
     let sat_l = saturated(&l);
     let sat_r = r.as_ref().map(saturated).unwrap_or_else(|| sat_l.clone());
+    let gsat_l = grouped_saturated(&l);
+    let gsat_r = r.as_ref().map(grouped_saturated).unwrap_or_else(|| gsat_l.clone());
     let spr_l = spread_saturated(&l);
     let spr_r = r.as_ref().map(spread_saturated).unwrap_or_else(|| spr_l.clone());
     let right_stored = r
@@ -465,6 +479,7 @@ pub(crate) fn process_pair_reuse_aligned(
         ms_delta,
         saturated: [sat_l, sat_r],
         spread_saturated: [spr_l, spr_r],
+        grouped_saturated: [gsat_l, gsat_r],
         float_left: l,
     }
 }

@@ -1641,6 +1641,13 @@ pub(super) struct EnergyAudit {
     /// Windows whose **spread** comparison was skipped because the two-pass
     /// envelope pulls from a saturated band (`fpe_spread_saturated`).
     pub fpe_spread_saturated_skips: usize,
+    /// Grouped slots (`grp * sfb_cnt + band`) whose FPE group sum reached the
+    /// fraction-domain `MAXVAL_F` clamp. The stored image is then the clamp
+    /// value in every exponent domain, so the row carries no information about
+    /// the band's own energy and is counted here instead of compared.
+    pub fpe_grouped_saturated: Vec<bool>,
+    /// Grouped rows skipped for that reason.
+    pub fpe_grouped_saturated_skips: usize,
     /// Threshold comparisons where `C_RATIO·tol_E + 1 > q31_tol`; the
     /// larger derived bound is used and reported explicitly (`05` §9.3).
     pub threshold_prop_widened: usize,
@@ -2076,8 +2083,35 @@ impl EnergyAudit {
             .copied()
             .unwrap_or(got.nm1[b]);
         let out_q = Self::preecho_reference(want.nm1[b], p_q, got.mdct_scale, pscale, enabled_in);
-        let out_f = Self::preecho_reference(got.nm1[b], p_f, got.mdct_scale, pscale, enabled_in);
-        Some((out_f as i64 - out_q as i64).unsigned_abs() as f64)
+        // **P2.2 exponent offset.** The FPE arm's *engine* input is its own
+        // stored image, i.e. the continuous value rounded at the frame's
+        // exponent; the aligned value compared here is the same continuous
+        // value projected on the reference's (finer) grid, so the engine's
+        // input can sit up to half a quantum away from it. The control law
+        // re-quantizes at a power-of-two branch, so that half-quantum can flip
+        // the branch and move the *output* by a full branch step. Evaluating
+        // the same law at the two ends of that interval and taking the worst
+        // deviation keeps this a derivation from the measured inputs and the
+        // exponent offset, not a widening.
+        let half_quantum = (self.fpe_quantum + 1.0) / 2.0;
+        let mut worst = (Self::preecho_reference(
+            got.nm1[b],
+            p_f,
+            got.mdct_scale,
+            pscale,
+            enabled_in,
+        ) as i64
+            - out_q as i64)
+            .unsigned_abs();
+        for dc in [-half_quantum, half_quantum] {
+            for dp in [-half_quantum, half_quantum] {
+                let c_f = (f64::from(got.nm1[b]) + dc).round() as i32;
+                let p_f_lo = (f64::from(p_f) + dp).round() as i32;
+                let out = Self::preecho_reference(c_f, p_f_lo, got.mdct_scale, pscale, enabled_in);
+                worst = worst.max((out as i64 - out_q as i64).unsigned_abs());
+            }
+        }
+        Some(worst as f64)
     }
 
     /// Store this call's post-control pre-echo state for the next channel
@@ -2741,6 +2775,15 @@ impl EnergyAudit {
                 let gi = grp * sfb_cnt + b;
                 let want_g = want.energies[gi];
                 let got_g = got.energies[gi];
+                if self
+                    .fpe_grouped_saturated
+                    .get(gi)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    self.fpe_grouped_saturated_skips += 1;
+                    continue;
+                }
                 let mut bound = 0.0;
                 let mut q = 0.0;
                 let mut t = 0.0;

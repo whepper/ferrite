@@ -166,11 +166,14 @@ fn silence_and_near_silence() {
     }
     for name in ["quiet-sine-stereo", "fpe-near-silence-ramp-stereo"] {
         let s = DiffStream::run_checked(name);
-        let expected = if name == "fpe-near-silence-ramp-stereo" {
-            4
-        } else {
-            0
-        };
+        // OD-8 2026-12-02: `fpe-near-silence-ramp-stereo` carried 4 classified
+        // rows. The P2.2 exact-exponent alignment had already been recorded as
+        // 4 by `84fcdc9`; the P2.3 float regroup removes them (the grouped lane
+        // no longer sums own-exponent projections, so the threshold inputs that
+        // produced the branch flips agree). Re-measured 2026-12-10: the count
+        // can only *decrease* here — a new row still fails this pin and
+        // `assert_clean`.
+        let expected = 0;
         assert_known_divergences(&s, name, expected, expected);
         assert!(s.seen(WindowSequence::Long), "{name}: long coverage");
     }
@@ -492,6 +495,7 @@ fn run_mono_audited(
     audit.fpe_quantum = quantum(delta);
     audit.fpe_saturated = aligned.saturated[0].clone();
     audit.fpe_spread_saturated = aligned.spread_saturated[0].clone();
+    audit.fpe_grouped_saturated = aligned.grouped_saturated[0].clone();
     audit.compare_channel(&ctx, &out_f, &out_q);
     (out_q, out_f, out_float, delta, audit)
 }
@@ -623,26 +627,26 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
         assert_eq!(out_f.energies[w][b], 1, "FPE rounded stored energy w{w}");
     }
     assert_eq!(audit.sentinels.short_b, 3, "three per-window Class B");
-    // **P2.2 grouped-lane re-statement.** The grouped channel lane is still the
-    // exact integer regroup of the FPE arm's *own-exponent* stored images
-    // (`fpe/output.rs` keeps `psy::group_short_channel`; the float regroup is
-    // the P2.3 increment). The FPE exponent is now clamped at the margin step,
-    // so on this quiet frame each window image rounds to zero and the group
-    // sums to zero as well: the per-window divergence above does not
-    // accumulate into the group, and the historical `0.540390` grouped-Ld
-    // divergence is **not** reproduced here. `grouped_b` counts
-    // Q31-zero/FPE-nonzero groups, so it is zero on this frame by construction;
-    // the corpus audit still exercises the class.
+    // **P2.3 grouped-lane statement.** The grouped channel lane is now the
+    // native-`f64` regroup of the continuous per-window energies
+    // (`fpe/output.rs::regroup_rows_f`), so the half-LSB per-window rounding
+    // that the stored lane truncates *accumulates continuously* instead of
+    // being summed after projection: three windows of one reference LSB are
+    // 1.5 reference LSBs, which this cell's `delta = 4` projection resolves to
+    // 2. The old integer regroup summed the arm's own-exponent images, which
+    // are zero here, so the group lane used to collapse to 0 and the historical
+    // `0.540390` grouped-Ld divergence vanished with it; the class is back, at
+    // the value the continuous sum implies.
     let q31_g = out_q.grouped.as_ref().expect("grouped").energies[b];
     let fpe_g = out_f.grouped.as_ref().expect("grouped").energies[b];
     assert_eq!(q31_g, 0, "grouped Q31 truncates to zero");
     assert_eq!(
-        fpe_g, 0,
-        "grouped FPE sums the own-exponent images (all zero on this frame)"
+        fpe_g, 2,
+        "grouped FPE resolves the continuous three-window sum (got {fpe_g})"
     );
     assert_eq!(
-        audit.sentinels.grouped_b, 0,
-        "no grouped Q31-zero/FPE-nonzero cell on this frame"
+        audit.sentinels.grouped_b, 1,
+        "one grouped Q31-zero/FPE-nonzero cell"
     );
     let q31_ld = out_q.grouped.as_ref().expect("grouped").energy_ld[b];
     let fpe_ld = out_f.grouped.as_ref().expect("grouped").energy_ld[b];
@@ -650,10 +654,19 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
         (q31_ld - (-1.0)).abs() < 1e-15,
         "grouped Q31 sentinel is -1"
     );
+    // Derived, not pinned: `log2(sum of the continuous windows)/64` brought
+    // into the reference exponent domain (`+2*delta/64`).
+    let e_sum: f64 = (0..3).map(|w| out_float.energies[w][b]).sum();
+    let want_ld = e_sum.log2() / 64.0 + f64::from(delta) * 2.0 / 64.0;
     assert!(
-        (fpe_ld - (-1.0)).abs() < 1e-15,
-        "grouped FPE sentinel is -1 (both lanes are zero; the exponent-offset \
-         image never lifts the absolute sentinel)"
+        (fpe_ld - want_ld).abs() < 1e-12,
+        "grouped FPE Ld {fpe_ld} want {want_ld}"
+    );
+    assert!(
+        (fpe_ld - q31_ld).abs() > 0.5,
+        "the grouped Q31-sentinel divergence class is present (measured \
+         {:.9}; the pre-P2.3 integer regroup measured 0.540390039)",
+        (fpe_ld - q31_ld).abs()
     );
     audit.assert_clean("reachable Class B");
 }

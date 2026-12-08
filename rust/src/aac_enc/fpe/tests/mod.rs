@@ -1259,6 +1259,7 @@ impl DiffStream {
         let ms_delta;
         let saturation;
         let spread_saturation;
+        let grouped_saturation;
         let (ol_f, or_f, ms_f) = if self.channels == 2 {
             let rin = ChannelInput {
                 spectrum: &mut tail[0],
@@ -1289,6 +1290,7 @@ impl DiffStream {
             ms_delta = aligned.ms_delta;
             saturation = aligned.saturated;
             spread_saturation = aligned.spread_saturated;
+            grouped_saturation = aligned.grouped_saturated;
             (aligned.left, aligned.right, aligned.ms)
         } else {
             let target = [ol_q.mdct_scale, ol_q.mdct_scale];
@@ -1307,6 +1309,7 @@ impl DiffStream {
             ms_delta = aligned.ms_delta;
             saturation = aligned.saturated;
             spread_saturation = aligned.spread_saturated;
+            grouped_saturation = aligned.grouped_saturated;
             (aligned.left, None, None)
         };
 
@@ -1423,6 +1426,7 @@ impl DiffStream {
                 self.audit.fpe_quantum = quantum(deltas[0]);
                 self.audit.fpe_saturated = saturation[0].clone();
                 self.audit.fpe_spread_saturated = spread_saturation[0].clone();
+                self.audit.fpe_grouped_saturated = grouped_saturation[0].clone();
                 self.audit.compare_channel(&ctx, &ol_f, &ol_q);
             }
         }
@@ -1443,6 +1447,7 @@ impl DiffStream {
                 self.audit.fpe_quantum = quantum(deltas[1]);
                 self.audit.fpe_saturated = saturation[1].clone();
                 self.audit.fpe_spread_saturated = spread_saturation[1].clone();
+                self.audit.fpe_grouped_saturated = grouped_saturation[1].clone();
                 self.audit.compare_channel(&ctx, g, w);
             }
         }

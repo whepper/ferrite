@@ -448,11 +448,15 @@ pub(super) fn assemble_channel_f(
     };
     if short_ch {
         let (no_groups, lens) = grouping;
-        // The shared regroup's integer `ms` result is discarded: this path's
-        // grouped MS lane is [`regroup_ms_f`]'s native-`f64` regroup of the
-        // continuous MS energies, so the `ms` argument is only the helper's
-        // shape contract (see the `FpeScratch::ms_zeros_*` note).
-        let (ge, gt, gs, _gms_int, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
+        // **P2.3:** every grouped *value* lane is the native-`f64` regroup of
+        // the continuous lane below; the shared integer helper is still called
+        // for the shape contract only (grouped offsets, `min_snr` map,
+        // regrouped spectrum, `maxSfbPerGroup`), and its value lanes are
+        // discarded. Summing the stored `i32` images instead — the pre-P2.3
+        // behaviour — accumulates each window's projection error, and on a
+        // frame whose exponent is coarse enough that a window rounds to zero
+        // the whole group lane collapses with it.
+        let (_ge, _gt, _gs, _gms_int, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
             spectrum,
             thr,
             en,
@@ -463,13 +467,16 @@ pub(super) fn assemble_channel_f(
             no_groups as usize,
             &lens,
         );
-        let g_energy_ld = psy::grouped_ld(&ge);
-        let g_threshold_ld = psy::grouped_ld_clamped(&gt);
+        let ge = regroup_rows_f(en_f, conf, active, no_groups as usize, &lens);
+        let gt = regroup_rows_f(thr_f, conf, active, no_groups as usize, &lens);
+        let gs = regroup_rows_f(spread_f, conf, active, no_groups as usize, &lens);
+        let g_energy_ld = regroup_ld_f(&ge, false);
+        let g_threshold_ld = regroup_ld_f(&gt, true);
         let (gms, gms_ld) = regroup_ms_f(ms_f, conf, active, no_groups as usize, &lens);
         out.grouped = Some(FpeGroupedOutput {
-            energies: ge.iter().map(|&v| fraction_from_stored(v)).collect(),
-            thresholds: gt.iter().map(|&v| fraction_from_stored(v)).collect(),
-            spread: gs.iter().map(|&v| fraction_from_stored(v)).collect(),
+            energies: ge,
+            thresholds: gt,
+            spread: gs,
             energy_ld: g_energy_ld,
             threshold_ld: g_threshold_ld,
             offsets: goff,
@@ -508,6 +515,63 @@ pub(super) fn assemble_channel_f(
     out
 }
 
+/// Native-`f64` short-block regroup of one continuous value lane (`05`
+/// §6.7, `grp_data.cpp:118-264`): the group's window values summed in the
+/// fraction domain, in the same `no_of_groups · sfb_cnt` flat layout as
+/// [`psy::group_short_channel`] with the stride padding left at zero.
+///
+/// The per-slot cap mirrors the Q31 kernel's `nrgAddSaturate`, which saturates
+/// the running sum at `MAXVAL_DBL`'s fraction image. Accumulating continuously
+/// and capping once per slot is the same law the integer kernel implements,
+/// minus the projection error of its operands — which is the whole point:
+/// under the P2.2 exponent rule the stored image is a projection onto the
+/// frame's own grid, so summing images would sum per-window rounding.
+fn regroup_rows_f(
+    rows: &[Vec<f64>],
+    conf: &SfbConfig,
+    active: usize,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+) -> Vec<f64> {
+    let sfb_cnt = conf.sfb_count();
+    let mut out = vec![0.0f64; no_of_groups * sfb_cnt];
+    let mut wnd = 0usize;
+    let mut i = 0usize;
+    for grp in 0..no_of_groups {
+        let gl = group_len[grp] as usize;
+        for sfb in 0..active {
+            let mut acc = 0.0f64;
+            for j in 0..gl {
+                acc = (acc + rows[wnd + j][sfb]).min(MAXVAL_F);
+            }
+            out[i] = acc;
+            i += 1;
+        }
+        i += sfb_cnt - active;
+        wnd += gl;
+    }
+    out
+}
+
+/// Ld image of a grouped lane (`05` §6.8): `log2(E_f)/64` with the `−1.0`
+/// sentinel for non-positive energy, and the `-33/64` floor on the threshold
+/// lane (`psy_main.cpp:1071-1075`). Exactly [`psy::grouped_ld`] /
+/// [`psy::grouped_ld_clamped`] with the fraction value in place of its stored
+/// image.
+fn regroup_ld_f(values: &[f64], threshold: bool) -> Vec<f64> {
+    values
+        .iter()
+        .map(|&v| {
+            let ld = crate::aac_enc::sfb::ld_data(v);
+            if threshold {
+                ld.max(THRESHOLD_LD_FLOOR)
+            } else {
+                ld
+            }
+        })
+        .collect()
+}
+
 /// Native-`f64` short-block regroup of the MS lane (`05` §6.7,
 /// `grp_data.cpp:118-264`).
 ///
@@ -528,9 +592,6 @@ fn regroup_ms_f(
     no_of_groups: usize,
     group_len: &[u8; 4],
 ) -> (Vec<f64>, Vec<f64>) {
-    let sfb_cnt = conf.sfb_count();
-    let no_sfb = no_of_groups * sfb_cnt;
-    let mut energies = vec![0.0f64; no_sfb];
     let total_windows: usize = group_len[..no_of_groups]
         .iter()
         .map(|&g| g as usize)
@@ -538,27 +599,14 @@ fn regroup_ms_f(
     // Mono elements have no MS lane at all (C leaves the placeholder zero) and
     // the grouped MS lane is unused downstream there, so the zero lane is the
     // exact value rather than a fallback.
-    if ms_f.len() >= total_windows {
-        let mut wnd = 0usize;
-        let mut i = 0usize;
-        for grp in 0..no_of_groups {
-            let gl = group_len[grp] as usize;
-            for sfb in 0..active {
-                let mut acc = 0.0f64;
-                for j in 0..gl {
-                    acc += ms_f[wnd + j][sfb];
-                }
-                energies[i] = acc.min(MAXVAL_F);
-                i += 1;
-            }
-            i += sfb_cnt - active;
-            wnd += gl;
-        }
+    if ms_f.len() < total_windows {
+        return (
+            vec![0.0f64; no_of_groups * conf.sfb_count()],
+            vec![LD_ZERO; no_of_groups * conf.sfb_count()],
+        );
     }
-    let ld = energies
-        .iter()
-        .map(|&v| if v <= 0.0 { LD_ZERO } else { v.log2() / 64.0 })
-        .collect();
+    let energies = regroup_rows_f(ms_f, conf, active, no_of_groups, group_len);
+    let ld = regroup_ld_f(&energies, false);
     (energies, ld)
 }
 
