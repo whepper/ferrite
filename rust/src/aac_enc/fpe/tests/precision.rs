@@ -72,18 +72,16 @@ fn rescale_f32a_band(spec: &[f64], m_pre: i32, f: i32) -> f64 {
     acc * envelope::pow2(-2 * (m_pre - f))
 }
 
-/// Shared f64 rescale Ld + boundary, mirroring the production kernel's
-/// §6.8 rescale convention (`e_raw_f` image, scale0 correction skipped on
-/// the sentinel path, unconditional `finalShift` lift).
-fn rescale_ld_stored(e_f: f64, scale0: i32, f: i32) -> (i32, f64) {
-    let e_raw_f = e_f * envelope::pow2(2 * (scale0 - f));
-    let mut v = if e_raw_f <= 0.0 {
-        -1.0
-    } else {
-        e_raw_f.log2() / 64.0 - scale0 as f64 * 2.0 / 64.0
-    };
-    v += f as f64 * 2.0 / 64.0;
-    (fpe_output::fraction_to_stored(e_f), v)
+/// Shared f64 rescale Ld + boundary. **Phase 2 (P2.2):** the production
+/// kernel's §6.8 value is the plain `log2(E_f)/64` (the deleted `scale0`
+/// and `finalShift` corrections cancelled exactly); the two former operands
+/// are retained only so the caller-side scaffolding expressions that derive
+/// them stay exercised, and are not read here.
+fn rescale_ld_stored(e_f: f64, _scale0: i32, _f: i32) -> (i32, f64) {
+    (
+        fpe_output::fraction_to_stored(e_f),
+        fpe_energy::ld_of_fraction(e_f),
+    )
 }
 
 /// F1: mirror production's sync-config selection (`tconf_r`,
@@ -98,25 +96,16 @@ fn sync_config<'a>(tables: &'a PsyTables, short_r: bool) -> &'a crate::aac_enc::
     }
 }
 
-/// Shared f64 TNS-long Ld + boundary, mirroring the production kernel's
-/// guarded convention with identical thresholds and the unconditional
-/// `−shiftBits·2/64` correction.
-fn tns_long_ld_stored(e_real: f64, m: i32, leading: i32, shift_bits: i32) -> (i32, f64) {
-    let scale_diff = leading as f64 * 2.0 / 64.0;
-    let e_raw_f = e_real * envelope::pow2(-2 * m + 2 * leading);
-    let base = if e_raw_f <= 0.0 {
-        -1.0
-    } else {
-        e_raw_f.log2() / 64.0
-    };
-    let mut v = if base >= (-0.5 + scale_diff / 2.0) {
-        base - scale_diff
-    } else {
-        -1.0
-    };
-    v -= shift_bits as f64 * 2.0 / 64.0;
-    let e_shifted = e_real * envelope::pow2(-2 * (m + shift_bits));
-    (fpe_output::fraction_to_stored(e_shifted), v)
+/// Shared f64 TNS-long Ld + boundary. **Phase 2 (P2.2):** the production
+/// kernel emits `E_f = E_real · 2^(−2m)` and `log2(E_f)/64` directly — no
+/// `leading` guard, no `shiftBits` correction and no post-shift stored image.
+/// The two former operands are kept as call-site scaffolding only.
+fn tns_long_ld_stored(e_real: f64, m: i32, _leading: i32, _shift_bits: i32) -> (i32, f64) {
+    let e_f = e_real * envelope::pow2(-2 * m);
+    (
+        fpe_output::fraction_to_stored(e_f),
+        fpe_energy::ld_of_fraction(e_f),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -583,8 +572,6 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                     confs[c].offsets(),
                     active[c],
                     m_pre[c],
-                    f,
-                    &maxsc_pre[c][w],
                     &mut ef64,
                     &mut ld64,
                 );
@@ -932,15 +919,13 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                 };
                 if short[c] {
                     // Short: energy-only, caller Ld untouched.
-                    let mut e64 = vec![0i32; active[c]];
+                    let mut e64 = vec![0.0f64; active[c]];
                     let mut ld_keep = vec![-2.5f64; active[c]];
                     fpe_energy::tns_recompute_energy_into(
                         win,
                         confs[c].offsets(),
                         active[c],
                         m_use,
-                        &maxsc_use,
-                        0,
                         true,
                         &mut e64,
                         &mut ld_keep,
@@ -973,7 +958,11 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                         let e_fr = e_real_r * envelope::pow2(-2 * m_use);
                         let e_fa = aa * envelope::pow2(-2 * m_use);
                         let st64 = fpe_output::fraction_to_stored(e_f64);
-                        assert_eq!(st64, e64[b], "harness short replication drift");
+                        assert_eq!(
+                            st64,
+                            fpe_output::fraction_to_stored(e64[b]),
+                            "harness short replication drift"
+                        );
                         let str_ = fpe_output::fraction_to_stored(e_fr);
                         let sta = fpe_output::fraction_to_stored(e_fa);
                         let (x_q31, sat) = envelope::map_q31(win, m_use);
@@ -1049,15 +1038,13 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                     }
                 } else {
                     // Long: production kernel writes stored + Ld in place.
-                    let mut e64 = vec![0i32; active[c]];
+                    let mut e64 = vec![0.0f64; active[c]];
                     let mut ld64 = vec![-1.0f64; active[c]];
                     fpe_energy::tns_recompute_energy_into(
                         win,
                         confs[c].offsets(),
                         active[c],
                         m_use,
-                        &maxsc_use,
-                        shift_use,
                         false,
                         &mut e64,
                         &mut ld64,
@@ -1091,7 +1078,11 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                         let leading = maxsc_use[b] - 4;
                         let (st64, ld64v) =
                             tns_long_ld_stored(e_real_64, m_use, leading, shift_use);
-                        assert_eq!(st64, e64[b], "harness TNS-long replication drift");
+                        assert_eq!(
+                            st64,
+                            fpe_output::fraction_to_stored(e64[b]),
+                            "harness TNS-long replication drift"
+                        );
                         assert!(
                             (ld64v - ld64[b]).abs() == 0.0,
                             "harness TNS-long Ld replication drift"

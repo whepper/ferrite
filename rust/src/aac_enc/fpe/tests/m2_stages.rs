@@ -256,9 +256,19 @@ fn fpe_lfe_path_skips_tns_and_preecho() {
     let tables = tables_48k();
     let (oq, of, q31, fpe, sq, sf) = mono_lfe_both(1000.0);
     // Complete output + mutated spectrum + persistent state parity.
-    assert_channel_output_eq(&of, &oq, "lfe ch0");
+    assert_channel_output_eq(&of, &oq, "lfe ch0", None, false);
     assert_f64_bits_eq(&sf, &sq, "lfe mutated spectrum");
-    assert_psy_state_eq(&q31, &fpe, "lfe state");
+    assert_psy_state_eq(
+        &q31,
+        &fpe,
+        "lfe state",
+        "lfe",
+        tables.long_cfg.sfb_active_lfe(),
+        true,
+        true,
+        false,
+        0,
+    );
     // FPE-3.1R1 value audit with the LFE active-band set and no TNS.
     let mut audit = EnergyAudit::default();
     let ctx = ChannelEnergyCtx {

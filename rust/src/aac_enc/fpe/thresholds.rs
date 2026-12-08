@@ -151,6 +151,13 @@ use crate::aac_enc::sfb::SfbConfig;
 use crate::aac_enc::thresholds::PreEchoState;
 use crate::aac_enc::thresholds::{PCM_QUANT_THR_SCALE, THR_SHIFTBITS};
 
+/// The `prev_scale` a holder carries before any frame has run
+/// (`thresholds.rs:199`, `PCM_QUANT_THR_SCALE >> 1`). At that point
+/// `prev_f`/`prev` hold the **absolute** `pcm_quant` table, not an
+/// exponent-relative image, so it is the one lane that must not be lifted by
+/// an exponent offset (see `output::FpeChannelOutput::to_stored_at_offset`).
+pub(super) const PRE_ECHO_SEED_SCALE: i32 = PCM_QUANT_THR_SCALE >> 1;
+
 /// Float threshold initialization (`docs/fpe/05` §6.3; FPE-4.1a).
 ///
 /// `T_f = E_f · C_RATIO_F`, one f64 product in the Q31-fraction domain on

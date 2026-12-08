@@ -991,7 +991,7 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                 let mut shift_windows: Vec<i32> = Vec::with_capacity(n_win);
                 let mut e_long_windows: Vec<Vec<i32>> = Vec::with_capacity(n_win);
                 let mut ld_long_windows: Vec<Vec<f64>> = Vec::with_capacity(n_win);
-                let mut e_tns_fpe_windows: Vec<Vec<i32>> = Vec::with_capacity(n_win);
+                let mut e_tns_fpe_windows: Vec<Vec<f64>> = Vec::with_capacity(n_win);
                 let mut ld_tns_fpe_windows: Vec<Vec<f64>> = Vec::with_capacity(n_win);
                 let mut ms_mid_windows: Vec<Vec<f64>> = Vec::with_capacity(n_win);
                 let mut ms_side_windows: Vec<Vec<f64>> = Vec::with_capacity(n_win);
@@ -1011,8 +1011,6 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                         offsets,
                         active,
                         m,
-                        final_shift,
-                        &maxsc_windows[w],
                         &mut e_f,
                         &mut ld_fpe,
                     );
@@ -1038,7 +1036,7 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                         e_long = vec![0i32; active];
                         ld_long = vec![f64::NAN; active];
                     }
-                    let mut e_tns_fpe = vec![0i32; active];
+                    let mut e_tns_fpe = vec![0.0f64; active];
                     let mut ld_tns_fpe = vec![f64::NAN; active];
                     if !short {
                         fpe_energy::tns_recompute_energy_into(
@@ -1046,8 +1044,6 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                             offsets,
                             active,
                             m,
-                            &maxsc_windows[w],
-                            shift_bits,
                             false,
                             &mut e_tns_fpe,
                             &mut ld_tns_fpe,
@@ -1169,7 +1165,11 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                         } else {
                             (e_raw as f64 / 2_147_483_648.0).log2()
                         };
-                        let e_raw_f = e_f[b] * 2f64.powi(2 * (scale0 - final_shift));
+                        // **P2.2:** the float energy is already at the
+                        // production exponent, so the Q31 raw base is the
+                        // `scale0` headroom image without the deleted
+                        // `finalShift` step (`05` §6.8 cancellation).
+                        let e_raw_f = e_f[b] * 2f64.powi(2 * scale0);
                         let log2_f = if e_raw_f <= 0.0 {
                             f64::NAN
                         } else {
@@ -1229,7 +1229,7 @@ fn layer_b_capture() -> Vec<LayerBRow> {
                             tns_long_observed,
                             e_long_q31: e_long[b],
                             ld_long_bits: ld_long[b].to_bits(),
-                            e_tns_fpe_stored: e_tns_fpe[b],
+                            e_tns_fpe_stored: fpe_output::fraction_to_stored(e_tns_fpe[b]),
                             ld_tns_fpe_bits: ld_tns_fpe[b].to_bits(),
                             ms_observed,
                             ms_mid_ld_bits: mid_ld[b].to_bits(),
@@ -2144,18 +2144,8 @@ mod xarch_tests {
         let offsets = [0u16, 4, 8];
         let before = vec![-1.0 + 1.0 * 2.0 / 64.0, 0.333];
         let mut ld = before.clone();
-        let mut e = vec![0i32; 2];
-        fpe_energy::tns_recompute_energy_into(
-            &spec,
-            &offsets,
-            2,
-            9,
-            &[9, 9],
-            0,
-            true,
-            &mut e,
-            &mut ld,
-        );
+        let mut e = vec![0.0f64; 2];
+        fpe_energy::tns_recompute_energy_into(&spec, &offsets, 2, 9, true, &mut e, &mut ld);
         assert_eq!(
             ld, before,
             "short TNS leaves Ld untouched (negative control)"

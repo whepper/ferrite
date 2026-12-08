@@ -2471,8 +2471,20 @@ impl EnergyAudit {
                         let scale0 = (mw.max_scale[b] - 4).max(0);
                         let ld_ind = independent_ld(phys, m, scale0, f);
                         let ld_out = got.energy_ld[w][b];
+                        // Phase 2 (P2.2): the silent-band sentinel is now the
+                        // absolute `-1.0` of `05` §6.8; the deleted lane lifted
+                        // it by `finalShift·2/64`. Sentinels are therefore
+                        // classified by state (non-positive energy), not by
+                        // value equality, and the value gate applies to
+                        // resolved bands only.
+                        let sentinel = phys <= 0.0;
+                        let ok = if sentinel {
+                            ld_out <= -1.0 + 1e-12
+                        } else {
+                            (ld_ind - ld_out).abs() < 1e-15
+                        };
                         self.identity.fpe_ld.check(
-                            (ld_ind - ld_out).abs() < 1e-15,
+                            ok,
                             ld_ind - ld_out,
                             || {
                                 format!(

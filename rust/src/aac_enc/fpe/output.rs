@@ -93,16 +93,18 @@ use super::thresholds::FpePreEchoState;
 // frame shape. The remaining per-window lanes (energy/threshold/spread) are
 // still the §7-boundary stored values the Q31 contract hands over.
 
-/// Representation-lane scalars. Survives only because the quantizer contract
-/// requires `mdct_scale` (owner decision 1); every other field is deleted by
-/// P2.2 once the downstream consumes the float lanes.
+/// The one representation scalar that survives Phase 2 (owner decision 1):
+/// the quantizer's `mdctScale` contract.
+///
+/// **P2.2:** `final_shift`, `tns_shift`, `nrg_scaling` and `maxscale` are
+/// deleted. They existed only to normalize stored `i32` values (`maxScale`
+/// headroom, `finalShift`/`nrgScaling`/`tnsSpecShift` exponent bookkeeping)
+/// and had no consumer once the value lanes are continuous `f64`. The
+/// exponent itself is no longer obtained from that lane either: it is the
+/// native float peak rule in [`super::energy::peak_exponent`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FpeRepr {
     pub(crate) mdct_scale: i32,
-    pub(crate) final_shift: i32,
-    pub(crate) tns_shift: i32,
-    pub(crate) nrg_scaling: i32,
-    pub(crate) maxscale: Vec<Vec<i32>>,
 }
 
 /// Float image of one short-block grouped channel.
@@ -167,6 +169,36 @@ fn fraction_from_stored(v: i32) -> f64 {
 }
 
 impl FpeMsOutput {
+    /// Stored view of the MS lane at an exponent offset (`2^(2·delta)`), for
+    /// cross-arm differential harnesses whose reference lane carries a
+    /// different block exponent. Test-only.
+    ///
+    /// **Phase 2 (P2.2):** the FPE arm derives `mdct_scale` from the element
+    /// peak, so the same physical MS energy lands in a different exponent
+    /// domain than the Q31 reference's `finalShift` domain. This is an exact
+    /// power of two (`E_f` at `m` and at `m − delta` differ by `2^(2·delta)`;
+    /// Ld differs by `2·delta/64`), so the aligned view loses nothing.
+    #[cfg(test)]
+    pub(crate) fn to_stored_at_offset(&self, delta: i32) -> super::super::psy::MsOutput {
+        let scale = pow2_exact(2 * delta);
+        let ld_shift = delta as f64 * 2.0 / 64.0;
+        let rows = |r: &[Vec<f64>]| -> Vec<Vec<i32>> {
+            r.iter()
+                .map(|w| {
+                    w.iter()
+                        .map(|&v| stored_from_fraction(v * scale))
+                        .collect()
+                })
+                .collect()
+        };
+        super::super::psy::MsOutput {
+            mid: rows(&self.mid),
+            side: rows(&self.side),
+            mid_ld: self.mid_ld.iter().map(|w| shifted_ld(w, ld_shift)).collect(),
+            side_ld: self.side_ld.iter().map(|w| shifted_ld(w, ld_shift)).collect(),
+        }
+    }
+
     /// Stored view of the MS lane. Test-only: the production MS decision reads
     /// the float lane through per-band accessors, so no whole-lane conversion
     /// is materialized.
@@ -186,7 +218,119 @@ impl FpeMsOutput {
     }
 }
 
+/// Exponent-offset image of one Ld value: an exact power-of-two step, except
+/// for the `−1.0` silent sentinel, which is an **absolute** value
+/// (`docs/fpe/05` §6.8) and is never shifted — the deleted
+/// representation lane used to lift it by `final_shift·2/64`; P2.2 removed
+/// that lift, so the sentinel must stay `−1.0` in every exponent domain.
+fn shift_one_ld(v: f64, ld_shift: f64) -> f64 {
+    if v == LD_ZERO {
+        v
+    } else {
+        v + ld_shift
+    }
+}
+
+fn shifted_ld(row: &[f64], ld_shift: f64) -> Vec<f64> {
+    row.iter().map(|&v| shift_one_ld(v, ld_shift)).collect()
+}
+
+/// Exact `2^exp` for the small exponents of the exponent-offset alignment.
+#[cfg(test)]
+pub(super) fn pow2_exact(exp: i32) -> f64 {
+    debug_assert!((-1022..=1023).contains(&exp), "pow2_exact exponent range");
+    f64::from_bits((((exp + 1023) as u64) << 52) as u64)
+}
+
 impl FpeChannelOutput {
+    /// The whole output converted into the Q31 `ChannelOutput` contract at an
+    /// exponent offset (`2^(2·delta)` on every value lane), for cross-arm
+    /// differential harnesses. Test-only; see
+    /// [`FpeMsOutput::to_stored_at_offset`] for the rationale.
+    /// `nm1_scale` is the exponent offset for the memorized pre-echo lane
+    /// **only**: its domain is `m_nm1` (the exponent of the frame that wrote
+    /// it), which is not the frame's `mdct_scale` on a transition or a
+    /// disabled frame. `None` means "leave the lane alone" (the untouched
+    /// absolute `pcm_quant` initializer).
+    #[cfg(test)]
+    pub(crate) fn to_stored_at_offset(
+        &self,
+        delta: i32,
+        nm1_scale: Option<i32>,
+    ) -> ChannelOutput {
+        let scale = pow2_exact(2 * delta);
+        let ld_shift = delta as f64 * 2.0 / 64.0;
+        let rows = |r: &[Vec<f64>]| -> Vec<Vec<i32>> {
+            r.iter()
+                .map(|w| {
+                    w.iter()
+                        .map(|&v| stored_from_fraction(v * scale))
+                        .collect()
+                })
+                .collect()
+        };
+        let rows_ld = |r: &[Vec<f64>]| -> Vec<Vec<f64>> {
+            r.iter().map(|w| shifted_ld(w, ld_shift)).collect()
+        };
+        let mut out = ChannelOutput {
+            mdct_scale: self.repr.mdct_scale - delta,
+            energies: rows(&self.energies),
+            energy_ld: rows_ld(&self.energy_ld),
+            thresholds: rows(&self.thresholds),
+            spread: rows(&self.spread),
+            // The memorized pre-echo history is exponent-relative at `m_nm1`
+            // (the exponent of the frame that *wrote* it), not at the frame's
+            // `mdct_scale`, so it carries its own offset.
+            nm1: match nm1_scale {
+                Some(nm1_delta) if nm1_delta != 0 => self
+                    .nm1
+                    .iter()
+                    .map(|&v| stored_from_fraction(v * pow2_exact(2 * nm1_delta)))
+                    .collect(),
+                _ => self.nm1.iter().map(|&v| stored_from_fraction(v)).collect(),
+            },
+            m_nm1: self.m_nm1 - nm1_scale.unwrap_or(0),
+            calc_pre_echo: self.calc_pre_echo,
+            max_sfb_per_group: self.max_sfb_per_group,
+            ..Default::default()
+        };
+        out.grouped = self.grouped.as_ref().map(|g| GroupedOutput {
+            energies: g
+                .energies
+                .iter()
+                .map(|&v| stored_from_fraction(v * scale))
+                .collect(),
+            thresholds: g
+                .thresholds
+                .iter()
+                .map(|&v| stored_from_fraction(v * scale))
+                .collect(),
+            spread: g
+                .spread
+                .iter()
+                .map(|&v| stored_from_fraction(v * scale))
+                .collect(),
+            energy_ld: shifted_ld(&g.energy_ld, ld_shift),
+            threshold_ld: shifted_ld(&g.threshold_ld, ld_shift),
+            offsets: g.offsets.clone(),
+            min_snr: g.min_snr.clone(),
+            spectrum: g.spectrum.clone(),
+            max_sfb_per_group: g.max_sfb_per_group,
+            ms_energies: g
+                .ms_energies
+                .iter()
+                .map(|&v| stored_from_fraction(v * scale))
+                .collect(),
+            ms_ld: g
+                .ms_ld
+                .iter()
+                .map(|&v| stored_from_fraction(shift_one_ld(v, ld_shift)))
+                .collect(),
+        });
+        out.threshold_ld = self.threshold_ld.as_ref().map(|v| shifted_ld(v, ld_shift));
+        out
+    }
+
     /// The whole output converted back to the Q31 `ChannelOutput` contract in
     /// one value. Test-only: the production frontend reads the float lanes and
     /// applies [`stored_from_fraction`] per materialized lane, so this exists
@@ -194,12 +338,13 @@ impl FpeChannelOutput {
     /// reachable.
     #[cfg(test)]
     pub(crate) fn to_stored(&self) -> ChannelOutput {
+        // P2.2: the deleted representation fields keep their `ChannelOutput`
+        // defaults (`final_shift`/`tns_shift`/`nrg_scaling` = 0, empty
+        // `maxscale`). This view exists only so the assembly suites can keep
+        // a comparison target; the representation-parity suites are gated to
+        // the Q31 arm (`Phase2-float-boundary-decision-2026-12-08.md` §7).
         let mut out = ChannelOutput {
             mdct_scale: self.repr.mdct_scale,
-            final_shift: self.repr.final_shift,
-            tns_shift: self.repr.tns_shift,
-            nrg_scaling: self.repr.nrg_scaling,
-            maxscale: self.repr.maxscale.clone(),
             energies: stored_rows_from_fraction(&self.energies),
             energy_ld: self.energy_ld.clone(),
             thresholds: stored_rows_from_fraction(&self.thresholds),
@@ -269,14 +414,11 @@ pub(super) fn assemble_channel_f(
     en_f: &[Vec<f64>],
     thr_f: &[Vec<f64>],
     spread_f: &[Vec<f64>],
-    maxsc: &[Vec<i32>],
     spectrum: &[f64],
     conf: &SfbConfig,
     short_ch: bool,
     active: usize,
     mdct_scale: i32,
-    final_shift: i32,
-    tns_shift: i32,
     grouping: (u8, [u8; 4]),
     ms: &[Vec<i32>],
     ms_f: &[Vec<f64>],
@@ -292,13 +434,7 @@ pub(super) fn assemble_channel_f(
     // persistent float holder's pre-clamp history, which is exactly the `nm1`
     // lane Q31 exposes.
     let mut out = FpeChannelOutput {
-        repr: FpeRepr {
-            mdct_scale,
-            final_shift,
-            tns_shift,
-            nrg_scaling: 0,
-            maxscale: maxsc.to_vec(),
-        },
+        repr: FpeRepr { mdct_scale },
         energies: en_f.to_vec(),
         thresholds: thr_f.to_vec(),
         spread: spread_f.to_vec(),
@@ -480,10 +616,9 @@ fn guard_channel_output(
     let stored_nonneg = |v: f64| stored_from_fraction(v) >= 0;
     let stored_zero = |v: f64| stored_from_fraction(v) == 0;
 
-    // Representation lane (ADR-0005): finalShift is non-negative (C asserts
-    // this; `energy::rescale_shifts` debug_asserts it). mdctScale/finalShift/
-    // tnsShift/maxScale are Q31-produced and pass through exactly.
-    debug_assert!(out.repr.final_shift >= 0, "FPE repr lane: finalShift >= 0");
+    // The representation lane is gone (P2.2): there is no `finalShift` to
+    // guard, and `mdct_scale` is produced by the float peak rule, which
+    // clamps at zero by construction (`energy::peak_exponent`).
 
     // Stored thresholds are non-negative (init/clip/spread/PCM/pre-echo all
     // preserve non-negativity). Energies are sums of squares; guard them too.
@@ -600,14 +735,11 @@ pub(super) fn assemble_channel(
     en: &[Vec<i32>],
     eld_true: &[Vec<f64>],
     spread: &[Vec<i32>],
-    maxsc: &[Vec<i32>],
     spectrum: &[f64],
     conf: &SfbConfig,
     short_ch: bool,
     active: usize,
     mdct_scale: i32,
-    final_shift: i32,
-    tns_shift: i32,
     grouping: (u8, [u8; 4]),
     ms: &[Vec<i32>],
     min_snr_in: &[i32],
@@ -630,14 +762,11 @@ pub(super) fn assemble_channel(
         &en_f,
         &thr_f,
         &spread_f,
-        maxsc,
         spectrum,
         conf,
         short_ch,
         active,
         mdct_scale,
-        final_shift,
-        tns_shift,
         grouping,
         ms,
         &ms_f,

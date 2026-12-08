@@ -1732,10 +1732,19 @@ fn assert_live_geometry(
         assert_eq!(ql.cnt(), fl.cnt(), "f{frame} ch{ch}: cnt");
         assert_eq!(ql.per(), fl.per(), "f{frame} ch{ch}: per");
         assert_eq!(ql.short(), fl.short(), "f{frame} ch{ch}: short");
-        assert_eq!(
-            ql.mdct_scale(),
-            fl.mdct_scale(),
-            "f{frame} ch{ch}: mdct_scale"
+        // Phase 2 (P2.2): `mdct_scale` is no longer a shared quantity; see
+        // `decision.rs::assert_live_geometry`. Assert the FPE arm's image
+        // normalization instead of cross-arm parity.
+        let peak = fl
+            .spec_q31()
+            .iter()
+            .map(|v| v.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            peak < 1u32 << 31,
+            "f{frame} ch{ch}: FPE mdct_scale {} saturates the image (peak {peak})",
+            fl.mdct_scale()
         );
         assert_eq!(ql.offsets(), fl.offsets(), "f{frame} ch{ch}: offsets");
         assert_eq!(ql.spec_q31().len(), 1024, "f{frame} ch{ch}: spec span");

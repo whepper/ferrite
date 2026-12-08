@@ -128,7 +128,7 @@ amm-info@iis.fraunhofer.de
 //! keep post-recompute energies within tolerance (see M3 report).
 
 use super::q31::{
-    fixnormz_32, fixp_abs_64, fmult_add_div2_64, fmult_div2_64, scale_value_64, shift_int,
+    fixnormz_32, fixp_abs_64, fmult_add_div2_64, fmult_div2_64, scale_value_64,
 };
 use super::sfb_tables::{
     INV_SQRT_TAB, TNS_ACF_LONG, TNS_ACF_SHORT, TNS_COEF_3_BORDERS, TNS_COEF_4_BORDERS,
@@ -749,13 +749,11 @@ pub fn detect(
 /// indices and the `threshOn` decision are identical to the Q31 engine's,
 /// and only the Schur stage is float (as it already was).
 ///
-/// `mdct_scale` is the **current** block exponent and
-/// `rescale_shift` the representation shift already folded into it, so the
-/// stored image is the one the Q31 lane hands to detect: the pre-rescale
-/// image `round(v·2^(31−m+shift))` left-shifted by `shift`
-/// (`psy.rs:734-811` shifts the mapped ints, not the input values, so the
-/// two differ below one LSB; reproducing the shifted image keeps every TNS
-/// decision and derived value bit-identical).
+/// `mdct_scale` is the **current** block exponent, so the image is the one
+/// the frontend hands to the quantizer. **Phase 2 (P2.2):** the former
+/// second `rescale_shift` operand (the deleted `finalShift`) is gone; the
+/// exponent the FPE lane carries already *is* the normalized one
+/// (`fpe::energy::peak_exponent`), so no separate shift is folded in.
 ///
 /// `q_scratch` is a reusable buffer (the FPE scratch's `tns_q`); it is sized
 /// to `stop_line` and only `[start_line[LO], stop_line)` is written — the
@@ -767,7 +765,6 @@ pub fn detect_f64(
     config: &TnsConfig,
     spectrum: &[f64],
     mdct_scale: i32,
-    rescale_shift: i32,
     window: usize,
     short: bool,
     sfb_cnt: usize,
@@ -782,14 +779,13 @@ pub fn detect_f64(
         if q_scratch.len() < stop {
             q_scratch.resize(stop, 0);
         }
-        let factor = 2f64.powi(31 - (mdct_scale + rescale_shift));
+        let factor = 2f64.powi(31 - mdct_scale);
         for (dst, &src) in q_scratch[..stop].iter_mut().zip(&spectrum[..stop]).skip(lo) {
             // `round` half-away-from-zero as `trunc(x ± ½)`: identical in this
             // domain (|x| ≤ 2^31, so the bias is exact) and avoids the
             // out-of-line `f64::round`.
             let x = src * factor;
-            let image = (if x >= 0.0 { x + 0.5 } else { x - 0.5 }) as i32;
-            *dst = shift_int(image, rescale_shift);
+            *dst = (if x >= 0.0 { x + 0.5 } else { x - 0.5 }) as i32;
         }
     }
     detect_from_q31_image(state, info, config, q_scratch, window, short, sfb_cnt);

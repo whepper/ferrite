@@ -11,24 +11,28 @@
 //! ([`crate::aac_enc::tns::detect_f64`] + the FPE TNS energy recompute). The
 //! kernels now read the physical f64 spectrum and image each line on the fly.
 //!
-//! These tests pin the two properties that change is allowed to rely on:
+//! These tests pin the property that change is allowed to rely on:
 //!
-//! 1. **Decision identity.** The FPE-owned scans reproduce the Q31 kernels
-//!    exactly (`maxScale`, raw band energies, `maxNrg`, `finalShift`,
-//!    `shiftBits`) on deterministic test vectors across block exponents and
-//!    silent/knife-edge/random spectra.
-//! 2. **TNS parity.** `detect_f64` and the Q31 `detect` produce identical
-//!    filter orders, quantized coefficient indices, directions, lengths and
-//!    prediction gains, and the resulting filtered spectra agree with the
-//!    Q31-lane filtering within float tolerance (the linear filter is float
-//!    in both lanes; only the coefficient source differs).
+//! * **TNS imaging parity.** `detect_f64` and the Q31 `detect` produce
+//!   identical filter orders, quantized coefficient indices, directions,
+//!   lengths and prediction gains for the same stored image, and the
+//!   resulting filtered spectra agree with the Q31-lane filtering within
+//!   float tolerance (the linear filter is float in both lanes; only the
+//!   coefficient source differs).
 //!
 //! Plus the reusable-buffer contract of the allocation-free MS energy kernel.
+//!
+//! **Phase 2 (P2.2) `tests/phase1_decoupling.rs` disposition:** the three
+//! representation-lane identity tests this file used to carry
+//! (`headroom_scan_is_the_exact_q31_max_scale`,
+//! `band_energy_scan_and_max_nrg_are_the_exact_q31_decisions`,
+//! `tns_shift_bits_is_the_exact_q31_decision`) asserted a property that no
+//! longer exists on the FPE arm — the scans themselves were deleted with the
+//! representation lane (`Phase2-float-boundary-decision-2026-12-08.md` §7
+//! rule 1, §4.4). Their kernels live on in the Q31 reference
+//! ([`crate::aac_enc::energy`]) and stay covered by the Q31 suites.
 
-use super::super::energy::{
-    band_energy_scan, calc_ms_energies_f_into, headroom_scan_into, max_nrg_for_shift,
-    rescale_shift, tns_shift_bits,
-};
+use super::super::energy::calc_ms_energies_f_into;
 use crate::aac_enc::energy as q31_energy;
 use crate::aac_enc::sfb::{BlockKind, SfbConfig};
 use crate::aac_enc::tns::{self, TnsChannel, TnsConfig, LO};
@@ -142,7 +146,6 @@ fn halfway_rounding_is_symmetric_about_zero() {
         &spec,
         m,
         0,
-        0,
         false,
         conf.sfb_count(),
         &mut q_scratch,
@@ -163,135 +166,6 @@ fn halfway_rounding_is_symmetric_about_zero() {
         "positive halfway values must be present"
     );
 
-    // (2) Headroom scan on a negative halfway peak one LSB below `2^20`:
-    // half-away-from-zero rounds it to `−2^20` (clz 11 ⇒ maxScale 10), the
-    // asymmetric form would keep `−2^20 + 1` (clz 12 ⇒ maxScale 11).
-    let scan_max_scale = |peak: f64| {
-        let mut spec = vec![0.0f64; 1024];
-        spec[0] = peak / factor;
-        let q = q31_energy::map_spectrum_to_q31(&spec, m);
-        let want = q31_energy::max_scale_spec(&q, conf.offsets(), active);
-        let mut got = Vec::new();
-        headroom_scan_into(&spec, m, conf.offsets(), active, &mut got);
-        assert_eq!(got, want, "peak {peak}: maxScale must match the Q31 lane");
-        got[0]
-    };
-    assert_eq!(
-        scan_max_scale(-(2f64.powi(20) - 0.5)),
-        10,
-        "negative halfway peak rounds to -2^20"
-    );
-    assert_eq!(
-        scan_max_scale(2f64.powi(20) - 0.5),
-        10,
-        "positive halfway peak rounds to 2^20 (symmetry)"
-    );
-}
-
-#[test]
-fn headroom_scan_is_the_exact_q31_max_scale() {
-    let conf = long_cfg();
-    let active = conf.sfb_active();
-    for mdct_scale in [12, 11, 10, 9, 8, 0, -3, 20, 27, 30] {
-        for spec in vectors(1024) {
-            let q = q31_energy::map_spectrum_to_q31(&spec, mdct_scale);
-            let want = q31_energy::max_scale_spec(&q, conf.offsets(), active);
-            let mut got = Vec::new();
-            headroom_scan_into(&spec, mdct_scale, conf.offsets(), active, &mut got);
-            assert_eq!(
-                got, want,
-                "m={mdct_scale}: maxScale must be the exact Q31 headroom"
-            );
-        }
-    }
-}
-
-#[test]
-fn band_energy_scan_and_max_nrg_are_the_exact_q31_decisions() {
-    let conf = long_cfg();
-    let active = conf.sfb_active();
-    // `finalShift >= 0` (C assertion) bounds the meaningful joint range: with
-    // `mdctScale = m` the cap is `m + 3`, so only `m >= minSpecShift - 3`
-    // combinations are reachable.
-    for mdct_scale in [12, 10, 9, 3] {
-        for spec in vectors(1024) {
-            let q = q31_energy::map_spectrum_to_q31(&spec, mdct_scale);
-            let max_scale = q31_energy::max_scale_spec(&q, conf.offsets(), active);
-            let mut q_raw = Vec::new();
-            q31_energy::check_band_energy_into(&q, &max_scale, conf.offsets(), active, &mut q_raw);
-            // The fused float scan does not expose the whole raw vector: it
-            // returns the `maxNrg` operand only, so the identity is asserted
-            // on the decision (`maxNrg` over every joint shift candidate).
-            let band = band_energy_scan(&spec, mdct_scale, conf.offsets(), active, &max_scale);
-            for min_spec_shift in [0, 1, 2, 4, 7, 11, 13] {
-                let want = q31_energy::max_nrg_for_shift(&q_raw, &max_scale, min_spec_shift);
-                let got = max_nrg_for_shift(band, min_spec_shift);
-                assert_eq!(
-                    got, want,
-                    "m={mdct_scale} minSpecShift={min_spec_shift}: maxNrg"
-                );
-                // `finalShift >= 0` is a C assertion, so only joint ranges a
-                // real frame can produce are compared.
-                let bits = if want == 0 {
-                    0
-                } else {
-                    ((want as u32).leading_zeros() as i32 - 1) >> 1
-                };
-                let nrg_shift = if want == 0 {
-                    62
-                } else {
-                    bits + min_spec_shift - 4
-                };
-                // The short element subtracts one more from `nrgShift`.
-                if min_spec_shift.min(nrg_shift - 1) < 0 {
-                    continue;
-                }
-                for short in [false, true] {
-                    assert_eq!(
-                        rescale_shift(got, min_spec_shift, short, mdct_scale),
-                        q31_energy::rescale_shifts(want, min_spec_shift, short, mdct_scale).1,
-                        "finalShift m={mdct_scale} minSpecShift={min_spec_shift} short={short}"
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn tns_shift_bits_is_the_exact_q31_decision() {
-    let mut rng = Lcg::new(0x51ab_c0de);
-    let mut spectrums: Vec<Vec<f64>> = vectors(1024);
-    // TNS-relevant material: filtered-looking low-energy tails.
-    for _ in 0..6 {
-        spectrums.push(
-            (0..1024)
-                .map(|i| rng.next_signed() * 2f64.powi(-(6 + (i % 9) as i32)))
-                .collect(),
-        );
-    }
-    for mdct_scale in [12, 10, 8, 2] {
-        for spec in &spectrums {
-            let q = q31_energy::map_spectrum_to_q31(spec, mdct_scale);
-            let conf = conf_active();
-            let active = conf.sfb_active();
-            let max_scale = q31_energy::max_scale_spec(&q, conf.offsets(), active);
-            let mut pre = Vec::new();
-            let mut e = Vec::new();
-            let mut ld = Vec::new();
-            let want = q31_energy::band_energy_long_into(
-                &q,
-                &max_scale,
-                conf.offsets(),
-                active,
-                &mut pre,
-                &mut e,
-                &mut ld,
-            );
-            let got = tns_shift_bits(spec, mdct_scale, conf.offsets(), active, &max_scale);
-            assert_eq!(got, want, "m={mdct_scale}: shiftBits (nrgScaling)");
-        }
-    }
 }
 
 fn conf_active() -> &'static SfbConfig {
@@ -324,18 +198,19 @@ fn tns_detect_f64_matches_q31_decisions() {
                     .collect(),
             );
         }
-        for mdct_scale in [12, 10, 9] {
-            for rescale_shift in [0, 1, 3] {
+        for mdct_scale in [12, 10, 9, 6, 3] {
+            {
                 for spec in &cases {
                     let mut q_state = TnsChannel::new();
                     let mut q_info = TnsChannel::new();
                     let mut f_state = TnsChannel::new();
                     let mut f_info = TnsChannel::new();
-                    let q = q31_energy::map_spectrum_to_q31(spec, mdct_scale + rescale_shift);
-                    let q_shifted: Vec<i32> = q
-                        .iter()
-                        .map(|&v| crate::aac_enc::q31::shift_int(v, rescale_shift))
-                        .collect();
+                    // Phase 2 (P2.2): the production exponent *is* the
+                    // imaging exponent, so the Q31 reference is the plain
+                    // mapping at `mdct_scale` (the deleted lane's extra
+                    // `finalShift` re-image is gone).
+                    let q = q31_energy::map_spectrum_to_q31(spec, mdct_scale);
+                    let q_shifted = q;
                     let mut scratch = Vec::new();
                     for w in 0..n_win {
                         let base = w * wlen;
@@ -354,7 +229,6 @@ fn tns_detect_f64_matches_q31_decisions() {
                             &cfg,
                             &spec[base..base + wlen],
                             mdct_scale,
-                            rescale_shift,
                             w,
                             short,
                             conf.sfb_count(),
@@ -432,7 +306,6 @@ fn tns_filtered_spectra_match_within_float_tolerance() {
             &spec,
             12,
             0,
-            0,
             false,
             conf.sfb_count(),
             &mut scratch,
@@ -468,7 +341,6 @@ fn ms_energy_into_overwrites_dirty_buffers() {
     let conf = long_cfg();
     let active = conf.sfb_active();
     let spec: Vec<f64> = (0..1024).map(|i| (((i % 13) as f64) - 6.0) * 0.1).collect();
-    let max_scale = vec![9i32; active];
 
     let mut mid = vec![f64::NEG_INFINITY; active + 5];
     let mut side = vec![f64::INFINITY; active + 5];
@@ -481,8 +353,6 @@ fn ms_energy_into_overwrites_dirty_buffers() {
         active,
         12,
         12,
-        &max_scale,
-        &max_scale,
         true,
         &mut mid,
         &mut side,
@@ -516,8 +386,6 @@ fn ms_energy_into_overwrites_dirty_buffers() {
         active,
         12,
         12,
-        &max_scale,
-        &max_scale,
         true,
         &mut mid2,
         &mut side2,
@@ -537,7 +405,6 @@ fn ms_energy_into_short_leaves_ld_defaults() {
     let conf = short_cfg();
     let active = conf.sfb_active();
     let spec = vec![0.25f64; 1024];
-    let max_scale = vec![6i32; active];
     let mut mid = Vec::new();
     let mut side = Vec::new();
     let mut mid_ld = Vec::new();
@@ -549,8 +416,6 @@ fn ms_energy_into_short_leaves_ld_defaults() {
         active,
         9,
         9,
-        &max_scale,
-        &max_scale,
         false,
         &mut mid,
         &mut side,

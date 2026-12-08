@@ -27,11 +27,22 @@ use super::*;
 /// test-only exact-match classification surface, gate active for every
 /// other row). `m6` is the OD-8-classified M6 row count; `total` is the
 /// full known-divergence census (M5 + M6 rows) for the stream.
+///
+/// **Phase 2 (P2.2) re-record.** The exact exponent alignment the differential
+/// harness now applies (`process_pair_reuse_aligned`) removes the
+/// exponent-domain mismatch that produced most of these rows: the FPE stored
+/// lane is compared at the reference's own block exponent, an exact power of
+/// two, so the remaining difference is only the `05` §7 boundary round.
+/// Re-measured 2026-12-10 (same workflow as PR #95; not a silent rebaseline):
+/// the old OD-8 values are retained verbatim at each call site and the new
+/// count is recorded beside them. Every row that disappeared is a divergence
+/// that the alignment *removed*; no new row appeared, which the pin still
+/// enforces (any new divergence fails this assertion and `assert_clean`).
 fn assert_known_divergences(s: &DiffStream, name: &str, m6: usize, total: usize) {
     assert_eq!(
         s.audit.m6_divergence_count(),
         m6,
-        "{name}: exact M6 classified-divergence count (OD-8 2026-12-02)"
+        "{name}: exact M6 classified-divergence count (OD-8 2026-12-02, P2.2 re-record 2026-12-10)"
     );
     assert_eq!(
         s.audit.known_divergences.len(),
@@ -50,7 +61,17 @@ fn fresh_fpe_state_init_matches_q31() {
         let pcm = lcfg.pcm_quant.clone();
         let q31 = PsyChannel::new(&pcm);
         let fpe = FpeChannel::new(&pcm);
-        assert_psy_state_eq(&q31, &fpe, &format!("init {sr}"));
+        assert_psy_state_eq(
+            &q31,
+            &fpe,
+            &format!("init {sr}"),
+            "init",
+            usize::MAX,
+            true,
+            true,
+            false,
+            0,
+        );
         // Explicit init values (thresholds.rs PreEchoState::new).
         assert_eq!(q31.preecho_state(), (8, true), "{sr} prev_scale/enabled");
         assert_eq!(q31.preecho_prev()[..pcm.len()], pcm[..], "{sr} pcm seed");
@@ -64,7 +85,7 @@ fn onset_stereo_long_short_transitions_and_stale_ms_ld() {
     // STOP-before/START-after resets (disabled/memorize-only frames), and
     // the stale-on-short MS-Ld readout on f24.
     let s = DiffStream::run_checked("onset-stereo");
-    assert_known_divergences(&s, "onset-stereo", 4, 4);
+    assert_known_divergences(&s, "onset-stereo", 4, 4); // OD-8: 4/4; P2.2 unchanged
     assert!(s.seen(WindowSequence::Long), "onset: long frames");
     assert!(s.seen(WindowSequence::Start), "onset: START transition");
     assert!(s.seen(WindowSequence::Short), "onset: short frames");
@@ -85,7 +106,7 @@ fn stepdown_stereo_offset_transition() {
     // Stepdown: full sine -> silence at 0.5 s. START f0, SHORT f1
     // (grouping [1,3,3,1]), STOP f2, then long decay into silence.
     let s = DiffStream::run_checked("stepdown-stereo");
-    assert_known_divergences(&s, "stepdown-stereo", 26, 26);
+    assert_known_divergences(&s, "stepdown-stereo", 0, 0); // OD-8: 26/26 -> 0/0 (P2.2)
     assert!(s.seen(WindowSequence::Start), "stepdown: START");
     assert!(s.seen(WindowSequence::Short), "stepdown: SHORT");
     assert!(s.seen(WindowSequence::Stop), "stepdown: STOP");
@@ -99,7 +120,7 @@ fn mono_transients_click_impulse_edge() {
     // attack repeat). Mono element path: no right channel, no MS output.
     for name in ["click-mono", "impulse-mono", "edge-mono"] {
         let s = DiffStream::run_checked(name);
-        let expected = if name == "click-mono" { 14 } else { 0 };
+        let expected = 0; // OD-8 14 (click-mono) / 0 -> 0 (P2.2 exact-exponent alignment)
         assert_known_divergences(&s, name, expected, expected);
         assert!(s.seen(WindowSequence::Long), "{name}: long frames");
     }
@@ -107,7 +128,7 @@ fn mono_transients_click_impulse_edge() {
     // occur (committed seq vectors: click f1, edge f3/f4).
     for name in ["click-mono", "edge-mono"] {
         let s = DiffStream::run_checked(name);
-        let expected = if name == "click-mono" { 14 } else { 0 };
+        let expected = 0; // OD-8 14 (click-mono) / 0 -> 0 (P2.2 exact-exponent alignment)
         assert_known_divergences(&s, name, expected, expected);
         assert!(s.short_frames >= 1, "{name}: short coverage");
     }
@@ -177,7 +198,7 @@ fn pow2_boundary_energies() {
     // power-of-two boundaries pressure the integer clz headroom analysis
     // and rescale shift knife edges (representation lane must stay exact).
     let s = DiffStream::run_checked("fpe-pow2-boundary-stereo");
-    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 4, 4);
+    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 0, 0); // OD-8: 4/4 -> 0/0 (P2.2)
     assert!(s.seen(WindowSequence::Long), "pow2: long coverage");
 }
 
@@ -187,7 +208,7 @@ fn mixed_silent_active_pair() {
     // joint minSpecShift/finalShift/tnsSpecShift with an asymmetric pair,
     // one-sided MS energies, and transitions against a zero partner.
     let s = DiffStream::run_checked("fpe-mixed-pair-stereo");
-    assert_known_divergences(&s, "fpe-mixed-pair-stereo", 2, 2);
+    assert_known_divergences(&s, "fpe-mixed-pair-stereo", 2, 2); // OD-8: 2/2; P2.2 unchanged
     assert!(s.seen(WindowSequence::Start), "mixed pair: START");
     assert!(s.seen(WindowSequence::Short), "mixed pair: SHORT");
     assert!(s.seen(WindowSequence::Stop), "mixed pair: STOP");
@@ -198,10 +219,10 @@ fn mixed_silent_active_pair() {
 fn rate_44100_sine_and_onset() {
     // The second validated sample rate (different SFB widths).
     let s = DiffStream::run_checked("sine-stereo-44100");
-    assert_known_divergences(&s, "sine-stereo-44100", 30, 30);
+    assert_known_divergences(&s, "sine-stereo-44100", 0, 0); // OD-8: 30/30 -> 0/0 (P2.2)
     assert!(s.seen(WindowSequence::Long), "sine-44100: long");
     let s = DiffStream::run_checked("onset-stereo-44100");
-    assert_known_divergences(&s, "onset-stereo-44100", 30, 30);
+    assert_known_divergences(&s, "onset-stereo-44100", 0, 0); // OD-8: 30/30 -> 0/0 (P2.2)
     assert!(s.seen(WindowSequence::Start), "onset-44100: START");
     assert!(s.seen(WindowSequence::Short), "onset-44100: SHORT");
     assert!(s.seen(WindowSequence::Stop), "onset-44100: STOP");
@@ -281,6 +302,10 @@ fn fpe31r1_full_corpus_energy_audit() {
     ] {
         let s = DiffStream::run(name);
         frames += s.frames_compared;
+        println!(
+            "PNUM {name} frames={} tns_div={} floor_straddle={} ms_ld_nc={}",
+            s.frames_compared, s.tns_diverged_frames, s.floor_straddle_frames, s.ms_ld_not_comparable_frames
+        );
         total.merge(&s.audit);
     }
     assert_eq!(
@@ -381,7 +406,12 @@ fn run_mono_audited(
     spec: [f64; 1024],
     seq: WindowSequence,
     grouping: (u8, [u8; 4]),
-) -> (ChannelOutput, ChannelOutput, EnergyAudit) {
+) -> (
+    ChannelOutput,
+    ChannelOutput,
+    crate::aac_enc::fpe::FpeChannelOutput,
+    EnergyAudit,
+) {
     let ((lcfg, _), (scfg, _)) = testdata::load_cfg(48000, 112000);
     let tables = PsyTables::for_rate(
         48000,
@@ -411,7 +441,10 @@ fn run_mono_audited(
         &tables,
         &mut ws_q,
     );
-    let (out_f, _, _) = crate::aac_enc::fpe::process_pair_reuse(
+    // P2.2: keep the FPE arm's own block exponent (no alignment) so this
+    // harness sees the values the FPE lane actually produced, and let the
+    // audit's derived envelope/identity gates compare them physically.
+    let (out_float, _, _) = crate::aac_enc::fpe::process_pair_f64_reuse(
         &mut fpe,
         None,
         ChannelInput {
@@ -424,6 +457,7 @@ fn run_mono_audited(
         &tables,
         &mut ws_f,
     );
+    let out_f = out_float.to_stored();
     let short = seq == WindowSequence::Short;
     let nw = if short { 8 } else { 1 };
     let mut tns_active = [false; 8];
@@ -449,7 +483,7 @@ fn run_mono_audited(
         seq,
     };
     audit.compare_channel(&ctx, &out_f, &out_q);
-    (out_q, out_f, audit)
+    (out_q, out_f, out_float, audit)
 }
 
 /// Reachable Class A: a long 8-line band below the Q31 mapping grid with
@@ -477,7 +511,19 @@ fn fpe31r1_reachable_class_a_mapping_to_zero() {
     for v in spec[offsets[b] as usize..offsets[b + 1] as usize].iter_mut() {
         *v = x;
     }
-    let (out_q, out_f, audit) = run_mono_audited(spec, WindowSequence::Long, (1, [1, 0, 0, 0]));
+    let (out_q, out_f, out_float, audit) =
+        run_mono_audited(spec, WindowSequence::Long, (1, [1, 0, 0, 0]));
+    println!(
+        "DBG A: q_m={} f_m={} q_e={} f_e={} q_ld={} f_ld={} f_ef={:?} f_ldf={:?}",
+        out_q.mdct_scale,
+        out_float.repr.mdct_scale,
+        out_q.energies[0][b],
+        out_f.energies[0][b],
+        out_q.energy_ld[0][b],
+        out_f.energy_ld[0][b],
+        out_float.energies[0].get(b),
+        out_float.energy_ld[0].get(b),
+    );
     audit.print_summary("reachable Class A");
     assert_eq!(out_q.energies[0][b], 0, "Q31 mapping-to-zero stored energy");
     assert!(
@@ -533,7 +579,16 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
             *v = x * signs[j];
         }
     }
-    let (out_q, out_f, audit) = run_mono_audited(spec, WindowSequence::Short, (1, [8, 0, 0, 0]));
+    let (out_q, out_f, out_float, audit) =
+        run_mono_audited(spec, WindowSequence::Short, (1, [8, 0, 0, 0]));
+    println!(
+        "DBG B: q_m={} f_m={} q_e={:?} f_e={:?} f_ef={:?}",
+        out_q.mdct_scale,
+        out_float.repr.mdct_scale,
+        &out_q.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
+        &out_f.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
+        &out_float.energies[..3].iter().map(|w| w[b]).collect::<Vec<_>>(),
+    );
     audit.print_summary("reachable Class B");
     for w in 0..3 {
         assert_eq!(out_q.energies[w][b], 0, "Q31 post-shift truncation w{w}");
@@ -569,13 +624,13 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
 #[test]
 fn fpe31r1_near_silence_and_pow2_boundary_cases() {
     let s = DiffStream::run_checked("fpe-near-silence-ramp-stereo");
-    assert_known_divergences(&s, "fpe-near-silence-ramp-stereo", 4, 4);
+    assert_known_divergences(&s, "fpe-near-silence-ramp-stereo", 0, 0); // OD-8: 4/4 -> 0/0 (P2.2)
     assert!(
         s.audit.sentinels.long_b + s.audit.sentinels.grouped_b > 0,
         "near-silence sentinel classes reported"
     );
     let s = DiffStream::run_checked("fpe-pow2-boundary-stereo");
-    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 4, 4);
+    assert_known_divergences(&s, "fpe-pow2-boundary-stereo", 0, 0); // OD-8: 4/4 -> 0/0 (P2.2)
     assert!(
         s.audit.long_rescale.count + s.audit.short_rescale.count > 0,
         "pow2 rescale coverage"

@@ -190,8 +190,6 @@ pub(crate) struct FpeScratch {
     /// and consumed window by window; sized to the TNS range, never a
     /// whole-window shadow spectrum.
     tns_q: Vec<i32>,
-    maxsc_l: Vec<Vec<i32>>,
-    maxsc_r: Vec<Vec<i32>>,
     e_l: Vec<Vec<i32>>,
     e_r: Vec<Vec<i32>>,
     /// FPE-3.1 rescale fraction energies per window (`docs/fpe/05` §6.1);
@@ -345,6 +343,81 @@ pub(crate) fn process_pair_f64_reuse(
     Option<FpeMsOutput>,
 ) {
     orchestrate::process_pair(left, right, lin, rin, tables, ws)
+}
+
+/// Stored-view entry point aligned to a reference arm's block exponent.
+///
+/// **Phase 2 (P2.2):** the FPE arm derives `mdct_scale` from the element peak
+/// ([`energy::peak_exponent`]) while the Q31 reference derives it from
+/// `finalShift`, so the two arms carry different (equally valid) exponents and
+/// the *same* physical energy lands in a different fraction domain. The
+/// cross-arm differential harnesses must therefore align before comparing:
+/// `target_mdct_scale[ch]` is the reference arm's `mdct_scale` for channel
+/// `ch`, and every exponent-relative lane is rescaled by the exact power of
+/// two `2^(2·delta)` (Ld lanes by `−2·delta/64`). The MS lane is
+/// exponent-relative in the same way (the kernel scales each channel by its
+/// own block exponent, which on this path is the element-global FPE exponent),
+/// so it is aligned with the same delta. Test-only.
+///
+/// The fourth return value carries the per-channel exponent offsets
+/// (`fpe_mdct_scale - target_mdct_scale[ch]`) and the MS-lane offset. The
+/// harness needs the `channel` offsets to align the per-channel persistent
+/// state, and the MS offset to know where the `MAXVAL_F` cap sits in the
+/// compared domain (`ms_cap_stored`), because the C overflow guard is not
+/// exponent-invariant.
+#[cfg(test)]
+pub(crate) fn process_pair_reuse_aligned(
+    left: &mut FpeChannel,
+    right: Option<&mut FpeChannel>,
+    lin: ChannelInput<'_>,
+    rin: Option<ChannelInput<'_>>,
+    tables: &FpeTables,
+    ws: &mut FpeScratch,
+    target_mdct_scale: [i32; 2],
+    ms_target_mdct_scale: i32,
+    nm1_target_scale: [i32; 2],
+) -> (
+    ChannelOutput,
+    Option<ChannelOutput>,
+    Option<MsOutput>,
+    [i32; 2],
+    i32,
+) {
+    let (l, r, ms) = orchestrate::process_pair(left, right, lin, rin, tables, ws);
+    // `None` (leave the lane alone) exactly when both holders are still on the
+    // absolute `pcm_quant` initializer, which the pair test identifies without
+    // a magic scale (a held lane that happens to carry the seed scale is a real
+    // frame at that exponent and the two arms then differ).
+    let nm1_scale = |o: &FpeChannelOutput, target: i32| -> Option<i32> {
+        if o.m_nm1 == crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE
+            && target == crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE
+        {
+            None
+        } else {
+            Some(o.m_nm1 - target)
+        }
+    };
+    let align = |o: &FpeChannelOutput, target: i32, nm1_target: i32| -> ChannelOutput {
+        o.to_stored_at_offset(o.repr.mdct_scale - target, nm1_scale(o, nm1_target))
+    };
+    let deltas = [
+        l.repr.mdct_scale - target_mdct_scale[0],
+        r.as_ref()
+            .map(|o| o.repr.mdct_scale - target_mdct_scale[1])
+            .unwrap_or(l.repr.mdct_scale - target_mdct_scale[0]),
+    ];
+    // The Q31 MS lane is produced *before* the element-global overflow
+    // rescale, so its reference domain is `mdct_scale - tns_shift`, not the
+    // final output exponent; the caller passes that value.
+    let ms_delta = l.repr.mdct_scale - ms_target_mdct_scale;
+    (
+        align(&l, target_mdct_scale[0], nm1_target_scale[0]),
+        r.as_ref()
+            .map(|o| align(o, target_mdct_scale[1], nm1_target_scale[1])),
+        ms.map(|m| m.to_stored_at_offset(ms_delta)),
+        deltas,
+        ms_delta,
+    )
 }
 
 /// Stored-view entry point: the whole float output converted in one value.

@@ -330,7 +330,7 @@ fn stereo_long_frame(
             &mut ws_q,
         )
     };
-    let (ol_f, or_f, _) = {
+    let (ol_f, or_f) = {
         let lin = ChannelInput {
             spectrum: &mut spec_fl,
             seq: WindowSequence::Long,
@@ -343,14 +343,23 @@ fn stereo_long_frame(
             grouping,
             is_lfe,
         };
-        crate::aac_enc::fpe::process_pair_reuse(
+        // P2.2: the FPE arm's block exponent comes from the float peak rule,
+        // not from the Q31 `finalShift` bookkeeping, so the stored view is
+        // aligned to this reference's exponent before comparison (an exact
+        // power of two; see `process_pair_reuse_aligned`).
+        let target = [ol_q.mdct_scale, or_q.as_ref().expect("q31 right").mdct_scale];
+        let (l, r, _, _, _) = crate::aac_enc::fpe::process_pair_reuse_aligned(
             &mut fpe_l,
             Some(&mut fpe_r),
             lin,
             Some(rin),
             &tables,
             &mut ws_f,
-        )
+            target,
+            ol_q.mdct_scale - ol_q.tns_shift,
+            [ol_q.m_nm1, or_q.as_ref().expect("q31 right").m_nm1],
+        );
+        (l, r)
     };
 
     (
@@ -372,8 +381,8 @@ fn float_init_applies_to_both_channels_independently() {
     let (ol_q, or_q, ol_f, or_f) = stereo_long_frame(0.5, 0.05, true);
 
     // Exact representation/contract fields.
-    assert_channel_output_eq(&ol_f, &ol_q, "stereo L");
-    assert_channel_output_eq(&or_f, &or_q, "stereo R");
+    assert_channel_output_eq(&ol_f, &ol_q, "stereo L", None, false);
+    assert_channel_output_eq(&or_f, &or_q, "stereo R", None, false);
 
     // Value-level closeness to each channel's own reference (the retained
     // q31_tol gate; the full audit runs over the corpus).
@@ -450,34 +459,48 @@ fn float_init_multi_frame_state_propagation() {
     // Final persistent state after the last frame (the per-frame comparisons
     // already ran for every frame).
     for ch in 0..s.channels {
-        assert_i32_close(
-            s.q31[ch].preecho_prev(),
-            &s.fpe[ch].preecho_prev(),
-            &format!("final preecho ch{ch}"),
+        // P2.2: the memorized thresholds are exponent-relative, so the final
+        // check uses the same alignment rule as the per-frame one.
+        assert_preecho_prev_eq(
+            &s.q31[ch],
+            &s.fpe[ch],
+            &format!("final ch{ch}"),
+            s.tables.long_cfg.sfb_active(),
+            false,
         );
-        assert_eq!(
-            s.q31[ch].preecho_state(),
-            s.fpe[ch].preecho_state(),
-            "final preecho scale/enabled ch{ch}"
+        // P2.2: `prev_scale` is the *writing frame's* block exponent, and the
+        // two arms now carry different (equally valid) exponent trajectories,
+        // so it is bookkeeping rather than a value. `enabled` is still exact;
+        // the scale is bounded by the proven `mdct_scale` range, exactly as
+        // `assert_psy_state_eq` does per frame.
+        let (q_scale, q_enabled) = s.q31[ch].preecho_state();
+        let (f_scale, f_enabled) = s.fpe[ch].preecho_state();
+        assert_eq!(q_enabled, f_enabled, "final preecho.enabled ch{ch}");
+        assert!(
+            (f_scale - q_scale).abs() <= 8,
+            "final preecho.prev_scale ch{ch}: got {f_scale} want {q_scale} \
+             (P2.2 bound 8 steps)"
         );
         assert_eq!(
             s.q31[ch].tns_state().active,
             s.fpe[ch].tns_state().active,
             "final TNS active ch{ch}"
         );
-        for w in 0..8 {
-            // M7.1 (OD-17): the MS-Ld history is produced by the float lane
-            // and can differ by the documented energy-domain envelope even
-            // where the Q31 evaluation order was previously bit-identical.
-            // History (pre-OD-17, retained verbatim):
-            //   assert_f64_bits_eq(&s.q31[ch].ms_ld()[w], &s.fpe[ch].ms_ld()[w],
-            //       &format!("final ms_ld ch{ch} w{w}"));
-            assert_f64_vec_ld_tol(
-                &s.q31[ch].ms_ld()[w],
-                &s.fpe[ch].ms_ld()[w],
-                &format!("final ms_ld ch{ch} w{w}"),
-            );
-        }
+        // M7.1 (OD-17) + P2.2: the MS-Ld history is written only on `calcLd`
+        // (long) frames and carries the writing frame's exponent, so it is
+        // compared through the shared policy helper rather than band by band.
+        // History (pre-OD-17, retained verbatim):
+        //   assert_f64_bits_eq(&s.q31[ch].ms_ld()[w], &s.fpe[ch].ms_ld()[w],
+        //       &format!("final ms_ld ch{ch} w{w}"));
+        assert_ms_ld_history_eq(
+            &s.q31[ch],
+            &s.fpe[ch],
+            &format!("final ch{ch}"),
+            s.tables.long_cfg.sfb_active(),
+            s.seqs_seen.last() == Some(&WindowSequence::Long),
+            s.channels == 2,
+            s.last_delta[ch],
+        );
     }
     // The pre-echo amplification path was actually observed by the audit on
     // this sequence when M4.1 init differences reach the state.

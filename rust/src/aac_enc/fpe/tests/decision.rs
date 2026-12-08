@@ -397,10 +397,22 @@ fn assert_live_geometry(q: &FrontendOut, f: &FrontendOut, frame: u32) {
         assert_eq!(ql.cnt(), fl.cnt(), "f{frame} ch{ch}: cnt");
         assert_eq!(ql.per(), fl.per(), "f{frame} ch{ch}: per");
         assert_eq!(ql.short(), fl.short(), "f{frame} ch{ch}: short");
-        assert_eq!(
-            ql.mdct_scale(),
-            fl.mdct_scale(),
-            "f{frame} ch{ch}: mdct_scale"
+        // Phase 2 (P2.2): `mdct_scale` is no longer a shared quantity. The
+        // Q31 arm derives it from `finalShift`, the FPE arm from the element
+        // peak (`fpe::energy::peak_exponent`), so the two move by small steps
+        // against each other (measured +-1 on most frames). What the
+        // quantizer contract needs is that the FPE image never saturates, so
+        // assert that per channel and the element normalization below.
+        let peak = fl
+            .spec_q31()
+            .iter()
+            .map(|v| v.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            peak < 1u32 << 31,
+            "f{frame} ch{ch}: FPE mdct_scale {} saturates the image (peak {peak})",
+            fl.mdct_scale()
         );
         assert_eq!(ql.offsets(), fl.offsets(), "f{frame} ch{ch}: offsets");
         assert_eq!(ql.spec_q31().len(), 1024, "f{frame} ch{ch}: spec span");
@@ -784,10 +796,12 @@ fn assert_psy_outputs_disjoint(q: &ChannelOutput, f: &ChannelOutput, what: &str)
             &f.energy_ld[w],
             &format!("{what} energy_ld w{w}"),
         );
-        assert_disjoint(
-            &q.maxscale[w],
-            &f.maxscale[w],
-            &format!("{what} maxscale w{w}"),
+        // Phase 2 (P2.2): the FPE arm no longer owns a `maxscale` lane
+        // (the representation scan is deleted), so only the Q31 side has a
+        // buffer to place here. Every other lane stays disjointness-checked.
+        assert!(
+            f.maxscale.is_empty(),
+            "{what} maxscale: FPE arm carries no representation lane"
         );
     }
     assert_disjoint(&q.nm1, &f.nm1, &format!("{what} nm1"));
