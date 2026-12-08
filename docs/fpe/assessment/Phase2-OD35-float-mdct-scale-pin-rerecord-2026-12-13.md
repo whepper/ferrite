@@ -276,21 +276,30 @@ This is the OD-33 lesson applied to all seven: *drift must be loud in CI*. The `
 
 ## 7. Allocation discipline (PR #93 `FpeScratch` / `ms_out_pool` / `recycle_ms()`)
 
-No allocation counter exists in the tree, so the measurement is an `LD_PRELOAD` `malloc`/`calloc`/`realloc` call
-counter, identical for both trees, run in **one process** (batch mode, `--jobs 1`) so no per-process startup
-variance enters the figure, over the 26 convertible `aac-convert` stereo fixtures with `--engine fpe`. Both values
-are **bit-reproducible across two runs each**.
+Measured with the repository's own allocation counter — the `#[global_allocator]` in
+[`rust/examples/aac_bench_wav.rs`](../../../rust/examples/aac_bench_wav.rs), which counts `alloc`/`realloc` calls around
+each fixture run — in the same environment, same `--release` profile, same binary, `AAC_WAV_ENGINE=fpe`, VBR-6, over
+the five committed stereo fixtures. Values are identical across repeats and reproduce the sequence reported against
+the earlier tree exactly.
 
-| Tree | malloc-family calls | Allocations / AAC frame (1 463 frames) |
-|---|---|---|
-| `main @ 0a06441` | 226 829 | 155.04 |
-| branch (P2.2 + P2.3 grouping) | 220 363 | 150.60 |
-| **Δ** | **−6 466 (−2.851 %)** | **−4.42 / frame** |
+| Fixture | main calls | branch calls | Δ | Δ/frame |
+|---|---|---|---|---|
+| `m7-music-stereo-48k` | 78 415 | 75 700 | −2 715 | −5.76 |
+| `m7-speech-clean-stereo-48k` | 75 383 | 72 900 | −2 483 | −5.27 |
+| `m7-speech-pauses-stereo-48k` | 74 798 | 72 392 | −2 406 | −5.11 |
+| `m8-music-eroica-stereo-48k` | 71 966 | 70 046 | −1 920 | −4.08 |
+| `m7-music-stereo-48k-x4` | 310 982 | 300 225 | −10 757 | −5.73 |
+| **total** | **611 544** | **591 263** | **−20 281 (−3.316 %)** | **−5.39** |
 
-**No regression; a reduction.** Deleting the representation lane removes the per-window integer scratch that the
+**No fixture increases; every one falls.** Deleting the representation lane removes the per-window integer scratch the
 deleted kernel image required, and the P2.3 grouping path reuses the existing `FpeScratch`/`ms_out_pool`/
-`recycle_ms()` pools rather than allocating. The per-process (26 processes, one fixture each) figures agree
-within startup noise: 226 580 → 220 115.
+`recycle_ms()` pools rather than allocating, so the PR #93 discipline is preserved and the cost it repaid is not
+re-incurred.
+
+An independent cross-check with a different binary, different profile and different inputs — an `LD_PRELOAD`
+`malloc`/`calloc`/`realloc` counter over the 26 convertible `aac-convert` stereo fixtures in **one** process (batch
+mode, `--jobs 1`, so no per-process startup variance enters the figure), bit-reproducible across two runs each — agrees
+in sign and magnitude: **226 829 → 220 363 (−6 466, −2.851 %, −4.42 per frame over 1 463 AAC frames)**.
 
 ## 8. OUTSTANDING — canonical evidence digest (macOS-aarch64 only)
 
