@@ -21,7 +21,8 @@ name: publish
 #     Workflow filename: publish.yml
 #     Environment name:  crates-io
 #
-# Publication order is load-bearing: aac-convert requires ferrite-aac = "0.4.0"
+# Publication order is load-bearing: aac-convert requires `ferrite-aac = "<version>"`
+# (the version of that same release)
 # from the registry, so ferrite-aac is published first and the job waits for
 # the new version to appear in the Cargo sparse index (what Cargo actually
 # resolves against) before publishing aac-convert. The aac-convert guard
