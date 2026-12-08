@@ -143,7 +143,7 @@
 //! `spreading.cpp:105-125`. Q31 mirrors (read-only):
 //! `thresholds.rs:130/137/149/167`, `psy.rs:1256-1292`.
 
-use super::constants::{C_RATIO_F, MAXVAL_F, MIN_REMAINING_F};
+use super::constants::{C_RATIO_F, MAXVAL_F, MAX_INCREASE_F, MIN_REMAINING_F};
 use super::output::fraction_to_stored;
 use crate::aac_enc::block_switch::WindowSequence;
 use crate::aac_enc::sfb::SfbConfig;
@@ -540,7 +540,7 @@ impl FpePreEchoState {
             for (p, c) in self.prev_f.iter_mut().zip(thr.iter_mut()) {
                 let t_f = *c;
                 // cap_f = MAX_INCREASE(2)·prev_f·2^(−scaling) — exact pow2.
-                let cap_f = 2.0 * *p * cap_scale;
+                let cap_f = MAX_INCREASE_F * *p * cap_scale;
                 let floor_f = t_f * MIN_REMAINING_F;
                 *p = stored_image_f(t_f); // memorize PRE-clamp
                 *c = t_f.min(cap_f).max(floor_f);
@@ -551,7 +551,7 @@ impl FpePreEchoState {
             let up = 2f64.powi(scaling + 1);
             for (p, c) in self.prev_f.iter_mut().zip(thr.iter_mut()) {
                 let t_f = *c;
-                let cap_f = 1.0 * *p; // (MAX_INCREASE>>1) = 1
+                let cap_f = (MAX_INCREASE_F / 2.0) * *p; // (MAX_INCREASE>>1) = 1
                 let floor_f = t_f * MIN_REMAINING_F;
                 *p = stored_image_f(t_f); // memorize
                 let mut out = t_f;

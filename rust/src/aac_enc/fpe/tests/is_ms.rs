@@ -4141,9 +4141,15 @@ mod gate_tests {
         // post-float FPE population is 3137 canonical rows.
         assert_eq!(canon.len(), 3137, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            // Review follow-up (2026-12-08): the OD-31 re-record updated the
+            // sibling `r21b_p0b_byte_baseline_is_pinned` digest but left this
+            // pin at the pre-float 30-row value, which can never match the
+            // 3137-row population asserted above. Re-recorded to the value
+            // printed by this test; old value retained verbatim:
+            //   0x0544_1ee2_9087_55aa (30 rows, pre-float baseline)
             assert_eq!(
-                digest, 0x0544_1ee2_9087_55aa,
-                "canonical evidence digest (preserved baseline)"
+                digest, 0x0e7f_c9b9_6bae_ff78,
+                "canonical evidence digest (OD-31 re-record)"
             );
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");

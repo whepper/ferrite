@@ -55,6 +55,14 @@
 //! are floored at `mean·2^-40` before the logarithm so an exactly-zero line
 //! cannot drive the geometric mean to `-inf` and spuriously flag the band as
 //! perfectly tonal; a fully silent band is already caught by the sum guard.
+//!
+//! **Measurement point (recorded 2026-12-08):** the model is evaluated in the
+//! orchestration's threshold-init loop, i.e. on the **pre-TNS** window spectrum
+//! that the init consumes. ADR-0006 §2.2 describes the post-TNS spectrum; the
+//! difference is recorded as a review note in ADR-0006 §12 rather than changed
+//! here, because moving the measurement would change the enabled arm's output
+//! and requires re-measurement. The default/parity path is unaffected (the
+//! model is off).
 
 /// Tonality-dependent masking parameters (ADR-0006 §2.5).
 ///

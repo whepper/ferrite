@@ -14,15 +14,18 @@
 //! committed tabulated values and never recomputes spreading factors or
 //! minSnr in float (Stage 2 only).
 //!
-//! **M1 status (FPE-1.1):** scaffolding — no float kernel consumes these
-//! yet (the value lane delegates to Q31). The unit tests below gate the
-//! exact derivation now; the float kernels consume them from M3 onward.
-//! Reference anchors verified at M0 (`docs/fpe/m0-verification.md` M0.2,
-//! A-2 resolved): `psy_configuration.h:113/114/117-118`,
+//! **Status:** the production float kernels consume `C_RATIO_F`,
+//! `MAXVAL_F`, `MIN_REMAINING_F` and `MAX_INCREASE_F` (threshold chain);
+//! the remaining constants are derivation gates consumed by this module's
+//! unit tests (and the FPE test suites), kept so every Q31 tuning literal
+//! has exactly one float image. Reference anchors verified at M0
+//! (`docs/fpe/m0-verification.md` M0.2, A-2 resolved):
+//! `psy_configuration.h:113/114/117-118`,
 //! `psy_configuration.cpp:329/591-596`.
 
-// M1 scaffolding: consumed by the float kernels from M3 onward (roadmap
-// `09` FPE-1.1); exactness is gated by the unit tests in this module now.
+// Not every constant has a production consumer: the module-level allow keeps
+// the test-only derivation gates (`CLIP_F_*`, `PCM_NOISE_F`, `LD_ZERO`,
+// `THR_LD_FLOOR`) compiling without weakening the exactness gate below.
 #![allow(dead_code)]
 
 use crate::aac_enc::sfb::{CLIP_ENERGY_Q31, PCM_QUANT_NOISE_Q31};

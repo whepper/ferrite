@@ -40,8 +40,10 @@
 //!
 //! Upstream counterpart: `FDKaacEnc_psyMain` (`psy_main.cpp:407-1298`,
 //! FDK-AAC 3.0.0), factored exactly as the Q31 engine factors it
-//! (`docs/fpe/03` §2). FPE adds no tonality/PNS/ATH (absent upstream in the
-//! LC path, stay absent; `docs/fpe/03` §4.2/§4.5).
+//! (`docs/fpe/03` §2). FPE adds no PNS; tonality and the absolute threshold of
+//! hearing are FPE-only, opt-in Phase 3 models (ADR-0006) that are default-off
+//! in the encoder library, so the parity/default path keeps the FDK LC model
+//! unchanged (`docs/fpe/03` §4.2/§4.5).
 
 mod ath;
 mod constants;
