@@ -75,8 +75,12 @@ jobs:
             --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned \
             --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable \
             --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit \
-            --skip aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate
+            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit
+            # `probe_envelope::g1_probe_corpus_aggregate` is deliberately NOT
+            # skipped (OD-33). It was skipped from de26328 onward, which hid
+            # three stale sentinel-count pins until the release workflow (which
+            # never skipped it) first ran on a commit containing the drift. Its
+            # pins are re-recorded and it is enforced here so drift is loud in CI.
 
       - name: Run public encoder API integration tests
         run: cargo test --locked --test production_api
