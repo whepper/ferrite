@@ -4119,12 +4119,12 @@ mod gate_tests {
         // post-float FPE population is 3137 findings.
         assert_eq!(c.evidences.len(), 3137, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
-        let uids = unique_evidence_ids(&sorted);
-        assert_eq!(uids.len(), sorted.len(), "one id per row");
-        for (uid, ev) in uids.iter().zip(sorted.iter()) {
+        let evidence_ids = unique_evidence_ids(&sorted);
+        assert_eq!(evidence_ids.len(), sorted.len(), "one id per row");
+        for (evidence_id, ev) in evidence_ids.iter().zip(sorted.iter()) {
             // Header carries the deterministic unique id; the body is the
             // complete canonical row (all operands/margins/traces/vectors).
-            println!("R21B-CANONICAL {uid}");
+            println!("R21B-CANONICAL {evidence_id}");
             println!("{}", ev.canonical_string());
         }
         // Reproduce the pinned digest baseline byte-for-byte.
@@ -4171,24 +4171,24 @@ mod gate_tests {
         // post-float FPE population is 3137 findings.
         assert_eq!(c.evidences.len(), 3137, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
-        let uids = unique_evidence_ids(&sorted);
+        let evidence_ids = unique_evidence_ids(&sorted);
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
         // the post-float population carries one unique id per row (3137).
-        assert_eq!(uids.len(), 3137, "one id per finding");
+        assert_eq!(evidence_ids.len(), 3137, "one id per finding");
         // Uniqueness across the evidence corpus.
         {
             use std::collections::BTreeSet;
-            let set: BTreeSet<&String> = uids.iter().collect();
+            let set: BTreeSet<&String> = evidence_ids.iter().collect();
             // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
             // the post-float population's 3137 unique ids stay distinct.
             assert_eq!(set.len(), 3137, "unique identifiers are distinct");
         }
         // Original labels preserved as prefixes.
-        for (uid, ev) in uids.iter().zip(sorted.iter()) {
+        for (evidence_id, ev) in evidence_ids.iter().zip(sorted.iter()) {
             let sid = ev.stable_id();
             assert!(
-                uid.starts_with(&format!("{sid}#")),
-                "{uid}: preserves stable label {sid}"
+                evidence_id.starts_with(&format!("{sid}#")),
+                "{evidence_id}: preserves stable label {sid}"
             );
         }
         // The known collision is resolved: exactly one stable label appears
@@ -4218,7 +4218,7 @@ mod gate_tests {
                 .find(|(l, _)| l.as_str() == "quiet-sine-stereo:f16:b13")
                 .expect("collision retains F-01/F-02");
             assert_eq!(*f01_pair.1, 2, "F-01/F-02 share one frame-band");
-            let mut pair: Vec<&String> = uids
+            let mut pair: Vec<&String> = evidence_ids
                 .iter()
                 .filter(|u| u.starts_with("quiet-sine-stereo:f16:b13#"))
                 .collect();
@@ -4232,8 +4232,8 @@ mod gate_tests {
         let sa = unique_evidence_ids(&sorted_evidences(&a.evidences));
         let sb = unique_evidence_ids(&sorted_evidences(&b.evidences));
         assert_eq!(sa, sb, "unique identifiers identical across runs");
-        assert_eq!(sa, uids, "identifiers stable vs cached corpus");
-        println!("R21B-UNIQUE-IDS rows={} unique={}", uids.len(), uids.len());
+        assert_eq!(sa, evidence_ids, "identifiers stable vs cached corpus");
+        println!("R21B-UNIQUE-IDS rows={} unique={}", evidence_ids.len(), evidence_ids.len());
     }
 
     #[test]
@@ -4259,15 +4259,15 @@ mod gate_tests {
             prev = Some(key);
         }
         // Unique IDs distinct on the unsupported subset.
-        let uids = unique_evidence_ids(&unsupp.iter().map(|e| **e).collect::<Vec<_>>());
+        let evidence_ids = unique_evidence_ids(&unsupp.iter().map(|e| **e).collect::<Vec<_>>());
         {
-            let set: BTreeSet<&String> = uids.iter().collect();
+            let set: BTreeSet<&String> = evidence_ids.iter().collect();
             assert_eq!(set.len(), unsupp.len(), "A6 unique IDs distinct");
         }
-        for (uid, ev) in uids.iter().zip(unsupp.iter()) {
+        for (evidence_id, ev) in evidence_ids.iter().zip(unsupp.iter()) {
             assert!(
-                uid.starts_with(&format!("{}#", ev.stable_id())),
-                "A6 {uid} preserves {}",
+                evidence_id.starts_with(&format!("{}#", ev.stable_id())),
+                "A6 {evidence_id} preserves {}",
                 ev.stable_id()
             );
         }
@@ -4375,7 +4375,7 @@ mod gate_tests {
         // the count is reported for the final report (validation requires
         // exactly 36 under the current FPE-3.2 tree).
         println!("R21B-A6-UNSUPPORTED rows={}", unsupp.len());
-        for (uid, ev) in uids.iter().zip(unsupp.iter()) {
+        for (evidence_id, ev) in evidence_ids.iter().zip(unsupp.iter()) {
             let b = ev.band as usize;
             let (q_snap, f_snap) = caps.get(&(ev.material_idx, ev.frame)).expect("cap present");
             let q_cap = q_snap.ms_cap.as_ref().expect("q ms_cap");
@@ -4392,7 +4392,7 @@ mod gate_tests {
                 };
             println!(
                 "R21B-A6 {} mat={} frame={} band={} use={:?}->{:?} is_book_ms=q{} f{} eld_l=q{} f{} eld_r=q{} f{} em=q{} f{} es=q{} f{} reason=\"{exact}\" class=\"{class}\" tns=\"{tns_flag}\" detail=\"{}\"",
-                uid,
+                evidence_id,
                 ev.material,
                 ev.frame,
                 ev.band,
