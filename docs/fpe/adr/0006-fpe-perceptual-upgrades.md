@@ -684,6 +684,23 @@ explicit perceptual flag, and an explicit model request on `--engine q31`.
 
 ---
 
+### 11.4 Library-level promotion — OD-38 (2026-12-16, append-only)
+
+**The `ferrite-aac` library default now carries both models, and §11's
+"the library is unchanged" premise is SUPERSEDED by that owner decision.** The
+OD-38 promotion sets `EncoderConfig::new` / `EncoderConfig::stereo_48k_adts`,
+`TonalityParams::default` / `AthParams::default`, `FpeScratch`'s default and
+`aac_convert::PerceptualOptions::default` to `tonality_strength = 1.0`, ATH on,
+`L_ref = 96 dB SPL`. What changed is only the *default configuration*: no model,
+constant, table, threshold law, rate-control rule or Q31 kernel was touched, and
+§9/§10 stay DRAFT FOR REVIEW — NOT ACCEPTED. Q31 remains default-off for both
+models and still refuses an explicit request. The opt-out
+(`tonality_strength = 0.0` + ATH off, i.e. `aac-convert --no-perceptual`) is
+asserted byte-identical to the pre-OD-38 FPE stream over the 15-material
+`r21b_p0b` corpus and over the four committed 48 kHz WAV fixtures. Full record:
+[`assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md`](../assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
+§11's text above is retained verbatim as the 9 December 2026 record.
+
 ## 12. Review notes (2026-12-08)
 
 - **Tonality measurement point (deviation recorded).** §2.2 specifies spectral

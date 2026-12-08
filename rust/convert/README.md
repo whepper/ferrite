@@ -101,6 +101,10 @@ deferred listening-test limitation.
 
 ### Perceptual models (FPE only; on by default for FPE, off for Q31)
 
+Both models are part of the **encoder library's** default since the OD-38
+promotion (16 December 2026), not just this tool's; the opt-out below is the
+byte-identical route back to the pre-OD-38 output at both levels.
+
 The two Phase 3 models (ADR-0006) are **part of the default FPE configuration**:
 `--engine fpe` runs tonality at full strength plus the absolute threshold of
 hearing at a `96 dB SPL` level reference. `--engine q31` — the numerical
@@ -136,11 +140,17 @@ header lines, so an A/B pair is distinguishable from the files themselves:
 
 Notes and limits:
 
-- **The encoder library's own default stays off.** `ferrite-aac`'s default
-  constructors (`EncoderConfig::new` / `stereo_48k_adts`) and every
-  `aac_convert` library entry point still build the baseline configuration; the
-  default comes from this tool's CLI, so a library caller opting out is not
-  affected by this choice.
+- **The encoder library's default now matches.** Since the OD-38 promotion
+  (16 December 2026) `ferrite-aac`'s default constructors
+  (`EncoderConfig::new` / `stereo_48k_adts`) and `aac_convert`'s
+  `PerceptualOptions::default` enable both models, so a library caller gets the
+  same perceptual lane this CLI defaults to. The opt-out remains available at
+  both levels: `PerceptualOptions` with `tonality_strength = 0.0` and
+  `absolute_threshold = false`, which is exactly what `--no-perceptual`
+  resolves to. Superseded wording, retained verbatim: *"the default comes from
+  this tool's CLI, so a library caller opting out is not affected by this
+  choice."* See the
+  [OD-38 record](../../docs/fpe/assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
 - **These are not quality claims, and neither model is decoder-validated yet.**
   See [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the
   models, the measured bitrate deltas and the open validation item, and
@@ -409,7 +419,7 @@ actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
 does. The Phase 3 models (see Perceptual models) append their settings to the
 engine field — `Ferrite 0.5.0 (FPE+tonality=1+ath@96)` for the default FPE lane
 — and are omitted entirely when inactive, so the historical value is what
-`--no-perceptual` and the library default still produce. This atom is
+`--no-perceptual` still produces. This atom is
 technical output metadata, not a copy of source tags: it is
 written for every M4A file, including with `--no-tags`, and no source Vorbis
 comment is mapped to `©too`, so a source `encoder` or `tool` tag can never

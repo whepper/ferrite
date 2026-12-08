@@ -33,12 +33,18 @@ Cargo package metadata (`CARGO_PKG_VERSION`), never a hardcoded string, and the
 engine name is the lane the file was actually encoded with — including when it
 differs from the default.
 
-Since 0.5.0, `aac-convert`'s FPE lane also names the active perceptual models
-in that field — `Ferrite 0.5.0 (FPE+tonality=1+ath@96)` by default,
-`Ferrite 0.5.0 (FPE)` under `--no-perceptual`. The models are a property of the
-**tool's** FPE default, not of `EncoderConfig::default()`, which stays
-default-off; see [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md)
-§11.
+Since 0.5.0, the FPE lane also names the active perceptual models in that
+field — `Ferrite 0.5.0 (FPE+tonality=1+ath@96)` for the default lane,
+`Ferrite 0.5.0 (FPE)` under `--no-perceptual`. Both models are part of the
+**encoder library's** default since the OD-38 promotion of 16 December 2026
+(`EncoderConfig::new` / `stereo_48k_adts`, and `aac-convert`'s
+`PerceptualOptions::default`), so the bare `(FPE)` label now identifies the
+explicit opt-out rather than the default. Superseded wording, retained verbatim:
+*"The models are a property of the tool's FPE default, not of
+`EncoderConfig::default()`, which stays default-off"* — that described the
+pre-OD-38 arrangement. See
+[ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) §11 and the
+[OD-38 record](../../docs/fpe/assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
 
 **ADTS limitation:** ADTS has no metadata container, so ADTS output carries no
 encoder identity. For `--format adts` the identity appears only in the tool's
