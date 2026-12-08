@@ -41,9 +41,11 @@
 //! Upstream counterpart: `FDKaacEnc_psyMain` (`psy_main.cpp:407-1298`,
 //! FDK-AAC 3.0.0), factored exactly as the Q31 engine factors it
 //! (`docs/fpe/03` §2). FPE adds no PNS; tonality and the absolute threshold of
-//! hearing are FPE-only, opt-in Phase 3 models (ADR-0006) that are default-off
-//! in the encoder library, so the parity/default path keeps the FDK LC model
-//! unchanged (`docs/fpe/03` §4.2/§4.5).
+//! hearing are FPE-only Phase 3 models (ADR-0006) that are **part of the FPE
+//! library default since the OD-38 promotion** — both are off on the opt-out
+//! path (`with_tonality_strength(0.0)` + `with_ath(false)`, what
+//! `aac-convert --no-perceptual` resolves to), which keeps the FDK LC parity
+//! path unchanged (`docs/fpe/03` §4.2/§4.5).
 
 mod ath;
 mod constants;
@@ -239,26 +241,58 @@ pub(crate) struct FpeScratch {
     tau_l: Vec<Vec<f64>>,
     tau_r: Vec<Vec<f64>>,
     /// P3.1 tonality model configuration (ADR-0006 §2.5). Constant for the
-    /// encoder's lifetime and defaulted to **off** (`strength = 0.0`), so the
-    /// scratch default reproduces the pre-Phase-3 law bit-exactly. It lives
-    /// beside the scratch rather than in `PsyTables` because `PsyTables` is
-    /// shared with the Q31 engine and this knob is FPE-only.
+    /// encoder's lifetime and defaulted to the **library default**
+    /// (`strength = 1.0`) since the OD-38 promotion; the production path
+    /// overwrites it from [`super::config::EncoderConfig`] via
+    /// [`Self::set_tonality_strength`], so `0.0` (the opt-out) reproduces the
+    /// pre-Phase-3 law bit-exactly. It lives beside the scratch rather than in
+    /// `PsyTables` because `PsyTables` is shared with the Q31 engine and this
+    /// knob is FPE-only.
     tonality: tonality::TonalityParams,
     /// P3.2 per-band absolute-threshold floor, one entry per active band, fully
     /// overwritten by [`ath::AthParams::fractions_into`] before the threshold
     /// advance reads it. Sized and filled only when [`ath::AthParams::enabled`]
     /// is true, so the default path allocates nothing.
     ath_f: Vec<f64>,
-    /// P3.2 absolute-threshold configuration (ADR-0006 §3). Defaulted to **off**,
-    /// so the scratch default reproduces the pre-Phase-3 law bit-exactly. Beside
-    /// the scratch for the same reason as [`Self::tonality`].
+    /// P3.2 absolute-threshold configuration (ADR-0006 §3). Defaulted to the
+    /// **library default** (enabled, `L_ref = 96 dB SPL`) since the OD-38
+    /// promotion and overwritten from the encoder configuration on the
+    /// production path, so `false` (the opt-out) reproduces the pre-Phase-3
+    /// law bit-exactly. Beside the scratch for the same reason as
+    /// [`Self::tonality`].
     ath: ath::AthParams,
 }
 
 impl FpeScratch {
+    /// Scratch whose perceptual configuration is the **pre-OD-38** one: both
+    /// Phase 3 models off.
+    ///
+    /// [`Default`] follows the library default since the OD-38 promotion
+    /// (`tonality = 1.0`, ATH on), which is also what the production path seeds
+    /// from the encoder configuration. Harnesses that pin the pre-Phase-3 /
+    /// Q31-mirror law take this constructor instead, so their premise is stated
+    /// rather than inherited. Test-only by construction: the production path
+    /// always seeds from the encoder configuration.
+    #[cfg(test)]
+    pub(crate) fn without_perceptual_models() -> Self {
+        Self {
+            tonality: tonality::TonalityParams {
+                strength: 0.0,
+                ..tonality::TonalityParams::default()
+            },
+            ath: ath::AthParams {
+                enabled: false,
+                ..ath::AthParams::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// Phase 3 P3.1: install the tonality-corrected masking strength
-    /// (ADR-0006). `0.0` — the scratch default — disables the model, skips its
-    /// measurement, and leaves the threshold lane bit-identical.
+    /// (ADR-0006). The production path passes the encoder configuration's
+    /// value, `1.0` by default since OD-38; `0.0` — the opt-out — disables the
+    /// model, skips its measurement, and leaves the threshold lane
+    /// bit-identical.
     ///
     /// Non-finite input is treated as `0.0` and out-of-range values are clamped
     /// so the model's dB deviation can never leave its documented ±3 dB band.
@@ -271,8 +305,10 @@ impl FpeScratch {
     }
 
     /// Phase 3 P3.2: install the absolute-threshold configuration
-    /// (ADR-0006 §3). `enabled = false` — the scratch default — skips the curve
-    /// conversion entirely and leaves the threshold lane bit-identical.
+    /// (ADR-0006 §3). The production path passes the encoder configuration's
+    /// value, enabled by default since OD-38; `enabled = false` — the opt-out —
+    /// skips the curve conversion entirely and leaves the threshold lane
+    /// bit-identical.
     ///
     /// A non-finite `l_ref_db`/`max_db_re_fs` falls back to the ratified default
     /// and the cap is clamped to `≤ 0 dB re FS`, so a malformed configuration can

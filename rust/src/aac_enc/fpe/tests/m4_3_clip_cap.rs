@@ -386,7 +386,7 @@ fn m43_dispatch_fpe_path_enters_clip_cap_f_q31_never() {
 
     // Mono FPE frame: one mirror call → one clip_cap_f call.
     let mut fpe = FpeChannel::new(pcm);
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec = [0.5f64; 1024];
     let lin = ChannelInput {
         spectrum: &mut spec,
@@ -405,7 +405,7 @@ fn m43_dispatch_fpe_path_enters_clip_cap_f_q31_never() {
     // Stereo FPE frame: left + right call sites → two calls.
     let mut fpe_l = FpeChannel::new(pcm);
     let mut fpe_r = FpeChannel::new(pcm);
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec_l = [0.5f64; 1024];
     let mut spec_r = [0.05f64; 1024];
     let lin = ChannelInput {
@@ -1074,7 +1074,7 @@ fn m43_integration_engine_first_frame_clipping_matches_hand_law() {
     let tables = tables_48k();
     let conf = &tables.long_cfg;
     let mut fpe = FpeChannel::new(conf.pcm_quant_q31());
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec = [100.0f64; 1024];
     let lin = ChannelInput {
         spectrum: &mut spec,
@@ -1170,7 +1170,7 @@ fn m43_integration_consecutive_frames_cap_law() {
     let tables = tables_48k();
     let conf = &tables.long_cfg;
     let mut fpe = FpeChannel::new(conf.pcm_quant_q31());
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     for frame in 0..3u32 {
         let mut spec = [100.0f64; 1024];
         let lin = ChannelInput {

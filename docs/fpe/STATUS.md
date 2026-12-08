@@ -1,6 +1,6 @@
 # FPE Project Status
 
-**Status date:** 2026-12-06
+**Status date:** 2026-12-16 (OD-38 registration; the previous value `2026-12-06` is retained here as the superseded header)
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
 
@@ -22,7 +22,7 @@
 - **Phase 2 P2.1b (IS/MS consume the float lane) — IMPLEMENTED 2026-12-08; DRAFT FOR REVIEW.** Branch `vibe/p2-1b-float-isms-3dbd01` from `main @ aa2b799` (#79 merged). The MS decision no longer materializes a second `MsOutput` from the FPE arm: `FrontendOut.ms` carries an `MsLane` (Q31 stored ints verbatim, or the FPE float lane) and `ms_stereo_mirror` takes **per-band accessor closures** instead of gathered `&[i32]` slices, so the single stored seam is applied exactly where the decision reads a band. `MsOperands` picks the grouped short-block sums or the lane without boxing. The temporary bridge recorded in #79 is repaid: no `FpeMsOutput::to_stored()` at the dispatch seam, no `q31_of_ld_vec` temporaries for the long-block Ld operands, and no stored MS lane on long frames (only the short-block regroup, still `i32` until P2.3, reads one); `FpeMsOutput::to_stored` and the shape helpers are now `#[cfg(test)]`. The two new float scratch lanes also stop shrinking their outer vector on window-sequence changes, so their per-window capacity survives long/short transitions. **Allocations (VBR-6, `AAC_WAV_REPS=7`, deterministic)**: `m7-music-stereo-48k` 118 600→110 622, `m7-speech-clean` 115 010→107 472, `m7-speech-pauses` 114 215→106 793, `m8-music-eroica` 110 125→103 511, `x4` 471 211→439 437 — i.e. **−14 to −17 per frame**, four of five fixtures now *below* the pre-P2.1 baseline and the rest within 0.4–1.1/frame; the **+17.3/frame regression is repaid** and median encode time is at parity or slightly better (within cross-run noise). **Both arms remain byte-identical** (5/5 FPE hashes and the enabled Q31 pin assertions unchanged); suite **828/12/12** with the baseline failure set, including the IS/MS differential replay and R2.1 gate pairs; clippy net negative (lib 112 vs 113); `cargo fmt --check` unchanged at the same 15 pre-existing files. D-022 preconditions untouched. **Not acceptance.** Still outstanding: `intensity_stereo` itself stays on the stored lanes (it does not consume the MS lane, so it is not part of this regression), the PE/SCF/`threshold_vbr` float conversion (next stage, option B with the Q31 seam), P2.2/P2.3, and P2.4 (deferred).
 - **Phase 3 P3.1 (tonality) — IMPLEMENTED 2026-12-09, DRAFT FOR REVIEW; NOT ACCEPTED.** Increment 1 of [ADR-0006](adr/0006-fpe-perceptual-upgrades.md) (§9) after the owner ratified D-1…D-6: `fpe/tonality.rs` (spectral flatness) modulates `C_RATIO_F` through a bounded Johnston masking-index gain, opt-in via `EncoderConfig::with_tonality_strength` (**default `0.0`**). **Default-off is bit-identical and allocation-identical** on all five FPE pins and the Q31 arm; enabling costs +5.10 % (VBR-6) / +6.18 % (VBR-5). ADR §2.2's crest proxy is **SUPERSEDED** by true SFM on measured grounds. No pin recorded, no gate changed, decoder-backed validation still blocked (D-6). Owner ratification is recorded; the implementation is not.
 - **Phase 3 P3.2 (ISO 226 ATH) — IMPLEMENTED 2026-12-09, DRAFT FOR REVIEW; NOT ACCEPTED.** Increment 2 of [ADR-0006](adr/0006-fpe-perceptual-upgrades.md) (§10), branch `vibe/fpe-ath-iso226-3dbd01` from `main @ f28d33c`: the tabulated ISO 226:2003 Table 1 ATH folded into the PCM floor as an **unscaled** third `max` term, opt-in via `EncoderConfig::with_ath` (plus `with_ath_level_reference` → `L_ref = 96 dB SPL` and `with_ath_max_db_re_fs` → `−40 dB` cap), **all three carried through `Encoder::new`'s config rebuild**. **Default-off is bit-identical and allocation-identical** on all five FPE pins (VBR-5 and VBR-6) and the Q31 arm. Enabling costs **+1 allocation per encode** and is timing-neutral (−0.14 % median on ×4, inert-cap A/B). Measured at VBR-6, cap −40: −6.74 % music, −20.48 % speech-clean, −17.34 % speech-pauses, −6.09 % eroica, −6.57 % ×4; combined with P3.1 tonality −4.58 / −23.02 / −19.85 / −8.62 / −4.47 %. Suite **847 passed / 12 environment-gated / 12 ignored** (baseline failure set + 9 new tests); clippy and fmt violate only the same pre-existing files as `main`. §10.1 records that §3.2/§3.3 quoted ISO 226:1987-era values while the shipment uses ISO 226:2003 Table 1 (superseded note, originals retained). **The large speech bitrate cuts are not a quality claim** — decoder-backed validation remains blocked (D-6). No pin recorded, no gate changed.
-- **Phase 3 P3.1+P3.2 `aac-convert` default — OWNER DECISION 2026-12-09: the tool runs both models by default on its FPE arm.** [ADR-0006 §11](adr/0006-fpe-perceptual-upgrades.md) records it. `aac-convert`'s CLI resolves `tonality_strength = 1.0` + ATH on (`L_ref` 96) for `--engine fpe` and keeps both off for `--engine q31`; **`ferrite-aac`'s default constructors (`EncoderConfig::new` / `stereo_48k_adts`) and every `aac_convert` library entry point stay default-off**, so the encoder library is unchanged. New opt-outs: `--no-ath` (tonality only) and `--no-perceptual` (baseline FPE, byte-identical to the pre-decision output and to `--tonality 0 --no-ath`). Conflicting combinations are refused (exit 2, no output file), and an explicit model request on `--engine q31` is still refused. Active models are named everywhere the tool reports itself (`©too`, summary, batch header, `--dry-run`). **Pins:** three `convert/tests/batch.rs` default-output assertions were re-recorded (1884 → 1839 bytes for the stereo fixture; header `FPE` → `FPE+tonality=1+ath@96`) with the historical baseline still asserted through `--no-perceptual` in a new test, and two `metadata.rs` CLI tests now compare against the library default via `--no-perceptual`. **Not an acceptance**: §9/§10 stay DRAFT FOR REVIEW, no gate moves, and D-6 (decoder-backed validation) is now the open item on the default path.
+- **Phase 3 P3.1+P3.2 `aac-convert` default — OWNER DECISION 2026-12-09: the tool runs both models by default on its FPE arm.** [ADR-0006 §11](adr/0006-fpe-perceptual-upgrades.md) records it. `aac-convert`'s CLI resolves `tonality_strength = 1.0` + ATH on (`L_ref` 96) for `--engine fpe` and keeps both off for `--engine q31`; ~~**`ferrite-aac`'s default constructors (`EncoderConfig::new` / `stereo_48k_adts`) and every `aac_convert` library entry point stay default-off**, so the encoder library is unchanged.~~ **SUPERSEDED-IN-PART by [OD-38](assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md) (16 December 2026): the library default now carries the same promoted pair (`tonality = 1.0`, ATH on, `L_ref = 96`), including `PerceptualOptions::default`; the tool-level statement and every pin in this bullet describe the 9 December 2026 state and are retained verbatim.** New opt-outs: `--no-ath` (tonality only) and `--no-perceptual` (baseline FPE, byte-identical to the pre-decision output and to `--tonality 0 --no-ath`). Conflicting combinations are refused (exit 2, no output file), and an explicit model request on `--engine q31` is still refused. Active models are named everywhere the tool reports itself (`©too`, summary, batch header, `--dry-run`). **Pins:** three `convert/tests/batch.rs` default-output assertions were re-recorded (1884 → 1839 bytes for the stereo fixture; header `FPE` → `FPE+tonality=1+ath@96`) with the historical baseline still asserted through `--no-perceptual` in a new test, and two `metadata.rs` CLI tests now compare against the library default via `--no-perceptual`. **Not an acceptance**: §9/§10 stay DRAFT FOR REVIEW, no gate moves, and D-6 (decoder-backed validation) is now the open item on the default path.
 - **Phase 3 (perceptual quality) — ADR-0006 DRAFT FOR REVIEW 2026-12-09; IMPLEMENTATION NOT AUTHORIZED.** [ADR-0006](adr/0006-fpe-perceptual-upgrades.md) proposes two **opt-in, default-off, FPE-only** threshold upgrades: per-band tonality modulating `C_RATIO_F`, and a frequency-dependent (ISO 226) ATH augmenting the PCM floor at VBR-4–VBR-6. It is a **design proposal only** — no model change, code, pin, test, gate, or disposition has been altered, and `--engine q31` is untouched by scope. It records the governance collision with ADR-0005 (value-lane parity) and ADR-0004 (`q31_tol`), and requests supersession of FPE-4.3's tonality-absence assertion **for the opt-in path only**. Six decisions are open (D-1…D-6), including the `0 dBFS ≡ L_ref dB SPL` convention. **(Amended 2026-12-09, append-only: D-1…D-6 were ratified and both increments are now implemented as opt-in, default-off, unaccepted PRs — #85 (P3.1) and the P3.2 bullet above; the \"IMPLEMENTATION NOT AUTHORIZED\" and \"no model change\" wording describes this ADR as originally registered.)** **Decoder-backed validation is currently blocked**: Ferrite is encoder-only, no `ffmpeg`/`faad` is present in the environment, and `tools/aac-enc-metrics` requires the recorded FDK decoder binary (`f361ba89d372cb…`) that `tools/aac-enc-metrics/README.md` records as needing re-provisioning.
 - **Production/default engine:** **FPE is the production default** — the floating-point psychoacoustic engine, promoted by the owner's **OD-12** decision of **2 December 2026** ([OD-12 decision record](assessment/FPE-default-promotion-decision-2026-12-02.md); implementation and validation in the [promotion implementation report](assessment/FPE-default-promotion-implementation-report-2026-12-02.md)). **Q31 remains in the tree, fully functional, byte-identical, and is the selectable numerical reference.**
 - **Engine selection:** both engines are explicitly selectable end to end — `EncoderConfig::with_psy_engine(PsyEngineKind::{Fpe,Q31})` in the library (honoured by `Encoder::new`), and `--engine fpe|q31` in `aac-convert`. `EncoderConfig`'s default constructors resolve to FPE; the crate-internal `StreamEncoder::new`/`with_mode` constructors keep the Q31 lane as the reference arm of the in-binary differential corpus.
@@ -633,3 +633,58 @@ claim: the OD-11 listening phase remains open with its key sealed
 (`de538e0825b538cd97f3d7336842f6b9c04136930ca0044819cac99401392ae9`). Q31
 remains in the tree, fully functional, byte-identical, and the numerical
 reference.
+
+## FPE library perceptual default — OD-38 (registered 16 December 2026)
+
+**Owner decision: promote `tonality = 1.0` + ATH (`L_ref = 96 dB SPL`) to the `ferrite-aac` library
+default. OWNER ACCEPTED 16 December 2026**, with three dispositions: keep the promoted default on the
+`r21b_p0b` FPE arm, keep `FpeScratch::without_perceptual_models()` for the internal parity harnesses, and close
+the Linux canonical-digest item (Linux CI passed the 8 832-row canonical digest; the literal comparison itself
+remains macOS-aarch64-gated by design). Acceptance accepts no ADR-0006 increment and closes no gate. Explicit owner instruction in the project conversation of 16 December 2026. The change is a
+**default-configuration promotion only**: no model, table, threshold law, rate-control rule, algorithmic
+constant, or Q31 kernel is touched, and ADR-0006 §9/§10 remain DRAFT FOR REVIEW — NOT ACCEPTED. Record:
+[assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md](assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
+
+| Resolved default | Pre-OD-38 | Post-OD-38 |
+|---|---|---|
+| `EncoderConfig::new` / `stereo_48k_adts` | `tonality 0.0`, ATH off | **`tonality 1.0`, ATH on @96** |
+| `TonalityParams` / `AthParams` / `FpeScratch` default | `0.0` / off | **`1.0` / on** |
+| `aac_convert::PerceptualOptions::default` | `(0.0, false, 96.0)` | **`(1.0, true, 96.0)`** |
+| `--engine q31` | both off | **both off, unchanged**; explicit requests still refused |
+| `--no-perceptual` | pre-OD-38 FPE default | **byte-identical to it** (15/15 `r21b_p0b` materials, 5 bench fixtures, 4 WAV fixtures) |
+
+**Pin movement (macOS aarch64, all measured locally, old values retained verbatim in dated comments):**
+`r21b_p0b` agreeing frames 99→14, findings 4 449→8 832, digest-diff frames 154→152, coding-diff frames
+278→350, review-gated 2 798→6 441, unsupported-band frames 257→348; evidence population and canonical rows
+4 449→8 832, colliding labels 1 999→4 110, unsupported findings 1 893→3 736, unsupported rows without trace
+chains 11→29, digest-level band −1 records 154→152; canonical evidence digest
+`0x4a75_9b85_b5ff_74a6`→`0xd9c3_a757_e614_71a9`; FPE `f_len` on 14/15 materials (corpus 31 942→29 083 B,
+−8.9506 %) and 14/15 `f_hash`. **Q31 and the production baseline do not move**: all 15 `q_len`/`q_hash`
+literals unchanged, `production_baseline` 2/2 unchanged (it pins the Q31 arm through `StreamEncoder`), and the
+`aac-convert` byte pins unchanged. One `metadata` label pin was re-recorded because the *library default* now
+identifies as `(FPE+tonality=1+ath@96)`.
+
+**Measured cost/bitrate (FPE, 5 fixtures, VBR-6, `aac_bench_wav`):** allocations 591 266→592 074 (+808,
++0.1367 %, +0.215 calls/frame, no fixture up by more than 608 calls); ADTS bytes 1 765 009→1 588 606
+(−9.994 %), every material down. VBR-5: −8.531 %, allocations +0.1402 %. **Not a quality claim**: no
+listening test, no ViSQOL, no SNR surrogate; ADR-0006 **D-6** remains open. Independent FDK `aac-dec`
+decodes **30/30** changed `r21b_p0b` streams (both arms), **26/26** convertible `aac-convert` fixtures and
+**8/8** public-API probe streams.
+
+**Dispositions:** (a) the Linux canonical-digest item is **closed** — Linux CI passed the 8 832-row canonical
+digest (the literal comparison is macOS-aarch64-gated, so Linux reports rather than compares); (b) the Q31↔FPE
+agreement collapse was raised and the owner **kept the promoted default** on the `r21b_p0b` FPE arm; (c) the
+`FpeScratch` default follows the library default and `FpeScratch::without_perceptual_models()` is **kept** for
+the parity harnesses; (d) **OD-38 is owner-accepted (16 December 2026)** — the acceptance covers the default
+promotion and the re-recorded pins only, accepts no ADR-0006 increment, and closes no gate.
+
+**First CI run (16 December 2026):** `Build and test conversion app` failed on six `convert/tests/metadata.rs`
+label/reference assertions that the first pass missed; they were corrected without weakening (an extra opt-out
+label case and an extra ADTS default-arm equality plus an anti-vacuity `assert_ne!`). The record's §11 discloses
+both the failure and the first-pass verification error (a log file was read while still being written).
+
+Previous stale claim in this file — *"`ferrite-aac`'s default constructors (`EncoderConfig::new` /
+`stereo_48k_adts`) … stay default-off"* — is **SUPERSEDED-IN-PART by this section** and retained verbatim in
+the Phase 3 bullet above. The same applies to the `docs/fpe/INDEX.md` `aac-convert` row and to
+[ADR-0006 §11](adr/0006-fpe-perceptual-upgrades.md), whose "the library is unchanged" premise is superseded
+by its own append-only §11.4.

@@ -1356,9 +1356,10 @@ impl StreamEncoder {
         let dist = distribute_state_init(init.mean_pe);
         let qc = QcState::new(init.max_bits);
         let mut fpe_ws_seeded = FpeScratch::default();
-        // Phase 3 P3.1/P3.2: FPE-only, default-off perceptual models (ADR-0006).
-        // The Q31 arm never reads this scratch, so the reference engine is
-        // unaffected, and both defaults are off ⇒ the lane is untouched.
+        // Phase 3 P3.1/P3.2: FPE-only perceptual models (ADR-0006), part of the
+        // FPE library default since OD-38. The Q31 arm never reads this
+        // scratch, so the reference engine is unaffected; the opt-out path
+        // (`tonality_strength = 0.0`, ATH off) leaves the lane untouched.
         fpe_ws_seeded.set_tonality_strength(cfg.tonality_strength());
         fpe_ws_seeded.set_ath(
             cfg.ath_enabled(),

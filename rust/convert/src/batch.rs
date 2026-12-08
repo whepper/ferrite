@@ -427,7 +427,8 @@ pub struct BatchOptions {
     /// Psychoacoustic engine for encoding (default [`PsyEngineKind::default`],
     /// the FPE production default since the OD-12 promotion).
     pub engine: PsyEngineKind,
-    /// Opt-in FPE perceptual models (default off: the historical output).
+    /// FPE perceptual models (library default since OD-38; the CLI resolves the
+    /// engine-aware pair explicitly rather than relying on this default).
     pub perceptual: PerceptualOptions,
 }
 

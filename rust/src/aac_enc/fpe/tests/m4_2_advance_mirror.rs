@@ -306,7 +306,7 @@ impl FpeReplay {
             switches,
             transforms,
             fpe,
-            ws: FpeScratch::default(),
+            ws: FpeScratch::without_perceptual_models(),
             fixture,
             tables,
             channels,
@@ -1292,7 +1292,7 @@ fn m42_dispatch_fpe_enters_mirror_once_per_channel_q31_never() {
 
     // Mono FPE frame.
     let mut fpe = FpeChannel::new(pcm);
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec = [0.5f64; 1024];
     let lin = ChannelInput {
         spectrum: &mut spec,
@@ -1313,7 +1313,7 @@ fn m42_dispatch_fpe_enters_mirror_once_per_channel_q31_never() {
     // difference), two mirror calls, channels not cross-wired.
     let mut fpe_l = FpeChannel::new(pcm);
     let mut fpe_r = FpeChannel::new(pcm);
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec_l = [0.5f64; 1024];
     let mut spec_r = [0.05f64; 1024];
     let lin = ChannelInput {

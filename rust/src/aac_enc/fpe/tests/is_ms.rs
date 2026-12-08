@@ -3501,30 +3501,45 @@ mod gate_tests {
         //   review_gated 2864 -> 2798, unsupported_band_frames 197 -> 257.
         // Q31 is untouched: this corpus runs the FPE arm only, and the Q31
         // stream pins in `r21b_p0b_byte_baseline_is_pinned` are unchanged.
-        assert_eq!(c.agree_frames, 99, "agreeing frames");
+        // OD-38 re-record (2026-12-16, owner-directed by the OD-38 default
+        // promotion): the FPE arm now runs both Phase 3 perceptual models by
+        // default (ADR-0006), so the FPE lane deliberately diverges further
+        // from the Q31 numerical reference and every one of the six aggregates
+        // moves. Old OD-36 values retained verbatim:
+        //   agree_frames 99 -> 14, findings 4449 -> 8832,
+        //   digest_diff_frames 154 -> 152, coding_diff_frames 278 -> 350,
+        //   review_gated 2798 -> 6441, unsupported_band_frames 257 -> 348.
+        // The Q31 lane is untouched: its 15 `q_len`/`q_hash` literals in
+        // `r21b_p0b_byte_baseline_is_pinned` are unchanged and re-verified.
+        assert_eq!(c.agree_frames, 14, "agreeing frames");
         // OD-36 re-record (2026-12-14, owner-granted): the P2.4 native `f64`
         // TNS estimator adds ten findings and moves nothing else: findings
         // 4439 -> 4449; agreeing frames 99, digest-diff 154, coding-diff 278,
         // review-gated 2798 and unsupported-band 257 are unchanged (OD-35
         // values retained verbatim in the comment above). Every new finding is
         // below `Consequence::P`.
-        assert_eq!(c.findings.len(), 4449, "findings");
+        // OD-38 (2026-12-16): 4449 -> 8832 (old value retained above).
+        assert_eq!(c.findings.len(), 8832, "findings");
+        // OD-38 (2026-12-16): 154 -> 152 (old value retained above).
         assert_eq!(
             c.digest_diff_frames.len(),
-            154,
+            152,
             "digest differences (digest equality does not imply per-band equality)"
         );
-        assert_eq!(c.coding_diff_frames.len(), 278, "coding-difference frames");
+        // OD-38 (2026-12-16): 278 -> 350 (old value retained above).
+        assert_eq!(c.coding_diff_frames.len(), 350, "coding-difference frames");
         let review_gated = c
             .findings
             .iter()
             .filter(|f| f.consequence >= Consequence::P)
             .count();
         // OD-35 re-record (2026-12-13, owner-granted): 2864 -> 2798.
-        assert_eq!(review_gated, 2798, "review-gated (P/G/F) findings");
+        // OD-38 (2026-12-16): 2798 -> 6441 (old value retained above).
+        assert_eq!(review_gated, 6441, "review-gated (P/G/F) findings");
         // OD-35 re-record (2026-12-13, owner-granted): 197 -> 257.
+        // OD-38 (2026-12-16): 257 -> 348 (old value retained above).
         assert_eq!(
-            c.unsupported_band_frames, 257,
+            c.unsupported_band_frames, 348,
             "unsupported-domain frames (sentinel domain, never a pass)"
         );
         // Evidence parity: one retained record per finding.
@@ -3554,7 +3569,9 @@ mod gate_tests {
         // P2.2 lane deletion + P2.3 float regroup (OD-34 value retained above).
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(c.evidences.len(), 4449, "evidence population");
+        // OD-38 re-record (2026-12-16): 4449 -> 8832 with the FPE perceptual
+        // default (old value retained above).
+        assert_eq!(c.evidences.len(), 8832, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         // Deterministic ordering: sorted view must be monotonic in the full
         // (material_idx, frame, band, detail) tuple (detail is the documented
@@ -3582,12 +3599,15 @@ mod gate_tests {
         // quiet-sine-stereo:f0:b26 (the P2.2 exponent rule puts these two
         // below-level bands into the same DomainUnsupported state the OD-31
         // list already described). Same class, same handling.
+        // OD-38 (2026-12-16): 11 -> 29 with the FPE perceptual default (old
+        // value retained above). Same class, same handling: the filter, the
+        // explicit skip below and the "never a pass" accounting are unchanged.
         assert_eq!(
             sorted
                 .iter()
                 .filter(|e| e.unsupported && (e.q_trace.is_empty() || e.f_trace.is_empty()))
                 .count(),
-            11,
+            29,
             "OD-31 pinned: unsupported rows without trace chains"
         );
         for ev in &sorted {
@@ -3764,9 +3784,11 @@ mod gate_tests {
         // `digest_diff_frames` move in `r21b_p0b_aggregates_are_pinned` so the
         // band -1 class stays exactly equal to the aggregate (OD-31 value
         // retained above).
+        // OD-38 (2026-12-16): 154 -> 152, tracking the `digest_diff_frames`
+        // move in `r21b_p0b_aggregates_are_pinned` (old value retained above).
         assert_eq!(
             c.evidences.iter().filter(|e| e.band < 0).count(),
-            154,
+            152,
             "OD-31 pinned: digest-level (band -1) findings"
         );
         assert!(
@@ -3799,9 +3821,11 @@ mod gate_tests {
         // OD-36 re-record (2026-12-14, owner-granted): 1892 -> 1893 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above). Still
         // the single characterized F-01 class.
+        // OD-38 (2026-12-16): 1893 -> 3736 with the FPE perceptual default
+        // (old value retained above).
         assert_eq!(
             unsupported.len(),
-            1893,
+            3736,
             "unsupported findings (pre-float pin: exactly one, F-01)"
         );
         let ev = unsupported
@@ -3831,8 +3855,10 @@ mod gate_tests {
         // retained verbatim).
         assert_eq!(frame_peers, 28, "quiet f16 evidence rows");
         // OD-35 re-record (2026-12-13, owner-granted): 197 -> 257.
+        // OD-38 (2026-12-16): 257 -> 348 with the FPE perceptual default (old
+        // value retained above).
         assert_eq!(
-            c.unsupported_band_frames, 257,
+            c.unsupported_band_frames, 348,
             "unsupported frames counted once"
         );
         println!(
@@ -4012,16 +4038,29 @@ mod gate_tests {
         //   cd rust && cargo test --locked --lib \
         //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
         // and read the `R21B-BASELINE ... f_len=... f_hash=...` rows.
+
+        // OD-38 re-record (2026-12-16, owner-directed by the OD-38 default
+        // promotion): the FPE arm runs both Phase 3 perceptual models by
+        // default (ADR-0006), so the FPE ADTS stream moves on 14 of the 15
+        // materials -- `silence-stereo` is the all-zero shortcut and is
+        // unchanged. The Q31 lane is untouched: every `q_len`/`q_hash`
+        // below is byte-identical to the OD-31 pins, which is the OD-38
+        // non-regression statement for the reference engine.
+        // The pre-OD-38 FPE values are retained verbatim beside each row and
+        // are still asserted, through the explicit opt-out, by
+        // `r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream`.
             (
                 "sine-stereo",
                 48000,
                 49,
                 3147,
                 0x8921_b76c_2eb4_297e,
-                3209,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x6213_4709_3ba5_e7a4
-                0x2ad1_d9f8_abf8_f956,
+                2729,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   3209/0x2ad1_d9f8_abf8_f956
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x6213_4709_3ba5_e7a4)
+                0x95b4_50da_eadc_a478,
             ),
             (
                 "onset-stereo",
@@ -4029,10 +4068,12 @@ mod gate_tests {
                 49,
                 2359,
                 0x2a6c_a107_a2f0_ba5d,
-                2471,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x1632_ff42_feab_f1d7
-                0x5702_bfff_fd17_9e6c,
+                2060,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   2471/0x5702_bfff_fd17_9e6c
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x1632_ff42_feab_f1d7)
+                0x97f4_d9c4_949d_08b6,
             ),
             (
                 "stepdown-stereo",
@@ -4040,10 +4081,12 @@ mod gate_tests {
                 49,
                 2236,
                 0xc5e3_cf81_d7c9_051d,
-                2323,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x8880_54c9_9cab_b471
-                0x853a_e46a_48cd_c10b,
+                1963,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   2323/0x853a_e46a_48cd_c10b
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x8880_54c9_9cab_b471)
+                0xdf82_b75c_b1c9_5339,
             ),
             (
                 "multitone-stereo",
@@ -4051,10 +4094,12 @@ mod gate_tests {
                 32,
                 2846,
                 0x12b8_5b86_7b81_65e4,
-                2475,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x46bb_8968_8eec_c77b
-                0x1b57_41b3_6e58_b7a0,
+                2265,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   2475/0x1b57_41b3_6e58_b7a0
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x46bb_8968_8eec_c77b)
+                0x1b95_d46e_acbc_b725,
             ),
             (
                 "tonal-noise-stereo",
@@ -4062,8 +4107,10 @@ mod gate_tests {
                 26,
                 10645,
                 0x09c8_010f_bb56_535b,
-                10750,
-                0x357d_7b36_dbaf_d5ca,
+                10151,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 value (unchanged since OD-35) retained verbatim:
+                //   10750/0x357d_7b36_dbaf_d5ca
+                0x3393_b895_a682_98dc,
             ),
             (
                 "quiet-sine-stereo",
@@ -4071,8 +4118,10 @@ mod gate_tests {
                 32,
                 2709,
                 0xcaf0_4c85_7e5d_6686,
-                2543,
-                0xe9d6_a158_f3a5_1c8d,
+                2514,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 value (unchanged since OD-35) retained verbatim:
+                //   2543/0xe9d6_a158_f3a5_1c8d
+                0xc722_f722_4207_aa19,
             ),
             (
                 "sine-stereo-44100",
@@ -4080,10 +4129,12 @@ mod gate_tests {
                 32,
                 1968,
                 0x3719_4169_f53b_1234,
-                1698,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x571f_961d_e5a2_af43
-                0x5a3e_ee02_d2cb_cd56,
+                1496,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   1698/0x5a3e_ee02_d2cb_cd56
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x571f_961d_e5a2_af43)
+                0x7086_4817_c2d1_08de,
             ),
             (
                 "onset-stereo-44100",
@@ -4091,10 +4142,12 @@ mod gate_tests {
                 32,
                 1220,
                 0x66dc_3820_6189_19ee,
-                1116,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x7125_aae4_60fa_74ab
-                0xc302_064b_5bde_84b1,
+                978,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   1116/0xc302_064b_5bde_84b1
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x7125_aae4_60fa_74ab)
+                0x6aaa_2390_bfca_7057,
             ),
             (
                 "silence-stereo",
@@ -4103,6 +4156,9 @@ mod gate_tests {
                 120,
                 0x73f8_cdbf_8e69_830d,
                 120,
+                // Unchanged by OD-38 (2026-12-16): the all-zero shortcut emits
+                // the same stream as the pre-OD-38 default
+                // (120/0x9602_83cc_693d_c38d).
                 0x9602_83cc_693d_c38d,
             ),
             (
@@ -4111,10 +4167,12 @@ mod gate_tests {
                 12,
                 686,
                 0xc032_917a_b7b3_ad8f,
-                730,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x9d50_76d1_6f5b_b296
-                0xc16a_9204_c8a0_3998,
+                661,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   730/0xc16a_9204_c8a0_3998
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x9d50_76d1_6f5b_b296)
+                0xb78b_49f4_a643_4a46,
             ),
             (
                 "probe-outphase-48k",
@@ -4122,10 +4180,12 @@ mod gate_tests {
                 12,
                 672,
                 0xa727_d13c_20dc_a705,
-                719,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x8566_d213_4132_d92a
-                0x0f1d_75f4_c3b1_fe50,
+                659,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   719/0x0f1d_75f4_c3b1_fe50
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x8566_d213_4132_d92a)
+                0xd841_bd9a_4f66_4f2c,
             ),
             (
                 "probe-centred-48k",
@@ -4133,10 +4193,12 @@ mod gate_tests {
                 12,
                 667,
                 0x14d0_9c29_47d2_6449,
-                678,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x9705_b2b2_906a_e09f
-                0x7918_2141_12e0_5180,
+                619,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   678/0x7918_2141_12e0_5180
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x9705_b2b2_906a_e09f)
+                0x3b2e_c06d_3af0_c719,
             ),
             (
                 "probe-narrow-48k",
@@ -4144,10 +4206,12 @@ mod gate_tests {
                 12,
                 1336,
                 0xf9f5_6aed_5d54_7f12,
-                1346,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0xdc8b_e7c7_b088_574b
-                0x1aea_f116_0bd5_9fe8,
+                1167,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   1346/0x1aea_f116_0bd5_9fe8
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0xdc8b_e7c7_b088_574b)
+                0xe079_1807_c795_6bc3,
             ),
             (
                 "probe-quiet-48k",
@@ -4155,8 +4219,10 @@ mod gate_tests {
                 12,
                 1060,
                 0x5e44_589b_6ef2_dc74,
-                1048,
-                0x9c48_f3f2_62aa_fa47,
+                1036,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 value (unchanged since OD-35) retained verbatim:
+                //   1048/0x9c48_f3f2_62aa_fa47
+                0x2cad_a3d1_b34a_67fc,
             ),
             (
                 "probe-panned-44100",
@@ -4164,10 +4230,12 @@ mod gate_tests {
                 12,
                 717,
                 0xb809_7967_e420_9627,
-                716,
-                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
-                //   0x414a_3c15_4445_cc7b
-                0x905d_90ea_8555_8c60,
+                665,
+                // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
+                //   716/0x905d_90ea_8555_8c60
+                // (that value's own superseded OD-35 literal, also retained:
+                //   0x414a_3c15_4445_cc7b)
+                0xd518_7657_778a_3ba0,
             ),
         ];
         let total_frames: usize = rows.iter().map(|r| r.frames as usize).sum();
@@ -4226,7 +4294,9 @@ mod gate_tests {
         // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439 rows.
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(canon.len(), 4449, "evidence population");
+        // OD-38 re-record (2026-12-16): 4449 -> 8832 with the FPE perceptual
+        // default; every superseded value stays retained above.
+        assert_eq!(canon.len(), 8832, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             // OD-37 (2026-12-15) macOS-aarch64 RECORDED: the digest below is
             // the value this platform reports for the 4449-row population,
@@ -4245,10 +4315,110 @@ mod gate_tests {
             // (4449 rows, OD-36); the OD-35 Linux cross-check was
             // 0x2a89_4bfe_d24b_fbd6 (4439 rows), the OD-34 cross-check
             // 0x11ee_129c_f9dd_ab2a (3135 rows).
-            assert_eq!(digest, 0x4a75_9b85_b5ff_74a6, "canonical evidence digest");
+            // OD-38 (2026-12-16) macOS-aarch64 RECORDED: the FPE perceptual
+            // default re-populates the corpus (4449 -> 8832 rows), so the
+            // digest moves. Superseded value retained verbatim:
+            //   0x4a75_9b85_b5ff_74a6 (OD-37, 4449 rows)
+            // No Linux cross-check exists for the 8832-row population yet; the
+            // OD-38 record carries that as an open item rather than assuming the
+            // earlier cross-platform agreement continues.
+            assert_eq!(digest, 0xd9c3_a757_e614_71a9, "canonical evidence digest");
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
         }
+    }
+
+    /// OD-38 (2026-12-16): the perceptual pair is a *default*, not a removal of
+    /// the opt-out. `--no-perceptual` — equivalently
+    /// `with_tonality_strength(0.0).with_ath(false)` — must still reproduce the
+    /// pre-OD-38 FPE stream **byte-for-byte** on the whole decision corpus.
+    ///
+    /// The table holds the pre-OD-38 (OD-37-recorded) `f_len`/`f_hash` pairs,
+    /// preserved verbatim from the superseded comment block in
+    /// `r21b_p0b_byte_baseline_is_pinned`, so a future change that moves the
+    /// opt-out arm fails here instead of silently re-baselining the historical
+    /// lane. The Q31 reference arm and every algorithmic constant are untouched
+    /// by OD-38; this test therefore measures only the configuration default.
+    #[test]
+    fn r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream() {
+        const PRE_OD38: [(&str, usize, u64); 15] = [
+            ("sine-stereo", 3209, 0x2ad1_d9f8_abf8_f956),
+            ("onset-stereo", 2471, 0x5702_bfff_fd17_9e6c),
+            ("stepdown-stereo", 2323, 0x853a_e46a_48cd_c10b),
+            ("multitone-stereo", 2475, 0x1b57_41b3_6e58_b7a0),
+            ("tonal-noise-stereo", 10750, 0x357d_7b36_dbaf_d5ca),
+            ("quiet-sine-stereo", 2543, 0xe9d6_a158_f3a5_1c8d),
+            ("sine-stereo-44100", 1698, 0x5a3e_ee02_d2cb_cd56),
+            ("onset-stereo-44100", 1116, 0xc302_064b_5bde_84b1),
+            ("silence-stereo", 120, 0x9602_83cc_693d_c38d),
+            ("probe-panned-48k", 730, 0xc16a_9204_c8a0_3998),
+            ("probe-outphase-48k", 719, 0x0f1d_75f4_c3b1_fe50),
+            ("probe-centred-48k", 678, 0x7918_2141_12e0_5180),
+            ("probe-narrow-48k", 1346, 0x1aea_f116_0bd5_9fe8),
+            ("probe-quiet-48k", 1048, 0x9c48_f3f2_62aa_fa47),
+            ("probe-panned-44100", 716, 0x905d_90ea_8555_8c60),
+        ];
+        let mut matched_default = Vec::new();
+        for m in materials() {
+            let mut h = R21BHarness::new(m.pcm, m.sample_rate);
+            let cfg = EncoderConfig::new(m.sample_rate, 2, FRAME_LENGTH, TransportType::Adts)
+                .expect("opt-out cfg")
+                .with_vbr_mode(VbrMode::Vbr5)
+                .with_psy_engine(PsyEngineKind::Fpe)
+                .with_tonality_strength(0.0)
+                .with_ath(false);
+            let mut opt_out = StreamEncoder::with_config(cfg);
+            let mut default_adts: Vec<u8> = Vec::new();
+            let mut opt_out_adts: Vec<u8> = Vec::new();
+            for f in 0..m.frames {
+                let pair = h.step(f);
+                default_adts.extend_from_slice(pair.f_bytes.as_ref().expect("FPE emits"));
+                let fresh = h.fresh_vecs(f);
+                let (bytes, snap) = opt_out.step_frame(f, &fresh);
+                assert!(
+                    snap.notes.is_empty(),
+                    "{} f{f} opt-out: notes {:?}",
+                    m.name,
+                    snap.notes
+                );
+                opt_out_adts.extend_from_slice(bytes.expect("opt-out emits").as_ref());
+            }
+            let (_, want_len, want_hash) = PRE_OD38
+                .iter()
+                .find(|(name, _, _)| *name == m.name)
+                .copied()
+                .unwrap_or_else(|| panic!("opt-out: unexpected material {}", m.name));
+            assert_eq!(
+                opt_out_adts.len(),
+                want_len,
+                "{}: opt-out ADTS byte length (pre-OD-38 value)",
+                m.name
+            );
+            if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                assert_eq!(
+                    p0b_fnv1a64(&opt_out_adts),
+                    want_hash,
+                    "{}: opt-out ADTS hash (pre-OD-38 value)",
+                    m.name
+                );
+            } else {
+                eprintln!(
+                    "{}: opt-out ADTS hash not enforced on this target; \
+                     byte length pinned",
+                    m.name
+                );
+            }
+            if default_adts == opt_out_adts {
+                matched_default.push(m.name);
+            }
+        }
+        // The promotion must be observable on the corpus: the only material
+        // whose stream is identical on both arms is the all-zero shortcut.
+        assert_eq!(
+            matched_default,
+            vec!["silence-stereo"],
+            "exactly the all-zero shortcut is unaffected by the perceptual default"
+        );
     }
 
     #[test]
@@ -4290,10 +4460,12 @@ mod gate_tests {
         // OD-34 re-record (2026-12-10, owner-granted): 3137 -> 3135 with the
         // Phase 2 native float M/S energies increment (PR #95).
         // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439 with the
+        // OD-38 (2026-12-16): 4449 -> 8832 with the FPE perceptual default
+        // (old value retained above).
         // P2.2 lane deletion + P2.3 float regroup (OD-34 value retained above).
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(c.evidences.len(), 4449, "evidence population");
+        assert_eq!(c.evidences.len(), 8832, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let evidence_ids = unique_evidence_ids(&sorted);
         assert_eq!(evidence_ids.len(), sorted.len(), "one id per row");
@@ -4319,7 +4491,9 @@ mod gate_tests {
         // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439 rows.
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(canon.len(), 4449, "evidence population");
+        // OD-38 re-record (2026-12-16): 4449 -> 8832 with the FPE perceptual
+        // default; every superseded value stays retained above.
+        assert_eq!(canon.len(), 8832, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             // Review follow-up (2026-12-08): the OD-31 re-record updated the
             // sibling `r21b_p0b_byte_baseline_is_pinned` digest but left this
@@ -4339,8 +4513,13 @@ mod gate_tests {
             // Linux observed value for cross-check: 0x4a75_9b85_b5ff_74a6
             // (4449 rows, OD-36); OD-35 0x2a89_4bfe_d24b_fbd6 (4439 rows);
             // OD-34 0x11ee_129c_f9dd_ab2a (3135 rows).
+            // OD-38 (2026-12-16) macOS-aarch64 RECORDED: the perceptual default
+            // re-populates the evidence corpus (4449 -> 8832 rows), so the
+            // digest moves. Superseded value retained verbatim:
+            //   0x4a75_9b85_b5ff_74a6 (OD-37, 4449 rows). No Linux cross-check
+            // exists for the 8832-row population yet (OD-38 open item).
             assert_eq!(
-                digest, 0x4a75_9b85_b5ff_74a6,
+                digest, 0xd9c3_a757_e614_71a9,
                 "canonical evidence digest (OD-31 re-record; OD-37 macOS-aarch64 record)"
             );
         } else {
@@ -4364,10 +4543,12 @@ mod gate_tests {
         // OD-34 re-record (2026-12-10, owner-granted): 3137 -> 3135 with the
         // Phase 2 native float M/S energies increment (PR #95).
         // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439 with the
+        // OD-38 (2026-12-16): 4449 -> 8832 with the FPE perceptual default
+        // (old value retained above).
         // P2.2 lane deletion + P2.3 float regroup (OD-34 value retained above).
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(c.evidences.len(), 4449, "evidence population");
+        assert_eq!(c.evidences.len(), 8832, "evidence population");
         let sorted = sorted_evidences(&c.evidences);
         let evidence_ids = unique_evidence_ids(&sorted);
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
@@ -4376,7 +4557,7 @@ mod gate_tests {
         // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439.
         // OD-36 re-record (2026-12-14, owner-granted): 4439 -> 4449 with the
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
-        assert_eq!(evidence_ids.len(), 4449, "one id per finding");
+        assert_eq!(evidence_ids.len(), 8832, "one id per finding");
         // Uniqueness across the evidence corpus.
         {
             use std::collections::BTreeSet;
@@ -4386,7 +4567,7 @@ mod gate_tests {
             // (OD-31 value retained); OD-34 re-record (2026-12-10): 3137 -> 3135.
             // OD-35 re-record (2026-12-13, owner-granted): 3135 -> 4439, still
             // all distinct.
-            assert_eq!(set.len(), 4449, "unique identifiers are distinct");
+            assert_eq!(set.len(), 8832, "unique identifiers are distinct");
         }
         // Original labels preserved as prefixes.
         for (evidence_id, ev) in evidence_ids.iter().zip(sorted.iter()) {
@@ -4422,11 +4603,13 @@ mod gate_tests {
             // (OD-31 value retained verbatim in the comment above).
             // OD-36 re-record (2026-12-14, owner-granted): 1996 -> 1999 with
             // the P2.4 native `f64` TNS estimator. Same single characterized
+            // OD-38 (2026-12-16): 1999 -> 4110 with the FPE perceptual default
+            // (old value retained above).
             // collision class (F-01/F-02), three more members (OD-35 value
             // retained above; the OD-31/OD-34 values remain above that).
             assert_eq!(
                 dupes.len(),
-                1999,
+                4110,
                 "colliding stable labels (pre-float pin: exactly one, F-01/F-02)"
             );
             let f01_pair = dupes
