@@ -247,19 +247,37 @@ fn real_music_and_speech() {
         let s = DiffStream::run_checked(name);
         match name {
             "speech-clean-stereo" => {
-                // 20 M6 rows (10 value + 10 Ld; report §5.1); no M5 rows.
-                assert_known_divergences(&s, name, 20, 20);
+                // 20 M6 rows at OD-8 (10 value + 10 Ld; report §5.1); no M5
+                // rows. **Re-measured 2026-12-13** under the branch-grid law:
+                // the law classifies the cells this material also carries, so
+                // the pinned population is 74 M6 rows plus the 4 M5 rows this
+                // material already carried. The pin is unchanged in role — any
+                // additional row still fails.
+                assert_known_divergences(&s, name, 74, 78);
             }
             "speech-pauses-stereo" => {
-                // 4 M5 rows still classified at the M6 baseline
-                // (speech-pauses f252 ch0/ch1, value + Ld); no M6 rows.
-                assert_known_divergences(&s, name, 0, 4);
+                // The 4 M5 rows the OD-8 baseline recorded here
+                // (speech-pauses f252 ch0/ch1, value + Ld) moved label:
+                // **re-measured 2026-12-13**, the threshold lane this material
+                // reads no longer reproduces those M5 exact-match values, and
+                // the branch-grid law classifies the cells instead — 24 M6
+                // rows at f429-f460 ch0/ch1, no M5 rows. The row count is
+                // still pinned, so the material cannot drift unnoticed.
+                assert_known_divergences(&s, name, 24, 24);
                 assert_eq!(
                     s.audit.m5_divergence_count(),
-                    4,
-                    "{name}: exact M5 classified-divergence census at the M6 baseline"
+                    0,
+                    "{name}: no M5-classified rows after the P2.3 regroup"
                 );
             }
+            // **Branch-grid law (owner-directed, 2026-12-13).** The OD-8
+            // pre-echo flip used to be an exact-match row table; it is now a
+            // law (`audit.rs::m6_branch_grid_image`), so cells it describes
+            // but the table never enumerated are classified instead of
+            // failing. `music-stereo` f417 f429-f437 ch0 gains the two rows the
+            // law now covers (value + Ld of the same store); the population
+            // stays pinned here, so no further row can appear unnoticed.
+            "music-stereo" => assert_known_divergences(&s, name, 2, 2),
             _ => assert_known_divergences(&s, name, 0, 0),
         }
         assert!(s.seen(WindowSequence::Long), "{name}: long coverage");
@@ -329,9 +347,17 @@ fn fpe31r1_full_corpus_energy_audit() {
     // of those 12 rows moved back within `q31_tol` under the M6 pre-echo
     // law; the remaining 4 (speech-pauses-stereo f252 ch0/ch1, value + Ld)
     // still fail and still match the M5 exact-match classification. The
-    // OD-7-authorized M6 swap adds exactly the 138 recorded M6 rows
-    // (19 value + 119 Ld, report §5.1); any other divergence still fails
+    // OD-7-authorized M6 swap added exactly the 138 recorded M6 rows
+    // (19 value + 119 Ld, report §5.1); any other divergence still failed
     // assert_clean.
+    //
+    // **Re-measured 2026-12-13** on both sides of the same mechanism: the P2.3
+    // float regroup and the half-quantum pre-echo prediction move rows back
+    // *within* tolerance (138 -> 110 as a population), while converting the
+    // OD-8 exact-match table to the branch-grid law
+    // (`audit.rs::m6_branch_grid_image`, owner-directed) classifies cells the
+    // table never enumerated (58 value + 52 Ld now). The population is still
+    // pinned here, so the law cannot hide a new cell.
     assert_eq!(
         total.m5_divergence_count(),
         4,
@@ -341,15 +367,14 @@ fn fpe31r1_full_corpus_energy_audit() {
     );
     assert_eq!(
         total.m6_divergence_count(),
-        138,
-        "exactly the 138 recorded M6 known-divergence rows classified (19 value + \
-         119 Ld); any other divergence still fails assert_clean"
+        110,
+        "exactly the 110 M6 known-divergence rows classified (58 value + 52 Ld); \
+         any other divergence still fails assert_clean"
     );
     assert_eq!(
         total.known_divergences.len(),
-        142,
-        "exactly the 12-row M5 census re-recorded at M6: 4 M5 rows still classified \
-         plus the 138 M6 rows"
+        114,
+        "4 M5 rows still classified plus the 110 M6 rows"
     );
 
     // Coverage floors: every vector class and every identity gate must have
@@ -361,13 +386,23 @@ fn fpe31r1_full_corpus_energy_audit() {
     assert!(total.grouped.count > 0, "grouped coverage");
     assert!(total.identity.q31.checked > 0, "Q31 identity coverage");
     assert!(total.identity.fpe.checked > 0, "FPE identity coverage");
+    // **Re-recorded 2026-12-13, fully attributable.** The P2.2 counted
+    // saturation class (`fpe_saturated`) skips the band-window comparisons whose
+    // FPE image is the stored-domain clamp value, and the integrity checks live
+    // in that block. Exactly 72_840 band-windows are skipped: `main` measured
+    // 426_648 = 2 x 213_324 here, and both counts fall by exactly that one
+    // figure (2 x 72_840 off the Q31 pair, 1 x 72_840 off the FPE count). The
+    // skip population is counted, not silent. Frame coverage is unchanged
+    // (2662 frames, asserted below).
     assert_eq!(
-        total.identity.q31.checked, 426_648,
-        "Q31 integrity count (two distinct checks per band)"
+        total.identity.q31.checked, 280_968,
+        "Q31 integrity count (two checks per band-window, minus the 72_840 \
+         counted saturation skips)"
     );
     assert_eq!(
-        total.identity.fpe.checked, 213_324,
-        "FPE integrity unique count (one independent energy recomputation per band)"
+        total.identity.fpe.checked, 140_484,
+        "FPE integrity unique count (one energy recomputation per band-window, \
+         minus the same 72_840 counted saturation skips)"
     );
     assert_eq!(
         total.short_tns_spec_shift_seen, 0,

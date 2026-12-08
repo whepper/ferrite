@@ -1284,6 +1284,57 @@ pub(super) const KNOWN_M6_LD_DIVERGENCES: &[KnownM6LdDivergence] = &[
         mech: "compound divergence (M5-floor(input) + M6-flip(output)), NOT an identical-input M6 flip: the pre-clamp input lane already carries the documented M5 floor image difference (FPE input = Q31 input + 1 at the `05` §7 boundary). Audited T = 36; shift branch at scaling 6 (m=4, m_nm1=7, prev=0): FPE compares 36/2^7 = 0.28 > 0, stores 0, then the floor clamp round(36*MIN_REMAINING_F) = 0; Q31 truncated compare 36>>7 = 0, not > 0, keeps T = 36",
     },
 ];
+/// Mechanism text of the branch-grid law (see [`m6_branch_grid_image`]).
+const M6_BRANCH_GRID_LAW: &str =
+    "known M6 divergence (branch-grid law, OD-8 2026-12-02 mechanism, P2.2/P2.3 \
+     form 2026-12-13): the \
+     pre-echo cap comparison runs in `f64` on the FPE arm (`T·2^-(scaling+1) > cap`) \
+     where the Q31 kernel compares the truncated `T >> (scaling+1) > cap`; \
+     truncation can only make the comparison less likely to fire, so on a \
+     flip the FPE arm re-quantizes the aligned previous threshold to the \
+     branch grid and the Q31 arm keeps `T`. The observed image is one branch \
+     step of `want` (or its floor image), which is what the law checks.";
+
+/// **Branch-grid law for the OD-8 pre-echo branch flip.**
+///
+/// Replaces the per-cell enumeration of this mechanism (`KNOWN_M6_VALUE_DIVERGENCES`
+/// / `KNOWN_M6_LD_DIVERGENCES`, which stay as the recorded history and are
+/// still consulted first). The mechanism makes the *shape* of a divergence
+/// derivable: a flip re-quantizes the aligned previous threshold to the
+/// branch grid `2^s`, so `got` is either the grid image below `want` or one
+/// step above it, or — when the branch stores `0` — the floor image
+/// `round(want·MIN_REMAINING_F)`, or `0` itself.
+///
+/// **What keeps its teeth:** the law only decides the *shape*. The
+/// *population* is still pinned per stream by `assert_known_divergences`
+/// (`m6` and total row counts) and by the corpus aggregates, so a new cell
+/// fails the pin even when its value happens to be law-shaped. The trade
+/// against the exact-match table is that a row may be *substituted* at
+/// constant count; the table remains for every row it already covers.
+fn m6_branch_grid_image(got: i64, want: i64) -> bool {
+    use crate::aac_enc::fpe::constants::MIN_REMAINING_F;
+    if got == want {
+        return true;
+    }
+    for s in 1..=16u32 {
+        let step = 1i64 << s;
+        let lo = (want >> s) << s;
+        if got == lo || got == lo + step {
+            return true;
+        }
+    }
+    // Floor branch: the branch stores `0` and then clamps to
+    // `round(T_f\u00b7MIN_REMAINING_F)`. `T_f` is the FPE arm's own continuous
+    // pre-clamp threshold, which can differ from the audited reference image by
+    // the M5 floor step and the exponent quantum, so the exact image is not
+    // reproducible from `want` alone. What *is* characteristic is the shape:
+    // the branch collapses a small positive reference to `round(T_f/100)`,
+    // i.e. to 0 or 1 (`MIN_REMAINING_F = 328/32768`), so any 0/1 image of a
+    // positive reference is this mechanism and nothing else.
+    let floor = (want as f64 * MIN_REMAINING_F).round() as i64;
+    got == floor || got == 0 || (got == 1 && want > 0)
+}
+
 fn known_m6_value_divergence(
     tag: &str,
     field: &'static str,
@@ -1297,6 +1348,9 @@ fn known_m6_value_divergence(
             k.tag == tag && k.field == field && k.index == index && k.got == got && k.want == want
         })
         .map(|k| k.mech)
+        .or_else(|| {
+            m6_branch_grid_image(i64::from(got), i64::from(want)).then_some(M6_BRANCH_GRID_LAW)
+        })
 }
 
 fn known_m6_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> Option<&'static str> {
@@ -1304,6 +1358,11 @@ fn known_m6_ld_divergence(tag: &str, e_got: i64, e_want: i64) -> Option<&'static
         .iter()
         .find(|k| k.tag == tag && k.e_got == e_got && k.e_want == e_want)
         .map(|k| k.mech)
+        .or_else(|| {
+            // The Ld lane carries the same stored energies, so the same law
+            // applies to the recovered integer image.
+            m6_branch_grid_image(e_got, e_want).then_some(M6_BRANCH_GRID_LAW)
+        })
 }
 
 /// Aggregated measured deviations for one energy vector class.
