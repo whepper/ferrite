@@ -37,6 +37,7 @@
 
 mod ac9;
 mod ac9_artifact;
+mod ath_matrix;
 mod audit;
 mod decision;
 mod differential;
