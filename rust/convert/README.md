@@ -71,10 +71,10 @@ cargo run -p aac-convert -- --cover-art external input.flac output.m4a
 # Embed the artwork and also write the external file
 cargo run -p aac-convert -- --cover-art both input.flac output.m4a
 
-# Opt-in FPE perceptual models (Phase 3 / ADR-0006) for A/B material
-cargo run -p aac-convert -- --tonality 1.0 input.flac tonality.m4a
-cargo run -p aac-convert -- --ath input.flac ath.m4a
-cargo run -p aac-convert -- --ath --ath-lref 80 input.flac ath-80.m4a
+# FPE perceptual models (Phase 3 / ADR-0006) are on by default; tune or opt out
+cargo run -p aac-convert -- --ath-lref 80 input.flac ath-80.m4a
+cargo run -p aac-convert -- --tonality 0.5 input.flac softer.m4a
+cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
 ```
 
 `--format` accepts `m4a` or `adts`. Without it, `.m4a` and `.mp4` select M4A;
@@ -83,7 +83,7 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1839 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.4.0 (FPE+tonality=1+ath@96))
+converted input.flac -> output.m4a (14 AAC frames, 1839 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.5.0 (FPE+tonality=1+ath@96))
 ```
 
 `--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
@@ -128,11 +128,11 @@ header lines, so an A/B pair is distinguishable from the files themselves:
 
 | Command (FPE) | `©too` / summary label |
 |---|---|
-| *(default)* | `Ferrite 0.4.0 (FPE+tonality=1+ath@96)` |
-| `--ath-lref 108` | `Ferrite 0.4.0 (FPE+tonality=1+ath@108)` |
-| `--no-ath` | `Ferrite 0.4.0 (FPE+tonality=1)` |
-| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 0.4.0 (FPE)` |
-| `--engine q31` | `Ferrite 0.4.0 (Q31)` |
+| *(default)* | `Ferrite 0.5.0 (FPE+tonality=1+ath@96)` |
+| `--ath-lref 108` | `Ferrite 0.5.0 (FPE+tonality=1+ath@108)` |
+| `--no-ath` | `Ferrite 0.5.0 (FPE+tonality=1)` |
+| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 0.5.0 (FPE)` |
+| `--engine q31` | `Ferrite 0.5.0 (Q31)` |
 
 Notes and limits:
 
@@ -404,9 +404,9 @@ source FLAC file.
 `<version>` comes from Cargo package metadata (`CARGO_PKG_VERSION`); there is
 no separately maintained version constant. `<engine>` is the lane the file was
 actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
-`Ferrite 0.4.0 (FPE)` and never changes when the default does but the flag
+`Ferrite 0.5.0 (FPE)` and never changes when the default does but the flag
 does. The Phase 3 models (see Perceptual models) append their settings to the
-engine field — `Ferrite 0.4.0 (FPE+tonality=1+ath@96)` for the default FPE lane
+engine field — `Ferrite 0.5.0 (FPE+tonality=1+ath@96)` for the default FPE lane
 — and are omitted entirely when inactive, so the historical value is what
 `--no-perceptual` and the library default still produce. This atom is
 technical output metadata, not a copy of source tags: it is
