@@ -47,11 +47,12 @@ jobs:
       # opt-in environment variables. The other phase1 tests use committed
       # vectors and remain in the self-contained Tier A set.
       #
-      # The seven r21b_p0b/g1 tests at the end of the skip list are the known,
-      # documented R2.2 baseline divergences. They are historical assertions
-      # awaiting baseline disposition, so they are excluded from gating and
-      # kept visible by the informational baseline monitor below. Keep this
-      # list in sync with .github/scripts/ci-baseline-monitor.sh.
+      # The six r21b_p0b gate tests at the end of the skip list used to be the
+      # known R2.2 baseline divergences. OD-35 (2026-12-13) re-recorded every
+      # one of them onto the current tree, so they now pass; they stay out of
+      # this command because the baseline monitor below runs each of them
+      # individually and now *gates* on drift instead of merely reporting it.
+      # Keep this list in sync with .github/scripts/ci-baseline-monitor.sh.
       - name: Run self-contained encoder tests
         run: |
           cargo test --locked --lib -- \
@@ -91,10 +92,11 @@ jobs:
       - name: Verify package contents
         run: cargo package --locked -p ferrite-aac
 
-      # Runs even if an earlier gating step failed, so the known divergences
-      # stay visible. Expected failures are informational; build/execution
-      # errors still fail this step.
-      - name: Baseline monitor (informational) — known R2.2 divergences
+      # Runs even if an earlier gating step failed, so every re-recorded
+      # baseline is still checked individually. OD-35 (2026-12-13) flipped the
+      # expectation: all seven must pass, and drift, a build error, or a
+      # renamed test now fails this step.
+      - name: Baseline monitor — re-recorded R2.2 baselines (OD-35)
         if: always()
         run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baseline-monitor.sh"
 

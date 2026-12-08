@@ -2172,7 +2172,20 @@ pub(super) fn run_f20_f22_f26_replay() -> Vec<PeReplayRow> {
             // eR=0 (Ld MIN, real_scale MAX-clamp, direction drop → book 0);
             // FPE stores eR=1 (finite Ld, finite real_scale, retain → book 15).
             assert_eq!(q_op.e_r[band], 0, "{finding} Q31 stored eR must be 0");
-            assert_eq!(f_op.e_r[band], 1, "{finding} FPE stored eR must be 1");
+            // OD-35 re-record (2026-12-13, owner-granted): the FPE stored LSB
+            // root is no longer `1` on every finding band. P2.2 sets the
+            // stored image's scale from the native exponent, so the same
+            // sub-grid physical energy lands at F-20 4, F-22 4, F-26 3 (the
+            // OD-34 pin was `1` on all three, retained here). The mechanism
+            // is unchanged in kind: Q31 stores 0, FPE stores a positive value.
+            let want_er = match finding {
+                "F-20" | "F-22" => 4,
+                _ => 3,
+            };
+            assert_eq!(
+                f_op.e_r[band], want_er,
+                "{finding} FPE stored eR (OD-35: 1 -> {want_er})"
+            );
             assert_eq!(q_op.e_ld_r[band], i32::MIN, "{finding} Q31 Ld sentinel");
             assert_ne!(f_op.e_ld_r[band], i32::MIN, "{finding} FPE Ld finite");
             assert_eq!(q_real[band], REAL_SCALE_MAX, "{finding} Q31 MAX-clamp");
@@ -2893,9 +2906,16 @@ mod tests {
                 .iter()
                 .find(|r| r.finding == finding && r.arm == "FPE")
                 .expect("FPE row");
-            // The 0-vs-1 stored LSB root and the downstream chain.
+            // The 0-vs-positive stored LSB root and the downstream chain.
+            // OD-35 re-record (2026-12-13, owner-granted): the FPE stored LSB
+            // is F-20 4, F-22 4, F-26 3 under the P2.2 native exponent (the
+            // OD-34 pin was `1` on all three, retained here).
+            let want_er = match finding {
+                "F-20" | "F-22" => 4,
+                _ => 3,
+            };
             assert_eq!(q.stored_er, 0);
-            assert_eq!(f.stored_er, 1);
+            assert_eq!(f.stored_er, want_er);
             assert_eq!(q.e_ld_r, i32::MIN);
             assert_ne!(f.e_ld_r, i32::MIN);
             assert_eq!(q.real_scale, REAL_SCALE_MAX);

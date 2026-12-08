@@ -53,23 +53,28 @@ use crate::aac_enc::tns::{self, TnsChannel};
 
 /// F32-realistic rescale band energy for one band: f32 line conversion,
 /// f32 square, f32 accumulation; f64 exact scaling afterwards.
-fn rescale_f32r_band(spec: &[f64], m_pre: i32, f: i32) -> f64 {
+///
+/// **Phase 2 (P2.2):** the exponent is the native `mdct_scale` the production
+/// kernel consumes, so all three arms are scaled identically (the header's
+/// "identical inputs/offsets/order/scaling"). The deleted lane's
+/// `m_pre - finalShift` pair is gone with the lane.
+fn rescale_f32r_band(spec: &[f64], mdct_scale: i32) -> f64 {
     let mut acc = 0f32;
     for &x in spec {
         let xf = x as f32;
         acc += xf * xf;
     }
-    (acc as f64) * envelope::pow2(-2 * (m_pre - f))
+    (acc as f64) * envelope::pow2(-2 * mdct_scale)
 }
 
 /// F32-accumulator diagnostic for one band: f64 square, f64 add, round the
 /// running total to f32 after every addition. Inputs/products stay f64.
-fn rescale_f32a_band(spec: &[f64], m_pre: i32, f: i32) -> f64 {
+fn rescale_f32a_band(spec: &[f64], mdct_scale: i32) -> f64 {
     let mut acc = 0f64;
     for &x in spec {
         acc = (acc + x * x) as f32 as f64;
     }
-    acc * envelope::pow2(-2 * (m_pre - f))
+    acc * envelope::pow2(-2 * mdct_scale)
 }
 
 /// Shared f64 rescale Ld + boundary. **Phase 2 (P2.2):** the production
@@ -536,8 +541,29 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
         }
 
         let (_, f) = q31_energy::rescale_shifts(max_nrg, min_spec_shift, short_elem, m[0]);
-        // Pre-shift representation state: the production FPE kernels consume
-        // pre-rescale `m`, `finalShift`, and pre-shift `maxScale`.
+        // **Phase 2 (P2.2):** the FPE arms consume the native float exponent
+        // (`orchestrate.rs`: element peak over every window of every channel,
+        // decision record §4.4) instead of the Q31 driver scale. `m_pre` /
+        // `maxsc_pre` below are the **Q31 reference lane's** pre-shift state
+        // and are read only by the reference envelope and stored energy.
+        let mut element_peak = 0.0f64;
+        for c in 0..channels {
+            for w in 0..n_win[c] {
+                element_peak = element_peak
+                    .max(fpe_energy::segment_peak(&specs[c][w * wlen[c]..(w + 1) * wlen[c]]));
+            }
+        }
+        let mdct_scale = if zero_elem {
+            0
+        } else {
+            fpe_energy::peak_exponent(element_peak)
+        };
+        // The Q31 reference lane's fraction exponent, derived from
+        // `check_band_energy_into`: `E_st = E_real · 2^(31 − 2(m − f))`
+        // (`2^-32` accumulation, `<<1` boundary, `>>2(scale0 − f)` re-shift).
+        // It is exactly the `m − finalShift` rule P2.2 deleted.
+        let q31_exp = m[0] - f;
+        let delta = mdct_scale - q31_exp;
         let m_pre = m.clone();
         let maxsc_pre: Vec<Vec<Vec<i32>>> = maxsc.clone();
 
@@ -571,7 +597,7 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                     win,
                     confs[c].offsets(),
                     active[c],
-                    m_pre[c],
+                    mdct_scale,
                     &mut ef64,
                     &mut ld64,
                 );
@@ -579,8 +605,8 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                     let band =
                         &win[confs[c].offsets()[b] as usize..confs[c].offsets()[b + 1] as usize];
                     let e_f64 = ef64[b];
-                    let e_f32r = rescale_f32r_band(band, m_pre[c], f);
-                    let e_f32a = rescale_f32a_band(band, m_pre[c], f);
+                    let e_f32r = rescale_f32r_band(band, mdct_scale);
+                    let e_f32a = rescale_f32a_band(band, mdct_scale);
                     let scale0 = (maxsc_pre[c][w][b] - 4).max(0);
                     let (st64, ld64v) = rescale_ld_stored(e_f64, scale0, f);
                     let (str_, ldr) = rescale_ld_stored(e_f32r, scale0, f);
@@ -627,7 +653,8 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                     // saturating clamp to the same value). The half-LSB
                     // sliver [MAX−1, MAX−0.5] rounds exactly to MAX and is
                     // not saturation.
-                    if e_f64 * envelope::pow2(31) > i32::MAX as f64 - 0.5 {
+                    let fpe_clamped = e_f64 * envelope::pow2(31) > i32::MAX as f64 - 0.5;
+                    if fpe_clamped {
                         st.saturated += 1;
                     }
                     match env.unsupported_reason(st64, e_q[c][w][b]) {
@@ -637,13 +664,32 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                         }
                         None => st.supported += 1,
                     }
-                    // Q31↔F64 fidelity gate: the mirrored lane must reproduce
-                    // the audited production relationship (delta in envelope).
-                    let d_q64 = (st64 as i64 - e_q[c][w][b] as i64).abs();
+                    // Q31↔F64 fidelity gate. **Phase 2 (P2.2):** the two lanes
+                    // no longer share an exponent (the FPE exponent is the
+                    // native float rule, the reference lane's is
+                    // `m − finalShift`), so the gate aligns the FPE stored
+                    // image into the reference frame by the exact power of two
+                    // `2^(2·delta)` and widens the bound by the derived
+                    // quantum `2^(2·delta) − 1` — the reference LSBs the
+                    // coarser FPE image never stored. Both terms are
+                    // derivations from the exponent offset, not tolerances
+                    // widened by hand.
+                    //
+                    // A band whose fraction energy exceeds the stored grid
+                    // clamps at `i32::MAX`, so its image carries no fidelity
+                    // information; that band is counted in `saturated` (the
+                    // class `audit.rs` counts as `fpe_saturated_skips`) and the
+                    // gate is skipped, never relaxed.
+                    let d_q64 =
+                        (st64 as f64 * envelope::pow2(2 * delta) - e_q[c][w][b] as f64).abs();
                     assert!(
-                        env.supported(st64, e_q[c][w][b]) && (d_q64 as f64) <= tol,
-                        "{tag}: Q31↔F64 fidelity break (driver lane drift): \
-                         delta={d_q64} tol={tol:.2}"
+                        (fpe_clamped && st64 == i32::MAX)
+                            || (env.supported(st64, e_q[c][w][b])
+                                && d_q64 <= tol + quantum(delta)),
+                        "{tag}: Q31↔F64 fidelity break (aligned lane drift): \
+                         delta={d_q64:.2} exp_delta={delta} tol={tol:.2} \
+                         quantum={:.2} clamped={fpe_clamped}",
+                        quantum(delta)
                     );
                     if let Some(cls) = classify(
                         &x_q31[confs[c].offsets()[b] as usize..confs[c].offsets()[b + 1] as usize],
@@ -662,8 +708,11 @@ fn drive_fixture(name: &str, stats: &mut CorpusStats) {
                         }
                     }
                     // Rescale has no threshold guard (correction applies
-                    // unless sentinel); proximity measured as |E_raw_f|.
-                    let e_raw_f = e_f64 * envelope::pow2(2 * (scale0 - f));
+                    // unless sentinel); proximity measured as |E_raw_f|, the
+                    // shared-frame energy at the reference exponent (P2.2: the
+                    // exponent offset `delta` replaces the deleted lane's
+                    // `scale0 − finalShift` bookkeeping).
+                    let e_raw_f = e_f64 * envelope::pow2(2 * delta);
                     if e_raw_f > 0.0 {
                         st.min_guard_distance = st.min_guard_distance.min(e_raw_f.abs());
                     }
@@ -1552,18 +1601,23 @@ mod tests {
         let offsets = [0u16, 8, 16];
         for b in 0..2 {
             let band = &spec[offsets[b] as usize..offsets[b + 1] as usize];
-            assert_eq!(rescale_f32r_band(band, 12, 3), 0.0);
-            assert_eq!(rescale_f32a_band(band, 12, 3), 0.0);
+            assert_eq!(rescale_f32r_band(band, 0), 0.0);
+            assert_eq!(rescale_f32a_band(band, 0), 0.0);
             let (s, ld) = rescale_ld_stored(0.0, 2, 3);
             assert_eq!(s, 0);
-            assert_eq!(ld, -1.0 + 3.0 * 2.0 / 64.0);
+            // OD-35 re-record (2026-12-13, owner-granted): the silent-band Ld
+            // is the absolute `05` §6.8 sentinel `-1.0`. The OD-34 pin
+            // `-1.0 + 3.0 * 2.0 / 64.0` (== -0.90625) retained the deleted
+            // representation lane's unconditional `finalShift·2/64` lift;
+            // P2.2 removes that lift (see `fpe_energy::rescale_band_energy_into`).
+            assert_eq!(ld, -1.0);
         }
         // Powers of two within f32 range: f32 arithmetic is exact, so the
         // realistic arm must match f64 bit-exactly here.
         let spec2 = [0.5, -0.25, 0.125, -0.0625];
         let e64: f64 = spec2.iter().map(|&x| x * x).sum::<f64>() * envelope::pow2(0);
-        let er = rescale_f32r_band(&spec2, 0, 0);
-        let ea = rescale_f32a_band(&spec2, 0, 0);
+        let er = rescale_f32r_band(&spec2, 0);
+        let ea = rescale_f32a_band(&spec2, 0);
         assert_eq!(er, e64, "f32r exact on powers of two");
         assert_eq!(ea, e64, "f32a exact on powers of two");
     }
@@ -1577,8 +1631,8 @@ mod tests {
         let x = 2f64.sqrt();
         assert_ne!((x as f32) as f64, x, "test setup: value must narrow in f32");
         let band = [x];
-        let er = rescale_f32r_band(&band, 0, 0);
-        let ea = rescale_f32a_band(&band, 0, 0);
+        let er = rescale_f32r_band(&band, 0);
+        let ea = rescale_f32a_band(&band, 0);
         let xf = x as f32;
         let expect_r = (xf * xf) as f64 * envelope::pow2(0);
         let expect_a = ((x * x) as f32) as f64 * envelope::pow2(0);
@@ -1601,8 +1655,8 @@ mod tests {
         let mut band = vec![1.0f64; 64];
         band.extend(std::iter::repeat(1.0 / 65536.0).take(64));
         let e64: f64 = band.iter().map(|&x| x * x).sum();
-        let ea = rescale_f32a_band(&band, 0, 0);
-        let er = rescale_f32r_band(&band, 0, 0);
+        let ea = rescale_f32a_band(&band, 0);
+        let er = rescale_f32r_band(&band, 0);
         // f64 reference resolves everything.
         assert!((e64 - (64.0 + 64.0 / 65536.0f64.powi(2))).abs() < 1e-9);
         // Both f32 variants lose precision here (absorption); the point is
@@ -1646,8 +1700,8 @@ mod tests {
         assert!(x_q31.iter().all(|&v| v == 0));
         let e_f64: f64 = spec.iter().map(|&x| x * x).sum();
         assert!(e_f64 > 0.0);
-        let er = rescale_f32r_band(&spec, 12, 12);
-        let ea = rescale_f32a_band(&spec, 12, 12);
+        let er = rescale_f32r_band(&spec, 0);
+        let ea = rescale_f32a_band(&spec, 0);
         // m′ = 0 so E_f = E_real; both variants must resolve positive energy
         // (values are exactly representable in f32, so both are exact).
         assert_eq!(er, e_f64);
@@ -1712,6 +1766,13 @@ mod tests {
             "no short-window TNS-active frames (fpe-tns-active-short-stereo)"
         );
         assert!(stats.rescale.bands > 0, "no rescale bands");
+        // OD-35 (2026-12-13, owner-granted): the P2.2 native exponent is not
+        // tied to the reference lane's headroom, so a band whose fraction
+        // energy exceeds the stored grid clamps at `i32::MAX`. Those bands are
+        // counted here and the Q31↔F64 fidelity gate is skipped for them; the
+        // count is pinned so the skip class cannot grow silently (it is the
+        // same class `audit.rs` counts as `fpe_saturated_skips`).
+        assert_eq!(stats.rescale.saturated, 29, "clamped-band fidelity skips");
         assert!(stats.tns_long_active.bands > 0, "no TNS-long-active bands");
         assert!(
             stats.tns_short_active.bands > 0 || stats.tns_short_inactive.bands > 0,
