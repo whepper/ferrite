@@ -413,9 +413,10 @@ fn assert_channel_output_eq(
         "{tag}: FPE arm must not carry a representation lane (P2.2)"
     );
     assert_eq!(got.mdct_scale, want.mdct_scale, "{tag} mdct_scale");
-    assert_eq!(want.final_shift, want.final_shift, "{tag} final_shift");
-    assert_eq!(want.tns_shift, want.tns_shift, "{tag} tns_shift");
-    assert_eq!(want.nrg_scaling, want.nrg_scaling, "{tag} nrg_scaling");
+    // `want.final_shift` / `want.tns_shift` / `want.nrg_scaling` are
+    // deliberately **not** compared across the arms (see the doc comment):
+    // only the reference arm still carries them, so a cross-arm equality would
+    // be a tautology. The FPE side is asserted lane-free immediately above.
     assert_eq!(
         got.energies.len(),
         want.energies.len(),
