@@ -1025,24 +1025,34 @@ fn encoder_identification_names_the_lane_actually_used() {
 /// Phase 3 perceptual models are recorded in the `\u00a9too` identification.
 ///
 /// The tag is a property of the *encode*, not a user tag, so an A/B pair is
-/// distinguishable from the files alone: the inactive case is byte-identical to
+/// distinguishable from the files alone: the opt-out case is byte-identical to
 /// the historical `Ferrite <version> (<engine>)`, and each active model appends
-/// its own settings.
+/// its own settings. OD-38 (2026-12-16) moved the *library default* to
+/// `(FPE+tonality=1+ath@96)`; the bare `(FPE)` label now belongs to the
+/// explicit opt-out, which is what `--no-perceptual` resolves to.
 #[test]
 fn encoder_identification_records_the_active_perceptual_models() {
+    // The pre-OD-38 default, now the explicit opt-out. Spelt out rather than
+    // taken from `Default`, which is perceptual-on since OD-38.
+    let off = PerceptualOptions {
+        tonality_strength: 0.0,
+        absolute_threshold: false,
+        ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
+    };
     let cases = [
-        (PerceptualOptions::default(), "(FPE)"),
+        (off, "(FPE)"),
+        (PerceptualOptions::default(), "(FPE+tonality=1+ath@96)"),
         (
             PerceptualOptions {
                 tonality_strength: 0.75,
-                ..PerceptualOptions::default()
+                ..off
             },
             "(FPE+tonality=0.75)",
         ),
         (
             PerceptualOptions {
                 absolute_threshold: true,
-                ..PerceptualOptions::default()
+                ..off
             },
             "(FPE+ath@96)",
         ),

@@ -694,7 +694,7 @@ fn build_tagged_inputs(tag: EngineTag, fixture: &str, frame: u32) -> TaggedPsyIn
             let mut ch_state: Vec<FpeChannel> = (0..channels)
                 .map(|_| FpeChannel::new(tables.long_cfg.pcm_quant_q31()))
                 .collect();
-            let mut ws = FpeScratch::default();
+            let mut ws = FpeScratch::without_perceptual_models();
             let (head, tail) = owned.split_at_mut(1);
             let lin = ChannelInput {
                 spectrum: &mut head[0],

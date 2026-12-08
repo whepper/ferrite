@@ -11,10 +11,13 @@
 //! neighbours more effectively and must therefore be reconstructed more
 //! accurately; noise-like bands can be coded more loosely.
 //!
-//! **FPE-only and opt-in.** `--engine q31` never reaches this module, and with
-//! [`TonalityParams::strength`] at its default `0.0` the whole measurement is
-//! skipped (`enabled()` is false), so the threshold lane, the bitstream, and
-//! every committed pin are bit-identical to the pre-Phase-3 baseline.
+//! **FPE-only.** `--engine q31` never reaches this module. The model is part of
+//! the FPE library default since the OD-38 promotion
+//! ([`TonalityParams::default`] is `strength = 1.0`), and
+//! `with_tonality_strength(0.0)` — what `aac-convert --no-perceptual` resolves
+//! to — is the full opt-out: the whole measurement is skipped (`enabled()` is
+//! false), so the threshold lane, the bitstream, and every pre-Phase-3 pin are
+//! bit-identical to the pre-OD-38 default.
 //!
 //! **Why spectral flatness and not the crest proxy of ADR-0006 §2.2.** The ADR
 //! budgeted ~10–19 % of frame time for a per-line logarithm and proposed a
@@ -67,13 +70,16 @@
 //! that the init consumes. ADR-0006 §2.2 describes the post-TNS spectrum; the
 //! difference is recorded as a review note in ADR-0006 §12 rather than changed
 //! here, because moving the measurement would change the enabled arm's output
-//! and requires re-measurement. The default/parity path is unaffected (the
-//! model is off).
+//! and requires re-measurement. The opt-out path (`strength = 0.0`) is
+//! unaffected (the model is off).
 
 /// Tonality-dependent masking parameters (ADR-0006 §2.5).
 ///
-/// `Default` is **off**: `strength = 0.0` makes [`Self::enabled`] false, which
-/// skips the measurement and reproduces the flat `C_RATIO_F` law exactly.
+/// `Default` is the **library default** since the OD-38 promotion:
+/// `strength = 1.0` enables the model. `strength = 0.0` — the opt-out that
+/// `with_tonality_strength(0.0)` / `aac-convert --no-perceptual` selects —
+/// makes [`Self::enabled`] false, which skips the measurement and reproduces
+/// the flat `C_RATIO_F` law exactly.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TonalityParams {
     /// Scales the masking-index deviation in dB. `0.0` ⇒ feature off.
@@ -93,7 +99,10 @@ pub(crate) struct TonalityParams {
 impl Default for TonalityParams {
     fn default() -> Self {
         Self {
-            strength: 0.0,
+            // OD-38 (2026-12-16): promoted from `0.0` — the pre-OD-38 default,
+            // which is now the `with_tonality_strength(0.0)` opt-out — to the
+            // full-strength model as the FPE library default.
+            strength: 1.0,
             k_neutral: 8.0,
             k_tonal: 14.5,
             k_noise: 5.5,
@@ -105,7 +114,7 @@ impl Default for TonalityParams {
 
 impl TonalityParams {
     /// True when the correction is active. The orchestration uses this to skip
-    /// the whole per-line measurement, so the default path costs nothing.
+    /// the whole per-line measurement, so the opt-out path costs nothing.
     #[inline]
     pub(crate) fn enabled(&self) -> bool {
         self.strength > 0.0
@@ -468,9 +477,27 @@ mod tests {
             .collect()
     }
 
+    /// OD-38 (2026-12-16): the library default is the full-strength model. This
+    /// pins the promotion itself, so a silent return to `0.0` fails here.
+    #[test]
+    fn default_is_the_full_strength_library_default() {
+        let p = TonalityParams::default();
+        assert!(p.enabled(), "OD-38 default must enable the model");
+        assert_eq!(p.strength.to_bits(), 1.0f64.to_bits());
+        // The remaining factors are untouched by OD-38.
+        assert_eq!(p.k_neutral, 8.0);
+        assert_eq!(p.k_tonal, 14.5);
+        assert_eq!(p.k_noise, 5.5);
+        assert_eq!(p.max_cut_db, 3.0);
+        assert_eq!(p.max_boost_db, 3.0);
+    }
+
     #[test]
     fn disabled_params_reproduce_unity_gain_and_skip_measurement() {
-        let p = TonalityParams::default();
+        let p = TonalityParams {
+            strength: 0.0,
+            ..TonalityParams::default()
+        };
         assert!(!p.enabled());
         for tau in [0.0, 0.25, 0.5, 1.0, f64::NAN, f64::INFINITY, -1.0] {
             assert_eq!(p.gain(tau).to_bits(), 1.0f64.to_bits());

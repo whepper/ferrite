@@ -270,7 +270,10 @@ struct Cli {
     jobs: Option<usize>,
     verbose: bool,
     quiet: bool,
-    /// Opt-in FPE perceptual models; `Default` is off and byte-identical.
+    /// FPE perceptual models. The CLI always resolves all three fields from the
+    /// engine-aware defaults below, so this value never comes from
+    /// `PerceptualOptions::default()` (which is the library default since
+    /// OD-38).
     perceptual: PerceptualOptions,
     input: PathBuf,
     output: PathBuf,

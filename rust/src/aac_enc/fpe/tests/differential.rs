@@ -488,7 +488,7 @@ fn run_mono_audited(
     let mut q31 = PsyChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::default();
+    let mut ws_f = FpeScratch::without_perceptual_models();
     let mut spec_q = spec;
     let mut spec_f = spec;
     let (out_q, _, _) = psy::process_pair_reuse(

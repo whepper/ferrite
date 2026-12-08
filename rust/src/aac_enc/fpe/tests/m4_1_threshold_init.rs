@@ -301,7 +301,7 @@ fn stereo_long_frame(
     let mut fpe_l = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe_r = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::default();
+    let mut ws_f = FpeScratch::without_perceptual_models();
     let mut spec_ql = [left; 1024];
     let mut spec_qr = [right; 1024];
     let mut spec_fl = [left; 1024];
@@ -518,7 +518,7 @@ fn float_init_all_zero_path_is_unchanged() {
     let mut q31 = PsyChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::default();
+    let mut ws_f = FpeScratch::without_perceptual_models();
     let mut spec_q = [0.0f64; 1024];
     let mut spec_f = [0.0f64; 1024];
     let grouping = (1, [1, 0, 0, 0]);

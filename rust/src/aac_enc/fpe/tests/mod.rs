@@ -1130,7 +1130,7 @@ impl DiffStream {
             q31,
             fpe,
             q31_ws: PsyScratch::default(),
-            fpe_ws: FpeScratch::default(),
+            fpe_ws: FpeScratch::without_perceptual_models(),
             fixture: pcm,
             tables,
             channels,

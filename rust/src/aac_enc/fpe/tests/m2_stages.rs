@@ -81,7 +81,7 @@ fn fpe_d022_lfe_short_partner_rejected() {
 
     let tables = tables_48k();
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec = [1000.0f64; 1024];
     let input = ChannelInput {
         spectrum: &mut spec,
@@ -101,7 +101,7 @@ fn fpe_d022_mismatched_cpe_sequences_rejected() {
     let tables = tables_48k();
     let mut fpe_l = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe_r = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec_l = [1000.0f64; 1024];
     let mut spec_r = [1000.0f64; 1024];
     let lin = ChannelInput {
@@ -134,7 +134,7 @@ fn fpe_d022_right_lfe_short_rejected() {
     let tables = tables_48k();
     let mut fpe_l = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe_r = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
-    let mut ws = FpeScratch::default();
+    let mut ws = FpeScratch::without_perceptual_models();
     let mut spec_l = [10.0f64; 1024];
     let mut spec_r = [10.0f64; 1024];
     let lin = ChannelInput {
@@ -213,7 +213,7 @@ fn mono_lfe_both(
     let mut q31 = PsyChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::default();
+    let mut ws_f = FpeScratch::without_perceptual_models();
     let mut spec_q = [spec_val; 1024];
     let mut spec_f = [spec_val; 1024];
     let (oq, _, _) = {
