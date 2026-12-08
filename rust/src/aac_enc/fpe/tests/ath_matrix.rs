@@ -77,14 +77,14 @@ const SECONDS: f64 = 2.5;
 const SIGNALS: [Signal; 3] = [Signal::Speech, Signal::Tonal, Signal::Quiet];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Signal {
+pub(super) enum Signal {
     Speech,
     Tonal,
     Quiet,
 }
 
 impl Signal {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Signal::Speech => "speech",
             Signal::Tonal => "tonal",
@@ -127,7 +127,7 @@ fn formant(f: f64, centre: f64, width: f64) -> f64 {
 /// Deterministic synthetic content at `rate`, peak-normalised to `peak`, as
 /// interleaved 16-bit PCM. Seeded per (class, rate) so a cell is reproducible
 /// on its own.
-fn generate(signal: Signal, rate: u32, peak: f64) -> Vec<i16> {
+pub(super) fn generate(signal: Signal, rate: u32, peak: f64) -> Vec<i16> {
     let n = (SECONDS * f64::from(rate)) as usize;
     let nyq = f64::from(rate) / 2.0;
     let mut rng = Lcg::new(match signal {
@@ -226,7 +226,7 @@ fn generate(signal: Signal, rate: u32, peak: f64) -> Vec<i16> {
 /// delayed, attenuated copy plus independent noise. Duplicating the mono
 /// channel instead would make the MS side channel digital silence, which the
 /// ATH flattens for reasons that say nothing about real stereo material.
-fn decorrelate(mono: &[i16], rate: u32) -> Vec<i16> {
+pub(super) fn decorrelate(mono: &[i16], rate: u32) -> Vec<i16> {
     let mut rng = Lcg::new(0x5EED_0100 ^ u64::from(rate));
     let delay = 97;
     let mut out = Vec::with_capacity(mono.len() * 2);

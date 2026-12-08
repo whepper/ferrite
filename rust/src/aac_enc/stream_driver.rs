@@ -453,6 +453,8 @@ pub(crate) fn ms_stereo_mirror(
     }
     let mut mask = initial_mask.to_vec();
     assert_eq!(mask.len(), cnt, "IS mask spans channel bands");
+    #[cfg(test)]
+    let policy = ms_probe::begin(per);
     let mut true_somewhere = false;
     let mut num_false = 0i32;
     for sfb in (0..cnt).step_by(per) {
@@ -481,6 +483,15 @@ pub(crate) fn ms_stereo_mirror(
             let tmp = es_ld(b).max(min_tld);
             pnms -= tmp >> 1;
             let use_ms = allow_ms && pnms > pnlr;
+            #[cfg(test)]
+            let excluded = policy.excluded(b);
+            #[cfg(not(test))]
+            let excluded = false;
+            #[cfg(test)]
+            let uncounted = excluded && !policy.counts_as_false();
+            #[cfg(not(test))]
+            let uncounted = false;
+            let use_ms = use_ms && !excluded;
             if use_ms {
                 mask[b] = 1;
                 true_somewhere = true;
@@ -490,7 +501,9 @@ pub(crate) fn ms_stereo_mirror(
                 );
             } else {
                 mask[b] = 0;
-                num_false += 1;
+                if !uncounted {
+                    num_false += 1;
+                }
             }
         }
     }
@@ -503,7 +516,11 @@ pub(crate) fn ms_stereo_mirror(
                     if b >= cnt {
                         break;
                     }
-                    if is_book.get(b).copied().unwrap_or(0) == 0 && mask[b] == 0 {
+                    #[cfg(test)]
+                    let excluded = policy.excluded(b);
+                    #[cfg(not(test))]
+                    let excluded = false;
+                    if is_book.get(b).copied().unwrap_or(0) == 0 && mask[b] == 0 && !excluded {
                         mask[b] = 1;
                         apply(
                             b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, &e_m, &e_s, &em_ld,
@@ -524,6 +541,132 @@ pub(crate) fn ms_stereo_mirror(
 // ---------------------------------------------------------------------------
 // Streaming encoder state
 // ---------------------------------------------------------------------------
+
+/// **Test-only M/S-decision candidate hook (P3.2 ATH↔M/S experiment, report-only).**
+///
+/// The P3.2 characterization matrix measured the ISO 226 ATH raising both the
+/// bitrate (+5.50…+11.92 %) and the summed MS-mask population
+/// (+15.3…+35.4 %) on decorrelated tonal stereo. A candidate rule can only be
+/// measured *inside* the shipped chain — re-implementing the decision beside
+/// it would characterize a re-implementation — so the candidates hook the one
+/// `use_ms` site and the one MS_ALL upgrade loop in [`ms_stereo_mirror`] and are
+/// compiled only under `cfg(test)`.
+///
+/// The band facts come from the encoder itself: `fpe::thresholds::ath_probe`
+/// tallies, per band and per frame, how often the ATH was the *binding* term of
+/// the PCM floor, and [`begin`] consumes that tally once per decision. The
+/// default [`Policy::Shipped`] excludes nothing, so a production build never
+/// reaches this module and the shipped bitstream is bit-identical.
+#[cfg(test)]
+pub(crate) mod ms_probe {
+    use std::cell::RefCell;
+
+    use crate::aac_enc::fpe::ath_probe::{self, Floor};
+
+    /// Candidate rule under measurement. Every variant is inert unless the ATH
+    /// model is enabled: with it off the floor kernel records no visits, so no
+    /// band is ever "floored" and the shipped rule runs unchanged.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Policy {
+        /// The shipped rule (`allow_ms && pnms > pnlr`, no exclusion).
+        Shipped,
+        /// A band that sits on the ATH floor in every window and both channels
+        /// is inaudible, so it never becomes an MS band — and, being forced
+        /// off, it does not count toward `numFalse` either (the ATH neither
+        /// creates nor blocks the MS_ALL upgrade).
+        FloorNeutral,
+        /// Same exclusion, but the forced-off bands **do** count toward
+        /// `numFalse`, i.e. the excluded population can block MS_ALL. Isolates
+        /// the mode-switch interaction from the per-band one.
+        FloorNeutralCount,
+        /// Same as [`Policy::FloorNeutral`] with the exclusion widened to "the
+        /// ATH bound in at least one window or channel".
+        FloorNeutralAny,
+    }
+
+    /// One frame's ATH binding tally, mapped onto the decision's band layout,
+    /// together with the policy in force.
+    #[derive(Clone)]
+    pub(crate) struct Decision {
+        policy: Policy,
+        per: usize,
+        floor: Floor,
+    }
+
+    std::thread_local! {
+        static POLICY: RefCell<Policy> = const { RefCell::new(Policy::Shipped) };
+        static LAST: RefCell<Option<Decision>> = const { RefCell::new(None) };
+    }
+
+    /// Select the policy for the encodes that follow on this thread.
+    pub(crate) fn set(policy: Policy) {
+        POLICY.with(|p| *p.borrow_mut() = policy);
+    }
+
+    /// Restore the shipped rule.
+    pub(crate) fn reset() {
+        set(Policy::Shipped);
+    }
+
+    /// Consume the frame's tally and pair it with the active policy. Called
+    /// once per M/S decision, and always — the tally is per frame, so it must
+    /// be drained even when the policy is [`Policy::Shipped`].
+    pub(crate) fn begin(per: usize) -> Decision {
+        let d = Decision {
+            policy: POLICY.with(|p| *p.borrow()),
+            per,
+            floor: ath_probe::take_floor(),
+        };
+        LAST.with(|l| *l.borrow_mut() = Some(d.clone()));
+        d
+    }
+
+    /// The tally the most recent decision consumed (`None` before the first).
+    pub(crate) fn last() -> Option<Decision> {
+        LAST.with(|l| l.borrow().clone())
+    }
+
+    impl Decision {
+        /// The ATH was the binding floor on **every** visit to this band in the
+        /// frame (all windows, both channels).
+        pub(crate) fn floored(&self, b: usize) -> bool {
+            self.on_floor(b, true)
+        }
+
+        /// The ATH was the binding floor on **at least one** visit to this band.
+        pub(crate) fn floored_any(&self) -> impl Fn(usize) -> bool + '_ {
+            |b| self.on_floor(b, false)
+        }
+
+        /// Whether the active policy keeps this band out of M/S coding.
+        pub(crate) fn excluded(&self, b: usize) -> bool {
+            match self.policy {
+                Policy::Shipped => false,
+                Policy::FloorNeutral | Policy::FloorNeutralCount => self.floored(b),
+                Policy::FloorNeutralAny => self.on_floor(b, false),
+            }
+        }
+
+        /// Whether an excluded band still counts toward `numFalse`.
+        pub(crate) fn counts_as_false(&self) -> bool {
+            self.policy == Policy::FloorNeutralCount
+        }
+
+        fn on_floor(&self, b: usize, every: bool) -> bool {
+            let w = b % self.per.max(1);
+            let calls = self.floor.calls(w);
+            if calls == 0 {
+                return false;
+            }
+            let binds = self.floor.binds(w);
+            if every {
+                binds == calls
+            } else {
+                binds > 0
+            }
+        }
+    }
+}
 
 /// Complete pre-decision operands of one stereo MS decision (test-only
 /// diagnostic readout for mask-flip causality analysis). Vectors are

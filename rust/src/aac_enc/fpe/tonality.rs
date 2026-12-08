@@ -50,8 +50,14 @@
 //! product.
 //!
 //! **Finite-value guards.** A band whose power sum is zero, non-finite, or has
-//! fewer than two lines carries no tonality information and reports `tau = 0`
-//! (unity gain: the flat ratio is left exactly as-is). Individual line powers
+//! fewer than two lines carries no tonality information and reports `tau = 0`.
+//! `tau = 0` is the **noise end** of the shipped law, not neutral: it applies the
+//! loosest correction (`K(0) = K_noise`, `+2.5 dB` at the default parameters,
+//! `gain = 10^(2.5/10) = 1.778`). The unity-gain tonality is `2.5/9`
+//! (`sfm_probe::NEUTRAL_TAU`), so "carries no tonality information" and
+//! "leaves `C_RATIO_F` alone" are different readings of the same guard; this
+//! module ships the **loosening** one and no candidate rule may assume the
+//! other. Individual line powers
 //! are floored at `mean·2^-40` before the logarithm so an exactly-zero line
 //! cannot drive the geometric mean to `-inf` and spuriously flag the band as
 //! perfectly tonal; a fully silent band is already caught by the sum guard.
@@ -169,8 +175,10 @@ pub(crate) fn sfm_tonality_into(spec: &[f64], offsets: &[u16], active: usize, ta
         let hi = offsets[b + 1] as usize;
         let n = hi.saturating_sub(lo);
         let value = 'band: {
-            // A single line has no flatness, and a short band gives the measure
-            // no usable dynamic range: leave the flat ratio alone.
+            // A single line has no flatness and a short band gives the measure
+            // no usable dynamic range, so this guard reports `tau = 0` — the
+            // noise end of the shipped law (`+2.5 dB` looser, gain `1.778`),
+            // not unity gain (`tau = 2.5/9`).
             if n < 2 || hi > spec.len() {
                 break 'band 0.0;
             }
