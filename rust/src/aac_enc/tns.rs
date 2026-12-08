@@ -99,16 +99,28 @@ amm-info@iis.fraunhofer.de
 //!
 //! Port of the LC path in `cpp/libAACenc/src/aacenc_tns.cpp` (init,
 //! detect, sync, encode) with the LPC recurrences from
-//! `cpp/libFDK/src/FDK_lpc.cpp`. Two numerical lanes:
-//! - Autocorrelation (`merged_autocorr_fixed`) is an EXACT integer mirror
-//!   of `FDKaacEnc_MergedAutoCorrelation` (per-quarter peak scaling,
+//! `cpp/libFDK/src/FDK_lpc.cpp`. Two numerical lanes, one per encoder
+//! engine:
+//! - **Q31 reference lane (`detect`).** Autocorrelation
+//!   (`merged_autocorr_fixed`) is an EXACT integer mirror of
+//!   `FDKaacEnc_MergedAutoCorrelation` (per-quarter peak scaling,
 //!   summation headroom, inverse-sqrt normalization, `-2` merge weights,
 //!   ARM64 `fMult` floor semantics): bit-identical to the oracle RXX
 //!   ground truth on every committed frame (see
-//!   `tests15::fixed_merge_matches_rxx_bit_exact`). A float equivalent
-//!   cannot reproduce C here — the per-quarter normalization terms are
-//!   magnitude-dependent (0.75 vs 0.0285 rxx2[0] across levels), not
-//!   uniform weights.
+//!   `tests15::fixed_merge_matches_rxx_bit_exact`). Nothing in this lane
+//!   changed in Phase 2.
+//! - **FPE lane (`detect_f64`, Phase 2 / P2.4).** The same estimator in
+//!   native `f64` over the physical spectrum
+//!   ([`merged_autocorr_f64`]): per-quarter energy normalization is the
+//!   exact reciprocal `1/E_q` (the fixed lane can only approximate it via
+//!   `invSqrtNorm2` squared) and the merge weights are the Q31 ACF window
+//!   table as exact fractions. The fixed lane's peak scaling, summation
+//!   headroom and `HLM_MIN_NRG` floor branch are representation range
+//!   guards with no float counterpart, so they do not exist here. The
+//!   estimator is therefore scale-free: the filter **decisions** are
+//!   invariant under an exact power-of-two rescale of the spectrum, which
+//!   is what lets the FPE path detect without a Q31 image and without an
+//!   `mdct_scale` operand.
 //! - The Schur/Levinson recurrence keeps the C **plus-sign** convention
 //!   (`k = -work/a`, `a += k*w`, `w += k*a`), which is self-consistent;
 //!   textbook minus signs would invert the filter. Float Schur on exact
@@ -665,6 +677,120 @@ fn merged_autocorr_fixed(spectrum_q31: &[i32], config: &TnsConfig) -> ([i64; 13]
     }
     (rxx1, rxx2)
 }
+
+/// `2^31` as `f64`: the scale of the committed Q31 ACF window taps. An exact
+/// power of two, so reading a tap as a fraction (`w/2^31`) is exact.
+const Q31_SCALE_F: f64 = 2_147_483_648.0;
+
+/// Energy-normalized autocorrelation of one quarter (`idx` range) at lags
+/// `1..=max_lag`, in the fraction domain (`|r[lag]| <= r[0] = 1`).
+///
+/// The fixed lane can only approximate the normalization factor `1/E_q`
+/// (`FDKaacEnc_AutoCorrNormFac` is `invSqrtNorm2` squared) and must
+/// saturate it at `2^28` for quarters below `HLM_MIN_NRG` to keep the Q31
+/// product in range; that floor is a representation constraint, so the
+/// float lane divides exactly and has no floor branch. A quarter with no
+/// representable energy contributes nothing, exactly as `rxx_q0 == 0`
+/// does in C (`aacenc_tns.cpp:696`).
+#[allow(clippy::needless_range_loop)]
+fn quarter_normalized(
+    spectrum: &[f64],
+    start: usize,
+    stop: usize,
+    max_lag: usize,
+) -> Option<[f64; 13]> {
+    let mut energy = 0.0f64;
+    for &x in spectrum.iter().take(stop).skip(start) {
+        energy += x * x;
+    }
+    // D-022 finite-value guard: a quarter without a positive finite energy
+    // cannot be normalized (silence, a spectrum that already overflowed
+    // upstream, or a NaN lane) and is skipped rather than propagated.
+    if !energy.is_finite() || energy <= 0.0 {
+        return None;
+    }
+    let inv = energy.recip();
+    if !inv.is_finite() {
+        return None;
+    }
+    let mut out = [0.0f64; 13];
+    out[0] = 1.0;
+    for lag in 1..=max_lag {
+        let mut acc = 0.0f64;
+        for i in start..stop.saturating_sub(lag) {
+            acc += spectrum[i] * spectrum[i + lag];
+        }
+        out[lag] = acc * inv;
+    }
+    Some(out)
+}
+
+/// Native `f64` mirror of `FDKaacEnc_MergedAutoCorrelation`
+/// (`aacenc_tns.cpp:619-752`), equal-quarters path, for the FPE lane.
+///
+/// Structurally identical to [`merged_autocorr_fixed`]: the same four
+/// quarters over `[start_line[LO], stop_line)`, quarter 1 alone forming
+/// `rxx1` (the LO filter, window taps indexed `3*lag` because the LC
+/// low-band lag grid is decimated by 3) and quarters 2-4 merged into
+/// `rxx2` (the HI filter). Only the arithmetic differs: the per-quarter
+/// normalization is the exact `1/E_q`, and the ACF window taps are the
+/// committed Q31 table read as exact fractions (`w/2^31`).
+///
+/// The estimator is scale-free — every `rxx[lag]` is a ratio of a
+/// quadratic form to the quarter energy — so it needs no peak scaling, no
+/// summation headroom and no `mdct_scale` operand, and the filter
+/// decisions are invariant under an exact power-of-two rescale of the
+/// spectrum (`tests/phase1_decoupling.rs`). Those three stages in C exist
+/// to keep the Q31 products representable; deleting them is the point of
+/// the increment, not a simplification of the estimator.
+fn merged_autocorr_f64(spectrum: &[f64], config: &TnsConfig) -> ([f64; 13], [f64; 13]) {
+    let max_order = config.max_order;
+    let idx0 = config.start_line[LO];
+    let idx4 = config.stop_line.min(spectrum.len());
+    let mut rxx1 = [0.0f64; 13];
+    let mut rxx2 = [0.0f64; 13];
+    if idx4 <= idx0 {
+        return (rxx1, rxx2);
+    }
+    // Equal quarters over [start_line[LO], stop_line); LC always takes this
+    // path (`acfSplit == -1`), exactly like the fixed mirror.
+    let n = idx4 - idx0;
+    let idx1 = idx0 + n / 4;
+    let idx2 = idx0 + n / 2;
+    let idx3 = idx0 + n * 3 / 4;
+    let lo_max_lag = (max_order + 3) / 3;
+    let q1 = quarter_normalized(spectrum, idx0, idx1, lo_max_lag);
+    let q2 = quarter_normalized(spectrum, idx1, idx2, max_order);
+    let q3 = quarter_normalized(spectrum, idx2, idx3, max_order);
+    let q4 = quarter_normalized(spectrum, idx3, idx4, max_order);
+    if let Some(r1) = q1 {
+        rxx1[0] = r1[0];
+        for lag in 1..=max_order {
+            if 3 * lag <= max_order + 3 {
+                let w = config.acf_window_q31[LO][3 * lag] as f64 / Q31_SCALE_F;
+                rxx1[lag] = r1[lag] * w;
+            }
+        }
+    }
+    // Upper three quarters merged. Each contributing quarter adds its
+    // normalized lag-0 term (1.0) to `rxx2[0]`, so the prediction gain
+    // `r0/a[0]` stays scale-free exactly as in the fixed lane.
+    let quarters = [q2, q3, q4];
+    let present = quarters.iter().flatten().count();
+    if present > 0 {
+        rxx2[0] = present as f64;
+        for lag in 1..=max_order {
+            let mut acc = 0.0f64;
+            for q in quarters.iter().flatten() {
+                acc += q[lag];
+            }
+            let w = config.acf_window_q31[HI][lag] as f64 / Q31_SCALE_F;
+            rxx2[lag] = acc * w;
+        }
+    }
+    (rxx1, rxx2)
+}
+
 fn analyze_filter(
     rxx: &[f64; 13],
     config: &TnsConfig,
@@ -732,75 +858,52 @@ pub fn detect(
     detect_from_q31_image(state, info, config, spectrum_q31, window, short, sfb_cnt);
 }
 
-/// TNS detect on the **physical f64 spectrum** (float-lane entry point,
+/// TNS detect on the **physical f64 spectrum** (FPE lane entry point,
 /// `aacenc_tns.cpp:766-944`).
 ///
-/// The FPE path has no Q31 shadow spectrum: this images the LPC band range
-/// `[start_line[LO], stop_line)` of the f64 window into caller scratch once
-/// per window (`round(v·2^(31−m))`, the stored ints the frontend will
-/// quantize) and then runs the unchanged exact detect body
-/// ([`detect_from_q31_image`]).
+/// **Phase 2 (P2.4).** The autocorrelation and the Levinson-Durbin (Schur)
+/// recurrence run in native `f64` ([`merged_autocorr_f64`] →
+/// [`analyze_filter`]) directly on the physical spectrum. The former Q31
+/// imaging pass — `round(v·2^(31−m))` into the `FpeScratch::tns_q` buffer
+/// followed by the fixed-point merge — is deleted together with its buffer
+/// and its `mdct_scale` operand: `FDKaacEnc_MergedAutoCorrelation`'s peak
+/// scaling, summation headroom and inverse-sqrt normalization are
+/// representability guards for Q31 products, and what remains is a ratio of
+/// quadratic forms to the quarter energy, i.e. scale-free.
 ///
-/// Imaging is **not** a value-lane mirror: `FDKaacEnc_MergedAutoCorrelation`
-/// is magnitude-dependent fixed-point arithmetic (per-quarter peak scaling,
-/// summation headroom, inverse-sqrt normalization, `−2` merge weights) with
-/// no float equivalent, so the stored-domain input is part of the algorithm
-/// (`docs/fpe/03` §4.4). Consequences: filter orders, quantized coefficient
-/// indices and the `threshOn` decision are identical to the Q31 engine's,
-/// and only the Schur stage is float (as it already was).
-///
-/// `mdct_scale` is the **current** block exponent, so the image is the one
-/// the frontend hands to the quantizer. **Phase 2 (P2.2):** the former
-/// second `rescale_shift` operand (the deleted `finalShift`) is gone; the
-/// exponent the FPE lane carries already *is* the normalized one
-/// (`fpe::energy::peak_exponent`), so no separate shift is folded in.
-///
-/// `q_scratch` is a reusable buffer (the FPE scratch's `tns_q`); it is sized
-/// to `stop_line` and only `[start_line[LO], stop_line)` is written — the
-/// merge never reads outside that range.
-#[allow(clippy::too_many_arguments)]
+/// The filter **decisions** are therefore no longer required to equal the
+/// Q31 engine's. That divergence is the one
+/// `Phase2-float-boundary-decision-2026-12-08.md` §6 records as P2.4's and
+/// §9 assigns to this increment; the decision body itself
+/// ([`detect_decisions`]) is shared with the Q31 lane, so `active`,
+/// `num_filters`, `merged`, the geometry and the activation thresholds are
+/// the same law in both lanes and only the estimator input differs.
 pub fn detect_f64(
     state: &mut TnsChannel,
     info: &mut TnsChannel,
     config: &TnsConfig,
     spectrum: &[f64],
-    mdct_scale: i32,
     window: usize,
     short: bool,
     sfb_cnt: usize,
-    q_scratch: &mut Vec<i32>,
 ) {
-    if config.active && config.max_order != 0 {
-        let lo = config.start_line[LO];
-        let stop = config.stop_line.min(spectrum.len());
-        // Only `[start_line[LO], stop_line)` is ever read by the merge, so the
-        // scratch is sized once (its capacity is reused across windows and
-        // frames) and the untouched prefix is never rewritten.
-        if q_scratch.len() < stop {
-            q_scratch.resize(stop, 0);
-        }
-        let factor = 2f64.powi(31 - mdct_scale);
-        for (dst, &src) in q_scratch[..stop].iter_mut().zip(&spectrum[..stop]).skip(lo) {
-            // `round` half-away-from-zero as `trunc(x ± ½)`: identical in this
-            // domain (|x| ≤ 2^31, so the bias is exact) and avoids the
-            // out-of-line `f64::round`.
-            let x = src * factor;
-            *dst = (if x >= 0.0 { x + 0.5 } else { x - 0.5 }) as i32;
-        }
+    if !begin_detect(state, info, config, window) {
+        return;
     }
-    detect_from_q31_image(state, info, config, q_scratch, window, short, sfb_cnt);
+    let (rxx1, rxx2) = merged_autocorr_f64(spectrum, config);
+    detect_decisions(state, info, config, &rxx1, &rxx2, window, short, sfb_cnt);
 }
 
-/// Shared detect body: the Q31 stored-domain spectrum in, decisions out.
-fn detect_from_q31_image(
+/// Reset the detect outputs for `window` (`TnsDetect`,
+/// `aacenc_tns.cpp:766-790`). Returns whether the estimator should run
+/// (`config.active` with a non-zero order); both lanes clear identically
+/// before that test, so an inactive configuration still clears the window.
+fn begin_detect(
     state: &mut TnsChannel,
     info: &mut TnsChannel,
     config: &TnsConfig,
-    spectrum_q31: &[i32],
     window: usize,
-    short: bool,
-    sfb_cnt: usize,
-) {
+) -> bool {
     info.num_filters[window] = 0;
     info.coef_res[window] = config.coef_res;
     // C zeroes maxOrder entries (not the full 12); the tail keeps stale
@@ -815,10 +918,22 @@ fn detect_from_q31_image(
     state.active[window] = [false, false];
     state.gain[window] = [1000, 1000];
     state.merged = false;
-    if !config.active || config.max_order == 0 {
+    config.active && config.max_order != 0
+}
+
+/// Q31 detect body: the stored-domain spectrum in, decisions out.
+fn detect_from_q31_image(
+    state: &mut TnsChannel,
+    info: &mut TnsChannel,
+    config: &TnsConfig,
+    spectrum_q31: &[i32],
+    window: usize,
+    short: bool,
+    sfb_cnt: usize,
+) {
+    if !begin_detect(state, info, config, window) {
         return;
     }
-
     let (rxx1_q31, rxx2_q31) = merged_autocorr_fixed(spectrum_q31, config);
     // Exact i32->f64 (53-bit mantissa) then /2^31 (exact power of two):
     // the float Schur sees C's fractions bit-faithfully.
@@ -828,9 +943,27 @@ fn detect_from_q31_image(
         rxx1[i] = rxx1_q31[i] as f64 / 2_147_483_648.0;
         rxx2[i] = rxx2_q31[i] as f64 / 2_147_483_648.0;
     }
+    detect_decisions(state, info, config, &rxx1, &rxx2, window, short, sfb_cnt);
+}
+
+/// Shared detect body (`aacenc_tns.cpp:792-944`): the two merged
+/// autocorrelation vectors in, decisions out. Both lanes use it, so the
+/// activation thresholds, the LO/HI geometry and the merge rule are one
+/// implementation.
+#[allow(clippy::too_many_arguments)]
+fn detect_decisions(
+    state: &mut TnsChannel,
+    info: &mut TnsChannel,
+    config: &TnsConfig,
+    rxx1: &[f64; 13],
+    rxx2: &[f64; 13],
+    window: usize,
+    short: bool,
+    sfb_cnt: usize,
+) {
     // HI filter. Order/length/direction are assigned unconditionally
     // (aacenc_tns.cpp:828-846), even when the filter stays inactive.
-    let (idx_hi, order_hi, sum_hi, gain_hi) = analyze_filter(&rxx2, config, HI);
+    let (idx_hi, order_hi, sum_hi, gain_hi) = analyze_filter(rxx2, config, HI);
     info.coef[window][HI][..config.limit_order[HI]]
         .copy_from_slice(&idx_hi[..config.limit_order[HI]]);
     info.direction[window][HI] = 0;
@@ -842,7 +975,7 @@ fn detect_from_q31_image(
         info.num_filters[window] += 1;
         // LO filter, long windows only.
         if !short {
-            let (idx_lo, order_lo, sum_lo, gain_lo) = analyze_filter(&rxx1, config, LO);
+            let (idx_lo, order_lo, sum_lo, gain_lo) = analyze_filter(rxx1, config, LO);
             info.coef[window][LO][..config.limit_order[LO]]
                 .copy_from_slice(&idx_lo[..config.limit_order[LO]]);
             info.direction[window][LO] = 0;

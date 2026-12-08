@@ -712,15 +712,34 @@ fn fpe_gain_tolerance(want: i32) -> i64 {
 /// pruned). The FPE side's new order/coefficients are deliberately **not**
 /// pinned — OD-35 pin approval belongs to P2.5 (§7 rules 1/3) and the
 /// evidence report carries the recorded before/after values.
+///
+/// **Phase 2 (P2.4) extension.** P2.4 replaces the FPE lane's imaging pass
+/// with the native `f64` merged autocorrelation, so the two arms no longer
+/// share an estimator input at all: the class of frames where a filter
+/// decision can flip widens from "the image resolution moved the estimate"
+/// (P2.2) to "a different estimator" (P2.4). The materials added below are
+/// the ones measured to diverge with the new estimator and are added for the
+/// same reason as the original twelve; everything else still has to agree
+/// exactly, frame by frame and channel by channel. §6 of
+/// `Phase2-float-boundary-decision-2026-12-08.md` records this lane as the
+/// one P2.4 owns, and it explicitly does not pre-empt the pin re-record.
 pub(super) const KNOWN_P22_TNS_DIVERGENCE_MATERIALS: &[&str] = &[
     "click-mono",
+    "fpe-mixed-pair-stereo",
     "fpe-near-silence-ramp-stereo",
     "fpe-pow2-boundary-stereo",
     "multitone-stereo",
     "music-stereo",
+    "onset-stereo",
+    "onset-stereo-44100",
+    "probe-centred-48k",
     "probe-narrow-48k",
+    "probe-outphase-48k",
+    "probe-panned-44100",
+    "probe-panned-48k",
     "probe-quiet-48k",
     "sine-stereo",
+    "sine-stereo-44100",
     "speech-clean-stereo",
     "speech-pauses-stereo",
     "stepdown-stereo",
@@ -1040,6 +1059,14 @@ struct DiffStream {
     repr_seen: Vec<(i32, i32, i32)>,
     /// Frames whose TNS detect decision diverged (the recorded P2.2 census).
     tns_diverged_frames: usize,
+    /// The frame indices behind [`Self::tns_diverged_frames`], so a suite can
+    /// assert *which* frame's value rows were displaced (OD-36 re-record of the
+    /// probe envelope: the rows a probe test pinned are absent because that
+    /// frame is TNS-divergent, not because coverage silently shrank).
+    tns_diverged_at: Vec<u32>,
+    /// Frame indices whose PCM-floor shift clamp straddled the two arms'
+    /// exponents (the second `diverged` cause, `step_inputs`).
+    floor_straddle_at: Vec<u32>,
     /// Frames whose PCM-floor shift clamp straddled the two arms' exponents.
     floor_straddle_frames: usize,
     /// Frames whose MS-Ld lane was not cross-arm comparable (exponents differ).
@@ -1114,6 +1141,8 @@ impl DiffStream {
             stale_ms_reads: 0,
             repr_seen: Vec::new(),
             tns_diverged_frames: 0,
+            tns_diverged_at: Vec::new(),
+            floor_straddle_at: Vec::new(),
             floor_straddle_frames: 0,
             ms_ld_not_comparable_frames: 0,
             last_delta: [0; 2],
@@ -1337,6 +1366,7 @@ impl DiffStream {
         let floor_straddle = ((2 * q_m + 16) > 31) != ((2 * f_m + 16) > 31);
         if floor_straddle {
             self.floor_straddle_frames += 1;
+            self.floor_straddle_at.push(self.frames_compared as u32);
         }
         let tns_diverged = (0..self.channels)
             .any(|ch| !tns_decision_eq(self.q31[ch].tns_info(), self.fpe[ch].tns_info()));
@@ -1349,6 +1379,7 @@ impl DiffStream {
             );
             note_p22_divergence_seen(&self.name);
             self.tns_diverged_frames += 1;
+            self.tns_diverged_at.push(self.frames_compared as u32);
         }
         let diverged = floor_straddle || tns_diverged;
         // M8 H-1 (OD-22): the float MS kernel must have run once per stereo
