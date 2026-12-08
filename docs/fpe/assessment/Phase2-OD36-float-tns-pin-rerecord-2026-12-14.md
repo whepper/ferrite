@@ -1,7 +1,7 @@
 # OD-36 — Phase 2 P2.4 (native float TNS autocorrelation and detection) FPE pin re-record
 
 **Date:** 2026-12-14
-**Lifecycle:** **OWNER DECIDED (OD-36) — DISPOSITION EXECUTED (one item outstanding on macOS, §9)**
+**Lifecycle:** **OWNER DECIDED (OD-36) — DISPOSITION EXECUTED (the §9 macOS-aarch64 item was recorded under [OD-37](Phase2-OD37-macos-aarch64-canonical-pin-record-2026-12-15.md), 2026-12-15)**
 **Authority:** explicit owner statement in the project conversation —
 
 > "Go — **OD-36 approved.**"
@@ -169,6 +169,12 @@ change to any `q_len`/`q_hash` literal (only prose mentions them), and the gate'
 Ten `f_len` literals move; twelve `f_hash` literals move and are **pending on macOS-aarch64** (§9) because the FPE
 ADTS content is architecture-sensitive. `silence-stereo` is the all-zero shortcut and is untouched. The Q31 half of
 the same table is unchanged on all 15 rows.
+
+**OD-37 (2026-12-15) correction — count.** The macOS-aarch64 baseline measurement identifies **eleven** moved
+`f_hash` values, not twelve; the sentence above is retained verbatim as the original OD-36 wording. Four materials
+already matched the macOS-aarch64 baseline and were not re-recorded: `tonal-noise-stereo`, `quiet-sine-stereo`,
+`silence-stereo`, `probe-quiet-48k`. No twelfth hash was manufactured and no matching pin was altered to agree with
+the earlier count. See [OD-37](Phase2-OD37-macos-aarch64-canonical-pin-record-2026-12-15.md) §4.
 
 ## 5. Measured bitrate movement (FPE arm; the `r21b_p0b` corpus, 381 frames)
 
@@ -406,12 +412,15 @@ every `f_hash` assert are gated on `cfg!(all(target_os = "macos", target_arch = 
 integer-only canonical rows, but the underlying findings are LSB-sensitive and the repository documents the FPE
 encoder's least-significant decisions as **not** a portable cross-architecture bit pattern — so neither the 4 449-row
 digest nor the twelve moved `f_hash` values can be derived on the Linux sandbox used for this re-record.
+*(OD-37 (2026-12-15) correction: **eleven** moved `f_hash` values.)*
 
 - The **OD-31 value `0x0e7f_c9b9_6bae_ff78` is retained unchanged** in both digest asserts, with a dated
   `OD-36 (2026-12-14) PENDING RE-RECORD ON macOS-aarch64` comment naming this record. It describes the 3 137-row
   population and therefore **cannot match on macOS either** until it is re-recorded there — the macOS gate fails
   closed on this one pin, deliberately.
 - The twelve moved `f_hash` literals are the **OD-35 values**, likewise with a dated pending note, so a macOS run
+  *(OD-37 (2026-12-15) correction: **eleven** moved literals; `tonal-noise-stereo`, `quiet-sine-stereo`,
+  `silence-stereo` and `probe-quiet-48k` already matched the macOS-aarch64 baseline.)*
   reproduces the exact paste list rather than a silent mismatch.
 - Linux x86-64 observed digest, recorded for cross-check only: **`0x4a75_9b85_b5ff_74a6`** (4 449 rows). The OD-35
   Linux cross-check was `0x2a89_4bfe_d24b_fbd6` (4 439 rows).
@@ -423,8 +432,23 @@ digest nor the twelve moved `f_hash` values can be derived on the Linux sandbox 
   ```
 
   Read `R21B-CANONICAL-DIGEST rows=4449 fnv1a64=0x…` and `R21B-EVIDENCE-DIGEST rows=4449 fnv1a64=0x…` (both must
-  agree), paste that value into both digest asserts, paste the twelve `R21B-BASELINE … f_len=… f_hash=…` values
+  agree), paste that value into both digest asserts, paste the twelve (OD-37 (2026-12-15) correction: **eleven**)
+  `R21B-BASELINE … f_len=… f_hash=…` values
   into the `f_hash` literals, and update this section.
+
+**OD-37 (2026-12-15) — THIS ITEM IS NOW RECORDED.** The macOS-aarch64 canonical evidence digest and the moved
+`f_hash` literals were measured on the reference platform and pinned in `rust/src/aac_enc/fpe/tests/is_ms.rs` under
+[OD-37](Phase2-OD37-macos-aarch64-canonical-pin-record-2026-12-15.md):
+
+- Canonical evidence digest: OD-31 `0x0e7f_c9b9_6bae_ff78` (3137 rows) → **`0x4a75_9b85_b5ff_74a6`** (4449 rows).
+  `R21B-CANONICAL-DIGEST` and `R21B-EVIDENCE-DIGEST` report the same value, so both digest asserts carry it.
+- Moved `f_hash` literals: **eleven** (the count is corrected under OD-37; the OD-36 wording above is retained
+  verbatim). Every superseded OD-35 value is retained verbatim in a dated `OD-37` comment beside its replacement.
+- **Observation, flagged for owner disposition:** the measured macOS-aarch64 digest is byte-identical to the Linux
+  x86-64 cross-check recorded above for the same 4449-row population, while the eleven moved FPE ADTS `f_hash`
+  values do differ from their Linux-recorded literals. OD-37 records the observation only: it asserts no mechanism
+  and makes no portability claim. The Linux cross-check values above are unchanged.
+- Every Q31 `q_len`/`q_hash` literal is unchanged and re-verified: 15/15 identical to the pins above.
 
 ## 10. Validation (this tree)
 

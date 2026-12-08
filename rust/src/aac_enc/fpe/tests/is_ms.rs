@@ -3999,16 +3999,19 @@ mod gate_tests {
         //   probe-narrow-48k 1306/0xdc8be7c7b088574b,
         //   probe-quiet-48k 1048/0x9c48f3f262aafa47,
         //   probe-panned-44100 730/0x414a3c154445cc7b.
-        // OD-36 PENDING RE-RECORD ON macOS-aarch64 (same status as the
-        // canonical digest below): the `f_hash` literals are the OD-35 values
-        // because the FPE ADTS content is architecture-sensitive and cannot be
-        // derived on the Linux sandbox used for this re-record. The hash
-        // assertions are macOS-gated, so this branch's CI does not see them.
-        // On the reference platform:
+        // OD-37 (2026-12-15) macOS-aarch64 RECORDED: the `f_hash` literals
+        // below are the values measured on the reference platform (macOS
+        // aarch64), replacing the OD-35 values that the OD-36 pending note
+        // carried here. Eleven of the fifteen literals moved; each superseded
+        // value is retained verbatim in the dated OD-37 comment beside its
+        // replacement. The four matching materials (`tonal-noise-stereo`,
+        // `quiet-sine-stereo`, `silence-stereo`, `probe-quiet-48k`) were
+        // already correct here and are not re-recorded. OD-36 §4.3/§9 said
+        // twelve moved; the measured count is eleven (OD-37 correction). No
+        // `f_len`, `q_len` or `q_hash` literal is changed. Regenerate with:
         //   cd rust && cargo test --locked --lib \
         //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-        // and paste the 12 changed `f_hash` values from the
-        // `R21B-BASELINE ... f_len=... f_hash=...` rows.
+        // and read the `R21B-BASELINE ... f_len=... f_hash=...` rows.
             (
                 "sine-stereo",
                 48000,
@@ -4016,7 +4019,9 @@ mod gate_tests {
                 3147,
                 0x8921_b76c_2eb4_297e,
                 3209,
-                0x6213_4709_3ba5_e7a4,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x6213_4709_3ba5_e7a4
+                0x2ad1_d9f8_abf8_f956,
             ),
             (
                 "onset-stereo",
@@ -4025,7 +4030,9 @@ mod gate_tests {
                 2359,
                 0x2a6c_a107_a2f0_ba5d,
                 2471,
-                0x1632_ff42_feab_f1d7,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x1632_ff42_feab_f1d7
+                0x5702_bfff_fd17_9e6c,
             ),
             (
                 "stepdown-stereo",
@@ -4034,7 +4041,9 @@ mod gate_tests {
                 2236,
                 0xc5e3_cf81_d7c9_051d,
                 2323,
-                0x8880_54c9_9cab_b471,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x8880_54c9_9cab_b471
+                0x853a_e46a_48cd_c10b,
             ),
             (
                 "multitone-stereo",
@@ -4043,7 +4052,9 @@ mod gate_tests {
                 2846,
                 0x12b8_5b86_7b81_65e4,
                 2475,
-                0x46bb_8968_8eec_c77b,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x46bb_8968_8eec_c77b
+                0x1b57_41b3_6e58_b7a0,
             ),
             (
                 "tonal-noise-stereo",
@@ -4070,7 +4081,9 @@ mod gate_tests {
                 1968,
                 0x3719_4169_f53b_1234,
                 1698,
-                0x571f_961d_e5a2_af43,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x571f_961d_e5a2_af43
+                0x5a3e_ee02_d2cb_cd56,
             ),
             (
                 "onset-stereo-44100",
@@ -4079,7 +4092,9 @@ mod gate_tests {
                 1220,
                 0x66dc_3820_6189_19ee,
                 1116,
-                0x7125_aae4_60fa_74ab,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x7125_aae4_60fa_74ab
+                0xc302_064b_5bde_84b1,
             ),
             (
                 "silence-stereo",
@@ -4097,7 +4112,9 @@ mod gate_tests {
                 686,
                 0xc032_917a_b7b3_ad8f,
                 730,
-                0x9d50_76d1_6f5b_b296,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x9d50_76d1_6f5b_b296
+                0xc16a_9204_c8a0_3998,
             ),
             (
                 "probe-outphase-48k",
@@ -4106,7 +4123,9 @@ mod gate_tests {
                 672,
                 0xa727_d13c_20dc_a705,
                 719,
-                0x8566_d213_4132_d92a,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x8566_d213_4132_d92a
+                0x0f1d_75f4_c3b1_fe50,
             ),
             (
                 "probe-centred-48k",
@@ -4115,7 +4134,9 @@ mod gate_tests {
                 667,
                 0x14d0_9c29_47d2_6449,
                 678,
-                0x9705_b2b2_906a_e09f,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x9705_b2b2_906a_e09f
+                0x7918_2141_12e0_5180,
             ),
             (
                 "probe-narrow-48k",
@@ -4124,7 +4145,9 @@ mod gate_tests {
                 1336,
                 0xf9f5_6aed_5d54_7f12,
                 1346,
-                0xdc8b_e7c7_b088_574b,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0xdc8b_e7c7_b088_574b
+                0x1aea_f116_0bd5_9fe8,
             ),
             (
                 "probe-quiet-48k",
@@ -4142,7 +4165,9 @@ mod gate_tests {
                 717,
                 0xb809_7967_e420_9627,
                 716,
-                0x414a_3c15_4445_cc7b,
+                // OD-37 (2026-12-15) macOS-aarch64 recorded; OD-35 value retained verbatim:
+                //   0x414a_3c15_4445_cc7b
+                0x905d_90ea_8555_8c60,
             ),
         ];
         let total_frames: usize = rows.iter().map(|r| r.frames as usize).sum();
@@ -4203,37 +4228,24 @@ mod gate_tests {
         // P2.4 native `f64` TNS estimator (OD-35 value retained above).
         assert_eq!(canon.len(), 4449, "evidence population");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            // OD-34 (2026-12-10) PENDING RE-RECORD ON macOS-aarch64: the
-            // canonical evidence digest is a hash over integer-only canonical
-            // rows, but the underlying FPE findings are LSB-sensitive and not
-            // portable, so the 3135-row value CANNOT be derived on the Linux
-            // sandbox used for this re-record. The OD-31 value below is
-            // retained unchanged and still describes the 3137-row population.
-            // OD-35 (2026-12-13) SAME PENDING STATUS: the population is now
-            // 4439 rows, and the pinned literal below still describes the
-            // 3137-row population, so it cannot match on macOS either until it
-            // is re-recorded there. On the reference platform (macOS aarch64):
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-            // OD-36 (2026-12-14) SAME PENDING STATUS: the population is now
-            // 4449 rows (P2.4 native `f64` TNS estimator), and the pinned
-            // literal below still describes the 3137-row population, so it
-            // cannot match on macOS either until it is re-recorded there. On
-            // the reference platform (macOS aarch64):
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-            // and read `R21B-CANONICAL-DIGEST rows=4449 fnv1a64=0x...` /
-            // `R21B-EVIDENCE-DIGEST rows=4449 fnv1a64=0x...` (both sites must
-            // agree), then paste the value here and in the sibling test.
+            // OD-37 (2026-12-15) macOS-aarch64 RECORDED: the digest below is
+            // the value this platform reports for the 4449-row population,
+            // measured here rather than derived on Linux, and reproduced across
+            // two independent local runs. Superseded values retained verbatim:
+            //   0x0e7f_c9b9_6bae_ff78 (OD-31, 3137 rows; carried unchanged
+            //     through the OD-34/OD-35/OD-36 pending notes)
+            //   0x0544_1ee2_9087_55aa (pre-float, 30 rows)
+            // OD-37 observation, flagged for owner disposition: the measured
+            // macOS-aarch64 value is byte-identical to the Linux x86-64
+            // cross-check recorded for this same 4449-row population in OD-36
+            // §9, while the eleven moved FPE ADTS `f_hash` values do differ
+            // from their Linux-recorded literals. OD-37 records the observation
+            // only: it asserts no mechanism and makes no portability claim.
             // Linux x86-64 observed: canonical 0x4a75_9b85_b5ff_74a6
             // (4449 rows, OD-36); the OD-35 Linux cross-check was
             // 0x2a89_4bfe_d24b_fbd6 (4439 rows), the OD-34 cross-check
             // 0x11ee_129c_f9dd_ab2a (3135 rows).
-            assert_eq!(digest, 0x0e7f_c9b9_6bae_ff78, "canonical evidence digest");
+            assert_eq!(digest, 0x4a75_9b85_b5ff_74a6, "canonical evidence digest");
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
         }
@@ -4266,11 +4278,11 @@ mod gate_tests {
         // prints one `R21B-CANONICAL <unique-id>` header plus the full
         // multi-line canonical row per finding in deterministic sorted order.
         // The test re-hashes the rows with the same procedure as
-        // `r21b_p0b_byte_baseline_is_pinned` and pins the existing digest
-        // baseline re-recorded OD-31 (2026-12-07) to `0x0e7f_c9b9_6bae_ff78`
-        // (3137 canonical rows; the pre-float baseline
-        // `0x0544_1ee2_9087_55aa` with 30 rows is retained here verbatim as
-        // the historical value). No decision,
+        // `r21b_p0b_byte_baseline_is_pinned` and pins `0x4a75_9b85_b5ff_74a6`
+        // for the 4449-row population, recorded on macOS-aarch64 under OD-37
+        // (2026-12-15). Retained history: the OD-31 value `0x0e7f_c9b9_6bae_ff78`
+        // (3137 rows) and the pre-float baseline `0x0544_1ee2_9087_55aa` with
+        // 30 rows, both kept verbatim beside the assert below. No decision,
         // bound, envelope, routing, or numerical behaviour is changed.
         let c = corpus();
         // OD-31 re-record (2026-12-07): pre-float pin 30 (old value retained);
@@ -4315,35 +4327,21 @@ mod gate_tests {
             // 3137-row population asserted above. Re-recorded to the value
             // printed by this test; old value retained verbatim:
             //   0x0544_1ee2_9087_55aa (30 rows, pre-float baseline)
-            // OD-34 (2026-12-10) PENDING RE-RECORD ON macOS-aarch64: the
-            // canonical evidence digest is a hash over integer-only canonical
-            // rows, but the underlying FPE findings are LSB-sensitive and not
-            // portable, so the 3135-row value CANNOT be derived on the Linux
-            // sandbox used for this re-record. The OD-31 value below is
-            // retained unchanged and still describes the 3137-row population.
-            // To update it, on the reference platform (macOS aarch64) run:
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-            // OD-35 (2026-12-13) and OD-36 (2026-12-14) SAME PENDING STATUS:
-            // the population is now 4449 rows, and the pinned literal below
-            // still describes the 3137-row population, so it cannot match on
-            // macOS either until it is re-recorded there. On the reference
-            // platform (macOS aarch64):
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_canonical_evidence_is_emitted -- --nocapture
-            //   cd rust && cargo test --locked --lib \
-            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-            // and read `R21B-CANONICAL-DIGEST rows=4449 fnv1a64=0x...` /
-            // `R21B-EVIDENCE-DIGEST rows=4449 fnv1a64=0x...` (both sites must
-            // agree), then paste the value here and in the sibling test.
+            // OD-37 (2026-12-15) macOS-aarch64 RECORDED: same measured value as
+            // the sibling `r21b_p0b_byte_baseline_is_pinned`; both sites agree.
+            // Superseded OD-31 value retained verbatim:
+            //   0x0e7f_c9b9_6bae_ff78 (3137 rows)
+            // OD-37 observation, flagged for owner disposition: the value below
+            // is byte-identical to the Linux x86-64 cross-check recorded for
+            // this same 4449-row population in OD-36 §9. OD-37 records the
+            // observation only; it asserts no mechanism and makes no
+            // portability claim.
             // Linux observed value for cross-check: 0x4a75_9b85_b5ff_74a6
             // (4449 rows, OD-36); OD-35 0x2a89_4bfe_d24b_fbd6 (4439 rows);
             // OD-34 0x11ee_129c_f9dd_ab2a (3135 rows).
             assert_eq!(
-                digest, 0x0e7f_c9b9_6bae_ff78,
-                "canonical evidence digest (OD-31 re-record; OD-34 re-record pending on macOS)"
+                digest, 0x4a75_9b85_b5ff_74a6,
+                "canonical evidence digest (OD-31 re-record; OD-37 macOS-aarch64 record)"
             );
         } else {
             eprintln!("canonical evidence digest not enforced on this target: {digest:#018x}");
