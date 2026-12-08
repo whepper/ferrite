@@ -141,6 +141,12 @@ const SFM_RANGE_NATS: f64 = SFM_RANGE_DB * std::f64::consts::LN_10 / 10.0;
 /// Per-line power floor, relative to the band mean (`2^-40` ≈ −120 dB), so a
 /// zero line cannot send the geometric mean to `-inf`.
 const LINE_FLOOR_REL: f64 = 9.094_947_017_728_e-13;
+/// Lines in one short window (`FRAME_LENGTH / 8`). A window spectrum this long
+/// is a short block; the long layout is `1024` lines at every sample rate. Used
+/// only by the test-only narrow-band probe below to label a window's layout
+/// without threading a block-kind flag through the kernel.
+#[cfg(test)]
+const SHORT_WINDOW_LINES: usize = 128;
 
 /// Spectral-flatness tonality for one window, one entry per active band.
 ///
@@ -156,37 +162,265 @@ pub(crate) fn sfm_tonality_into(spec: &[f64], offsets: &[u16], active: usize, ta
         offsets.len() > active,
         "tonality: offsets must cover active + 1"
     );
+    #[cfg(test)]
+    let spec_is_short = spec.len() == SHORT_WINDOW_LINES;
     for (b, out) in tau.iter_mut().enumerate().take(active) {
         let lo = offsets[b] as usize;
         let hi = offsets[b + 1] as usize;
         let n = hi.saturating_sub(lo);
-        // A single line has no flatness, and a short band gives the measure no
-        // usable dynamic range: leave the flat ratio alone.
-        if n < 2 || hi > spec.len() {
-            *out = 0.0;
-            continue;
+        let value = 'band: {
+            // A single line has no flatness, and a short band gives the measure
+            // no usable dynamic range: leave the flat ratio alone.
+            if n < 2 || hi > spec.len() {
+                break 'band 0.0;
+            }
+            let lines = &spec[lo..hi];
+            let mut sum = 0.0f64;
+            for &x in lines {
+                sum += x * x;
+            }
+            let mean = sum / n as f64;
+            if !(mean > 0.0) || !mean.is_finite() {
+                break 'band 0.0;
+            }
+            let floor = mean * LINE_FLOOR_REL;
+            let mut ln_sum = 0.0f64;
+            for &x in lines {
+                ln_sum += (x * x).max(floor).ln();
+            }
+            let ln_mean = mean.ln();
+            let ln_geo = ln_sum / n as f64;
+            // `ln_mean >= ln_geo` by AM-GM; the clamp absorbs the rounding slack
+            // at the flat end instead of producing a tiny negative.
+            let flatness = ((ln_mean - ln_geo) / SFM_RANGE_NATS).clamp(0.0, 1.0);
+            if flatness.is_finite() {
+                flatness
+            } else {
+                0.0
+            }
+        };
+        // Characterization-only narrow-band accounting and candidate rules
+        // (report-only probe, `cfg(test)`; production takes neither).
+        #[cfg(test)]
+        let value = sfm_probe::apply_and_record(spec_is_short, n, value);
+        *out = value;
+    }
+    #[cfg(test)]
+    sfm_probe::record_window(spec_is_short);
+}
+
+/// **Characterization-only probe (P3.1 narrow-band SFM matrix, report-only,
+/// never a gate).**
+///
+/// The narrow-band matrix needs "how often does a short window present a band of
+/// `n` lines, what SFM did that band read, and what would a candidate rule have
+/// done to it" per encode. Reproducing the measurement outside the encoder
+/// would characterize a re-implementation, not the shipped chain, so both the
+/// accounting and the candidate rules hook the one site that computes the value
+/// ([`sfm_tonality_into`]) and are compiled only under `cfg(test)`.
+///
+/// Thread-local for the same reason as `thresholds::ath_probe`: the test binary
+/// drives tests on parallel threads, and only the thread that called [`start`]
+/// may accumulate. Production never reaches this module, so the default path
+/// computes exactly the value it computed before the probe existed.
+#[cfg(test)]
+pub(crate) mod sfm_probe {
+    use std::cell::RefCell;
+
+    /// Band-width histogram bound (index `n`, capped at `16`; the widest short
+    /// band in the shipped tables is `36`).
+    pub(crate) const WIDTH_BUCKETS: usize = 17;
+    /// Tonality histogram resolution (`0.1` wide).
+    pub(crate) const TAU_BUCKETS: usize = 10;
+    /// Band classes: `n <= 2`, `n == 3`, `n == 4`, `n >= 5`.
+    pub(crate) const CLASSES: usize = 4;
+    /// Window-layout groups: short, long.
+    const GROUPS: usize = 2;
+
+    /// The `tau` that maps to **unity gain** under the shipped law: the
+    /// `TonalityParams` defaults solve `K(tau) = tau*14.5 + (1-tau)*5.5 = 8.0`
+    /// at `tau = 2.5/9`, i.e. `10^(0/10) = 1`. This matters for every candidate
+    /// rule that "skips" a band: `tau = 0` is the **noise end of the scale**, so
+    /// it relaxes the threshold by `+2.5 dB` rather than leaving it alone.
+    pub(crate) const NEUTRAL_TAU: f64 = 2.5 / 9.0;
+
+    /// Candidate narrow-band rule under characterization. Every variant is a
+    /// pure `(is_short, n, tau) -> tau` map, so an arm is a measurement of the
+    /// shipped chain with one stated rule substituted, not a re-implementation.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) enum Policy {
+        /// The shipped law: every band with `n >= 2` is measured.
+        Shipped,
+        /// Bands of `<= k` lines report [`NEUTRAL_TAU`] (exactly unity gain).
+        NeutralLe(usize),
+        /// Bands of `<= k` lines report `tau = 0`, the noise end of the scale
+        /// (`+2.5 dB` looser). This is what a naive `if width <= k { tau = 0 }`
+        /// rule does, measured so the distinction is not left as a claim.
+        ZeroLe(usize),
+        /// Short-window tonality scaled by `w` (`0 <= w <= 1`); long untouched.
+        DampShort(f64),
+        /// Short-window tonality capped at `t`; long untouched.
+        CapShort(f64),
+    }
+
+    /// Accumulated SFM evidence for one window layout (short or long).
+    #[derive(Clone, Copy)]
+    pub(crate) struct Group {
+        pub(crate) short: bool,
+        /// Windows observed (long frames contribute 1, short frames 8).
+        pub(crate) windows: u64,
+        /// Band-windows observed, i.e. the denominator of the hit rates.
+        pub(crate) band_windows: u64,
+        /// `width_hist[n]` for `n` in `0..=16`; index `0` is never used.
+        pub(crate) width_hist: [u64; WIDTH_BUCKETS],
+        pub(crate) class_band_windows: [u64; CLASSES],
+        /// Summed computed (pre-rule) tonality per class.
+        pub(crate) class_raw_tau_sum: [f64; CLASSES],
+        /// Summed tonality the threshold lane actually consumed per class.
+        pub(crate) class_eff_tau_sum: [f64; CLASSES],
+        pub(crate) class_raw_tau_max: [f64; CLASSES],
+        /// `class_hist_raw[c][i]` counts `i/10 <= tau < (i+1)/10`.
+        pub(crate) class_hist_raw: [[u64; TAU_BUCKETS]; CLASSES],
+        pub(crate) class_hist_eff: [[u64; TAU_BUCKETS]; CLASSES],
+        /// Class bands whose computed tonality saturates the tonal end.
+        pub(crate) class_raw_ge_090: [u64; CLASSES],
+    }
+
+    const EMPTY_GROUP: Group = Group {
+        short: false,
+        windows: 0,
+        band_windows: 0,
+        width_hist: [0; WIDTH_BUCKETS],
+        class_band_windows: [0; CLASSES],
+        class_raw_tau_sum: [0.0; CLASSES],
+        class_eff_tau_sum: [0.0; CLASSES],
+        class_raw_tau_max: [0.0; CLASSES],
+        class_hist_raw: [[0; TAU_BUCKETS]; CLASSES],
+        class_hist_eff: [[0; TAU_BUCKETS]; CLASSES],
+        class_raw_ge_090: [0; CLASSES],
+    };
+
+    #[derive(Clone, Copy)]
+    struct Data {
+        active: bool,
+        policy: Policy,
+        groups: [Group; GROUPS],
+    }
+
+    const EMPTY: Data = Data {
+        active: false,
+        policy: Policy::Shipped,
+        groups: [EMPTY_GROUP; GROUPS],
+    };
+
+    std::thread_local! {
+        static PROBE: RefCell<Data> = const { RefCell::new(EMPTY) };
+    }
+
+    /// Start (and reset) accumulation with `policy` in force on this thread.
+    pub(crate) fn start(policy: Policy) {
+        PROBE.with(|p| {
+            *p.borrow_mut() = Data {
+                active: true,
+                policy,
+                ..EMPTY
+            }
+        });
+    }
+
+    /// Stop accumulation and return the layouts observed since [`start`].
+    pub(crate) fn stop() -> Vec<Group> {
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            let out: Vec<Group> = d.groups.iter().copied().filter(|g| g.windows > 0).collect();
+            *d = EMPTY;
+            out
+        })
+    }
+
+    /// `n <= 2` / `n == 3` / `n == 4` / `n >= 5`.
+    fn class_of(n: usize) -> usize {
+        match n {
+            0..=2 => 0,
+            3 => 1,
+            4 => 2,
+            _ => 3,
         }
-        let lines = &spec[lo..hi];
-        let mut sum = 0.0f64;
-        for &x in lines {
-            sum += x * x;
-        }
-        let mean = sum / n as f64;
-        if !(mean > 0.0) || !mean.is_finite() {
-            *out = 0.0;
-            continue;
-        }
-        let floor = mean * LINE_FLOOR_REL;
-        let mut ln_sum = 0.0f64;
-        for &x in lines {
-            ln_sum += (x * x).max(floor).ln();
-        }
-        let ln_mean = mean.ln();
-        let ln_geo = ln_sum / n as f64;
-        // `ln_mean >= ln_geo` by AM-GM; the clamp absorbs the rounding slack at
-        // the flat end instead of producing a tiny negative.
-        let flatness = ((ln_mean - ln_geo) / SFM_RANGE_NATS).clamp(0.0, 1.0);
-        *out = if flatness.is_finite() { flatness } else { 0.0 };
+    }
+
+    fn tau_bucket(tau: f64) -> usize {
+        ((tau * TAU_BUCKETS as f64) as usize).min(TAU_BUCKETS - 1)
+    }
+
+    /// One window: bump its layout's window count.
+    pub(crate) fn record_window(is_short: bool) {
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            if !d.active {
+                return;
+            }
+            let g = &mut d.groups[if is_short { 0 } else { 1 }];
+            g.short = is_short;
+            g.windows += 1;
+        });
+    }
+
+    /// Apply the active candidate rule to one band's computed tonality and
+    /// record both the computed and the consumed value.
+    pub(crate) fn apply_and_record(is_short: bool, n: usize, raw: f64) -> f64 {
+        PROBE.with(|p| {
+            let mut d = p.borrow_mut();
+            let eff = match d.policy {
+                Policy::Shipped => raw,
+                Policy::NeutralLe(k) => {
+                    if n <= k {
+                        NEUTRAL_TAU
+                    } else {
+                        raw
+                    }
+                }
+                Policy::ZeroLe(k) => {
+                    if n <= k {
+                        0.0
+                    } else {
+                        raw
+                    }
+                }
+                Policy::DampShort(w) => {
+                    if is_short {
+                        (raw * w).clamp(0.0, 1.0)
+                    } else {
+                        raw
+                    }
+                }
+                Policy::CapShort(t) => {
+                    if is_short {
+                        raw.min(t)
+                    } else {
+                        raw
+                    }
+                }
+            };
+            if !d.active {
+                return eff;
+            }
+            let g = &mut d.groups[if is_short { 0 } else { 1 }];
+            let c = class_of(n);
+            g.band_windows += 1;
+            g.width_hist[n.min(WIDTH_BUCKETS - 1)] += 1;
+            g.class_band_windows[c] += 1;
+            g.class_raw_tau_sum[c] += raw;
+            g.class_eff_tau_sum[c] += eff;
+            if raw > g.class_raw_tau_max[c] {
+                g.class_raw_tau_max[c] = raw;
+            }
+            g.class_hist_raw[c][tau_bucket(raw)] += 1;
+            g.class_hist_eff[c][tau_bucket(eff)] += 1;
+            if raw >= 0.9 {
+                g.class_raw_ge_090[c] += 1;
+            }
+            eff
+        })
     }
 }
 

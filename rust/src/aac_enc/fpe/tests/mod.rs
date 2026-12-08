@@ -64,6 +64,7 @@ mod precision;
 mod probe_envelope;
 mod r22_capture;
 mod s4_step3;
+mod sfm_narrow;
 mod trace;
 mod xarch_log2;
 
