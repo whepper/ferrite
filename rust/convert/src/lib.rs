@@ -355,6 +355,11 @@ pub enum ConvertError {
     EncoderConfig(ConfigError),
     /// The encoder failed while processing a frame.
     Encoder(EncodeError),
+    /// A perceptual model was requested for the Q31 engine, which ignores both.
+    ///
+    /// Refused rather than ignored: encoding would otherwise produce Q31
+    /// baseline output while the `©too` atom named models that never ran.
+    PerceptualModelsRequireFpe,
     /// The encoder produced a frame that is not valid ADTS.
     AdtsInvalid(&'static str),
     /// The AAC decoder configuration could not be derived.
@@ -431,6 +436,11 @@ impl fmt::Display for ConvertError {
             Self::Encoder(err) => write!(
                 f,
                 "AAC encoding failed: {err}; the temporary output was discarded and no output file was published"
+            ),
+            Self::PerceptualModelsRequireFpe => write!(
+                f,
+                "tonality and the absolute threshold of hearing require the FPE engine: \
+                 the Q31 reference engine ignores both models"
             ),
             Self::AdtsInvalid(reason) => {
                 write!(f, "the encoder produced an invalid ADTS stream ({reason})")
@@ -952,6 +962,11 @@ fn convert_inner(
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
+    // Guard before any path resolution or file creation, so a rejected request
+    // cannot leave a temporary or published output behind.
+    if engine == PsyEngineKind::Q31 && perceptual.is_active() {
+        return Err(ConvertError::PerceptualModelsRequireFpe);
+    }
     let paths = output::resolve_paths(input, output)?;
     let mut source = flac::FlacSource::open(&paths.input)?;
     let properties = source.properties();
@@ -1333,6 +1348,78 @@ mod tests {
             base.ath_max_db_re_fs(),
             "the cap is the encoder's own default; the CLI does not override it"
         );
+    }
+
+    /// HIGH-4: the library used to accept `Q31` together with active
+    /// `PerceptualOptions`, which encoded the Q31 baseline while stamping a
+    /// `©too` atom naming models that never ran. The CLI has always refused
+    /// that combination; `convert_inner` now enforces it for library callers
+    /// too, before any path is resolved or file is created.
+    #[test]
+    fn q31_rejects_active_perceptual_options_without_writing_output() {
+        let dir =
+            std::env::temp_dir().join(format!("aac-convert-q31-perceptual-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stereo-48k-16.flac");
+
+        let run = |output: &Path, perceptual: PerceptualOptions| {
+            convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+                &input,
+                output,
+                OutputFormat::M4a,
+                true,
+                CoverArtMode::Embedded,
+                VbrMode::Vbr6,
+                PsyEngineKind::Q31,
+                perceptual,
+            )
+        };
+
+        for (case, perceptual) in [
+            (
+                "tonality",
+                PerceptualOptions {
+                    tonality_strength: 1.0,
+                    ..PerceptualOptions::default()
+                },
+            ),
+            (
+                "ath",
+                PerceptualOptions {
+                    absolute_threshold: true,
+                    ..PerceptualOptions::default()
+                },
+            ),
+            (
+                "both",
+                PerceptualOptions {
+                    tonality_strength: 1.0,
+                    absolute_threshold: true,
+                    ath_level_reference: 96.0,
+                },
+            ),
+        ] {
+            let output = dir.join(format!("rejected-{case}.m4a"));
+            let err = run(&output, perceptual)
+                .expect_err("Q31 with active perceptual models must be rejected");
+            assert!(
+                matches!(err, ConvertError::PerceptualModelsRequireFpe),
+                "unexpected error for {case}: {err}"
+            );
+            assert!(
+                !output.exists(),
+                "a rejected request must leave no output file"
+            );
+        }
+
+        // Control: the Q31 reference arm with the models off is still valid.
+        let control = dir.join("q31-baseline.m4a");
+        run(&control, PerceptualOptions::default())
+            .expect("plain Q31 must keep working through the library");
+        assert!(control.exists(), "the control conversion must write output");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn encode(pcm: &[i16], chunked: bool) -> Vec<AdtsFrame> {
