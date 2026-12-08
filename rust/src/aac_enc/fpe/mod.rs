@@ -176,20 +176,15 @@ impl FpeChannel {
 ///
 /// **Phase 1 (float-lane decoupling):** the whole-window Q31 shadow
 /// spectra (`q_l`/`q_r`), the TNS mirror scratch (`qwin`, `tns_pre`) and the
-/// per-window MS allocations are gone. The representation lane now images
-/// samples on the fly ([`energy::headroom_scan_into`],
-/// [`energy::band_energy_scan`], [`crate::aac_enc::tns::detect_f64`]), so the
-/// only stored-domain buffer left is `tns_q`, which holds one window's TNS
-/// LPC band range for the exact fixed-point merge.
+/// per-window MS allocations are gone. **Phase 2 (P2.4):** the last
+/// stored-domain buffer (`tns_q`, one window's TNS LPC band range for the
+/// fixed-point merge) is gone too — [`crate::aac_enc::tns::detect_f64`]
+/// estimates the autocorrelation in native `f64` on the spectrum itself, so
+/// no lane in this struct is an integer image of a float lane.
 ///
 /// No per-frame heap allocation beyond the output-`Vec` pattern, no globals.
 #[derive(Default)]
 pub(crate) struct FpeScratch {
-    /// Representation-lane Q31 image of the current window's TNS LPC band
-    /// range (`tns::detect_f64` input for the fixed-point merge). Written
-    /// and consumed window by window; sized to the TNS range, never a
-    /// whole-window shadow spectrum.
-    tns_q: Vec<i32>,
     e_l: Vec<Vec<i32>>,
     e_r: Vec<Vec<i32>>,
     /// FPE-3.1 rescale fraction energies per window (`docs/fpe/05` §6.1);

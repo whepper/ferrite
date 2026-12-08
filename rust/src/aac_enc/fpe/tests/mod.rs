@@ -712,15 +712,34 @@ fn fpe_gain_tolerance(want: i32) -> i64 {
 /// pruned). The FPE side's new order/coefficients are deliberately **not**
 /// pinned — OD-35 pin approval belongs to P2.5 (§7 rules 1/3) and the
 /// evidence report carries the recorded before/after values.
+///
+/// **Phase 2 (P2.4) extension.** P2.4 replaces the FPE lane's imaging pass
+/// with the native `f64` merged autocorrelation, so the two arms no longer
+/// share an estimator input at all: the class of frames where a filter
+/// decision can flip widens from "the image resolution moved the estimate"
+/// (P2.2) to "a different estimator" (P2.4). The materials added below are
+/// the ones measured to diverge with the new estimator and are added for the
+/// same reason as the original twelve; everything else still has to agree
+/// exactly, frame by frame and channel by channel. §6 of
+/// `Phase2-float-boundary-decision-2026-12-08.md` records this lane as the
+/// one P2.4 owns, and it explicitly does not pre-empt the pin re-record.
 pub(super) const KNOWN_P22_TNS_DIVERGENCE_MATERIALS: &[&str] = &[
     "click-mono",
+    "fpe-mixed-pair-stereo",
     "fpe-near-silence-ramp-stereo",
     "fpe-pow2-boundary-stereo",
     "multitone-stereo",
     "music-stereo",
+    "onset-stereo",
+    "onset-stereo-44100",
+    "probe-centred-48k",
     "probe-narrow-48k",
+    "probe-outphase-48k",
+    "probe-panned-44100",
+    "probe-panned-48k",
     "probe-quiet-48k",
     "sine-stereo",
+    "sine-stereo-44100",
     "speech-clean-stereo",
     "speech-pauses-stereo",
     "stepdown-stereo",

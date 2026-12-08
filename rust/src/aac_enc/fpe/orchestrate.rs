@@ -50,9 +50,11 @@
 //!    [`super::energy::max_nrg_for_shift`] / [`super::energy::rescale_shift`]
 //!    (see the "Stored domain" note in [`super::energy`]).
 //! 2. **TNS is float-native.** Detection runs [`crate::aac_enc::tns::detect_f64`]
-//!    on the f64 spectrum (the LPC band range is imaged into
-//!    `FpeScratch::tns_q` for the exact fixed-point merge), and the
-//!    encode/energy stage is this module's own loop: filter, recompute
+//!    in native `f64` on the f64 spectrum end to end (P2.4: the merged
+//!    autocorrelation, the Schur recurrence, the prediction gain and the
+//!    coefficient quantization — no stored image, no `mdct_scale` operand,
+//!    no scratch buffer), and the encode/energy stage is this module's own
+//!    loop: filter, recompute
 //!    headroom, decide `shiftBits` ([`super::energy::tns_shift_bits`]),
 //!    recompute energies in f64. The former
 //!    `psy::tns_encode_channel` + `tns_recompute_energy_into` +
@@ -440,10 +442,9 @@ pub(super) fn process_pair(
     let mut tns_active = [false; 8];
     if !lin.is_lfe && tns_on {
         // Detect per channel/window on the physical f64 spectrum
-        // ([`tns::detect_f64`]): the LPC band range is imaged into
-        // `ws.tns_q` at the current block exponent and the unchanged exact
-        // merge runs on it — no Q31 shadow spectrum and no separate
-        // `finalShift` step (P2.2: the exponent *is* `mdct_scale`).
+        // ([`tns::detect_f64`]): the merger and the Schur recurrence run in
+        // native `f64` on the spectrum itself (P2.4), so there is no stored
+        // image, no scratch buffer and no block-exponent operand.
         for w in 0..n_win_l {
             let base = w * wlen_l;
             tns::detect_f64(
@@ -451,11 +452,9 @@ pub(super) fn process_pair(
                 &mut left.tns_info,
                 tconf_l,
                 &spec_l[base..base + wlen_l],
-                mdct_scale,
                 w,
                 short_l,
                 conf_l.sfb_count(),
-                &mut ws.tns_q,
             );
         }
         if stereo {
@@ -471,11 +470,9 @@ pub(super) fn process_pair(
                     rinfo,
                     tconf_r,
                     &spec_r[base..base + wlen_r],
-                    mdct_scale,
                     w,
                     short_r,
                     conf_r.sfb_count(),
-                    &mut ws.tns_q,
                 );
             }
             // Sync ch1 <- ch0 with ch1's config (psy_main:783-791).
