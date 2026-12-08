@@ -100,6 +100,17 @@ use crate::aac_enc::tns;
 use super::thresholds::{advance_thresholds_f, init_threshold_tonal_f};
 use super::tonality;
 
+/// Window count of a short-block sequence, the maximum any FPE per-window
+/// scratch lane has to hold. Keeping the outer lane at this size means a
+/// long/short alternation only ever re-runs the inner `resize` and reuses the
+/// buffers instead of freeing them (the `tau_l` pattern).
+const MAX_WIN: usize = 8;
+
+/// Upper bound on the active band count ([`crate::aac_enc::sfb::MAX_SFB_BANDS`]).
+/// The per-band ATH lane is sized to this once so a long/short block switch,
+/// which changes `sfb_active`, never reallocates it.
+const MAX_ACTIVE: usize = crate::aac_enc::sfb::MAX_SFB_BANDS;
+
 /// Per-pair orchestration entry (called by [`super::process_pair_reuse`]).
 ///
 /// Explicit FPE processing sequence mirroring `psy::process_pair_reuse`
@@ -387,7 +398,6 @@ pub(super) fn process_pair(
         // shrinks the outer vector and frees the inner buffers: only the inner
         // `resize` runs, and that reuses capacity. Entries past `n_win` keep
         // stale values that no reader reaches.
-        const MAX_WIN: usize = 8;
         ws.tau_l.resize(MAX_WIN, Vec::new());
         for lane in ws.tau_l.iter_mut().take(n_win_l) {
             lane.resize(active_l, 0.0);
@@ -800,7 +810,7 @@ pub(super) fn process_pair(
     // (`ath_f` stays empty ⇒ the kernel's `unwrap_or(0.0)` identity) nor fills
     // the lane, so it allocates nothing and reads nothing.
     if ws.ath.enabled() {
-        ws.ath_f.resize(active_l, 0.0);
+        ws.ath_f.resize(MAX_ACTIVE, 0.0);
         ws.ath
             .fractions_into(conf_l.ath_db(), active_l, &mut ws.ath_f);
     }
@@ -840,7 +850,7 @@ pub(super) fn process_pair(
         // P3.2: per-element conversion again on the right channel's own band
         // layout (a long/short pair can carry different band counts and centres).
         if ws.ath.enabled() {
-            ws.ath_f.resize(active_r, 0.0);
+            ws.ath_f.resize(MAX_ACTIVE, 0.0);
             ws.ath
                 .fractions_into(conf_r.ath_db(), active_r, &mut ws.ath_f);
         }
@@ -877,8 +887,21 @@ pub(super) fn process_pair(
     // (`psy::group_short_channel` is `i32`/`nrgAddSaturate` until P2.3); that
     // lane is therefore built only on short frames, and the float lane is the
     // product the boundary hands over.
-    let mut ms_mid_lane: Vec<Vec<i32>> = Vec::new();
-    let mut ms_side_lane: Vec<Vec<i32>> = Vec::new();
+    // The integer MS sums exist only for the short-block regroup, so they are
+    // sized to the short-block maximum in scratch (the `tau_l` pattern) and
+    // borrowed by the grouping stage below: no per-window `clone`.
+    if stereo && short_r {
+        ws.ms_mid_lane.resize(MAX_WIN, Vec::new());
+        for lane in ws.ms_mid_lane.iter_mut().take(n_win_r) {
+            lane.clear();
+            lane.resize(active_l, 0);
+        }
+        ws.ms_side_lane.resize(MAX_WIN, Vec::new());
+        for lane in ws.ms_side_lane.iter_mut().take(n_win_r) {
+            lane.clear();
+            lane.resize(active_l, 0);
+        }
+    }
     let ms_out = if stereo {
         // M7.1 (FPE-7.1): native-f64 MS energies (`05` §6.6) from the
         // physical spectra and each channel's block exponent. The Q31
@@ -886,8 +909,18 @@ pub(super) fn process_pair(
         // the float kernel consumes the f64 spectrum directly.
         let spec_r_ms = spec_r_opt.as_deref().expect("stereo spectrum");
         let calc_ld = rseq != WindowSequence::Short;
-        let mut float_mid: Vec<Vec<f64>> = Vec::with_capacity(n_win_r);
-        let mut float_side: Vec<Vec<f64>> = Vec::with_capacity(n_win_r);
+        // Recycled storage: the lane is returned by value, so it cannot live in
+        // scratch, but refilling the previous frame's vectors in place keeps
+        // the four per-window lanes allocation-free in steady state.
+        let mut ms_lane = ws.ms_out_pool.take().unwrap_or_default();
+        for lane in [
+            &mut ms_lane.mid,
+            &mut ms_lane.side,
+            &mut ms_lane.mid_ld,
+            &mut ms_lane.side_ld,
+        ] {
+            lane.resize(n_win_r, Vec::new());
+        }
         for w in 0..n_win_r {
             // Phase 1 (M1): the kernel writes into FPE scratch buffers, so
             // only the `MsOutput`-owned copies allocate here.
@@ -908,21 +941,13 @@ pub(super) fn process_pair(
             );
             // The float lane is the product; the stored lane is built only
             // when the short-block regroup (still `i32`, P2.3) will read it.
-            float_mid.push(
-                ws.ms_mid
-                    .iter()
-                    .map(|&v| f64::from(v) / 2_147_483_648.0)
-                    .collect(),
-            );
-            float_side.push(
-                ws.ms_side
-                    .iter()
-                    .map(|&v| f64::from(v) / 2_147_483_648.0)
-                    .collect(),
-            );
+            ms_lane.mid[w].clear();
+            ms_lane.mid[w].extend(ws.ms_mid.iter().map(|&v| f64::from(v) / 2_147_483_648.0));
+            ms_lane.side[w].clear();
+            ms_lane.side[w].extend(ws.ms_side.iter().map(|&v| f64::from(v) / 2_147_483_648.0));
             if short_r {
-                ms_mid_lane.push(ws.ms_mid.clone());
-                ms_side_lane.push(ws.ms_side.clone());
+                ws.ms_mid_lane[w].copy_from_slice(&ws.ms_mid);
+                ws.ms_side_lane[w].copy_from_slice(&ws.ms_side);
             }
             // C leaves msLd STALE unless calcLd: store on write, read the
             // persistent arrays for output (both short-stale and init-zero
@@ -934,22 +959,17 @@ pub(super) fn process_pair(
             }
         }
         let rstate = right.as_deref().expect("stereo state");
-        let mut mid_ld = Vec::with_capacity(n_win_r);
-        let mut side_ld = Vec::with_capacity(n_win_r);
         for w in 0..n_win_r {
-            mid_ld.push(left.ms_ld[w][..active_l].to_vec());
-            side_ld.push(rstate.ms_ld[w][..active_l].to_vec());
+            ms_lane.mid_ld[w].clear();
+            ms_lane.mid_ld[w].extend_from_slice(&left.ms_ld[w][..active_l]);
+            ms_lane.side_ld[w].clear();
+            ms_lane.side_ld[w].extend_from_slice(&rstate.ms_ld[w][..active_l]);
         }
         // P2.1 placeholder: the MS energies are still the integer
         // `nrgAddSaturate` results, carried in the fraction domain exactly
         // (`/ 2^31`); the Ld lanes are already float. P2.3 replaces the
         // integer MS energies with their continuous float sums.
-        Some(FpeMsOutput {
-            mid: float_mid,
-            side: float_side,
-            mid_ld,
-            side_ld,
-        })
+        Some(ms_lane)
     } else {
         None
     };
@@ -969,8 +989,12 @@ pub(super) fn process_pair(
     }
     // The regroup consumes the integer MS lane directly (P2.3 moves it to
     // float); mono elements keep the zero placeholder.
+    // Short stereo frames pass the scratch lanes; every other shape passes the
+    // same empty/zero views as before (`stereo` + long previously passed the
+    // empty per-frame vectors, which this preserves).
+    let n_ms = if stereo && short_r { n_win_r } else { 0 };
     let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = if stereo {
-        (&ms_mid_lane, &ms_side_lane)
+        (&ws.ms_mid_lane[..n_ms], &ws.ms_side_lane[..n_ms])
     } else {
         (&ws.ms_zeros_l, &ws.ms_zeros_r)
     };

@@ -1946,6 +1946,13 @@ impl StreamEncoder {
         snap.digest = digest;
         snap.mask_ones = mask_vec.iter().map(|&v| v as u32).sum();
         snap.ms_ran = self.channels == 2;
+        // The MS decision is done with the lane, so hand the FPE storage back to
+        // the scratch for the next frame to refill in place. Returning it keeps
+        // the per-window float lanes allocation-free in steady state; the Q31
+        // arm's `MsOutput` is left to drop as before.
+        if let Some(MsLane::Fpe(o)) = ms {
+            self.fpe_ws.recycle_ms(o);
+        }
 
         // --- S1: form factor + PE + static bits ---
         // The IS decision is carried on the right channel only; the left

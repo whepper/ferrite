@@ -221,6 +221,22 @@ pub(crate) struct FpeScratch {
     ms_side: Vec<i32>,
     ms_mid_ld: Vec<f64>,
     ms_side_ld: Vec<f64>,
+    /// Per-window integer MS sums for the short-block regroup (`P2.3` bridge:
+    /// `psy::group_short_channel` is still `i32`). Sized to the short-block
+    /// maximum so a long/short alternation never frees the inner buffers — the
+    /// [`Self::tau_l`] pattern — and **consumed only inside `process_pair`**
+    /// (by `output::assemble_channel_f`), so it is borrowed rather than owned
+    /// and costs no per-window `clone`.
+    ms_mid_lane: Vec<Vec<i32>>,
+    ms_side_lane: Vec<Vec<i32>>,
+    /// Recycled [`FpeMsOutput`] storage.
+    ///
+    /// The MS lane is returned **by value** in `FrontendOut`, so its four float
+    /// lanes cannot live in this scratch directly. The encoder hands the
+    /// consumed lane back through [`Self::recycle_ms`] and `process_pair`
+    /// refills it in place (`clear` + `extend` reuse the inner capacity), so a
+    /// steady-state stereo frame allocates nothing for the MS lane.
+    ms_out_pool: Option<FpeMsOutput>,
     /// P3.1 per-band tonality, one entry per active band per window, fully
     /// overwritten by [`tonality::sfm_tonality_into`] before the threshold
     /// init loop reads it. Only touched when
@@ -276,6 +292,16 @@ impl FpeScratch {
                 -40.0
             },
         };
+    }
+
+    /// Return a consumed MS lane so the next stereo frame refills it in place
+    /// instead of reallocating its four per-window float lanes.
+    ///
+    /// Purely a storage-reuse hook: every lane is rewritten from frame-local
+    /// values by `process_pair` before any reader touches it, so recycling
+    /// cannot carry data across frames.
+    pub(crate) fn recycle_ms(&mut self, ms: FpeMsOutput) {
+        self.ms_out_pool = Some(ms);
     }
 }
 
