@@ -55,7 +55,7 @@ use std::path::{Path, PathBuf};
 use ferrite_aac::aac_enc::config::{
     ConfigError, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
 };
-use ferrite_aac::aac_enc::encoder::{AdtsError, AdtsFrame, EncodeError, Encoder};
+use ferrite_aac::aac_enc::encoder::{AdtsBuffer, AdtsError, EncodeError, Encoder};
 use shiguredo_mp4::mux::MuxError;
 
 /// Target number of sample frames per encoder push.
@@ -65,6 +65,15 @@ use shiguredo_mp4::mux::MuxError;
 /// staged separately and are bounded by the decoder's FLAC block size, which
 /// may exceed this value; the whole file is never buffered.
 pub const CHUNK_FRAMES: usize = 8_000;
+
+/// Upper bound on the ADTS frames one [`CHUNK_FRAMES`] push can complete:
+/// every `FRAME_LENGTH`-sample frame needs one drain slot, plus the partial
+/// tail.
+const FRAMES_PER_CHUNK: usize = CHUNK_FRAMES / FRAME_LENGTH + 1;
+
+/// Byte capacity reserved once for the reusable ADTS frame buffer, sized for
+/// the widest frame the 13-bit ADTS length field can describe.
+const CHUNK_ADTS_BYTES: usize = FRAMES_PER_CHUNK * 8191;
 
 /// Output container written by the converter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1008,6 +1017,7 @@ fn convert_inner(
     let mut sink = Sink::create(format, &paths.output, properties, config)?;
 
     let mut pcm = Vec::new();
+    let mut adts_buffer = AdtsBuffer::with_capacity(CHUNK_ADTS_BYTES, FRAMES_PER_CHUNK);
     let mut encoded_frames = 0u64;
     // Source frames are counted for M4A output (default and experimental
     // alike) so gapless accounting can be validated before publication. The
@@ -1035,13 +1045,16 @@ fn convert_inner(
             &pcm,
             properties,
             &mut sink,
+            &mut adts_buffer,
             &mut encoded_frames,
         )?;
     }
     source.verify()?;
 
-    let tail = encoder.flush().map_err(ConvertError::Encoder)?;
-    sink.write_frames(&tail, properties, &mut encoded_frames)?;
+    encoder
+        .flush_into_buffer(&mut adts_buffer)
+        .map_err(ConvertError::Encoder)?;
+    sink.write_buffer(&adts_buffer, properties, &mut encoded_frames)?;
 
     let gapless = match (is_m4a, experiment) {
         (false, _) => None,
@@ -1206,12 +1219,16 @@ fn encode_chunks(
     pcm: &[i16],
     properties: AudioProperties,
     sink: &mut Sink,
+    adts_buffer: &mut AdtsBuffer,
     encoded_frames: &mut u64,
 ) -> Result<(), ConvertError> {
     let samples_per_chunk = CHUNK_FRAMES * properties.channels as usize;
     for chunk in pcm.chunks(samples_per_chunk) {
-        let frames = encoder.push(chunk).map_err(ConvertError::Encoder)?;
-        sink.write_frames(&frames, properties, encoded_frames)?;
+        encoder
+            .push_into_buffer(chunk, adts_buffer)
+            .map_err(ConvertError::Encoder)?;
+        sink.write_buffer(adts_buffer, properties, encoded_frames)?;
+        adts_buffer.clear();
     }
     Ok(())
 }
@@ -1243,22 +1260,28 @@ impl Sink {
         }
     }
 
-    fn write_frames(
+    fn write_buffer(
         &mut self,
-        frames: &[AdtsFrame],
+        buffer: &AdtsBuffer,
         properties: AudioProperties,
         encoded_frames: &mut u64,
     ) -> Result<(), ConvertError> {
-        for frame in frames {
-            match self {
-                Self::Adts { output, written } => {
-                    adts::validate(frame, properties, *encoded_frames)?;
-                    output.write_all(&frame.bytes)?;
-                    *written += frame.bytes.len() as u64;
+        match self {
+            Self::Adts { output, written } => {
+                for frame in buffer.frames() {
+                    adts::validate(frame, properties)?;
+                    output.write_all(frame)?;
+                    *written += frame.len() as u64;
+                    *encoded_frames += 1;
                 }
-                Self::M4a(writer) => writer.write_frame(frame, *encoded_frames)?,
             }
-            *encoded_frames += 1;
+            Self::M4a(writer) => {
+                for (frame, payload) in buffer.frames().zip(buffer.raw_payloads()) {
+                    adts::validate(frame, properties)?;
+                    writer.write_payload(payload)?;
+                    *encoded_frames += 1;
+                }
+            }
         }
         Ok(())
     }
@@ -1482,19 +1505,36 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn encode(pcm: &[i16], chunked: bool) -> Vec<AdtsFrame> {
+    fn encode(pcm: &[i16], chunked: bool) -> Vec<Vec<u8>> {
         let config = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts).unwrap();
         let mut encoder = Encoder::new(config).unwrap();
         let mut frames = Vec::new();
         if chunked {
+            let mut buffer = AdtsBuffer::with_capacity(CHUNK_ADTS_BYTES, FRAMES_PER_CHUNK);
             let samples_per_chunk = CHUNK_FRAMES * 2;
             for chunk in pcm.chunks(samples_per_chunk) {
-                frames.extend(encoder.push(chunk).unwrap());
+                encoder.push_into_buffer(chunk, &mut buffer).unwrap();
+                frames.extend(buffer.frames().map(<[u8]>::to_vec));
+                buffer.clear();
             }
+            encoder.flush_into_buffer(&mut buffer).unwrap();
+            frames.extend(buffer.frames().map(<[u8]>::to_vec));
         } else {
-            frames.extend(encoder.push(pcm).unwrap());
+            frames.extend(
+                encoder
+                    .push(pcm)
+                    .unwrap()
+                    .iter()
+                    .map(|frame| frame.bytes.clone()),
+            );
+            frames.extend(
+                encoder
+                    .flush()
+                    .unwrap()
+                    .iter()
+                    .map(|frame| frame.bytes.clone()),
+            );
         }
-        frames.extend(encoder.flush().unwrap());
         frames
     }
 
@@ -1540,19 +1580,15 @@ mod tests {
         let chunked = encode(&pcm, true);
         let direct = encode(&pcm, false);
         assert!(!chunked.is_empty());
-        assert_eq!(chunked.len(), direct.len());
-        for (chunked_frame, direct_frame) in chunked.iter().zip(direct.iter()) {
-            assert_eq!(chunked_frame.bytes, direct_frame.bytes);
-            assert_eq!(chunked_frame.frame_index, direct_frame.frame_index);
-        }
+        assert_eq!(chunked, direct);
 
         let properties = AudioProperties {
             sample_rate: 48_000,
             channels: 2,
             bits_per_sample: 16,
         };
-        for (index, frame) in chunked.iter().enumerate() {
-            adts::validate(frame, properties, index as u64).unwrap();
+        for frame in &chunked {
+            adts::validate(frame, properties).unwrap();
         }
     }
 

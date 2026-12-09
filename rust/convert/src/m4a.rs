@@ -1,7 +1,8 @@
 //! Audio-only MP4/M4A muxing for the converter.
 //!
-//! The native encoder still produces ADTS frames; this module consumes each
-//! frame's validated raw access-unit payload (`AdtsFrame::raw_payload`) and
+//! The native encoder produces complete ADTS frames in a reusable
+//! `AdtsBuffer`; this module consumes each frame's validation-checked raw
+//! access-unit payload (`AdtsBuffer::raw_payloads`) and
 //! writes it through `shiguredo_mp4`'s streaming `Mp4FileMuxer`. The muxer
 //! keeps only per-sample metadata, so the complete AAC payload is never held
 //! in memory.
@@ -34,7 +35,6 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use ferrite_aac::aac_enc::config::EncoderConfig;
-use ferrite_aac::aac_enc::encoder::{AdtsError, AdtsFrame};
 use shiguredo_mp4::boxes::{AudioSampleEntryFields, EsdsBox, MoovBox, Mp4aBox, SampleEntry};
 use shiguredo_mp4::descriptors::{
     DecoderConfigDescriptor, DecoderSpecificInfo, EsDescriptor, SlConfigDescriptor,
@@ -100,22 +100,7 @@ impl M4aWriter {
     }
 
     /// Append one validated AAC access unit.
-    pub(crate) fn write_frame(
-        &mut self,
-        frame: &AdtsFrame,
-        expected_index: u64,
-    ) -> Result<(), ConvertError> {
-        if u64::from(frame.frame_index) != expected_index {
-            return Err(ConvertError::AdtsInvalid("non-sequential frame index"));
-        }
-        let payload = match frame.raw_payload() {
-            Ok(payload) => payload,
-            Err(AdtsError::MalformedFrame(reason)) => {
-                return Err(ConvertError::AdtsInvalid(reason));
-            }
-            Err(_) => return Err(ConvertError::AdtsInvalid("unusable ADTS payload")),
-        };
-
+    pub(crate) fn write_payload(&mut self, payload: &[u8]) -> Result<(), ConvertError> {
         self.output.write_all(payload)?;
         self.muxer
             .append_sample(&Sample {
