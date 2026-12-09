@@ -1,6 +1,6 @@
 [package]
 name = "aac-convert"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 # MSRV
 rust-version = "1.99.1"
@@ -34,7 +34,7 @@ exclude = [
 ]
 
 [dependencies]
-ferrite-aac = { version = "0.7.0", path = ".." }
+ferrite-aac = { version = "0.8.0", path = ".." }
 # Pinned to the L3 evidence-phase selection; pure Rust, no C toolchain on the
 # default build path. MIT. See docs/archive/aac-convert-l3-prep-report.md Gate 1.
 ebur128 = "=0.1.11"
