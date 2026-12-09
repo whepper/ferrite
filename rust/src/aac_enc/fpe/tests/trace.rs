@@ -2018,6 +2018,12 @@ fn replay_is(
 /// a cloned pre-PE ATS, asserting bit-exact reproduction of the production PE
 /// outputs and post-ATS (within-arm replay). Returns pre/post ATS triples.
 fn replay_bundled_pe(cap: &R22S1Cap, tag: &str) -> ([i32; 3], [i32; 3], i32) {
+    // P2.5a-4b: the FPE arm runs S1 in `f64`. Its capture carries the exact
+    // float form-factor lane (`ff_f`), which is the marker for that arm; the
+    // Q31 arm has no such lane and keeps the integer replay.
+    if cap.ff_f.is_some() {
+        return replay_bundled_pe_f64(cap, tag);
+    }
     let inputs: Vec<PeChannelInput> = cap
         .ch
         .iter()
@@ -2060,6 +2066,64 @@ fn replay_bundled_pe(cap: &R22S1Cap, tag: &str) -> ([i32; 3], [i32; 3], i32) {
         ats.pe_offset,
     ];
     (pre, post, out.data.pe)
+}
+
+/// `replay_bundled_pe` on the **FPE arm's native `f64`** law (P2.5a-4b).
+fn replay_bundled_pe_f64(cap: &R22S1Cap, tag: &str) -> ([i32; 3], [i32; 3], i32) {
+    use crate::aac_enc::pe_f64::{pe_calculation_f64, PeChannelInputF64};
+    use crate::aac_enc::stream_driver::{empty_pe_result, lane_of_q31, refill_pe_mirror};
+    let lane = |v: &[i32]| -> Vec<f64> { v.iter().map(|&q| lane_of_q31(q)).collect() };
+    let ff = cap.ff_f.as_ref().expect("fpe capture: f64 form factor lane");
+    let owned: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> = cap
+        .ch
+        .iter()
+        .map(|c| (lane(&c.energy_ld), lane(&c.threshold_ld), lane(&c.energy_lin)))
+        .collect();
+    let inputs: Vec<PeChannelInputF64> = cap
+        .ch
+        .iter()
+        .enumerate()
+        .map(|(i, c)| PeChannelInputF64 {
+            energy_ld: &owned[i].0,
+            threshold_ld: &owned[i].1,
+            energy_linear: &owned[i].2,
+            form_factor_ld: &ff[i],
+            offsets: &c.offsets,
+            sfb_cnt: c.cnt,
+            sfb_per_group: c.per,
+            max_sfb_per_group: c.max,
+            is_book: &c.is_book,
+            is_scale: &c.is_scale,
+            short_block: c.short,
+        })
+        .collect();
+    let mut ats = cap.ats_pre.clone();
+    let pre = [
+        ats.chaos_measure_en_fac[0],
+        ats.last_enfac_patch[0],
+        ats.pe_offset,
+    ];
+    let out = pe_calculation_f64(&inputs, &cap.ms_mask, &mut ats);
+    let mut mirror = empty_pe_result();
+    refill_pe_mirror(&mut mirror, &out);
+    assert_eq!(mirror.data.pe, cap.pe, "{tag}: bundled PE replay");
+    assert_eq!(mirror.weighted_energy_ld, cap.weighted, "{tag}: PE weighted");
+    assert_eq!(mirror.threshold_ld, cap.thresholds, "{tag}: PE thresholds");
+    assert_eq!(mirror.enfac_ld, cap.enfac, "{tag}: PE enfac");
+    assert_eq!(
+        ats.chaos_measure_en_fac, cap.ats_post.chaos_measure_en_fac,
+        "{tag}: PE ats chaos"
+    );
+    assert_eq!(
+        ats.last_enfac_patch, cap.ats_post.last_enfac_patch,
+        "{tag}: PE ats patch"
+    );
+    let post = [
+        ats.chaos_measure_en_fac[0],
+        ats.last_enfac_patch[0],
+        ats.pe_offset,
+    ];
+    (pre, post, mirror.data.pe)
 }
 
 /// The three finding bands (probe-narrow-48k f1, SHORT, local band 10 in

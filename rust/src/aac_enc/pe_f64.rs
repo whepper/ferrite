@@ -51,7 +51,13 @@
 //! - `fLog2` (degree-10 Taylor) → `ld_f` (exact `log2`), in [`form_factor_f64`]
 //!   and [`calc_weighting_f64`].
 //! - `CalcInvLdData` (5-bit table) → `inv_ld_f` (exact `2^(64·ld)`), in
-//!   [`prepare_sfb_pe_f64`] and [`calc_weighting_f64`].
+//!   [`calc_weighting_f64`].
+//!
+//! **`CalcInvLdData` in [`prepare_sfb_pe_f64`] is the single exception** and
+//! keeps the Q31 table — see [`prepare_sfb_pe_f64`] and OD-39 ruling 1. It is
+//! the one site in the float lane where the exact law is measurably worse,
+//! because this law's output is a plain line count whose coarse resolution is
+//! what the downstream gate comparison consumes.
 //! - `sqrtFixp` (Newton via `invSqrtNorm2`) → exact `sqrt`, in
 //!   [`form_factor_f64`].
 //!
@@ -67,16 +73,15 @@
 //! there the Q31 form is Q31-encoded and `inv_ld_f` is the exact correspondence
 //! — the same conclusion [`super::threshold_vbr_f64`] recorded.
 //!
-//! [`prepare_sfb_pe_f64`] therefore carries the **exact** law
-//! (`min(width, inv_ld_f(ld))`) and the tests measure the clamp-fork population
-//! instead of hiding it. That is the only place S1's float lane can disagree
-//! with C by more than a rounding quantum.
+//! [`prepare_sfb_pe_f64`] therefore keeps the **table** law
+//! (`min(width, CalcInvLdData(ld))`), which is what C evaluates, and the tests
+//! pin its agreement band rather than measuring a divergence that the ruling
+//! declined to accept.
 //!
-//! **Consumption status.** Validated against the recorded C-oracle frames
-//! (`testdata::load_s1`) but **not yet wired into `StreamEncoder`**; see the
-//! branch report for the OD-39 disposition.
+//! **Consumption status.** Wired into `StreamEncoder` on the `PsyEngineKind::Fpe`
+//! arm by P2.5a-4b (OD-39 ruling 2); the Q31 arm keeps `super::pe` verbatim.
 
-use super::ld_float::{inv_ld_f, ld_f, LD_SENTINEL_F};
+use super::ld_float::{inv_ld_f, ld_f, q31_of_ld_f, LD_SENTINEL_F};
 use super::pe::AtsElement;
 
 const TWO31: f64 = 2_147_483_648.0;
@@ -137,6 +142,19 @@ const PATCH_MID_LANE: f64 = 0.796_875;
 /// Short-element EnFac state (`adj_thr.cpp:873-875`), `0.75`.
 const SHORT_ENFAC_LANE: f64 = 0.75;
 
+/// C's `CalcInvLdData` table, carried into the float lane as an `f64`.
+///
+/// The Q31 form is not one representation (`q31.rs:439`): the positive branch
+/// returns the plain value, the negative branch the Q31-encoded one, and
+/// `ld == 0` the `MAXVAL` "no data" sentinel. All of that is preserved verbatim
+/// because OD-39 ruling 1 keeps this law intact for the `prepareSfbPe` line
+/// estimate. The result is consumed as a plain line count, so the negative
+/// branch saturates to the band-width clamp exactly as C does.
+#[inline]
+fn table_inv_ld_lane(ld: f64) -> f64 {
+    super::q31::calc_inv_ld_data(q31_of_ld_f(ld)) as f64
+}
+
 /// `FDKaacEnc_CalcFormFactor` in the float lane: per-band `sum(sqrt(|x|))/64`
 /// accumulated in real arithmetic, then `ld_f`.
 ///
@@ -180,11 +198,25 @@ pub fn form_factor_f64(
 /// `FDKaacEnc_prepareSfbPe` in the float lane. Returns **plain line counts**,
 /// not lanes — see the module docs on the three non-Q31 domains.
 ///
-/// The estimate is the exact `min(width, inv_ld_f(ld))`. C's negative-`ld`
-/// branch returns the Q31-encoded inverse there, which always exceeds the band
-/// width and therefore always clamps; the exact law returns the true (small)
-/// estimate. That fork is the only S1 divergence above a rounding quantum and
-/// the tests count it explicitly.
+/// **This is the one sanctioned table hybrid in the float lane** (OD-39 ruling 1).
+/// The estimate keeps C's `CalcInvLdData` table instead of the exact
+/// [`inv_ld_f`], because this quantity is the single place where the exact law
+/// is *worse*:
+///
+/// - Its result is a plain line count clamped to the band width, so the table's
+///   coarse resolution is not lost information — C's negative-`ld` branch even
+///   saturates to the clamp by construction.
+/// - The count feeds `chaosMeasureEnFac = lines_sum / totalLines`, whose
+///   resolution is one line out of the window total, and the flatness-patch
+///   exponent gates are comparisons on that ratio.
+/// - The exact law's extra precision therefore flips those gates on noise-like
+///   material: measured on the committed corpus, replacing the table here moved
+///   `tonal-noise-stereo` by **+17.9 %** bitrate and the corpus by **+5.8 %**,
+///   outside the P2.5 acceptance band, while changing nothing elsewhere (see
+///   P2.5a-4b verification). With the table retained the corpus sits at −0.5 %.
+///
+/// Every other float-lane site uses the exact `fLog2`/`CalcInvLdData`
+/// replacements; only this estimate stays table-accurate.
 pub fn prepare_sfb_pe_f64(
     energy_ld: &[f64],
     threshold_ld: &[f64],
@@ -202,7 +234,7 @@ pub fn prepare_sfb_pe_f64(
             if energy_ld[s] > threshold_ld[s] {
                 let width = (offsets[s + 1] - offsets[s]) as f64;
                 let avg = ((-energy_ld[s]) / 2.0 + ld_f(width) / 2.0) / 2.0;
-                let est = inv_ld_f(form_factor_ld[s] + FORM_FAC_SCALE_LANE + avg);
+                let est = table_inv_ld_lane(form_factor_ld[s] + FORM_FAC_SCALE_LANE + avg);
                 n_lines[s] = width.min(est);
             } else {
                 n_lines[s] = 0.0;
@@ -927,18 +959,17 @@ mod tests {
             cases * 4
         );
         assert!(total > 0, "no bands in corpus");
-        // Two regimes, both declared. Bands on a channel whose patch exponent
-        // branch is unchanged track the Q31 arm to the Ld quantum; bands on the
-        // two gate-flipped channels inherit the patch divergence measured by
-        // `pe_calculation_f64_patch_gate_flips_are_pinned`.
-        assert!(
-            within_w * 100 >= total * 90,
-            "weighted energies must stay within 2e-6 on >= 90% of bands \
-             ({within_w}/{total})"
+        // Under OD-39 ruling 1's table hybrid the patch exponent branch no
+        // longer flips, so the weighted and threshold lanes now track the Q31
+        // arm at the Ld quantum on **every** band and the element PE error is
+        // a rounding residue rather than a branch difference.
+        assert_eq!(
+            within_w, total,
+            "weighted energies must stay within 2e-6 on every band ({within_w}/{total})"
         );
         assert_eq!(within_w, within_t, "weighted and threshold share enFac");
-        assert!(worst_w < 1.2e-1, "weighted worst {worst_w:.3e} escaped envelope");
-        assert!(worst_pe < 3.0e2, "element PE worst {worst_pe:.1} escaped envelope");
+        assert!(worst_w < 1.0e-6, "weighted worst {worst_w:.3e} escaped envelope");
+        assert!(worst_pe < 5.0, "element PE worst {worst_pe:.1} escaped envelope");
         // The ATS evolution is integer state, so every non-gate-flipped
         // channel-frame must agree exactly; only the two flips may differ.
         assert!(
@@ -1003,30 +1034,30 @@ mod tests {
              active_bands={active} negative_branch={negative_branch}"
         );
         assert!(active > 0, "no active bands in corpus");
-        // The sign-branch fork the module docs name as the only above-quantum
-        // S1 divergence is provably *not* exercised by the committed corpus: no
-        // active band drives the argument negative, so the exact law and C agree
-        // in branch as well as in value. The residual counts differ only through
-        // the table resolution.
+        // OD-39 ruling 1 keeps C's `CalcInvLdData` table for this estimate, so
+        // the float lane now reproduces the reference line counts **exactly** on
+        // the whole committed corpus. The gate is equality, not an envelope: any
+        // drift means the hybrid stopped being the C law.
         assert_eq!(
-            negative_branch, 0,
-            "negative CalcInvLdData branch became reachable; the declared \
-             agreement envelope must be re-measured"
+            within, total,
+            "prepareSfbPe line counts must match the C table exactly ({within}/{total})"
         );
-        assert!(
-            within * 100 >= total * 85,
-            "line counts must stay within 0.5 on >= 85% of bands ({within}/{total})"
-        );
-        assert!(worst <= 2.0, "line count worst {worst:.1} exceeds 2 lines");
+        assert_eq!(worst, 0.0, "line count worst {worst:.3}");
+        // The negative `CalcInvLdData` branch is still not exercised: no active
+        // band drives the argument negative on the committed corpus. Pinned so
+        // the claim is re-examined if the corpus ever changes.
+        assert_eq!(negative_branch, 0, "negative CalcInvLdData branch reachable");
     }
 
-    /// The measured downstream consequence of the line-count divergence: the
-    /// flatness-patch exponent gates are comparisons on `chaosMeasureEnFac`,
-    /// whose resolution is one line out of the window's line total. Two of the
-    /// 34 committed channel-frames sit close enough to a gate that the exact
-    /// line count selects a different patch exponent, which moves `enFac` by up
-    /// to a documented amount on that channel's bands. Pinned so the blast
-    /// radius cannot grow silently.
+    /// The flatness-patch exponent gates are comparisons on
+    /// `chaosMeasureEnFac`, whose resolution is one line out of the window
+    /// total. Under the exact inverse-Ld law two of the 34 committed
+    /// channel-frames sat close enough to a gate to flip the branch, moving
+    /// `enFac` by up to 0.11 Ld and `tonal-noise-stereo` by +17.9 % bitrate.
+    /// OD-39 ruling 1 removed that by keeping C's table for the line estimate,
+    /// so the float lane now selects the same patch exponent as the reference on
+    /// every committed channel-frame. Pinned at zero so a future law change
+    /// cannot silently reintroduce the divergence.
     #[test]
     fn pe_calculation_f64_patch_gate_flips_are_pinned() {
         let mut flips = 0usize;
@@ -1070,6 +1101,6 @@ mod tests {
         println!(
             "patch exponent-gate flips: {flips}/{long_channels} long channel-frames"
         );
-        assert_eq!(flips, 2, "patch gate flip count moved");
+        assert_eq!(flips, 0, "patch gate flip count moved off zero");
     }
 }

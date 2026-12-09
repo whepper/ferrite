@@ -1080,8 +1080,11 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // OD-36 re-record (2026-12-14, owner-granted): P2.4 (native float TNS
         // autocorrelation and detection) moves this 1830 -> 1829; 1884, 1839
         // and 1837 are retained verbatim above, and 1830 in the line below.
+        // OD-39 re-record (owner-granted): P2.5a-4b moves the FPE arm's form
+        // factor, PE and S2 to native `f64` (with the `prepareSfbPe` table
+        // hybrid), so this 1829 -> 1827; 1829 is retained verbatim here.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1829 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1827 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1136,10 +1139,14 @@ fn cli_batch_no_perceptual_reproduces_the_baseline() {
     // autocorrelation and detection) moves this 1887 -> 1886; 1884 and 1887
     // are retained verbatim above, and the perceptual-default lane is 1829
     // (it also moved, see `cli_batch_reports_ok_lines_and_summary_with_exit_zero`).
+    // OD-39 re-record (owner-granted): P2.5a-4b (native `f64` S1/S2 on the FPE
+    // arm) moves this 1886 -> 1884, which happens to return to the original
+    // pre-OD-34 documented baseline; 1886 is retained verbatim here and the
+    // opt-out still differs from the perceptual-default lane (1827 bytes).
     assert!(
         lines
             .iter()
-            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1886 bytes)"),
+            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1884 bytes)"),
         "the opt-out must reproduce the pre-perceptual-default byte count: {lines:?}"
     );
 }
@@ -1620,9 +1627,11 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // (native float `mdct_scale`) + P2.3 (float short-block regroup).
         // OD-36 re-record (2026-12-14, owner-granted): 1830 -> 1829 with P2.4
         // (native float TNS autocorrelation and detection).
+        // OD-39 re-record (owner-granted): 1829 -> 1827 with P2.5a-4b (native
+        // `f64` S1/S2 on the FPE arm).
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1829 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1827 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }

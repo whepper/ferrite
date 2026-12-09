@@ -58,6 +58,8 @@
 
 use super::ld_float::{inv_ld_f, ld_f};
 use super::pe::AtsElement;
+#[cfg(test)]
+use super::threshold_vbr::ah_probe;
 use super::threshold_vbr::{SfbGeometry, AH_ACTIVE, AH_INACTIVE, NO_AH, SEQ_LONG};
 
 const TWO31: f64 = 2_147_483_648.0;
@@ -249,7 +251,11 @@ pub fn init_avoid_hole_flag_mono_f64(
                 let avg_ld = ld_f(avg_en);
                 let en = energy_lin[s];
                 let en_ld = energy_ld[s];
-                if en > avg_en {
+                #[cfg(test)]
+                let before = min_snr[s];
+                let peak = en > avg_en;
+                let mut peak_floor = 0.0f64;
+                if peak {
                     let floor = if geo.seq == SEQ_LONG {
                         let hi = lane(wdiff(SNR_LD_MIN1, SNR_LD_FAC));
                         lane(SNR_LD_FAC) + (avg_ld - en_ld).max(hi)
@@ -258,13 +264,42 @@ pub fn init_avoid_hole_flag_mono_f64(
                         lane(SNR_LD_FAC) + (avg_ld - en_ld).max(hi)
                     };
                     min_snr[s] = min_snr[s].min(floor);
+                    peak_floor = floor;
                 }
-                if en_ld + lane(SNR_LD_MIN4) < avg_ld && en > 0.0 {
+                #[cfg(test)]
+                let after_peak = min_snr[s];
+                let valley = en_ld + lane(SNR_LD_MIN4) < avg_ld && en > 0.0;
+                #[cfg(test)]
+                let mut valley_tmp = 0.0f64;
+                if valley {
                     let tmp = avg_ld - en_ld - lane(SNR_LD_MIN4) + min_snr[s];
+                    #[cfg(test)]
+                    {
+                        valley_tmp = tmp;
+                    }
                     min_snr[s] = tmp
                         .min(lane(SNR_LD_FAC))
                         .min(min_snr[s] + lane(SNR_LD_MIN2));
                 }
+                #[cfg(test)]
+                ah_probe::record_peak_valley(ah_probe::PeakValleyRec {
+                    channel: ah_probe::current_channel(),
+                    band: s,
+                    seq_long: geo.seq == SEQ_LONG,
+                    en: unlane(en),
+                    en_m1: unlane(en_m1),
+                    en_p1: unlane(en_p1),
+                    avg_en: unlane(avg_en),
+                    avg_ld: unlane(avg_ld),
+                    en_ld: unlane(en_ld),
+                    min_snr_before: unlane(before),
+                    peak,
+                    peak_floor: unlane(peak_floor),
+                    after_peak: unlane(after_peak),
+                    valley,
+                    valley_tmp: unlane(valley_tmp),
+                    after_valley: unlane(min_snr[s]),
+                });
             }
             grp += geo.sfb_per_group;
         }
@@ -313,6 +348,13 @@ pub fn init_avoid_hole_flag_ms_f64(st: &mut StereoWorkF64<'_>) {
             if st.ms_mask[s] == 0 {
                 continue;
             }
+            #[cfg(test)]
+            let (min_snr_m_before, min_snr_s_before, spread_m_before, spread_s_before) = (
+                st.min_snr_m[s],
+                st.min_snr_s[s],
+                st.spread_m[s],
+                st.spread_s[s],
+            );
             let max_en_ld = st.energy_ld_m[s].max(st.energy_ld_s[s]);
             let max_thr_ld = if lane(SNR_LD_MIN5) / 2.0 + max_en_ld / 2.0 + st.min_snr_m[s] / 2.0
                 <= -0.5
@@ -340,9 +382,29 @@ pub fn init_avoid_hole_flag_ms_f64(st: &mut StereoWorkF64<'_>) {
             if st.energy_lin_m[s] > st.spread_m[s] {
                 st.spread_s[s] = st.energy_lin_s[s] * lane(SPREAD_MS_FAC);
             }
+            #[cfg(test)]
+            let spread_s_mid = st.spread_s[s];
             if st.energy_lin_s[s] > st.spread_s[s] {
                 st.spread_m[s] = st.energy_lin_m[s] * lane(SPREAD_MS_FAC);
             }
+            #[cfg(test)]
+            ah_probe::record_ms(ah_probe::MsTweakRec {
+                band: s,
+                ms_mask: st.ms_mask[s],
+                max_en_ld: unlane(max_en_ld),
+                max_thr_ld: unlane(max_thr_ld),
+                min_snr_m_before: unlane(min_snr_m_before),
+                min_snr_m_after: unlane(st.min_snr_m[s]),
+                min_snr_s_before: unlane(min_snr_s_before),
+                min_snr_s_after: unlane(st.min_snr_s[s]),
+                spread_m_before: unlane(spread_m_before),
+                spread_m_after: unlane(st.spread_m[s]),
+                spread_s_before: unlane(spread_s_before),
+                spread_s_mid: unlane(spread_s_mid),
+                spread_s_after: unlane(st.spread_s[s]),
+                energy_lin_m: unlane(st.energy_lin_m[s]),
+                energy_lin_s: unlane(st.energy_lin_s[s]),
+            });
         }
         grp += per;
     }
@@ -573,6 +635,8 @@ pub fn adapt_thresholds_vbr_f64(
     let mut spread: Vec<Vec<f64>> = channels.iter().map(|ch| ch.spread.to_vec()).collect();
     let mut ah_flag: Vec<Vec<u8>> = Vec::with_capacity(nch);
     for (i, ch) in channels.iter().enumerate() {
+        #[cfg(test)]
+        ah_probe::set_channel(i);
         ah_flag.push(init_avoid_hole_flag_mono_f64(
             ch.energy_lin,
             ch.energy_ld,

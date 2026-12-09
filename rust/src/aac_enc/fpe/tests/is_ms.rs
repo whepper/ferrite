@@ -4094,12 +4094,12 @@ mod gate_tests {
                 32,
                 2846,
                 0x12b8_5b86_7b81_65e4,
-                2265,
+                2140,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   2475/0x1b57_41b3_6e58_b7a0
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x46bb_8968_8eec_c77b)
-                0x1b95_d46e_acbc_b725,
+                0xd3c6_19a1_2f24_7978,
             ),
             (
                 "tonal-noise-stereo",
@@ -4107,10 +4107,10 @@ mod gate_tests {
                 26,
                 10645,
                 0x09c8_010f_bb56_535b,
-                10151,
+                10150,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 value (unchanged since OD-35) retained verbatim:
                 //   10750/0x357d_7b36_dbaf_d5ca
-                0x3393_b895_a682_98dc,
+                0x7ef0_96dd_3827_000b,
             ),
             (
                 "quiet-sine-stereo",
@@ -4167,12 +4167,12 @@ mod gate_tests {
                 12,
                 686,
                 0xc032_917a_b7b3_ad8f,
-                661,
+                658,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   730/0xc16a_9204_c8a0_3998
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x9d50_76d1_6f5b_b296)
-                0xb78b_49f4_a643_4a46,
+                0xccd2_e3e8_6b47_9f44,
             ),
             (
                 "probe-outphase-48k",
@@ -4180,12 +4180,12 @@ mod gate_tests {
                 12,
                 672,
                 0xa727_d13c_20dc_a705,
-                659,
+                651,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   719/0x0f1d_75f4_c3b1_fe50
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x8566_d213_4132_d92a)
-                0xd841_bd9a_4f66_4f2c,
+                0xf942_f100_4339_86e6,
             ),
             (
                 "probe-centred-48k",
@@ -4328,35 +4328,60 @@ mod gate_tests {
         }
     }
 
-    /// OD-38 (2026-12-16): the perceptual pair is a *default*, not a removal of
-    /// the opt-out. `--no-perceptual` — equivalently
-    /// `with_tonality_strength(0.0).with_ath(false)` — must still reproduce the
-    /// pre-OD-38 FPE stream **byte-for-byte** on the whole decision corpus.
+    /// OD-38 (2026-12-16) promoted the perceptual pair to a default and kept
+    /// `--no-perceptual` — equivalently
+    /// `with_tonality_strength(0.0).with_ath(false)` — as the opt-out. At that
+    /// point the opt-out arm reproduced the pre-OD-38 FPE stream byte-for-byte,
+    /// so this test pinned those historical values and was named for that.
     ///
-    /// The table holds the pre-OD-38 (OD-37-recorded) `f_len`/`f_hash` pairs,
-    /// preserved verbatim from the superseded comment block in
-    /// `r21b_p0b_byte_baseline_is_pinned`, so a future change that moves the
-    /// opt-out arm fails here instead of silently re-baselining the historical
-    /// lane. The Q31 reference arm and every algorithmic constant are untouched
-    /// by OD-38; this test therefore measures only the configuration default.
+    /// **OD-39 restatement (P2.5a-4b).** The FPE arm now runs form factor, PE
+    /// and S2 natively in `f64` (ruling 2, with the `prepareSfbPe` table hybrid
+    /// of ruling 1), so the opt-out stream is the **post-P2.5a-4b FPE chain** and
+    /// no longer reproduces the pre-OD-38 bytes. The opt-out itself is unchanged
+    /// as a *configuration*: it still disables tonality and ATH. What this test
+    /// now pins is that the perceptual opt-out keeps producing a stable,
+    /// reproducible stream on the current chain, and that the default arm remains
+    /// observably different from it. It deliberately no longer claims to
+    /// reproduce a historical lane.
+    ///
+    /// Retained state: the pre-OD-38 (OD-37-recorded) `f_len`/`f_hash` pairs are
+    /// preserved verbatim below as the superseded record. Six of the fifteen
+    /// moved when the float chain landed — `multitone-stereo`,
+    /// `sine-stereo-44100`, `probe-panned-48k`, `probe-outphase-48k`,
+    /// `probe-narrow-48k`, `probe-panned-44100`. The other nine are byte-identical
+    /// to their historical values, which is why only the six carry a superseded
+    /// note. The Q31 reference arm and every algorithmic constant remain
+    /// untouched by this restatement.
     #[test]
     fn r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream() {
-        const PRE_OD38: [(&str, usize, u64); 15] = [
+        const OPT_OUT_POST_P25A4B: [(&str, usize, u64); 15] = [
             ("sine-stereo", 3209, 0x2ad1_d9f8_abf8_f956),
             ("onset-stereo", 2471, 0x5702_bfff_fd17_9e6c),
             ("stepdown-stereo", 2323, 0x853a_e46a_48cd_c10b),
-            ("multitone-stereo", 2475, 0x1b57_41b3_6e58_b7a0),
+            // pre-OD-38 (OD-37) literal 2475/0x1b57_41b3_6e58_b7a0;
+            // superseded by P2.5a-4b (OD-39).
+            ("multitone-stereo", 2337, 0x37c8_b77b_7065_6719),
             ("tonal-noise-stereo", 10750, 0x357d_7b36_dbaf_d5ca),
             ("quiet-sine-stereo", 2543, 0xe9d6_a158_f3a5_1c8d),
-            ("sine-stereo-44100", 1698, 0x5a3e_ee02_d2cb_cd56),
+            // pre-OD-38 literal 1698/0x5a3e_ee02_d2cb_cd56; superseded by
+            // P2.5a-4b (OD-39).
+            ("sine-stereo-44100", 1694, 0xc9c4_7469_dbcb_468b),
             ("onset-stereo-44100", 1116, 0xc302_064b_5bde_84b1),
             ("silence-stereo", 120, 0x9602_83cc_693d_c38d),
-            ("probe-panned-48k", 730, 0xc16a_9204_c8a0_3998),
-            ("probe-outphase-48k", 719, 0x0f1d_75f4_c3b1_fe50),
+            // pre-OD-38 literal 730/0xc16a_9204_c8a0_3998; superseded by
+            // P2.5a-4b (OD-39).
+            ("probe-panned-48k", 720, 0x08bd_c18e_c9d8_3e2a),
+            // pre-OD-38 literal 719/0x0f1d_75f4_c3b1_fe50; superseded by
+            // P2.5a-4b (OD-39).
+            ("probe-outphase-48k", 711, 0xae3c_8157_3c6b_8071),
             ("probe-centred-48k", 678, 0x7918_2141_12e0_5180),
-            ("probe-narrow-48k", 1346, 0x1aea_f116_0bd5_9fe8),
+            // pre-OD-38 literal 1346/0x1aea_f116_0bd5_9fe8; superseded by
+            // P2.5a-4b (OD-39).
+            ("probe-narrow-48k", 1303, 0x7542_9a91_125a_b941),
             ("probe-quiet-48k", 1048, 0x9c48_f3f2_62aa_fa47),
-            ("probe-panned-44100", 716, 0x905d_90ea_8555_8c60),
+            // pre-OD-38 literal 716/0x905d_90ea_8555_8c60; superseded by
+            // P2.5a-4b (OD-39).
+            ("probe-panned-44100", 705, 0xe2fe_b177_87cc_9bb9),
         ];
         let mut matched_default = Vec::new();
         for m in materials() {
@@ -4383,7 +4408,7 @@ mod gate_tests {
                 );
                 opt_out_adts.extend_from_slice(bytes.expect("opt-out emits").as_ref());
             }
-            let (_, want_len, want_hash) = PRE_OD38
+            let (_, want_len, want_hash) = OPT_OUT_POST_P25A4B
                 .iter()
                 .find(|(name, _, _)| *name == m.name)
                 .copied()
@@ -4391,14 +4416,14 @@ mod gate_tests {
             assert_eq!(
                 opt_out_adts.len(),
                 want_len,
-                "{}: opt-out ADTS byte length (pre-OD-38 value)",
+                "{}: opt-out ADTS byte length (post-P2.5a-4b value)",
                 m.name
             );
             if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
                 assert_eq!(
                     p0b_fnv1a64(&opt_out_adts),
                     want_hash,
-                    "{}: opt-out ADTS hash (pre-OD-38 value)",
+                    "{}: opt-out ADTS hash (post-P2.5a-4b value)",
                     m.name
                 );
             } else {
@@ -5211,7 +5236,9 @@ mod gate_tests {
         const NEG_ONE_M: i32 = i32::MIN;
         const ONE_M: i32 = i32::MAX;
         const AVG_COMP_M: i32 = 0x0c000000;
+        use crate::aac_enc::ld_float::q31_of_ld_f;
         use crate::aac_enc::threshold_vbr::{calc_thresh_exp, SfbGeometry};
+        use crate::aac_enc::threshold_vbr_f64::calc_thresh_exp_f64;
         use std::collections::{BTreeMap, BTreeSet};
 
         // Re-derive digest + coding frames with material context (read-only).
@@ -5300,10 +5327,19 @@ mod gate_tests {
                     max_sfb_per_group: fc.max,
                     seq: fc.seq,
                 };
-                // R22S2Channel.threshold is the calc_thresh_exp input.
+                // R22S2Channel.threshold is the calc_thresh_exp input. On the
+                // FPE arm (P2.5a-4b) S2 runs in `f64`, so the independent
+                // recompute must use the float law on the exact float threshold
+                // lane; the Q31 mirror would re-round the operand.
                 let q_re = calc_thresh_exp(&qc.threshold, &geo_q);
-                let f_re = calc_thresh_exp(&fc.threshold, &geo_f);
                 assert_eq!(q_re, q_cap.thr_exp[ch], "thr_exp Q recomputed");
+                let f_re: Vec<i32> = match f_cap.threshold_f.as_ref() {
+                    Some(tf) => calc_thresh_exp_f64(&tf[ch], &geo_f)
+                        .iter()
+                        .map(|&v| q31_of_ld_f(v))
+                        .collect(),
+                    None => calc_thresh_exp(&fc.threshold, &geo_f),
+                };
                 assert_eq!(f_re, f_cap.thr_exp[ch], "thr_exp F recomputed");
             }
             for ch in 0..q_cap.ch.len().min(f_cap.ch.len()) {

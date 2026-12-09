@@ -118,7 +118,7 @@ use crate::common::enums::WindowShape;
 /// the same real number as its Q31 counterpart divided by `2^31`, so entering
 /// the float chain costs no information at all.
 #[inline]
-fn lane_of_q31(q: i32) -> f64 {
+pub(crate) fn lane_of_q31(q: i32) -> f64 {
     q as f64 / 2_147_483_648.0
 }
 
@@ -875,6 +875,10 @@ pub(crate) struct R22S1Cap {
     pub weighted: Vec<Vec<i32>>,
     pub thresholds: Vec<Vec<i32>>,
     pub enfac: Vec<Vec<i32>>,
+    /// P2.5a-4b: the exact `f64` form factor the FPE arm fed to PE (`Some` on
+    /// that arm only). `ff` is its Q31 mirror, and replaying from the mirror
+    /// would re-round the operand.
+    pub ff_f: Option<Vec<Vec<f64>>>,
 }
 
 /// R2.2 Group A: one channel's owned S2 (`adapt_thresholds_vbr`) inputs.
@@ -917,6 +921,14 @@ pub(crate) struct R22S2Cap {
     pub ah_flag: Vec<Vec<u8>>,
     pub red_val: Vec<i32>,
     pub chaos_measure: i32,
+    /// P2.5a-4b: the exact `f64` PE outputs the FPE arm fed to S2. `Some` only
+    /// on the FPE arm. Storing the Q31 view instead would re-round the operands
+    /// and reduce the within-arm replay to a 1-LSB tolerance test.
+    pub weighted_f: Option<Vec<Vec<f64>>>,
+    pub threshold_f: Option<Vec<Vec<f64>>>,
+    pub enfac_f: Option<Vec<Vec<f64>>>,
+    /// Exact `f64` form factor lane (`Some` on the FPE arm only).
+    pub ff_f: Option<Vec<Vec<f64>>>,
     pub peak_valley: Vec<super::threshold_vbr::ah_probe::PeakValleyRec>,
     pub ms_tweaks: Vec<super::threshold_vbr::ah_probe::MsTweakRec>,
 }
@@ -1053,6 +1065,9 @@ pub(crate) struct R22FrameState {
 #[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct R22Capture {
+    /// Engine that produced this capture. P2.5a-4b runs S1/S2 in `f64` on the
+    /// FPE arm, so a within-arm replay must use the same law, not the Q31 one.
+    pub engine: PsyEngineKind,
     pub s1: R22S1Cap,
     pub s2: R22S2Cap,
     pub s4: R22S4Cap,
@@ -1382,7 +1397,7 @@ struct PeLaneScratch {
 /// **reporting and compatibility only**: it never re-enters the float
 /// computation. It exists because S4/SCF, the rate-control PE scalar and the
 /// test-only causality captures still speak Q31 until P2.5b converts SCF.
-fn refill_pe_mirror(dst: &mut PeResult, src: &PeResultF64) {
+pub(crate) fn refill_pe_mirror(dst: &mut PeResult, src: &PeResultF64) {
     use super::pe::PeChannelData;
     let n = src.data.channels.len();
     if dst.data.channels.len() < n {
@@ -1414,7 +1429,7 @@ fn refill_pe_mirror(dst: &mut PeResult, src: &PeResultF64) {
 }
 
 /// Refill a Q31 S2 view from a float S2 result without reallocating.
-fn refill_s2_mirror(dst: &mut AdaptResult, src: &AdaptResultF64) {
+pub(crate) fn refill_s2_mirror(dst: &mut AdaptResult, src: &AdaptResultF64) {
     refill_ld_rows(&mut dst.threshold_ld, &src.threshold_ld);
     refill_ld_rows(&mut dst.threshold_pre_enfac, &src.threshold_pre_enfac);
     refill_ld_rows(&mut dst.thr_exp, &src.thr_exp);
@@ -1436,7 +1451,7 @@ fn refill_s2_mirror(dst: &mut AdaptResult, src: &AdaptResultF64) {
 }
 
 /// Zero-sized starting point for the first [`refill_pe_mirror`] call.
-fn empty_pe_result() -> PeResult {
+pub(crate) fn empty_pe_result() -> PeResult {
     PeResult {
         data: super::pe::PeData::default(),
         weighted_energy_ld: Vec::new(),
@@ -1446,7 +1461,7 @@ fn empty_pe_result() -> PeResult {
 }
 
 /// Zero-sized starting point for the first [`refill_s2_mirror`] call.
-fn empty_adapt_result() -> AdaptResult {
+pub(crate) fn empty_adapt_result() -> AdaptResult {
     AdaptResult {
         threshold_ld: Vec::new(),
         threshold_pre_enfac: Vec::new(),
@@ -2636,6 +2651,7 @@ impl StreamEncoder {
             weighted: pe.weighted_energy_ld.clone(),
             thresholds: pe.threshold_ld.clone(),
             enfac: pe.enfac_ld.clone(),
+            ff_f: ff_lane.clone(),
             ats_pre,
         });
         let s1static = if self.channels == 2 {
@@ -2830,6 +2846,10 @@ impl StreamEncoder {
                 })
                 .collect(),
             ms_mask: ms_opt.map(|m| m.to_vec()),
+            weighted_f: pe_f.as_ref().map(|p| p.weighted_energy_ld.clone()),
+            threshold_f: pe_f.as_ref().map(|p| p.threshold_ld.clone()),
+            enfac_f: pe_f.as_ref().map(|p| p.enfac_ld.clone()),
+            ff_f: ff_lane.clone(),
             ats_post: self.ats.clone(),
             threshold_ld: s2.threshold_ld.clone(),
             threshold_pre_enfac: s2.threshold_pre_enfac.clone(),
@@ -3136,6 +3156,7 @@ impl StreamEncoder {
                     pad_post: self.padding_rest,
                 };
                 snap.r22_cap = Some(R22Capture {
+                    engine: self.psy_engine,
                     s1,
                     s2,
                     s4,
