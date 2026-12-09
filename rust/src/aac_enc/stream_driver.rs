@@ -80,7 +80,9 @@ use super::intensity::intensity_stereo;
 use super::pcm::PcmFeeder;
 #[cfg(test)]
 use super::pe::PeChannelData;
-use super::pe::{form_factor, pe_calculation, AtsElement, PeChannelInput};
+use super::pe::{form_factor, pe_calculation, AtsElement, PeChannelInput, PeResult};
+use super::ld_float::q31_of_ld_f;
+use super::pe_f64::{form_factor_f64, pe_calculation_f64, PeChannelInputF64, PeResultF64};
 use super::psy::{
     process_pair_reuse, ChannelInput, ChannelOutput, MsOutput, PsyChannel, PsyScratch, PsyTables,
 };
@@ -100,10 +102,63 @@ use super::scf::{
 use super::static_bits::{ms_mask_bits, static_bits_cpe, static_bits_sce, MsDigest};
 #[cfg(test)]
 use super::testdata;
-use super::threshold_vbr::{adapt_thresholds_vbr, S2ChannelInput, SfbGeometry};
+use super::threshold_vbr::{adapt_thresholds_vbr, AdaptResult, S2ChannelInput, SfbGeometry};
+use super::threshold_vbr_f64::{
+    adapt_thresholds_vbr_f64, AdaptResultF64, S2ChannelInputF64,
+};
 use super::tns::TnsChannel;
 use super::transform::ChannelTransform;
 use crate::common::enums::WindowShape;
+
+// ---------------------------------------------------------------------------
+// P2.5a-4b: the native-`f64` S1/S2 lane boundary
+// ---------------------------------------------------------------------------
+
+/// Q31 integer → lane. Exact by construction: every float-lane quantity holds
+/// the same real number as its Q31 counterpart divided by `2^31`, so entering
+/// the float chain costs no information at all.
+#[inline]
+pub(crate) fn lane_of_q31(q: i32) -> f64 {
+    q as f64 / 2_147_483_648.0
+}
+
+/// Lane → Q31, rounding to nearest and saturating. This is the **only**
+/// directional loss in the float chain, and it is applied exclusively at the
+/// exits that must re-enter the Q31 pipeline (`c.ff` for S4/SCF and the S2
+/// threshold lane). The float stages never read a converted value back, so the
+/// chain is a single bridge out, not a double bridge.
+#[inline]
+fn q31_of_lane(v: f64) -> i32 {
+    if v.is_nan() {
+        return 0;
+    }
+    let scaled = (v * 2_147_483_648.0).round();
+    if scaled >= i32::MAX as f64 {
+        i32::MAX
+    } else if scaled <= i32::MIN as f64 {
+        i32::MIN
+    } else {
+        scaled as i32
+    }
+}
+
+/// Plain-domain (non-lane) float → `i32`, rounding to nearest and saturating.
+/// Used for the S1 quantities that are line counts and PE units rather than
+/// Q31 fractions.
+#[inline]
+fn plain_to_i32(v: f64) -> i32 {
+    if v.is_nan() {
+        return 0;
+    }
+    let r = v.round();
+    if r >= i32::MAX as f64 {
+        i32::MAX
+    } else if r <= i32::MIN as f64 {
+        i32::MIN
+    } else {
+        r as i32
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Small exact helpers (test-only mirrors of C integer logic)
@@ -820,6 +875,10 @@ pub(crate) struct R22S1Cap {
     pub weighted: Vec<Vec<i32>>,
     pub thresholds: Vec<Vec<i32>>,
     pub enfac: Vec<Vec<i32>>,
+    /// P2.5a-4b: the exact `f64` form factor the FPE arm fed to PE (`Some` on
+    /// that arm only). `ff` is its Q31 mirror, and replaying from the mirror
+    /// would re-round the operand.
+    pub ff_f: Option<Vec<Vec<f64>>>,
 }
 
 /// R2.2 Group A: one channel's owned S2 (`adapt_thresholds_vbr`) inputs.
@@ -862,6 +921,14 @@ pub(crate) struct R22S2Cap {
     pub ah_flag: Vec<Vec<u8>>,
     pub red_val: Vec<i32>,
     pub chaos_measure: i32,
+    /// P2.5a-4b: the exact `f64` PE outputs the FPE arm fed to S2. `Some` only
+    /// on the FPE arm. Storing the Q31 view instead would re-round the operands
+    /// and reduce the within-arm replay to a 1-LSB tolerance test.
+    pub weighted_f: Option<Vec<Vec<f64>>>,
+    pub threshold_f: Option<Vec<Vec<f64>>>,
+    pub enfac_f: Option<Vec<Vec<f64>>>,
+    /// Exact `f64` form factor lane (`Some` on the FPE arm only).
+    pub ff_f: Option<Vec<Vec<f64>>>,
     pub peak_valley: Vec<super::threshold_vbr::ah_probe::PeakValleyRec>,
     pub ms_tweaks: Vec<super::threshold_vbr::ah_probe::MsTweakRec>,
 }
@@ -998,6 +1065,9 @@ pub(crate) struct R22FrameState {
 #[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct R22Capture {
+    /// Engine that produced this capture. P2.5a-4b runs S1/S2 in `f64` on the
+    /// FPE arm, so a within-arm replay must use the same law, not the Q31 one.
+    pub engine: PsyEngineKind,
     pub s1: R22S1Cap,
     pub s2: R22S2Cap,
     pub s4: R22S4Cap,
@@ -1293,6 +1363,131 @@ impl LiveChannel {
     }
 }
 
+/// P2.5a-4b: preallocated storage for the native-`f64` S1/S2 chain.
+///
+/// Every buffer is `clear()` + `extend()`ed from the post-IS Q31 vectors, so
+/// after the first frame the float chain performs no heap traffic of its own.
+/// Because the lane conversion is exact (`q / 2^31`), nothing here holds
+/// information the Q31 vectors lack; the struct is storage, not state.
+#[derive(Default)]
+struct PeLaneScratch {
+    /// Post-IS spectrum lane feeding `form_factor_f64` (up to 1024 lines).
+    spec: [Vec<f64>; MAX_CHANNELS],
+    /// Post-IS band lanes feeding S1 then S2.
+    e_ld: [Vec<f64>; MAX_CHANNELS],
+    t_ld: [Vec<f64>; MAX_CHANNELS],
+    e_lin: [Vec<f64>; MAX_CHANNELS],
+    spread: [Vec<f64>; MAX_CHANNELS],
+    /// S2 minimum-SNR seed lane.
+    minsnr: [Vec<f64>; MAX_CHANNELS],
+    /// Q31 compatibility view of the float S1 result, refilled in place. Held
+    /// here rather than rebuilt so the seam keeps the Phase 2 per-frame
+    /// allocation ceiling; see [`refill_pe_mirror`].
+    mirror_pe: Option<PeResult>,
+    /// Same, for the S2 result ([`refill_s2_mirror`]).
+    mirror_s2: Option<AdaptResult>,
+}
+
+/// Refill a Q31 S1 view from a float S1 result without reallocating.
+///
+/// Only the first frame grows the storage; every later frame overwrites in
+/// place, so the float seam adds no per-frame allocator traffic.
+///
+/// The float chain feeds itself (`ff` → PE → S2), so this view is
+/// **reporting and compatibility only**: it never re-enters the float
+/// computation. It exists because S4/SCF, the rate-control PE scalar and the
+/// test-only causality captures still speak Q31 until P2.5b converts SCF.
+pub(crate) fn refill_pe_mirror(dst: &mut PeResult, src: &PeResultF64) {
+    use super::pe::PeChannelData;
+    let n = src.data.channels.len();
+    if dst.data.channels.len() < n {
+        dst.data.channels.resize_with(n, PeChannelData::default);
+    }
+    dst.data.channels.truncate(n);
+    for (d, s) in dst.data.channels.iter_mut().zip(src.data.channels.iter()) {
+        d.sfb_n_lines.clear();
+        d.sfb_n_lines.extend(s.sfb_n_lines.iter().map(|&v| plain_to_i32(v)));
+        d.sfb_pe.clear();
+        d.sfb_pe.extend(s.sfb_pe.iter().map(|&v| plain_to_i32(v)));
+        d.sfb_const_part.clear();
+        d.sfb_const_part
+            .extend(s.sfb_const_part.iter().map(|&v| plain_to_i32(v)));
+        d.sfb_n_active_lines.clear();
+        d.sfb_n_active_lines
+            .extend(s.sfb_n_active_lines.iter().map(|&v| plain_to_i32(v)));
+        d.pe = plain_to_i32(s.pe);
+        d.const_part = plain_to_i32(s.const_part);
+        d.n_active_lines = plain_to_i32(s.n_active_lines);
+    }
+    dst.data.pe = plain_to_i32(src.data.pe);
+    dst.data.const_part = plain_to_i32(src.data.const_part);
+    dst.data.n_active_lines = plain_to_i32(src.data.n_active_lines);
+    dst.data.offset = plain_to_i32(src.data.offset);
+    refill_ld_rows(&mut dst.weighted_energy_ld, &src.weighted_energy_ld);
+    refill_ld_rows(&mut dst.threshold_ld, &src.threshold_ld);
+    refill_ld_rows(&mut dst.enfac_ld, &src.enfac_ld);
+}
+
+/// Refill a Q31 S2 view from a float S2 result without reallocating.
+pub(crate) fn refill_s2_mirror(dst: &mut AdaptResult, src: &AdaptResultF64) {
+    refill_ld_rows(&mut dst.threshold_ld, &src.threshold_ld);
+    refill_ld_rows(&mut dst.threshold_pre_enfac, &src.threshold_pre_enfac);
+    refill_ld_rows(&mut dst.thr_exp, &src.thr_exp);
+    refill_ld_rows(&mut dst.min_snr_ld, &src.min_snr_ld);
+    refill_ld_rows(&mut dst.spread, &src.spread);
+    if dst.ah_flag.len() < src.ah_flag.len() {
+        dst.ah_flag.resize_with(src.ah_flag.len(), Vec::new);
+    }
+    dst.ah_flag.truncate(src.ah_flag.len());
+    for (d, s) in dst.ah_flag.iter_mut().zip(src.ah_flag.iter()) {
+        d.clear();
+        d.extend_from_slice(s);
+    }
+    dst.reduce.red_val.clear();
+    dst.reduce
+        .red_val
+        .extend(src.reduce.red_val.iter().map(|&v| q31_of_lane(v)));
+    dst.reduce.chaos_measure = q31_of_lane(src.reduce.chaos_measure);
+}
+
+/// Zero-sized starting point for the first [`refill_pe_mirror`] call.
+pub(crate) fn empty_pe_result() -> PeResult {
+    PeResult {
+        data: super::pe::PeData::default(),
+        weighted_energy_ld: Vec::new(),
+        threshold_ld: Vec::new(),
+        enfac_ld: Vec::new(),
+    }
+}
+
+/// Zero-sized starting point for the first [`refill_s2_mirror`] call.
+pub(crate) fn empty_adapt_result() -> AdaptResult {
+    AdaptResult {
+        threshold_ld: Vec::new(),
+        threshold_pre_enfac: Vec::new(),
+        thr_exp: Vec::new(),
+        min_snr_ld: Vec::new(),
+        spread: Vec::new(),
+        ah_flag: Vec::new(),
+        reduce: super::threshold_vbr::ReduceResult {
+            red_val: Vec::new(),
+            chaos_measure: 0,
+        },
+    }
+}
+
+/// `Vec<Vec<i32>>` ← `&[Vec<f64>]` Ld rows, in place.
+fn refill_ld_rows(dst: &mut Vec<Vec<i32>>, src: &[Vec<f64>]) {
+    if dst.len() < src.len() {
+        dst.resize_with(src.len(), Vec::new);
+    }
+    dst.truncate(src.len());
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        d.clear();
+        d.extend(s.iter().map(|&x| q31_of_ld_f(x)));
+    }
+}
+
 /// Frame-scoped working buffers owned by the encoder and rewritten at the
 /// start of every frame (M5.19 `ScfWorkspace` / `PsyScratch` precedent).
 ///
@@ -1325,6 +1520,8 @@ struct FrameScratch {
     /// Per-channel S4 input spectrum: a copy of the Q31 lane whose inactive
     /// bands are zeroed in place before the search.
     s4_spec: [Vec<i32>; 2],
+    /// P2.5a-4b native-`f64` S1/S2 lane storage (FPE arm only).
+    pe_lane: PeLaneScratch,
 }
 
 /// Test-only streaming encoder: owns all cross-frame state.
@@ -2287,8 +2484,27 @@ impl StreamEncoder {
                 snap.is_mask_values = self.scratch.is_mask.clone();
             }
         }
-        for c in live.iter_mut() {
-            c.ff = form_factor(&c.spec_q31, &c.offsets, c.cnt, c.per, max_common);
+        // P2.5a-4b: on the FPE arm form factor, PE and S2 run natively in `f64`
+        // and feed each other directly, so the chain never round-trips through
+        // Q31 between stages. The Q31 arm keeps its own calls verbatim.
+        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
+        let mut ff_lane: Option<Vec<Vec<f64>>> = None;
+        if fpe_s1s2 {
+            let mut per_ch: Vec<Vec<f64>> = Vec::with_capacity(self.channels);
+            for (ch, c) in live.iter_mut().enumerate() {
+                let spec = &mut self.scratch.pe_lane.spec[ch];
+                spec.clear();
+                spec.extend(c.spec_q31.iter().map(|&q| lane_of_q31(q)));
+                let ff = form_factor_f64(spec.as_slice(), &c.offsets, c.cnt, c.per, max_common);
+                c.ff.clear();
+                c.ff.extend(ff.iter().map(|&v| q31_of_ld_f(v)));
+                per_ch.push(ff);
+            }
+            ff_lane = Some(per_ch);
+        } else {
+            for c in live.iter_mut() {
+                c.ff = form_factor(&c.spec_q31, &c.offsets, c.cnt, c.per, max_common);
+            }
         }
         self.scratch.ms_mask.clear();
         if self.channels == 2 {
@@ -2329,7 +2545,56 @@ impl StreamEncoder {
         } else {
             None
         };
-        let pe = pe_calculation(&pe_inputs, &self.scratch.ms_mask, &mut self.ats);
+        let mut pe_f: Option<PeResultF64> = None;
+        if fpe_s1s2 {
+            for (ch, c) in live.iter().enumerate() {
+                let s = &mut self.scratch.pe_lane;
+                s.e_ld[ch].clear();
+                s.e_ld[ch].extend(c.e_ld.iter().map(|&q| lane_of_q31(q)));
+                s.t_ld[ch].clear();
+                s.t_ld[ch].extend(c.t_ld.iter().map(|&q| lane_of_q31(q)));
+                s.e_lin[ch].clear();
+                s.e_lin[ch].extend(c.e_stored.iter().map(|&q| lane_of_q31(q)));
+            }
+            let ff_ref = ff_lane.as_ref().expect("fpe form factor lane");
+            let finputs: Vec<PeChannelInputF64<'_>> = (0..self.channels)
+                .map(|ch| {
+                    let c = &live[ch];
+                    PeChannelInputF64 {
+                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                        threshold_ld: &self.scratch.pe_lane.t_ld[ch],
+                        energy_linear: &self.scratch.pe_lane.e_lin[ch],
+                        form_factor_ld: &ff_ref[ch],
+                        offsets: &c.offsets,
+                        sfb_cnt: c.cnt,
+                        sfb_per_group: c.per,
+                        max_sfb_per_group: max_common,
+                        is_book: &self.scratch.books[ch],
+                        is_scale: &self.scratch.scales[ch],
+                        short_block: c.short,
+                    }
+                })
+                .collect();
+            let r = pe_calculation_f64(&finputs, &self.scratch.ms_mask, &mut self.ats);
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_pe
+                .take()
+                .unwrap_or_else(empty_pe_result);
+            refill_pe_mirror(&mut dst, &r);
+            self.scratch.pe_lane.mirror_pe = Some(dst);
+            pe_f = Some(r);
+        } else {
+            let r = pe_calculation(&pe_inputs, &self.scratch.ms_mask, &mut self.ats);
+            self.scratch.pe_lane.mirror_pe = Some(r);
+        }
+        let pe = self
+            .scratch
+            .pe_lane
+            .mirror_pe
+            .as_ref()
+            .expect("PE result produced on every arm");
         snap.pe = pe.data.pe;
         // Test-only causality capture: PE inputs (rerunning PE on these
         // with a forged ATS reproduces the recorded `pe` exactly).
@@ -2386,6 +2651,7 @@ impl StreamEncoder {
             weighted: pe.weighted_energy_ld.clone(),
             thresholds: pe.threshold_ld.clone(),
             enfac: pe.enfac_ld.clone(),
+            ff_f: ff_lane.clone(),
             ats_pre,
         });
         let s1static = if self.channels == 2 {
@@ -2426,6 +2692,25 @@ impl StreamEncoder {
                 out.extend_from_slice(&self.min_snr_long[..c.cnt]);
             }
         }
+        // P2.5a-4b: fill the S2 input lanes on the FPE arm. Indexed writes keep
+        // the borrows sequential so the conversion can read the Q31 seed while
+        // writing the lane.
+        if fpe_s1s2 {
+            for ch in 0..self.channels {
+                let n = self.scratch.minsnrs[ch].len();
+                self.scratch.pe_lane.spread[ch].clear();
+                let spread_src = live[ch].spread.len();
+                for i in 0..spread_src {
+                    let v = live[ch].spread[i];
+                    self.scratch.pe_lane.spread[ch].push(lane_of_q31(v));
+                }
+                self.scratch.pe_lane.minsnr[ch].clear();
+                for i in 0..n {
+                    let v = self.scratch.minsnrs[ch][i];
+                    self.scratch.pe_lane.minsnr[ch].push(lane_of_q31(v));
+                }
+            }
+        }
         let s2_inputs: Vec<S2ChannelInput> = live
             .iter()
             .enumerate()
@@ -2464,7 +2749,53 @@ impl StreamEncoder {
         };
         #[cfg(test)]
         super::threshold_vbr::ah_probe::clear();
-        let s2 = adapt_thresholds_vbr(&s2_inputs, ms_opt, &mut self.ats);
+        // P2.5a-4b: on the FPE arm S2 consumes the float PE result directly, so
+        // the PE->S2 edge never round-trips through Q31. Only S2's own outputs
+        // are converted, at the S4/SCF boundary.
+        if let Some(pf) = pe_f.as_ref() {
+            let ff_ref = ff_lane.as_ref().expect("fpe form factor lane");
+            let finputs: Vec<S2ChannelInputF64<'_>> = (0..self.channels)
+                .map(|ch| {
+                    let c = &live[ch];
+                    S2ChannelInputF64 {
+                        energy_lin: &self.scratch.pe_lane.e_lin[ch],
+                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                        weighted_energy_ld: &pf.weighted_energy_ld[ch],
+                        threshold_ld: &pf.threshold_ld[ch],
+                        form_factor_ld: &ff_ref[ch],
+                        enfac_ld: &pf.enfac_ld[ch],
+                        min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
+                        spread: &self.scratch.pe_lane.spread[ch],
+                        geo: SfbGeometry {
+                            offsets: &c.offsets,
+                            group_len: &self.scratch.group_lens[ch],
+                            sfb_cnt: c.cnt,
+                            sfb_per_group: c.per,
+                            max_sfb_per_group: max_common,
+                            seq: seqs[ch] as u8,
+                        },
+                    }
+                })
+                .collect();
+            let r = adapt_thresholds_vbr_f64(&finputs, ms_opt, &mut self.ats);
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_s2
+                .take()
+                .unwrap_or_else(empty_adapt_result);
+            refill_s2_mirror(&mut dst, &r);
+            self.scratch.pe_lane.mirror_s2 = Some(dst);
+        } else {
+            let r = adapt_thresholds_vbr(&s2_inputs, ms_opt, &mut self.ats);
+            self.scratch.pe_lane.mirror_s2 = Some(r);
+        }
+        let s2 = self
+            .scratch
+            .pe_lane
+            .mirror_s2
+            .as_ref()
+            .expect("S2 result produced on every arm");
         #[cfg(test)]
         let (s2_peak_valley, s2_ms_tweaks) = super::threshold_vbr::ah_probe::take();
         #[cfg(test)]
@@ -2515,6 +2846,10 @@ impl StreamEncoder {
                 })
                 .collect(),
             ms_mask: ms_opt.map(|m| m.to_vec()),
+            weighted_f: pe_f.as_ref().map(|p| p.weighted_energy_ld.clone()),
+            threshold_f: pe_f.as_ref().map(|p| p.threshold_ld.clone()),
+            enfac_f: pe_f.as_ref().map(|p| p.enfac_ld.clone()),
+            ff_f: ff_lane.clone(),
             ats_post: self.ats.clone(),
             threshold_ld: s2.threshold_ld.clone(),
             threshold_pre_enfac: s2.threshold_pre_enfac.clone(),
@@ -2821,6 +3156,7 @@ impl StreamEncoder {
                     pad_post: self.padding_rest,
                 };
                 snap.r22_cap = Some(R22Capture {
+                    engine: self.psy_engine,
                     s1,
                     s2,
                     s4,

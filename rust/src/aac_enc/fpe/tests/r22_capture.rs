@@ -31,7 +31,8 @@
 
 use crate::aac_enc::adts::ADTS_HEADER_BITS;
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
-use crate::aac_enc::pe::{pe_calculation, AtsElement, PeChannelInput};
+use crate::aac_enc::pe::{pe_calculation, AtsElement, PeChannelInput, PeResult};
+use crate::aac_enc::pe_f64::{pe_calculation_f64, PeChannelInputF64};
 use crate::aac_enc::rate::{
     qc_main_frame, BitResMode, DistributeState, QcChannelInput, QcFrameInput, QcState, MAXVAL_DBL,
     MAX_ITERATIONS,
@@ -41,10 +42,14 @@ use crate::aac_enc::scf::{
 };
 use crate::aac_enc::static_bits::MsDigest;
 use crate::aac_enc::stream_driver::{
+    empty_adapt_result, empty_pe_result, lane_of_q31, refill_pe_mirror, refill_s2_mirror,
     FrameSnapshot, R22Capture, R22S1Cap, R22S2Cap, R22S4Cap, R22S4Channel, R22S6Cap, StreamEncoder,
 };
 use crate::aac_enc::testdata;
-use crate::aac_enc::threshold_vbr::{adapt_thresholds_vbr, S2ChannelInput, SfbGeometry};
+use crate::aac_enc::threshold_vbr::{
+    adapt_thresholds_vbr, AdaptResult, S2ChannelInput, SfbGeometry,
+};
+use crate::aac_enc::threshold_vbr_f64::{adapt_thresholds_vbr_f64, S2ChannelInputF64};
 use crate::aac_enc::tns::TnsChannel;
 
 // ---------------------------------------------------------------------------
@@ -135,28 +140,8 @@ fn assert_observable_eq(
 // Within-arm replay (production functions only, on owned clones)
 // ---------------------------------------------------------------------------
 
-/// Replay S1 from the owned snapshot and assert bit-exact reproduction of
-/// the production return value and post-call ATS state.
-fn replay_s1(cap: &R22S1Cap, tag: &str) {
-    let inputs: Vec<PeChannelInput> = cap
-        .ch
-        .iter()
-        .map(|c| PeChannelInput {
-            energy_ld: &c.energy_ld,
-            threshold_ld: &c.threshold_ld,
-            energy_linear: &c.energy_lin,
-            form_factor_ld: &c.ff,
-            offsets: &c.offsets,
-            sfb_cnt: c.cnt,
-            sfb_per_group: c.per,
-            max_sfb_per_group: c.max,
-            is_book: &c.is_book,
-            is_scale: &c.is_scale,
-            short_block: c.short,
-        })
-        .collect();
-    let mut ats = cap.ats_pre.clone();
-    let out = pe_calculation(&inputs, &cap.ms_mask, &mut ats);
+/// Assert a Q31 S1 result reproduces a captured production result.
+fn assert_s1_eq(out: &PeResult, ats: &AtsElement, cap: &R22S1Cap, tag: &str) {
     assert_eq!(out.data.pe, cap.pe, "{tag} s1 pe");
     assert_eq!(out.data.const_part, cap.const_part, "{tag} s1 const_part");
     assert_eq!(out.data.n_active_lines, cap.nact, "{tag} s1 nact");
@@ -187,10 +172,100 @@ fn replay_s1(cap: &R22S1Cap, tag: &str) {
     assert_eq!(out.weighted_energy_ld, cap.weighted, "{tag} s1 weighted");
     assert_eq!(out.threshold_ld, cap.thresholds, "{tag} s1 thresholds");
     assert_eq!(out.enfac_ld, cap.enfac, "{tag} s1 enfac");
-    assert_ats_eq(&ats, &cap.ats_post, &format!("{tag} s1 ats_post"));
+    assert_ats_eq(ats, &cap.ats_post, &format!("{tag} s1 ats_post"));
 }
 
-/// Replay S2 from the owned snapshot and assert bit-exact reproduction.
+/// Replay S1 from the owned snapshot on the **Q31** law.
+fn replay_s1(cap: &R22S1Cap, tag: &str) {
+    let inputs: Vec<PeChannelInput> = cap
+        .ch
+        .iter()
+        .map(|c| PeChannelInput {
+            energy_ld: &c.energy_ld,
+            threshold_ld: &c.threshold_ld,
+            energy_linear: &c.energy_lin,
+            form_factor_ld: &c.ff,
+            offsets: &c.offsets,
+            sfb_cnt: c.cnt,
+            sfb_per_group: c.per,
+            max_sfb_per_group: c.max,
+            is_book: &c.is_book,
+            is_scale: &c.is_scale,
+            short_block: c.short,
+        })
+        .collect();
+    let mut ats = cap.ats_pre.clone();
+    let out = pe_calculation(&inputs, &cap.ms_mask, &mut ats);
+    assert_s1_eq(&out, &ats, cap, tag);
+}
+
+/// Replay S1 from the owned snapshot on the **FPE arm's native `f64`** law.
+///
+/// P2.5a-4b moved form factor, PE and S2 to `f64` on the FPE arm, so a
+/// within-arm replay must run the float law and compare through the same Q31
+/// view the production path hands downstream. Replaying the Q31 function here
+/// would assert that the arm did not change — the opposite of the ruling.
+fn replay_s1_f64(cap: &R22S1Cap, tag: &str) {
+    let lane = |v: &[i32]| -> Vec<f64> { v.iter().map(|&q| lane_of_q31(q)).collect() };
+    let ff = cap.ff_f.as_ref().expect("fpe capture: f64 form factor lane");
+    let owned: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)> = cap
+        .ch
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (
+                lane(&c.energy_ld),
+                lane(&c.threshold_ld),
+                lane(&c.energy_lin),
+                ff[i].clone(),
+            )
+        })
+        .collect();
+    let inputs: Vec<PeChannelInputF64> = cap
+        .ch
+        .iter()
+        .enumerate()
+        .map(|(i, c)| PeChannelInputF64 {
+            energy_ld: &owned[i].0,
+            threshold_ld: &owned[i].1,
+            energy_linear: &owned[i].2,
+            form_factor_ld: &owned[i].3,
+            offsets: &c.offsets,
+            sfb_cnt: c.cnt,
+            sfb_per_group: c.per,
+            max_sfb_per_group: c.max,
+            is_book: &c.is_book,
+            is_scale: &c.is_scale,
+            short_block: c.short,
+        })
+        .collect();
+    let mut ats = cap.ats_pre.clone();
+    let out = pe_calculation_f64(&inputs, &cap.ms_mask, &mut ats);
+    let mut mirror = empty_pe_result();
+    refill_pe_mirror(&mut mirror, &out);
+    assert_s1_eq(&mirror, &ats, cap, tag);
+}
+
+/// Assert a Q31 S2 result reproduces a captured production result.
+fn assert_s2_eq(out: &AdaptResult, ats: &AtsElement, cap: &R22S2Cap, tag: &str) {
+    assert_eq!(out.threshold_ld, cap.threshold_ld, "{tag} s2 thrv");
+    assert_eq!(
+        out.threshold_pre_enfac, cap.threshold_pre_enfac,
+        "{tag} s2 pre_enfac"
+    );
+    assert_eq!(out.thr_exp, cap.thr_exp, "{tag} s2 thr_exp");
+    assert_eq!(out.min_snr_ld, cap.min_snr_ld, "{tag} s2 minsnr1");
+    assert_eq!(out.spread, cap.spread, "{tag} s2 spread");
+    assert_eq!(out.ah_flag, cap.ah_flag, "{tag} s2 ah_flag");
+    assert_eq!(out.reduce.red_val, cap.red_val, "{tag} s2 red_val");
+    assert_eq!(
+        out.reduce.chaos_measure, cap.chaos_measure,
+        "{tag} s2 chaos"
+    );
+    assert_ats_eq(ats, &cap.ats_post, &format!("{tag} s2 ats_post"));
+}
+
+/// Replay S2 from the owned snapshot on the **Q31** law.
 fn replay_s2(cap: &R22S2Cap, tag: &str) {
     let inputs: Vec<S2ChannelInput> = cap
         .ch
@@ -214,26 +289,69 @@ fn replay_s2(cap: &R22S2Cap, tag: &str) {
             },
         })
         .collect();
-    // Own the mask so the borrow outlives the call in both arms.
     let ms_owned: Option<Vec<i32>> = cap.ms_mask.clone();
     let ms_ref: Option<&[i32]> = ms_owned.as_deref();
     let mut ats = cap.ats_pre.clone();
     let out = adapt_thresholds_vbr(&inputs, ms_ref, &mut ats);
-    assert_eq!(out.threshold_ld, cap.threshold_ld, "{tag} s2 thrv");
-    assert_eq!(
-        out.threshold_pre_enfac, cap.threshold_pre_enfac,
-        "{tag} s2 pre_enfac"
-    );
-    assert_eq!(out.thr_exp, cap.thr_exp, "{tag} s2 thr_exp");
-    assert_eq!(out.min_snr_ld, cap.min_snr_ld, "{tag} s2 minsnr1");
-    assert_eq!(out.spread, cap.spread, "{tag} s2 spread");
-    assert_eq!(out.ah_flag, cap.ah_flag, "{tag} s2 ah_flag");
-    assert_eq!(out.reduce.red_val, cap.red_val, "{tag} s2 red_val");
-    assert_eq!(
-        out.reduce.chaos_measure, cap.chaos_measure,
-        "{tag} s2 chaos"
-    );
-    assert_ats_eq(&ats, &cap.ats_post, &format!("{tag} s2 ats_post"));
+    assert_s2_eq(&out, &ats, cap, tag);
+}
+
+/// Replay S2 from the owned snapshot on the **FPE arm's native `f64`** law.
+fn replay_s2_f64(cap: &R22S2Cap, tag: &str) {
+    let lane = |v: &[i32]| -> Vec<f64> { v.iter().map(|&q| lane_of_q31(q)).collect() };
+    // The three PE outputs are taken from the exact `f64` capture, not from
+    // their Q31 mirror: production fed S2 the unrounded float lane.
+    let wf = cap.weighted_f.as_ref().expect("fpe capture: f64 weighted lane");
+    let tf = cap.threshold_f.as_ref().expect("fpe capture: f64 threshold lane");
+    let ef = cap.enfac_f.as_ref().expect("fpe capture: f64 enfac lane");
+    let ff = cap.ff_f.as_ref().expect("fpe capture: f64 form factor lane");
+    let owned: Vec<[Vec<f64>; 8]> = cap
+        .ch
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            [
+                lane(&c.energy_lin),
+                lane(&c.energy_ld),
+                wf[i].clone(),
+                tf[i].clone(),
+                ff[i].clone(),
+                ef[i].clone(),
+                lane(&c.min_snr0),
+                lane(&c.spread0),
+            ]
+        })
+        .collect();
+    let inputs: Vec<S2ChannelInputF64> = cap
+        .ch
+        .iter()
+        .enumerate()
+        .map(|(i, c)| S2ChannelInputF64 {
+            energy_lin: &owned[i][0],
+            energy_ld: &owned[i][1],
+            weighted_energy_ld: &owned[i][2],
+            threshold_ld: &owned[i][3],
+            form_factor_ld: &owned[i][4],
+            enfac_ld: &owned[i][5],
+            min_snr_ld: &owned[i][6],
+            spread: &owned[i][7],
+            geo: SfbGeometry {
+                offsets: &c.offsets,
+                group_len: &c.group_len,
+                sfb_cnt: c.cnt,
+                sfb_per_group: c.per,
+                max_sfb_per_group: c.max,
+                seq: c.seq,
+            },
+        })
+        .collect();
+    let ms_owned: Option<Vec<i32>> = cap.ms_mask.clone();
+    let ms_ref: Option<&[i32]> = ms_owned.as_deref();
+    let mut ats = cap.ats_pre.clone();
+    let out = adapt_thresholds_vbr_f64(&inputs, ms_ref, &mut ats);
+    let mut mirror = empty_adapt_result();
+    refill_s2_mirror(&mut mirror, &out);
+    assert_s2_eq(&mirror, &ats, cap, tag);
 }
 
 /// Replay one S4 channel from the owned snapshot into the caller-provided
@@ -359,8 +477,13 @@ fn replay_s6(cap: &R22S6Cap, tag: &str) {
 /// `pub(super)` for Group C reuse (`decision.rs` OP matrix): the same
 /// reviewed function, not a second replay implementation.
 pub(super) fn replay_frame(cap: &R22Capture, tag: &str) {
-    replay_s1(&cap.s1, tag);
-    replay_s2(&cap.s2, tag);
+    if cap.engine == PsyEngineKind::Fpe {
+        replay_s1_f64(&cap.s1, tag);
+        replay_s2_f64(&cap.s2, tag);
+    } else {
+        replay_s1(&cap.s1, tag);
+        replay_s2(&cap.s2, tag);
+    }
     replay_s4(&cap.s4, tag);
     replay_s6(&cap.s6, tag);
 }

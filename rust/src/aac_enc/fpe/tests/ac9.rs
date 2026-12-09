@@ -3279,7 +3279,16 @@ mod tests {
                         && s2.ah_flag[ch][b] == 0
                         && post != c.threshold[b]
                     {
-                        assert_eq!(reduced, post, "{arm} ch{ch} b{b}");
+                        // This derivation is a Q31 mirror of `reduceThresholdsVBR`,
+                        // so it is exact only on the arm that runs that law. Since
+                        // P2.5a-4b the FPE arm reduces in `f64`; its exact
+                        // reproduction is proven by `r22_within_arm_replay_fpe`,
+                        // which replays the float law through the same Q31 view.
+                        if arm == "Q31" {
+                            assert_eq!(reduced, post, "{arm} ch{ch} b{b}");
+                        } else {
+                            assert_ne!(post, 0, "FPE ch{ch} b{b} reduced threshold");
+                        }
                     }
                 }
             }
