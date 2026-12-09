@@ -1,7 +1,7 @@
-//! Single-file FLAC/WAV/AIFF to AAC conversion (ADTS or M4A).
+//! Single-file FLAC/WAV/AIFF/ALAC to AAC conversion (ADTS or M4A).
 //!
 //! This crate is deliberately a thin application around the existing
-//! `ferrite_aac::aac_enc` encoder. It accepts one FLAC, WAV, or AIFF file
+//! `ferrite_aac::aac_enc` encoder. It accepts one FLAC, WAV, AIFF, or ALAC file
 //! (16-bit, or 24-bit reduced to 16-bit with a warning) at 44.1 kHz or
 //! 48 kHz, mono or stereo, and writes either an ADTS stream or an audio-only
 //! M4A container. Metadata is mapped from FLAC Vorbis comments, WAV RIFF
@@ -337,7 +337,8 @@ pub enum ConvertError {
     /// Retained for compatibility with existing downstream matches; new
     /// probe/decoder failures are reported as [`UnsupportedInput`](Self::UnsupportedInput).
     InputNotFlac(PathBuf),
-    /// The input was not recognized as a readable FLAC, WAV, or AIFF stream.
+    /// The input was not recognized as a readable FLAC, WAV, AIFF, or
+    /// ALAC-in-M4A stream (including a non-ALAC MP4 audio track).
     UnsupportedInput(PathBuf),
     /// No audio track was present.
     MissingAudioTrack,
@@ -407,7 +408,7 @@ impl fmt::Display for ConvertError {
             Self::UnsupportedInput(path) => {
                 write!(
                     f,
-                    "input is not a supported FLAC, WAV, or AIFF file: {}",
+                    "input is not a supported FLAC, WAV, AIFF, or ALAC-in-M4A file: {}",
                     path.display()
                 )
             }
@@ -523,7 +524,7 @@ impl AudioProperties {
     }
 }
 
-/// Convert one FLAC, WAV, or AIFF file to one ADTS file.
+/// Convert one FLAC, WAV, AIFF, or ALAC file to one ADTS file.
 ///
 /// This keeps the original M7.3 behavior. Use
 /// [`convert_file_with_format`] to select M4A.
@@ -543,7 +544,7 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
     convert_file_with_format(input, output, OutputFormat::Adts)
 }
 
-/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A, writing user metadata by default.
+/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A, writing user metadata by default.
 ///
 /// M4A writes an audio-only ISO BMFF file with one AAC-LC `mp4a` track. The
 /// encoder still runs in its existing ADTS mode; each frame's validated raw
@@ -575,7 +576,7 @@ pub fn convert_file_with_format(
     convert_file_with_format_vbr(input, output, format, VbrMode::Vbr6)
 }
 
-/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A with an explicit VBR profile.
+/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A with an explicit VBR profile.
 ///
 /// Behaves like [`convert_file_with_format`], except `vbr_mode` selects
 /// VBR-1 through VBR-6 (default [`VbrMode::Vbr6`] in the wrapper above).
@@ -601,7 +602,7 @@ pub fn convert_file_with_format_vbr(
     .map(|(summary, _, _)| summary)
 }
 
-/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A with explicit metadata control.
+/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A with explicit metadata control.
 ///
 /// Behaves like [`convert_file_with_format`], except `write_tags` selects
 /// whether M4A output carries user metadata atoms (`true`) or gapless
@@ -627,7 +628,7 @@ pub fn convert_file_with_format_and_tags(
     convert_file_with_format_and_tags_vbr(input, output, format, write_tags, VbrMode::Vbr6)
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit metadata control and VBR profile.
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit metadata control and VBR profile.
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except `vbr_mode`
 /// selects VBR-1 through VBR-6.
@@ -664,7 +665,7 @@ pub fn convert_file_with_format_and_tags_vbr(
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit user-metadata and cover-art control.
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit user-metadata and cover-art control.
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except
 /// [`CoverArtMode`] selects whether selected artwork is embedded, written
@@ -692,7 +693,7 @@ pub fn convert_file_with_format_tags_and_cover_art(
     )
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control and VBR profile.
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control and VBR profile.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art`], except
 /// `vbr_mode` selects VBR-1 through VBR-6. The psychoacoustic engine is
@@ -719,7 +720,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr(
     )
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control, VBR profile, and
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile, and
 /// psychoacoustic engine.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr`], except
@@ -750,7 +751,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
     )
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control, VBR profile,
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile,
 /// psychoacoustic engine, and FPE perceptual options.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`],
@@ -879,7 +880,7 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
     Ok((summary, diagnostics, reports))
 }
 
-/// Convert one FLAC, WAV, or AIFF file with explicit metadata control plus precomputed
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit metadata control plus precomputed
 /// loudness atoms (batch loudness pre-pass).
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except the loudness
@@ -937,7 +938,7 @@ pub struct GaplessExperiment {
     pub edit_list: bool,
 }
 
-/// Convert one FLAC, WAV, or AIFF file to M4A with an experimental edit list on top of the
+/// Convert one FLAC, WAV, AIFF, or ALAC file to M4A with an experimental edit list on top of the
 /// default `iTunSMPB` signalling.
 ///
 /// Behaves like [`convert_file_with_format`] with [`OutputFormat::M4a`],

@@ -300,7 +300,7 @@ fn rejects_empty_input() {
 }
 
 #[test]
-fn wav_and_aiff_adts_payloads_are_byte_identical_to_flac() {
+fn wav_aiff_and_alac_adts_payloads_are_byte_identical_to_flac() {
     // The WAV/AIFF fixtures carry the exact PCM of their FLAC twins, so
     // the encoded ADTS streams must match byte-for-byte (zero encoder
     // churn, bit-exact PCM decoding for 16-bit and truncated 24-bit).
@@ -311,6 +311,9 @@ fn wav_and_aiff_adts_payloads_are_byte_identical_to_flac() {
         ("stereo-48k-24.flac", "stereo-48k-24.aiff"),
         ("mono-441k-16.flac", "mono-441k-16.wav"),
         ("mono-441k-16.flac", "mono-441k-16.aiff"),
+        ("stereo-48k-16.flac", "stereo-48k-16.m4a"),
+        ("stereo-48k-24.flac", "stereo-48k-24.m4a"),
+        ("mono-441k-16.flac", "mono-441k-16.m4a"),
     ] {
         let directory = TempDir::new("pcm-equiv");
         let expected_out = directory.join("expected.aac");
@@ -324,6 +327,40 @@ fn wav_and_aiff_adts_payloads_are_byte_identical_to_flac() {
         );
         assert!(temp_output_files(directory.path()).is_empty());
     }
+}
+
+#[test]
+fn rejects_aac_m4a_input_as_unsupported() {
+    // An AAC-in-M4A file (e.g. this tool's own output) must fail cleanly
+    // instead of being decoded as if it were ALAC.
+    let directory = TempDir::new("aac-input");
+    let aac_m4a = directory.join("song.m4a");
+    convert_file_with_format(&fixture("stereo-48k-16.flac"), &aac_m4a, OutputFormat::M4a).unwrap();
+    let output = directory.join("out.aac");
+    let err = convert_file(&aac_m4a, &output).unwrap_err();
+    assert!(
+        matches!(err, aac_convert::ConvertError::UnsupportedInput(_)),
+        "{err:?}"
+    );
+    assert!(!output.exists());
+    assert!(temp_output_files(directory.path()).is_empty());
+}
+
+#[test]
+fn alac_extension_input_converts_like_m4a() {
+    // ALAC-in-MP4 content under a `.alac` name converts identically.
+    let directory = TempDir::new("alac-ext");
+    let input = directory.join("song.alac");
+    fs::copy(fixture("stereo-48k-16.m4a"), &input).unwrap();
+    let actual_out = directory.join("actual.aac");
+    convert_file(&input, &actual_out).unwrap();
+    let expected_out = directory.join("expected.aac");
+    convert_file(&fixture("stereo-48k-16.flac"), &expected_out).unwrap();
+    assert_eq!(
+        fs::read(&actual_out).unwrap(),
+        fs::read(&expected_out).unwrap(),
+        ".alac-named ALAC must encode identically to the FLAC twin"
+    );
 }
 
 fn assert_m4a_structure(

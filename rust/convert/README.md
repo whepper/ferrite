@@ -1,7 +1,7 @@
-# aac-convert — FLAC, WAV, or AIFF to AAC (M4A or ADTS), single file or directory batch
+# aac-convert — FLAC, WAV, AIFF, or ALAC to AAC (M4A or ADTS), single file or directory batch
 
 `aac-convert` is a separate application crate around the existing `ferrite-aac` encoder.
-It converts FLAC, WAV, and AIFF files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
+It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
 24-bit input is accepted with a per-file precision warning (reduced to 16-bit
 PCM before encoding):
 
@@ -26,8 +26,11 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
 
 ## Supported input
 
-- FLAC (`.flac`), WAV (`.wav`), and AIFF (`.aiff`, `.aif`) files: one file,
-  or a directory tree of files (batch mode).
+- FLAC (`.flac`), WAV (`.wav`), AIFF (`.aiff`, `.aif`), and ALAC in an
+  MP4 container (`.m4a`, `.alac`) files: one file, or a directory tree of
+  files (batch mode). MP4 files are admitted only when their audio track
+  is ALAC; an AAC `.m4a` input is rejected (`UnsupportedInput`), never
+  decoded.
 - 44.1 kHz or 48 kHz.
 - Mono or stereo.
 - 16-bit integer samples, or 24-bit integer samples (reduced to 16-bit PCM
@@ -241,8 +244,13 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   flags are given, the last one wins. Directory symlinks are never followed.
   Symlinks to regular supported files are converted at the link's path. Hidden
   files and directories are traversed like any other entry.
-- **Discovery.** File names with a `.flac`, `.wav`, `.aiff`, or `.aif`
-  extension match case-insensitively (`.flac`, `.WAV`, `.AIF`, …). All other entries — other extensions, extensionless
+- **Discovery.** File names with a `.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`,
+  or `.alac` extension match case-insensitively (`.flac`, `.WAV`, `.AIF`, …).
+  `.m4a`/`.alac` candidates are additionally codec-sniffed while planning:
+  only ALAC audio tracks are admitted; a probed non-ALAC (e.g. AAC) track
+  is tallied as ignored with reason `non-ALAC MP4, not converted`. An
+  unprobeable `.m4a` is admitted and fails per-file on conversion, like a
+  broken FLAC. All other entries — other extensions, extensionless
   files, FIFOs, sockets, devices — are tallied as ignored, never failures.
   Discovery and reporting order is deterministic: byte-sorted relative paths.
   `--verbose` appends the planner's reason when it can establish one:
@@ -257,8 +265,9 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   case-fold collisions such as `A.flac`/`a.flac` and same-stem cross-format
   collisions such as `track.flac` + `track.wav` — abort the run with nothing
   converted. Identical input and output directories are refused. An output
-  root inside the input tree is permitted: outputs are `.m4a`/`.aac`, so they
-  are never rediscovered as inputs. `--dry-run` performs this planning and
+  root inside the input tree is permitted: AAC `.m4a` outputs are
+  codec-sniffed as non-ALAC at discovery and tallied as ignored, so they
+  are never rediscovered as inputs on a rerun. `--dry-run` performs this planning and
   the destination-collision checks while creating no files or directories and
   decoding no audio.
 - **Existing outputs and safe reruns.** Existing destinations are never
@@ -516,6 +525,15 @@ format's native metadata, with format-specific limits:
   readable by Symphonia, is merged with the native chunks into the same
   pair stream (repeat text values then follow the multi-value join rules
   above; numeric fields keep the first value).
+- **ALAC (`.m4a`):** MP4 `ilst` atoms map back into the same G0 set
+  (`©nam`→title, `©ART`→artist, `©alb`→album, `aART`→albumartist,
+  `©day`→date, `©gen`→genre, `©wrt`→composer, `©cmt`→comment, `trkn`/
+  `disk` number+total; the source `©too` stays deferred as `encoder`).
+  Embedded `covr` JPEG/PNG art is selected and re-embedded exactly like
+  FLAC pictures, and external album artwork discovery applies unchanged.
+  (ALAC bit depth is read from the ALAC magic cookie, which Symphonia's
+  isomp4 reader does not surface in codec parameters, so the 24-bit
+  truncation warning fires correctly for 24-bit ALAC.)
 
 `--no-tags` omits user metadata from M4A output (gapless `iTunSMPB` signalling
 and the `©too` encoder identification stay); it is accepted for ADTS output as
@@ -652,9 +670,12 @@ enable it by default and do not present it as gapless playback.
 ## Dependencies
 
 - [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6.1 with only the
-  `flac`, `wav`, `aiff`, and `pcm` features (pulling in
-  `symphonia-format-riff` and `symphonia-codec-pcm`): pure-Rust
-  FLAC/WAV/AIFF decode, MPL-2.0, no C or FFmpeg.
+  `flac`, `wav`, `aiff`, `pcm`, `alac`, and `isomp4` features (pulling in
+  `symphonia-format-riff`, `symphonia-codec-pcm`,
+  `symphonia-format-isomp4`, and `symphonia-codec-alac`): pure-Rust
+  FLAC/WAV/AIFF/ALAC decode, MPL-2.0, no C or FFmpeg. The `aac` decoder
+  feature is deliberately not enabled: MP4 audio tracks are admitted
+  only when they are ALAC.
 - [`shiguredo_mp4`](https://github.com/shiguredo/mp4-rs) 2026.5.0, pinned with
   `=`: Apache-2.0, zero dependencies, MSRV 1.93. Its `Mp4FileMuxer` is a real
   streaming muxer — sample bytes are written to the file as they are produced
@@ -691,7 +712,7 @@ the complete AAC output is buffered.
 cargo test -p aac-convert
 ```
 
-The app tests use committed synthetic FLAC/WAV/AIFF fixtures; no external encoder is
+The app tests use committed synthetic FLAC/WAV/AIFF/ALAC fixtures; no external encoder is
 needed. They verify ADTS output, M4A box structure and sample tables, payload
 equivalence between the two containers, integrity failures, output collisions,
 concurrent publication, metadata mapping and missing/multi-value policy,

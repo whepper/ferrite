@@ -49,6 +49,8 @@ The files are intentionally tiny:
 | `int32-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit integer WAV: must be rejected with `UnsupportedBitDepth` |
 | `tagged-wav-48k-16.wav` | Same audio as `stereo-48k-16.flac` plus RIFF `LIST`/`INFO` tags (INAM/IART/IPRD/IPRT/ICRD/IGNR/ICMT from ffmpeg, IMUS inserted offline, ISFT encoder): WAV tag-path input |
 | `tagged-aiff-48k-16.aiff` | Same audio as `stereo-48k-16.flac` plus AIFF NAME (ffmpeg) and AUTH/ANNO/(c) chunks inserted offline: AIFF tag-path input |
+| `stereo-48k-16.m4a` / `stereo-48k-24.m4a` / `mono-441k-16.m4a` | Exact PCM of the FLAC twins as ALAC-in-M4A (ffmpeg `-c:a alac`): payload-equivalence and cookie bit-depth inputs |
+| `tagged-alac-48k-16.m4a` | Same audio as `stereo-48k-16.flac` encoded as ALAC with all ten `ilst` tags plus the front-cover JPEG picture from `tagged-cover-jpeg-48k-16.flac` as attached pic: ALAC tag/cover round-trip input |
 
 Regenerate with:
 
@@ -81,7 +83,11 @@ offline `python3` struct script (never a build or runtime dependency) that
 updates the enclosing chunk sizes: an `IMUS` subchunk (`WAV Composer`) at
 the end of tagged-wav's `LIST`/`INFO` (growing LIST and RIFF sizes), and
 `AUTH` (`WAV Artist`), `ANNO` (`AIFF Comment`), and `(c) ` (`AIFF Copyright`)
-chunks after the AIFF `NAME` chunk (growing the FORM size).
+chunks after the AIFF `NAME` chunk (growing the FORM size). The ALAC
+fixtures were generated offline with `ffmpeg -c:a alac` from the FLAC
+twins; `tagged-alac-48k-16.m4a` additionally used the ten `-metadata`
+values listed in the metadata tests and the JPEG extracted from
+`tagged-cover-jpeg-48k-16.flac` (`-map 0:v`, attached-pic disposition).
 
 Then re-apply tags and cover art to `loud-tagged-48k-16.flac` (offline
 `mutagen` on the committed inputs only; never a build or runtime

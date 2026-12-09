@@ -19,8 +19,8 @@ use aac_convert::{
     PerceptualOptions,
 };
 use common::{
-    fixture, mp4_ilst_children, mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, parse_adts,
-    parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb,
+    mp4_mdhd, parse_adts, parse_mp4, temp_output_files, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -301,6 +301,68 @@ fn aiff_native_chunk_tags_round_trip() {
         mp4_ilst_text(&bytes, list, b"\xa9cmt"),
         vec!["AIFF Comment"]
     );
+    assert!(temp_output_files(directory.path()).is_empty());
+}
+
+#[test]
+fn alac_m4a_tags_and_cover_round_trip() {
+    let directory = TempDir::new("meta-alac");
+    let output = directory.join("tagged.m4a");
+    let (summary, diagnostics) = convert_file_with_format_and_tags(
+        &fixture("tagged-alac-48k-16.m4a"),
+        &output,
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+    assert_eq!(summary.encoded_frames, 14);
+    // All ten G0 tags from the MP4 `ilst`; the source `©too` encoder
+    // string stays deferred under its normalized `encoder` name.
+    assert_eq!(diagnostics.mapped, 10, "{diagnostics:?}");
+    assert_eq!(diagnostics.unmapped, vec!["encoder"], "{diagnostics:?}");
+
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9nam"), vec!["ALAC Title"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9ART"), vec!["ALAC Artist"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9alb"), vec!["ALAC Album"]);
+    assert_eq!(mp4_ilst_pair(&bytes, list, b"trkn"), Some((6, 11)));
+    assert_eq!(mp4_ilst_pair(&bytes, list, b"disk"), Some((1, 2)));
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"aART"),
+        vec!["ALAC Album Artist"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9day"), vec!["2024-06-01"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9gen"), vec!["ALAC Genre"]);
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9wrt"),
+        vec!["ALAC Composer"]
+    );
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9cmt"),
+        vec!["ALAC Comment"]
+    );
+
+    // The embedded JPEG survives ALAC→AAC byte-for-byte: compare
+    // against the `covr` payload produced from the FLAC fixture that
+    // carries the same source image.
+    let (cover_type, cover_bytes) = mp4_ilst_cover(&bytes, list).expect("ALAC cover must embed");
+    assert_eq!(cover_type, 13, "JPEG covr data type");
+    let flac_dir = TempDir::new("meta-alac-flac-cover");
+    let flac_out = flac_dir.join("cover.m4a");
+    convert_file_with_format_and_tags(
+        &fixture("tagged-cover-jpeg-48k-16.flac"),
+        &flac_out,
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+    let flac_bytes = fs::read(&flac_out).unwrap();
+    let flac_root = parse_mp4(&flac_bytes);
+    let flac_list = flac_root.require("udta").require("meta").require("ilst");
+    let (_, flac_cover) = mp4_ilst_cover(&flac_bytes, flac_list).expect("FLAC cover must embed");
+    assert_eq!(cover_bytes, flac_cover);
     assert!(temp_output_files(directory.path()).is_empty());
 }
 

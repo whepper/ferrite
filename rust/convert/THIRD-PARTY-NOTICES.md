@@ -53,7 +53,7 @@ must be assessed separately through Via Licensing or the patent owners.
 
 | Package | Version | License field | Bundled text |
 |---|---|---|---|
-| `symphonia` (+ `symphonia-bundle-flac`, `symphonia-codec-pcm`, `symphonia-common`, `symphonia-core`, `symphonia-format-riff`, `symphonia-metadata`; `flac`/`wav`/`aiff`/`pcm` features) | 0.6.1 | `MPL-2.0` | `LICENSE` in each crate |
+| `symphonia` (+ `symphonia-bundle-flac`, `symphonia-codec-alac`, `symphonia-codec-pcm`, `symphonia-common`, `symphonia-core`, `symphonia-format-isomp4`, `symphonia-format-riff`, `symphonia-metadata`; `flac`/`wav`/`aiff`/`pcm`/`alac`/`isomp4` features) | 0.6.1 | `MPL-2.0` | `LICENSE` in each crate |
 | `shiguredo_mp4` | 2026.5.0 | `Apache-2.0` | `LICENSE` |
 | `ebur128` (direct; R128 loudness analysis) | 0.1.11 | `MIT` | `LICENSE` |
 | `rayon` (direct; batch worker pool only) | 1.12.0 | `MIT OR Apache-2.0` | `LICENSE-MIT`, `LICENSE-APACHE` |
