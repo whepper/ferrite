@@ -138,6 +138,7 @@ pub(crate) mod pcm;
 #[cfg(test)]
 pub(crate) mod wp_a;
 pub(crate) mod pe;
+pub(crate) mod pe_f64;
 #[cfg(test)]
 pub(crate) mod phase1b;
 #[cfg(test)]
