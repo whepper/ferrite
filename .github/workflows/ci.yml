@@ -123,6 +123,35 @@ jobs:
       - name: Test conversion app
         run: cargo test --locked -p aac-convert
 
+  # Independent ffprobe/ffmpeg verification of M4A tag, cover-art, and
+  # gapless behaviour. The tests themselves stay #[ignore]d so a plain
+  # local `cargo test` needs no ffmpeg; this job is the one place they
+  # run against a real independent decoder/prober.
+  independent-m4a-verify:
+    name: Independent M4A tag/cover verification (ffmpeg/ffprobe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Run independent decoder tests
+        run: cargo test --locked -p aac-convert --test independent_decode -- --ignored --nocapture
+
   # Formatting and Clippy are informational baselines only. Both report
   # known pre-existing repository drift and do not determine the workflow
   # result. They run as separate jobs so that a formatting failure cannot

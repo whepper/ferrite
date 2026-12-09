@@ -483,7 +483,10 @@ Rules (revised metadata policy):
 - Deferred or unknown keys (BPM, compilation, sort fields, grouping, lyrics,
   MusicBrainz IDs, ISRC, label, catalogue number, barcode, `encoder`, and
   anything else outside the table) are ignored for output, counted in the
-  verbose-only `unmapped` diagnostic, and never an error. The always-present
+  verbose-only `unmapped` diagnostic, and never an error. These deferred
+  keys remain **unmapped in 0.8.0**: they are not written to M4A output in
+  any form (including freeform atoms), so values such as ISRC or
+  MusicBrainz IDs survive only in the source FLAC. The always-present
   `©too` encoder identification is generated independently and is never
   derived from these keys.
 - There is no stable, universally read core M4A atom for ISRC, barcode,
@@ -676,8 +679,11 @@ progress output (interactive and redirected), verbose ignored-entry reasons,
 and parallel directory batch conversion (worker limits, concurrent preparation
 and encoding, progress accounting under concurrent completion, byte-identical
 sequential/parallel output, traversal, mapping, preflight, dry-run, exit
-codes, and cleanup). Ignored independent-decoder smoke tests for both
-ADTS and M4A can be run when `ffmpeg` is available:
+codes, and cleanup). Ignored independent-decoder tests for ADTS and M4A
+(including an ffprobe/ffmpeg tag, cover-art SHA-256, and gapless
+decoded-sample-count round-trip against `tagged-full-48k-16.flac`) can be
+run when `ffmpeg` is available; CI runs them in the
+`independent-m4a-verify` job:
 
 ```sh
 cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
@@ -744,9 +750,11 @@ Fraunhofer endorsement.
 
 ## Release follow-ups
 
-- Standalone `cargo package`/`cargo publish` for `aac-convert` remains
-  unsupported while `ferrite-aac` is an unpublished path dependency; use the
-  workspace-bundle model above.
+- Released versions are published to crates.io by the tag-triggered
+  `.github/workflows/publish.yml` (Trusted Publishing; `ferrite-aac`
+  first, then `aac-convert` against the published `ferrite-aac` version),
+  as described under Distribution above. Building from a workspace
+  checkout remains supported and is what CI exercises.
 - The `THIRD-PARTY-NOTICES.md` inventory still needs human/legal sign-off
   before distributing binaries.
 - FDK AAC patent/licensing considerations remain as documented by the codec
