@@ -126,3 +126,28 @@ Two consequences are recorded here because they bound what this ADR now describe
 This section therefore records *progress*, not *completion*: the representation lane is retired
 where the Phase 2 record scheduled it, and the FPE bitstream is still awaiting the owner decision
 that would re-record its pins.
+
+### OD-40 addendum (2026-12-16): band met
+
+**Append-only. This addendum narrows the paragraph above; it rewrites nothing and changes no
+decision, gate or authorization.**
+
+The "P2.5b is NOT accepted" clause above stands, and the increment is still DRAFT FOR REVIEW. What
+changed is the measurement it was based on: the −13.36 % corpus collapse recorded above has been
+diagnosed and fixed under
+[OD-40](../assessment/Phase2-OD40-float-scf-pin-rerecord-2026-12-16.md) (owner option 1, "do not
+accept the collapse"). An A/B probe over the five ways the `f64` lane can differ from the Q31
+reference showed that the collapse was **not** produced by the `invLd >> DIST_SHIFT` sites as first
+suspected — forcing those onto C's table is identical to the exact law on every material — but by
+two sites whose output is an **integer** (`calcSfbRelevantLines`' clamped line count and
+`minSfMaxQuant`' scalefactor floor) plus the reference's truncating `>>`.
+
+That is the same shape of finding as ADR-0005's original subject: the representation lane is not
+just quantisation noise, it carries grain that downstream integer gates depend on. The retention
+decision therefore extends beyond the quantizer boundary — **the Q31 Ld tables survive at exactly
+the sites where the reference consumes an integer**, which is a narrower retention than this ADR's
+Stage-1 text implies but a wider one than a pure-float stage would give.
+
+After the hybrid the corpus is **+0.01 %** with **15/15** materials inside ±1.0 %, so the Stage-2
+work no longer has an open band breach; it still has no owner acceptance, and the pins re-recorded
+under OD-40 are test-only.

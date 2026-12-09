@@ -650,6 +650,20 @@ pub(crate) trait ScfLd: Copy + PartialOrd + Default {
     fn to_plain_count(self) -> i32;
     fn unset() -> Self;
     fn is_unset(self) -> bool;
+    /// `CalcLdData` from C's table, fed the Q31 view.
+    ///
+    /// OD-40 hybrid: the FPE lane keeps the table where the reference feeds an
+    /// Ld *count* or *floor* rather than a continuous energy, because the
+    /// table's coarseness is information the downstream integer gate depends
+    /// on. Identical to [`ScfLd::ld_of_q31`] on the Q31 lane.
+    fn table_ld_of_q31(x: i32) -> Self {
+        Self::from_q31(calc_ld_data(x))
+    }
+    /// `CalcInvLdData >> k` from C's table, fed the Q31 view (see
+    /// [`ScfLd::table_ld_of_q31`]).
+    fn table_inv_ld_shr(self, k: u32) -> Self {
+        Self::from_q31(calc_inv_ld_data(self.to_q31()).wrapping_shr(k))
+    }
     /// The `c1Const > INT_MIN - tmpLd` guard of `minSfMaxQuant`
     /// (`sf_estim.cpp:1142-1148`). It exists only to stop `c1Const + tmpLd`
     /// overflowing the Q31 integer, so it is not a numeric law: the FPE lane
@@ -741,7 +755,7 @@ impl ScfLd for f64 {
     }
     #[inline]
     fn shr(self, k: u32) -> Self {
-        self / (k as f64).exp2()
+        Self::from_q31(self.to_q31().wrapping_shr(k))
     }
     #[inline]
     fn mul_const(self, c: i32) -> Self {
@@ -834,10 +848,11 @@ pub fn calc_sfb_relevant_lines<L: ScfLd>(
             let s = offs + sfb;
             if energy_ld[s] > threshold_ld[s] {
                 let width = offsets[offs + sfb + 1] - offsets[offs + sfb];
-                let width_ld = L::ld_of_q31(width.wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32));
+                let wide = width.wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32);
+                let width_ld = L::table_ld_of_q31(wide);
                 let mut accu = energy_ld[s].sub(width_ld).sub(L::from_q31(AS_PE_FAC));
                 accu = form_factor_ld[s].sub(accu.shr(2));
-                out[s] = accu.inv_ld_shr(1).to_plain_count();
+                out[s] = accu.table_inv_ld_shr(1).to_plain_count();
             }
         }
         offs += per;
@@ -2387,7 +2402,7 @@ fn estimate_channel_with_inv_ws<L: ScfLd>(
                         peak = a;
                     }
                 }
-                let tmp_ld = L::ld_of_q31(peak);
+                let tmp_ld = L::table_ld_of_q31(peak);
                 let floor = if tmp_ld.floor_guard() {
                     L::from_q31(C1_CONST).add(tmp_ld).shr(23).to_q31() + 1
                 } else {
