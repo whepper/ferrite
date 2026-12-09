@@ -1,15 +1,23 @@
-# M9.1 — Parallel Batch Conversion Design and Measurements
+# M9.2 — Parallel Batch Conversion Design and Measurements
 
 - Date: 2026-12-08 (UTC); local commit timestamps are recorded in Git.
 - Baseline: `origin/main` at `b0ebe83` (`chore(release): Ferrite 0.6.0`),
   working tree clean at branch creation.
-- Branch: `feat/m9-1-parallel-batch-convert`.
-- Status: implemented on the branch, **not owner-accepted**. Acceptance, merge,
-  and any release note are owner decisions.
+- Branch: `feat/m9-1-parallel-batch-convert` (branch name predates the renumber).
+- Status: implemented and **owner-approved for merge** (2026-12-08, PR #106).
+  Any release note or version bump is a separate owner decision.
 - Authority: this document specifies the execution model for the converter's
   batch worker pool. It does not change
   `docs/aac-convert-m8.1-batch-design.md` (batch semantics, ordering, and
   output-safety invariants stay normative there) or the M7.1 decision record.
+
+**Numbering note.** This milestone was implemented as "M9.1" and renumbered to
+M9.2 by owner decision on 2026-12-08, because M9.1 is the FLAC-to-AAC
+feature-parity audit (`docs/archive/aac-convert-m9.1-feature-parity-audit.md`).
+The archived `docs/archive/aac-convert-m9.2-integration-design.md` — cited as
+"M9.2" by the G0 metadata and L0 loudness decision records — is a **different**
+record (FLAC-to-AAC integration design), not this document. Two M9.2 records now
+exist; the collision is recorded here rather than resolved silently.
 
 ## 1. Scope
 
@@ -41,7 +49,7 @@ work index, one `std::thread` per worker, and an `mpsc` channel for progress
 events. The CLI already had `--jobs N`, defaulting to
 `std::thread::available_parallelism()`.
 
-M9.1 therefore did not introduce parallelism. It replaced that bespoke
+M9.2 therefore did not introduce parallelism. It replaced that bespoke
 executor with a `rayon` work-stealing pool, one private pool per stage, while
 preserving every observable behaviour: ordering, event delivery thread,
 progress liveness, per-file isolation, exit codes, atomic publication, and
@@ -88,7 +96,7 @@ Precedence and validation:
 The default is therefore "parallel for batch, sequential for one file". The
 project owner's earlier decision to ship a parallel *batch* default
 (`rust/convert/README.md`, `rust/docs/user-manual.md` at `b0ebe83`) is
-preserved rather than reversed: M9.1 is a throughput-feature migration with
+preserved rather than reversed: M9.2 is a throughput-feature migration with
 zero intended regression risk, not a default flip in either direction.
 
 ## 4. Thread-safety model
@@ -261,27 +269,26 @@ unchanged: `explicit_jobs_one_and_multiworker_outputs_are_byte_identical`
 `cli_jobs_rejects_zero_and_invalid_values`, and the concurrent-publication
 race tests.
 
-## 10. Open items for owner disposition
+## 10. Owner dispositions and remaining gates
 
-1. **Milestone numbering.** `docs/archive/aac-convert-m9.1-feature-parity-audit.md`
-   already uses "M9.1" for the FLAC-to-AAC feature-parity audit. This document
-   uses the user-supplied identifier "M9.1" for a different piece of work. The
-   owner should decide whether to renumber this milestone (for example M10.x)
-   or to keep two suffixed records.
-2. **Documentary date.** The request allowed `2026-12-17`; this record uses the
-   actual work date (2026-12-08 UTC) because the repository's converter design
-   documents record their real preparation date and `2026-12-17` postdates the
-   implementation run. Change it if the project's forward-dated planning
-   convention requires it.
-3. **`--jobs` on a single file input** was kept as a usage error (existing,
-   tested behaviour) rather than accepted as a sequential no-op. If the owner
-   wants `--jobs 1` to be accepted for file inputs, that is a deliberate CLI
-   contract change and needs its own decision.
+Resolved by the owner on 2026-12-08:
+
+1. **Milestone numbering.** Renumbered from M9.1 to M9.2, because
+   `docs/archive/aac-convert-m9.1-feature-parity-audit.md` owns M9.1. Residual:
+   `docs/archive/aac-convert-m9.2-integration-design.md` also carries M9.2 in the
+   G0/L0 decision records; see the numbering note above.
+2. **Documentary date.** Keep the real work date, 2026-12-08. No forward-dating
+   for CLI features.
+3. **`--jobs` on a single file input** stays a usage error, confirming the
+   existing tested CLI contract; no change.
 4. **Batch default remains parallel** (available logical CPUs), because that is
    the shipped, documented behaviour since the parallel batch release. The
    request's "do not make parallelism the default" is satisfied in the sense
    that no default changed; making batch sequential by default would be a
    regression and is not done here.
+
+Remaining gate:
+
 5. **Dependency growth.** `rayon` adds `rayon-core`, `crossbeam-deque`,
    `crossbeam-epoch`, and `crossbeam-utils` (all `MIT OR Apache-2.0`, all
    `rust-version` ≤ 1.80 versus the declared MSRV 1.99.1) to the converter's

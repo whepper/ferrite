@@ -6,7 +6,7 @@
 > `rayon` worker pool (`--jobs`), which was a later milestone. Batch semantics,
 > ordering, and output-safety invariants here remain normative; only the
 > "no parallel workers" non-goal below is superseded. See
-> [M9.1 parallel batch design](aac-convert-m9.1-parallel-batch-design.md).
+> [M9.2 parallel batch design](aac-convert-m9.2-parallel-batch-design.md).
 
 Design-only specification. No implementation is authorized by this document.
 No Rust source, manifest, lockfile, fixture, test, or CI change is authorized.

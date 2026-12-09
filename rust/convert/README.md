@@ -182,7 +182,7 @@ logical CPUs and is reported in the batch header line. It is a batch-only
 option: a single input file always converts sequentially, and `--jobs` with a
 file input is a usage error. Worker count never changes result lines, summary
 order, metadata, or output bytes; only completion order and wall-clock time
-change. See `docs/aac-convert-m9.1-parallel-batch-design.md`.
+change. See `docs/aac-convert-m9.2-parallel-batch-design.md`.
 
 `--help`, `--version`, and `--` are supported. `--help` prints the
 application name and version in its header. `--version` prints
