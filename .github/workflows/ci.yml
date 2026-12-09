@@ -86,6 +86,9 @@ jobs:
       - name: Run public encoder API integration tests
         run: cargo test --locked --test production_api
 
+      - name: Run allocation budget tests
+        run: cargo test --locked --test alloc_budget
+
       - name: Run encoder doctests
         run: cargo test --locked --doc
 

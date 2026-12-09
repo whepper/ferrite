@@ -9,6 +9,10 @@
 //! The counter is a thread-local flag, const-initialized so that reading it
 //! cannot itself allocate. It is inert (one relaxed boolean read) for every
 //! other test in this binary.
+//!
+//! Step 3 (v0.8.0 Track 3) pooled the remaining per-frame encoder scratch
+//! on both arms; the `push_into` ceiling below pins the resulting
+//! steady-state zero-allocation behaviour.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -209,6 +213,18 @@ fn reuse_into_path_allocates_less_per_frame_than_push() {
         assert!(
             saved >= 1.0,
             "push_into should save at least one output allocation per frame \
+             ({engine:?}): push {push_allocs:.3} vs push_into {into_allocs:.3}"
+        );
+        // Step 3 (v0.8.0 Track 3): the encoder-internal scratch is fully
+        // pooled/stacked on both arms, so steady-state `push_into` is
+        // allocation-free (measured exactly 0.000/frame on both engines).
+        // The small epsilon tolerates at most a couple of one-off growth
+        // allocations over the measured window (e.g. a first short-block
+        // episode landing after warmup on another platform) while still
+        // catching any reintroduced per-frame allocation (>= 1.0/frame).
+        assert!(
+            into_allocs <= 0.05,
+            "push_into steady state regressed above ~0 allocations/frame \
              ({engine:?}): push {push_allocs:.3} vs push_into {into_allocs:.3}"
         );
     }

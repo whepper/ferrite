@@ -473,6 +473,57 @@ pub struct PsyScratch {
     /// Zero MS vectors for mono elements (never written, mirroring C).
     ms_zeros_l: Vec<Vec<i32>>,
     ms_zeros_r: Vec<Vec<i32>>,
+    /// Step 3 (v0.8.0 Track 3): spare inner vectors stashed when a
+    /// per-window lane shrinks (long frame after short) and popped back
+    /// when it grows again, so a long↔short alternation never frees and
+    /// reallocates the inner buffers. Shared across lanes of the same
+    /// element type; contents are always fully overwritten before read.
+    spare_i32: Vec<Vec<i32>>,
+    spare_f64: Vec<Vec<f64>>,
+    /// Recycled per-channel [`ChannelOutput`] storage (mono uses slot 0,
+    /// stereo 0+1), mirroring `FpeScratch::out_pool`: taken in
+    /// `process_pair_reuse`, refilled in place by `finish_channel_into`,
+    /// returned by value, recycled by the frontend after consumption.
+    out_pool: [Option<ChannelOutput>; 2],
+    /// Recycled [`MsOutput`] storage, same discipline as `out_pool`.
+    ms_out_pool: Option<MsOutput>,
+    /// Stashed grouped outputs while a channel runs long frames, so the
+    /// next short frame refills the same allocations instead of
+    /// reallocating the grouped vectors on every transition.
+    grouped_spare: [Option<GroupedOutput>; 2],
+    /// Stashed long-frame threshold-Ld vectors while a channel runs
+    /// short frames (the mirror image of `grouped_spare`).
+    tld_spare: [Vec<f64>; 2],
+}
+
+impl PsyScratch {
+    /// Return a consumed MS lane so the next stereo frame refills it in
+    /// place (see the `out_pool` discipline above).
+    pub fn recycle_ms(&mut self, ms: MsOutput) {
+        self.ms_out_pool = Some(ms);
+    }
+
+    /// Return a consumed channel output so the next frame refills it in
+    /// place.
+    pub fn recycle_out(&mut self, ch: usize, out: ChannelOutput) {
+        if ch < self.out_pool.len() {
+            self.out_pool[ch] = Some(out);
+        }
+    }
+}
+
+/// Resize a per-window lane (`Vec<Vec<T>>`) to `n` windows while
+/// preserving the capacities of windows beyond `n` in `spare` (and
+/// reusing them on regrowth). Length afterwards is exactly `n`, as with
+/// `Vec::resize(n, Vec::new())`; only the allocation reuse differs.
+/// Callers always `clear` + refill each window before reading it.
+pub(crate) fn resize_windows<T>(outer: &mut Vec<Vec<T>>, spare: &mut Vec<Vec<T>>, n: usize) {
+    if outer.len() > n {
+        spare.extend(outer.drain(n..));
+    }
+    while outer.len() < n {
+        outer.push(spare.pop().unwrap_or_default());
+    }
 }
 
 /// Process a mono element (single channel) or one stereo pair.
@@ -652,7 +703,7 @@ pub fn process_pair_reuse(
     // and zeros naturally); the all-zero shortcut below applies per C only
     // when the whole element is silent (mixed elements take the full path,
     // including the Ld offset on zero bands).
-    ws.maxsc_l.resize(n_win_l, Vec::new());
+    resize_windows(&mut ws.maxsc_l, &mut ws.spare_i32, n_win_l);
     let mut min_spec_shift = i32::MAX;
     for w in 0..n_win_l {
         energy::max_scale_spec_into(
@@ -667,7 +718,7 @@ pub fn process_pair_reuse(
     }
     // Right channel contributes to the global minimum (when present).
     ws.q_r.clear();
-    ws.maxsc_r.resize(n_win_r, Vec::new());
+    resize_windows(&mut ws.maxsc_r, &mut ws.spare_i32, n_win_r);
     if let (Some(spec_r), Some(zero_r)) = (spec_r_opt.as_deref(), zero_r) {
         let _ = zero_r;
         energy::map_spectrum_to_q31_into(spec_r, m_r, &mut ws.q_r);
@@ -690,16 +741,16 @@ pub fn process_pair_reuse(
     // `eld_*` placeholders (-1.0) are read on the all-zero path (they are
     // the `energy_ld` outputs there), so both are reset to the exact
     // former `vec![...]` contents; inner lengths stay exactly `active_*`.
-    ws.e_l.resize(n_win_l, Vec::new());
-    ws.eld_l.resize(n_win_l, Vec::new());
+    resize_windows(&mut ws.e_l, &mut ws.spare_i32, n_win_l);
+    resize_windows(&mut ws.eld_l, &mut ws.spare_f64, n_win_l);
     for w in 0..n_win_l {
         ws.e_l[w].clear();
         ws.e_l[w].resize(active_l, 0);
         ws.eld_l[w].clear();
         ws.eld_l[w].resize(active_l, -1.0);
     }
-    ws.e_r.resize(n_win_r, Vec::new());
-    ws.eld_r.resize(n_win_r, Vec::new());
+    resize_windows(&mut ws.e_r, &mut ws.spare_i32, n_win_r);
+    resize_windows(&mut ws.eld_r, &mut ws.spare_f64, n_win_r);
     for w in 0..n_win_r {
         ws.e_r[w].clear();
         ws.e_r[w].resize(active_r, 0);
@@ -737,12 +788,12 @@ pub fn process_pair_reuse(
     let zero_elem = zero_l && (!stereo || zero_r == Some(true));
     // `t_*` initial zeros are observable on the all-zero path (they are
     // the `thresholds` outputs there), so reset to exact length+zeros.
-    ws.t_l.resize(n_win_l, Vec::new());
+    resize_windows(&mut ws.t_l, &mut ws.spare_i32, n_win_l);
     for w in 0..n_win_l {
         ws.t_l[w].clear();
         ws.t_l[w].resize(active_l, 0);
     }
-    ws.t_r.resize(n_win_r, Vec::new());
+    resize_windows(&mut ws.t_r, &mut ws.spare_i32, n_win_r);
     for w in 0..n_win_r {
         ws.t_r[w].clear();
         ws.t_r[w].resize(active_r, 0);
@@ -966,7 +1017,7 @@ pub fn process_pair_reuse(
     // M5.20: `spread_*` placeholders are fully overwritten per band by
     // `advance_thresholds` (copy_from_slice of the energies), reset here
     // to the exact former zeros and exact length.
-    ws.spread_l.resize(n_win_l, Vec::new());
+    resize_windows(&mut ws.spread_l, &mut ws.spare_i32, n_win_l);
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
@@ -983,9 +1034,8 @@ pub fn process_pair_reuse(
         lin.seq,
         lin.is_lfe,
     );
-    ws.spread_r.clear();
+    resize_windows(&mut ws.spread_r, &mut ws.spare_i32, n_win_r);
     if stereo {
-        ws.spread_r.resize(n_win_r, Vec::new());
         for w in 0..n_win_r {
             ws.spread_r[w].clear();
             ws.spread_r[w].resize(active_r, 0);
@@ -1016,10 +1066,16 @@ pub fn process_pair_reuse(
             &mut ws.qr_full,
         );
         let calc_ld = rseq != WindowSequence::Short;
-        let mut mid = Vec::with_capacity(n_win_r);
-        let mut side = Vec::with_capacity(n_win_r);
+        // Step 3: recycled MS lane (taken from the scratch pool, refilled
+        // in place via `calc_ms_energies_into`, returned by value and
+        // recycled by the frontend after the MS decision).
+        let mut ms_lane = ws.ms_out_pool.take().unwrap_or_default();
+        resize_windows(&mut ms_lane.mid, &mut ws.spare_i32, n_win_r);
+        resize_windows(&mut ms_lane.side, &mut ws.spare_i32, n_win_r);
+        resize_windows(&mut ms_lane.mid_ld, &mut ws.spare_f64, n_win_r);
+        resize_windows(&mut ms_lane.side_ld, &mut ws.spare_f64, n_win_r);
         for w in 0..n_win_r {
-            let (mi, si, mil, sil) = energy::calc_ms_energies(
+            energy::calc_ms_energies_into(
                 &ws.ql_full[w * wlen_r..(w + 1) * wlen_r],
                 &ws.qr_full[w * wlen_r..(w + 1) * wlen_r],
                 &ws.maxsc_l[w],
@@ -1027,31 +1083,28 @@ pub fn process_pair_reuse(
                 conf_r.offsets(),
                 active_l,
                 calc_ld,
+                &mut ms_lane.mid[w],
+                &mut ms_lane.side[w],
+                &mut ms_lane.mid_ld[w],
+                &mut ms_lane.side_ld[w],
             );
-            mid.push(mi);
-            side.push(si);
             // C leaves msLd STALE unless calcLd: store on write, read the
             // persistent arrays for output (both short-stale and init-zero
             // mirror C exactly).
             if calc_ld {
-                left.ms_ld[w][..active_l].copy_from_slice(&mil);
+                left.ms_ld[w][..active_l].copy_from_slice(&ms_lane.mid_ld[w]);
                 let rstate = right.as_deref_mut().expect("stereo state");
-                rstate.ms_ld[w][..active_l].copy_from_slice(&sil);
+                rstate.ms_ld[w][..active_l].copy_from_slice(&ms_lane.side_ld[w]);
             }
         }
         let rstate = right.as_deref().expect("stereo state");
-        let mut mid_ld = Vec::with_capacity(n_win_r);
-        let mut side_ld = Vec::with_capacity(n_win_r);
         for w in 0..n_win_r {
-            mid_ld.push(left.ms_ld[w][..active_l].to_vec());
-            side_ld.push(rstate.ms_ld[w][..active_l].to_vec());
+            ms_lane.mid_ld[w].clear();
+            ms_lane.mid_ld[w].extend_from_slice(&left.ms_ld[w][..active_l]);
+            ms_lane.side_ld[w].clear();
+            ms_lane.side_ld[w].extend_from_slice(&rstate.ms_ld[w][..active_l]);
         }
-        Some(MsOutput {
-            mid,
-            side,
-            mid_ld,
-            side_ld,
-        })
+        Some(ms_lane)
     } else {
         None
     };
@@ -1059,12 +1112,12 @@ pub fn process_pair_reuse(
     // --- Grouping + outputs per channel. ---
     // MS vectors per channel for short-block regrouping (mid ch0/side ch1).
     // Mono MS buffers stay zero (never written in C either).
-    ws.ms_zeros_l.resize(n_win_l, Vec::new());
+    resize_windows(&mut ws.ms_zeros_l, &mut ws.spare_i32, n_win_l);
     for w in 0..n_win_l {
         ws.ms_zeros_l[w].clear();
         ws.ms_zeros_l[w].resize(active_l, 0);
     }
-    ws.ms_zeros_r.resize(n_win_r, Vec::new());
+    resize_windows(&mut ws.ms_zeros_r, &mut ws.spare_i32, n_win_r);
     for w in 0..n_win_r {
         ws.ms_zeros_r[w].clear();
         ws.ms_zeros_r[w].resize(active_r, 0);
@@ -1073,7 +1126,10 @@ pub fn process_pair_reuse(
         Some(ms) => (&ms.mid, &ms.side),
         None => (&ws.ms_zeros_l, &ws.ms_zeros_r),
     };
-    let mut left_out = finish_channel(
+    // Step 3: pooled channel outputs (taken from `PsyScratch::out_pool`,
+    // refilled in place, returned by value, recycled by the frontend).
+    let mut left_out = ws.out_pool[0].take().unwrap_or_default();
+    finish_channel_into(
         &left.preecho,
         &ws.t_l,
         &ws.e_l,
@@ -1094,10 +1150,16 @@ pub fn process_pair_reuse(
         } else {
             &tables.min_snr_long
         },
+        &mut left_out,
+        &mut ws.spare_i32,
+        &mut ws.spare_f64,
+        &mut ws.grouped_spare[0],
+        &mut ws.tld_spare[0],
     );
     let mut right_out = if stereo {
         let rstate = right.as_deref_mut().expect("stereo state");
-        Some(finish_channel(
+        let mut right_pooled = ws.out_pool[1].take().unwrap_or_default();
+        finish_channel_into(
             &rstate.preecho,
             &ws.t_r,
             &ws.e_r,
@@ -1118,7 +1180,13 @@ pub fn process_pair_reuse(
             } else {
                 &tables.min_snr_long
             },
-        ))
+            &mut right_pooled,
+            &mut ws.spare_i32,
+            &mut ws.spare_f64,
+            &mut ws.grouped_spare[1],
+            &mut ws.tld_spare[1],
+        );
+        Some(right_pooled)
     } else {
         None
     };
@@ -1296,6 +1364,7 @@ pub(crate) fn advance_thresholds(
 /// until computed). Returns grouped (energies, thresholds, spread, ms,
 /// minsnr, offsets, max_sfb, regrouped spectrum).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub(crate) fn group_short_channel(
     spectrum: &[f64],
     thr: &[Vec<i32>],
@@ -1315,6 +1384,61 @@ pub(crate) fn group_short_channel(
     Vec<i32>,
     usize,
     Vec<f64>,
+) {
+    let (mut ge, mut gt, mut gs, mut gms, mut gminsnr, mut goff, mut gspec) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut max_sfb = 0usize;
+    group_short_channel_into(
+        spectrum,
+        thr,
+        en,
+        ms,
+        spread,
+        min_snr,
+        conf,
+        no_of_groups,
+        group_len,
+        &mut ge,
+        &mut gt,
+        &mut gs,
+        &mut gms,
+        &mut gminsnr,
+        &mut goff,
+        &mut max_sfb,
+        &mut gspec,
+    );
+    (ge, gt, gs, gms, gminsnr, goff, max_sfb, gspec)
+}
+
+/// Step 3 in-place variant of [`group_short_channel`]: identical loops
+/// and writes, but every output vector is refilled in place
+/// (`clear` + `resize`) instead of allocated fresh.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn group_short_channel_into(
+    spectrum: &[f64],
+    thr: &[Vec<i32>],
+    en: &[Vec<i32>],
+    ms: &[Vec<i32>],
+    spread: &[Vec<i32>],
+    min_snr: &[i32],
+    conf: &SfbConfig,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+    en_out: &mut Vec<i32>,
+    thr_out: &mut Vec<i32>,
+    spread_out: &mut Vec<i32>,
+    ms_out: &mut Vec<i32>,
+    min_snr_out: &mut Vec<i32>,
+    off_out: &mut Vec<i32>,
+    max_sfb_out: &mut usize,
+    spec_out: &mut Vec<f64>,
 ) {
     let offs = conf.offsets();
     let active = conf.sfb_active();
@@ -1340,12 +1464,15 @@ pub(crate) fn group_short_channel(
         }
     }
     let max_sfb = highest + 1;
+    *max_sfb_out = max_sfb;
     let no_sfb = no_of_groups * sfb_cnt;
     // Grouped offsets (mirrors `grp_data.cpp`: signed `i += sfbCnt - sfb`
     // where `sfb` is the loop-exit value `sfbActive+1`; when
     // `sfbActive == sfbCnt` this steps back one slot and the final
     // `granuleLength` write overwrites the duplicate 1024).
-    let mut grouped_off = vec![0i32; no_sfb + 1];
+    let grouped_off = off_out;
+    grouped_off.clear();
+    grouped_off.resize(no_sfb + 1, 0i32);
     {
         let mut i: isize = 0;
         let mut offset = 0i32;
@@ -1362,8 +1489,9 @@ pub(crate) fn group_short_channel(
         grouped_off[i as usize] = 1024;
     }
     // Generic saturating regroup over int arrays.
-    let regroup = |src: &[Vec<i32>]| {
-        let mut out = vec![0i32; no_sfb];
+    let regroup = |src: &[Vec<i32>], out: &mut Vec<i32>| {
+        out.clear();
+        out.resize(no_sfb, 0i32);
         let mut wnd = 0usize;
         let mut i = 0usize;
         for grp in 0..no_of_groups {
@@ -1379,10 +1507,15 @@ pub(crate) fn group_short_channel(
             i += sfb_cnt - active;
             wnd += gl;
         }
-        out
     };
-    let grouped_min_snr = {
-        let mut out = vec![0i32; no_sfb];
+    regroup(en, en_out);
+    regroup(thr, thr_out);
+    regroup(spread, spread_out);
+    regroup(ms, ms_out);
+    {
+        let out = min_snr_out;
+        out.clear();
+        out.resize(no_sfb, 0i32);
         let mut i = 0usize;
         for grp in 0..no_of_groups {
             for sfb in 0..active {
@@ -1392,10 +1525,11 @@ pub(crate) fn group_short_channel(
             i += sfb_cnt - active;
             let _ = grp;
         }
-        out
-    };
+    }
     // Regrouped spectrum interleave.
-    let mut grouped_spec = vec![0.0f64; 1024];
+    let grouped_spec = spec_out;
+    grouped_spec.clear();
+    grouped_spec.resize(1024, 0.0f64);
     {
         let mut wnd = 0usize;
         let mut i = 0usize;
@@ -1415,16 +1549,6 @@ pub(crate) fn group_short_channel(
             wnd += gl;
         }
     }
-    (
-        regroup(en),
-        regroup(thr),
-        regroup(spread),
-        regroup(ms),
-        grouped_min_snr,
-        grouped_off,
-        max_sfb,
-        grouped_spec,
-    )
 }
 
 /// Shape-only short-block grouping into caller buffers (Step 3a pooling):
@@ -1538,6 +1662,7 @@ pub(crate) fn group_short_channel_shape_only_into(
 /// log-domain vectors. `ms` carries this channel's MS vectors (mid for
 /// ch0, side for ch1; zeros for mono) for short-block regrouping.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub(crate) fn finish_channel(
     preecho: &PreEchoState,
     thr: &[Vec<i32>],
@@ -1556,24 +1681,99 @@ pub(crate) fn finish_channel(
     ms: &[Vec<i32>],
     min_snr_in: &[i32],
 ) -> ChannelOutput {
-    let mut out = ChannelOutput {
+    let mut out = ChannelOutput::default();
+    let mut spare_i32 = Vec::new();
+    let mut spare_f64 = Vec::new();
+    let mut grouped_spare = None;
+    let mut tld_spare = Vec::new();
+    finish_channel_into(
+        preecho,
+        thr,
+        en,
+        eld_true,
+        spread,
+        maxsc,
+        spectrum,
+        conf,
+        short_ch,
+        active,
         mdct_scale,
         final_shift,
         tns_shift,
-        maxscale: maxsc.to_vec(),
-        energies: en.to_vec(),
-        energy_ld: eld_true.to_vec(),
-        thresholds: thr.to_vec(),
-        spread: spread.to_vec(),
-        nm1: preecho.prev()[..active].to_vec(),
-        m_nm1: preecho.prev_scale(),
-        calc_pre_echo: i32::from(preecho.is_enabled()),
-        max_sfb_per_group: 0,
-        ..Default::default()
-    };
+        grouping,
+        ms,
+        min_snr_in,
+        &mut out,
+        &mut spare_i32,
+        &mut spare_f64,
+        &mut grouped_spare,
+        &mut tld_spare,
+    );
+    out
+}
+
+/// Refill one `Vec<Vec<T>>` lane in place (`clear` + extend per row,
+/// window count preserved via the spare stash). Identical values to
+/// `src.to_vec()`.
+fn refill_lane<T: Clone>(dst: &mut Vec<Vec<T>>, src: &[Vec<T>], spare: &mut Vec<Vec<T>>) {
+    resize_windows(dst, spare, src.len());
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        d.clear();
+        d.extend_from_slice(s);
+    }
+}
+
+/// Step 3 (v0.8.0 Track 3) in-place variant of [`finish_channel`]:
+/// identical assembly, but every lane is refilled in `out` (capacity
+/// reused across frames, including long↔short transitions via the
+/// spare stashes). `out`'s scalars and every lane are fully overwritten
+/// before any read.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_channel_into(
+    preecho: &PreEchoState,
+    thr: &[Vec<i32>],
+    en: &[Vec<i32>],
+    eld_true: &[Vec<f64>],
+    spread: &[Vec<i32>],
+    maxsc: &[Vec<i32>],
+    spectrum: &[f64],
+    conf: &SfbConfig,
+    short_ch: bool,
+    active: usize,
+    mdct_scale: i32,
+    final_shift: i32,
+    tns_shift: i32,
+    grouping: (u8, [u8; 4]),
+    ms: &[Vec<i32>],
+    min_snr_in: &[i32],
+    out: &mut ChannelOutput,
+    spare_i32: &mut Vec<Vec<i32>>,
+    spare_f64: &mut Vec<Vec<f64>>,
+    grouped_spare: &mut Option<GroupedOutput>,
+    tld_spare: &mut Vec<f64>,
+) {
+    out.mdct_scale = mdct_scale;
+    out.final_shift = final_shift;
+    out.tns_shift = tns_shift;
+    out.nrg_scaling = 0;
+    refill_lane(&mut out.maxscale, maxsc, spare_i32);
+    refill_lane(&mut out.energies, en, spare_i32);
+    refill_lane(&mut out.energy_ld, eld_true, spare_f64);
+    refill_lane(&mut out.thresholds, thr, spare_i32);
+    refill_lane(&mut out.spread, spread, spare_i32);
+    out.nm1.clear();
+    out.nm1.extend_from_slice(&preecho.prev()[..active]);
+    out.m_nm1 = preecho.prev_scale();
+    out.calc_pre_echo = i32::from(preecho.is_enabled());
+    out.max_sfb_per_group = 0;
     if short_ch {
         let (no_groups, lens) = grouping;
-        let (ge, gt, gs, gms, gminsnr, goff, max_sfb, gspec) = group_short_channel(
+        let mut g = out
+            .grouped
+            .take()
+            .or_else(|| grouped_spare.take())
+            .unwrap_or_default();
+        group_short_channel_into(
             spectrum,
             thr,
             en,
@@ -1583,38 +1783,38 @@ pub(crate) fn finish_channel(
             conf,
             no_groups as usize,
             &lens,
+            &mut g.energies,
+            &mut g.thresholds,
+            &mut g.spread,
+            &mut g.ms_energies,
+            &mut g.min_snr,
+            &mut g.offsets,
+            &mut g.max_sfb_per_group,
+            &mut g.spectrum,
         );
         // Fresh grouped MS Ld refresh (`psy_main.cpp:1078-1084`):
         // exact `CalcLdData` of the grouped sums in the Q31 form the MS
         // decision consumes, never stale history and no float round trip.
-        let gms_ld: Vec<i32> = gms.iter().map(|&s| calc_ld_data(s)).collect();
-        // M5.20: the Ld vectors are derived before the grouped vectors move
-        // into the output (formerly `ge.clone()`/`gt.clone()`/`gs.clone()`
-        // allocated three redundant copies per short channel per frame).
-        let g_energy_ld = grouped_ld(&ge);
-        let g_threshold_ld = grouped_ld_clamped(&gt);
-        let grouped = GroupedOutput {
-            energies: ge,
-            thresholds: gt,
-            spread: gs,
-            energy_ld: g_energy_ld,
-            threshold_ld: g_threshold_ld,
-            offsets: goff,
-            min_snr: gminsnr,
-            spectrum: gspec,
-            max_sfb_per_group: max_sfb,
-            ms_energies: gms,
-            ms_ld: gms_ld,
-        };
-        out.grouped = Some(grouped);
-        out.max_sfb_per_group = max_sfb;
+        g.ms_ld.clear();
+        g.ms_ld
+            .extend(g.ms_energies.iter().map(|&s| calc_ld_data(s)));
+        grouped_ld_into(&g.energies, &mut g.energy_ld);
+        grouped_ld_clamped_into(&g.thresholds, &mut g.threshold_ld);
+        out.max_sfb_per_group = g.max_sfb_per_group;
+        out.grouped = Some(g);
+        // Short frames carry no long threshold-Ld lane; stash its
+        // allocation for the next long frame instead of dropping it.
+        if let Some(v) = out.threshold_ld.take() {
+            *tld_spare = v;
+        }
     } else {
         // Long maxSfbPerGroup from top non-zero line (psy_main:1092-1101).
-        let offsets: Vec<usize> = conf.offsets().iter().map(|&o| o as usize).collect();
+        // Index the `&[u16]` offset table directly (no `Vec<usize>` temp).
+        let offsets = conf.offsets();
         let mut max_sfb = 0usize;
         for sfb in (0..active).rev() {
             let mut found = false;
-            for line in (offsets[sfb]..offsets[sfb + 1]).rev() {
+            for line in (offsets[sfb] as usize..offsets[sfb + 1] as usize).rev() {
                 if spectrum[line] != 0.0 {
                     found = true;
                     break;
@@ -1628,14 +1828,22 @@ pub(crate) fn finish_channel(
         // floor at min(5, active)... C: max(fixMin(5,active), found).
         max_sfb = max_sfb.max(5.min(active));
         out.max_sfb_per_group = max_sfb;
-        out.threshold_ld = Some(grouped_ld_clamped(&thr[0]));
+        // Long frames carry no grouped output; stash it for the next
+        // short frame instead of dropping the allocations.
+        if out.grouped.is_some() {
+            *grouped_spare = out.grouped.take();
+        }
+        let tld = out
+            .threshold_ld
+            .get_or_insert_with(|| std::mem::take(tld_spare));
+        grouped_ld_clamped_into(&thr[0], tld);
     }
-    out
 }
 
 /// Log-domain of stored ints with the grouped-output floor rule.
 /// NOTE: grouped/longout Ld in C comes from `LdDataVector` (fLog2 Taylor);
 /// the float `log2/64` used here differs by ~1e-9, covered by tolerance.
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub(crate) fn grouped_ld(stored: &[i32]) -> Vec<f64> {
     stored
         .iter()
@@ -1650,11 +1858,25 @@ pub(crate) fn grouped_ld(stored: &[i32]) -> Vec<f64> {
 }
 
 /// Threshold Ld with the `-33/64` floor (`psy_main.cpp:1071-1075`).
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub(crate) fn grouped_ld_clamped(stored: &[i32]) -> Vec<f64> {
     grouped_ld(stored)
         .into_iter()
         .map(|v| v.max(super::sfb::THRESHOLD_LD_FLOOR))
         .collect()
+}
+
+/// Step 3 in-place variant of [`grouped_ld`]: identical per-element law.
+pub(crate) fn grouped_ld_into(stored: &[i32], out: &mut Vec<f64>) {
+    out.clear();
+    out.reserve(stored.len());
+    for &v in stored {
+        out.push(if v <= 0 {
+            super::sfb::ld_data(0.0)
+        } else {
+            (v as f64 / 2_147_483_648.0).log2() / 64.0
+        });
+    }
 }
 
 /// Step 3a in-place variant of [`grouped_ld_clamped`]: fills `out` via `clear`

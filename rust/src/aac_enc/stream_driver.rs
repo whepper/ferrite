@@ -76,14 +76,14 @@ use super::frame::{
     ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput, ID_CPE, ID_SCE,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
+use super::ld_float::q31_of_ld_f;
 #[cfg(test)]
 use super::pcm::PcmFeeder;
 #[cfg(test)]
 use super::pe::PeChannelData;
-use super::pe::{form_factor_into, pe_calculation_into, AtsElement, PeChannelInput, PeResult};
 #[cfg(test)]
 use super::pe::{form_factor, pe_calculation};
-use super::ld_float::q31_of_ld_f;
+use super::pe::{form_factor_into, pe_calculation_into, AtsElement, PeChannelInput, PeResult};
 use super::pe_f64::{
     form_factor_f64_into, pe_calculation_f64_into, PeChannelInputF64, PeResultF64,
 };
@@ -96,9 +96,8 @@ use super::q31::calc_ld_data;
 use super::rate::QcFrameOutput;
 use super::rate::{
     adjust_bitrate, calc_bits_per_frame, derive_qc_init, distribute_state_init,
-    init_bits2pe_factor, qc_main_frame, total_consumed_bits, BitResMode, DistributeState,
-    QcChannelInput, QcError, QcFrameInput, QcInitParams, QcState, GLOBAL_EXT_BITS, MAXVAL_DBL,
-    MAX_ITERATIONS,
+    init_bits2pe_factor, total_consumed_bits, BitResMode, DistributeState, QcChannelInput, QcError,
+    QcInitParams, QcState, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -106,10 +105,10 @@ use super::scf::{
 use super::static_bits::{ms_mask_bits, static_bits_cpe, static_bits_sce, MsDigest};
 #[cfg(test)]
 use super::testdata;
-use super::threshold_vbr::{adapt_thresholds_vbr_into, AdaptResult, S2ChannelInput, SfbGeometry};
-use super::threshold_vbr_f64::{
-    adapt_thresholds_vbr_f64_into, AdaptResultF64, S2ChannelInputF64,
+use super::threshold_vbr::{
+    adapt_thresholds_vbr_into, AdaptResult, S2ChannelInput, S2Scratch, SfbGeometry,
 };
+use super::threshold_vbr_f64::{adapt_thresholds_vbr_f64_into, AdaptResultF64, S2ChannelInputF64};
 use super::tns::TnsChannel;
 use super::transform::ChannelTransform;
 use crate::common::enums::WindowShape;
@@ -436,6 +435,7 @@ impl MsOperands<'_> {
 /// right-channel IS book vector; `initial_mask` is the phase/mask vector
 /// left by [`intensity_stereo`]. MS bands are substituted in place; returns
 /// `(digest, mask)` with `SI_MS_MASK_{NONE,SOME,ALL} = 0/1/2`.
+#[allow(dead_code)] // production driver uses the `_into` form below
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ms_stereo_mirror(
     e_l: &mut [i32],
@@ -462,6 +462,67 @@ pub(crate) fn ms_stereo_mirror(
     is_book: &[i32],
     initial_mask: &[i32],
 ) -> (i32, Vec<i32>) {
+    let mut mask = Vec::new();
+    let digest = ms_stereo_mirror_into(
+        e_l,
+        e_r,
+        t_l,
+        t_r,
+        eld_l,
+        eld_r,
+        tld_l,
+        tld_r,
+        e_m,
+        e_s,
+        em_ld,
+        es_ld,
+        spread_l,
+        spread_r,
+        spec_l,
+        spec_r,
+        offsets,
+        cnt,
+        per,
+        max,
+        allow_ms,
+        is_book,
+        initial_mask,
+        &mut mask,
+    );
+    (digest, mask)
+}
+
+/// Step 3 in-place variant of [`ms_stereo_mirror`]: identical decision and
+/// in-place band substitution, but the returned mask is written into the
+/// caller-owned `mask_out` (`clear` + extend from `initial_mask`, capacity
+/// reused) instead of a fresh `Vec`. Returns only the digest.
+#[allow(clippy::too_many_arguments)]
+fn ms_stereo_mirror_into(
+    e_l: &mut [i32],
+    e_r: &mut [i32],
+    t_l: &mut [i32],
+    t_r: &mut [i32],
+    eld_l: &mut [i32],
+    eld_r: &mut [i32],
+    tld_l: &mut [i32],
+    tld_r: &mut [i32],
+    e_m: impl Fn(usize) -> i32,
+    e_s: impl Fn(usize) -> i32,
+    em_ld: impl Fn(usize) -> i32,
+    es_ld: impl Fn(usize) -> i32,
+    spread_l: &mut [i32],
+    spread_r: &mut [i32],
+    spec_l: &mut [i32],
+    spec_r: &mut [i32],
+    offsets: &[i32],
+    cnt: usize,
+    per: usize,
+    max: usize,
+    allow_ms: bool,
+    is_book: &[i32],
+    initial_mask: &[i32],
+    mask_out: &mut Vec<i32>,
+) -> i32 {
     // Band application shared by the first pass and the ALL upgrade.
     #[allow(clippy::too_many_arguments)]
     fn apply<EM, ES, ELM, ELS>(
@@ -509,7 +570,9 @@ pub(crate) fn ms_stereo_mirror(
         spread_l[b] = min_sp;
         spread_r[b] = min_sp;
     }
-    let mut mask = initial_mask.to_vec();
+    let mask = mask_out;
+    mask.clear();
+    mask.extend_from_slice(initial_mask);
     assert_eq!(mask.len(), cnt, "IS mask spans channel bands");
     #[cfg(test)]
     let policy = ms_probe::begin(per);
@@ -587,12 +650,12 @@ pub(crate) fn ms_stereo_mirror(
                     }
                 }
             }
-            (2, mask)
+            2
         } else {
-            (1, mask)
+            1
         }
     } else {
-        (0, mask)
+        0
     }
 }
 
@@ -1406,6 +1469,10 @@ struct PeLaneScratch {
     /// Step 3b: internal `n_lines` temporaries for the PE calculations.
     tmp_nlines_f: Vec<Vec<f64>>,
     tmp_nlines_q: Vec<Vec<i32>>,
+    /// Step 3: S2 reduction scratch (Q31 arm; fully overwritten per call).
+    s2_scratch_q: S2Scratch,
+    /// Step 3: S2 reduction scratch (FPE arm; fully overwritten per call).
+    s2_scratch_f: super::threshold_vbr_f64::S2ScratchF64,
 }
 
 /// Refill a Q31 S1 view from a float S1 result without reallocating.
@@ -1558,6 +1625,13 @@ struct FrameScratch {
     /// frames. `TnsChannel` is overwritten via `clone()` (fixed-size arrays,
     /// no heap).
     live_pool: [Option<LiveChannel>; MAX_CHANNELS],
+    /// Step 3 (v0.8.0 Track 3): pooled outer `live` batch container
+    /// (drained length-zero at the end of `step_frame_inner`, capacity
+    /// retained). Taken in `frontend`, returned after every drain there.
+    live_outer_pool: Vec<LiveChannel>,
+    /// Pooled MS-mask container for the in-place `ms_stereo_mirror_into`
+    /// (capacity retained; refilled from the IS mask every frame).
+    mask_pool: Vec<i32>,
     /// Step 3b: pooled grouped-MS vectors, one slot per channel. Filled in
     /// `frontend` via `take_grouped_ms_into`, moved into
     /// `FrontendOut::ms_grouped_*`, recycled at the end of `step_frame`.
@@ -1783,10 +1857,7 @@ impl StreamEncoder {
             scratch: FrameScratch::default(),
             psy_ws: PsyScratch::default(),
             fpe_ws: fpe_ws_seeded,
-            fpe_lane: FloatLanes::new(
-                channels,
-                long_ac.max(short_sp.saturating_mul(4)),
-            ),
+            fpe_lane: FloatLanes::new(channels, long_ac.max(short_sp.saturating_mul(4))),
             init,
             b2m,
             b2e,
@@ -1877,8 +1948,11 @@ pub(crate) struct GroupedMs {
 
 /// Owned frontend outputs for one frame (pre-MS working sets).
 pub(crate) struct FrontendOut {
-    pub seqs: Vec<WindowSequence>,
-    pub groupings: Vec<(u8, [u8; 4])>,
+    // Step 3 (v0.8.0 Track 3): fixed-size stack arrays (channels ≤
+    // `MAX_CHANNELS`, asserted at construction); entries past the channel
+    // count are inert defaults never read.
+    pub seqs: [WindowSequence; MAX_CHANNELS],
+    pub groupings: [(u8, [u8; 4]); MAX_CHANNELS],
     /// Element-level M/S lane, still in the producing arm's representation.
     pub ms: Option<MsLane>,
     pub live: Vec<LiveChannel>,
@@ -2155,11 +2229,20 @@ impl StreamEncoder {
         } else {
             self.switches[0].synchronize_mono();
         }
-        let seqs: Vec<WindowSequence> = (0..self.channels).map(|c| self.seq_of(c)).collect();
-        let groupings: Vec<(u8, [u8; 4])> = self.switches.iter().map(|s| s.grouping()).collect();
+        let mut seqs = [WindowSequence::Long; MAX_CHANNELS];
+        for c in 0..self.channels {
+            seqs[c] = self.seq_of(c);
+        }
+        let mut groupings = [(1u8, [1u8, 0, 0, 0]); MAX_CHANNELS];
+        for (i, s) in self.switches.iter().enumerate() {
+            groupings[i] = s.grouping();
+        }
 
         // --- M3 transform + psy ---
-        let mut specs: Vec<[f64; 1024]> = Vec::with_capacity(self.channels);
+        // Step 3: stack array instead of a heap `Vec<[f64; 1024]>`
+        // (channels ≤ `MAX_CHANNELS`); `split_at_mut` below works on the
+        // array slice exactly as on the former `Vec`.
+        let mut specs = [[0.0f64; 1024]; MAX_CHANNELS];
         for (ch, (tr, sw)) in self
             .transforms
             .iter_mut()
@@ -2169,11 +2252,9 @@ impl StreamEncoder {
             let out = tr
                 .process(&fresh1024[ch], sw.sequence(), sw.shape())
                 .expect("mdct process");
-            let mut spec = [0.0f64; 1024];
-            for (d, s) in spec.iter_mut().zip(out.iter()) {
+            for (d, s) in specs[ch].iter_mut().zip(out.iter()) {
                 *d = *s as f64;
             }
-            specs.push(spec);
         }
         let (head, tail) = specs.split_at_mut(1);
         let lin = ChannelInput {
@@ -2256,13 +2337,14 @@ impl StreamEncoder {
         //
         // Pooled `LiveChannel`s are taken from `FrameScratch::live_pool`,
         // refilled in place (`clear` + `extend`, `resize`, `_into` seams), and
-        // pushed into `live`. The outer `Vec` (capacity = channels) still
-        // allocates once per frame; all eight inner `Vec`s reuse capacity
-        // after the first growth. Every field is fully overwritten before any
-        // downstream read, so recycling (at the end of `step_frame`) is
-        // output-neutral. `ff` starts empty here and is filled in S1
-        // (`clear`+`extend` on FPE, `form_factor_into` on Q31).
-        let mut live: Vec<LiveChannel> = Vec::with_capacity(self.channels);
+        // pushed into `live`. Step 3 also pools the outer container
+        // (`live_outer_pool`, drained length-zero at the end of
+        // `step_frame_inner`); every field is fully overwritten before any
+        // downstream read, so recycling is output-neutral. `ff` starts
+        // empty here and is filled in S1 (`clear`+`extend` on FPE,
+        // `form_factor_into` on Q31).
+        let mut live: Vec<LiveChannel> = std::mem::take(&mut self.scratch.live_outer_pool);
+        live.clear();
         for (ch, out) in outs.iter().enumerate() {
             let short = seqs[ch] == WindowSequence::Short;
             let (cnt, per) = if short {
@@ -2296,11 +2378,7 @@ impl StreamEncoder {
                 out.long_lane_into(Lane::Threshold, cnt, &mut lc.t_stored);
                 out.long_lane_into(Lane::Spread, cnt, &mut lc.spread);
                 // No `spec_f64` temp: `specs[ch]` is already `[f64; 1024]`.
-                energy::map_spectrum_to_q31_into(
-                    &specs[ch],
-                    out.mdct_scale(),
-                    &mut lc.spec_q31,
-                );
+                energy::map_spectrum_to_q31_into(&specs[ch], out.mdct_scale(), &mut lc.spec_q31);
             }
             if lc.offsets.len() != cnt + 1 || lc.e_stored.len() != cnt {
                 return Err(format!(
@@ -2392,19 +2470,19 @@ impl StreamEncoder {
             },
             None => None,
         };
-        // Step 3a: recycle pooled FPE channel outputs now that `live`,
-        // `float_lane`, `max_common` and the grouped-MS copies above have all
-        // been derived from them. Q31 outputs are dropped as before (Q31 psy
-        // layer not pooled in Step 3a). This returns the four per-window float
-        // lanes + grouped buffers to `FpeScratch::out_pool` for the next frame.
+        // Step 3a/3: recycle pooled channel outputs now that `live`,
+        // `float_lane`, `max_common` and the grouped-MS copies above have
+        // all been derived from them. This returns the per-window lanes +
+        // grouped buffers to the engines' scratch pools for the next
+        // frame (FPE: `FpeScratch::out_pool`; Q31: `PsyScratch::out_pool`).
         match out_l {
             PsyOut::Fpe(o) => self.fpe_ws.recycle_out(0, o),
-            PsyOut::Q31(_) => {}
+            PsyOut::Q31(o) => self.psy_ws.recycle_out(0, o),
         }
         if let Some(o) = out_r {
             match o {
                 PsyOut::Fpe(o) => self.fpe_ws.recycle_out(1, o),
-                PsyOut::Q31(_) => {}
+                PsyOut::Q31(o) => self.psy_ws.recycle_out(1, o),
             }
         }
         Ok(FrontendOut {
@@ -2595,7 +2673,7 @@ impl StreamEncoder {
                 is_book: self.scratch.books[1].clone(),
                 ..MsDecisionCapture::default()
             };
-            let (d, m) = ms_stereo_mirror(
+            let d = ms_stereo_mirror_into(
                 &mut c0.e_stored,
                 &mut c1.e_stored,
                 &mut c0.t_stored,
@@ -2619,7 +2697,9 @@ impl StreamEncoder {
                 true,
                 &self.scratch.books[1],
                 &self.scratch.is_mask,
+                &mut self.scratch.mask_pool,
             );
+            let m = std::mem::take(&mut self.scratch.mask_pool);
             #[cfg(test)]
             {
                 cap.digest = d;
@@ -2633,12 +2713,14 @@ impl StreamEncoder {
         snap.digest = digest;
         snap.mask_ones = mask_vec.iter().map(|&v| v as u32).sum();
         snap.ms_ran = self.channels == 2;
-        // The MS decision is done with the lane, so hand the FPE storage back to
-        // the scratch for the next frame to refill in place. Returning it keeps
-        // the per-window float lanes allocation-free in steady state; the Q31
-        // arm's `MsOutput` is left to drop as before.
-        if let Some(MsLane::Fpe(o)) = ms {
-            self.fpe_ws.recycle_ms(o);
+        // The MS decision is done with the lane, so hand the storage back
+        // to the scratch for the next frame to refill in place. Returning
+        // it keeps the per-window lanes allocation-free in steady state
+        // on both arms.
+        match ms {
+            Some(MsLane::Fpe(o)) => self.fpe_ws.recycle_ms(o),
+            Some(MsLane::Q31(o)) => self.psy_ws.recycle_ms(o),
+            None => {}
         }
 
         // --- S1: form factor + PE + static bits ---
@@ -2678,14 +2760,7 @@ impl StreamEncoder {
                 {
                     let spec_slice = self.scratch.pe_lane.spec[ch].as_slice();
                     let ff_buf = &mut self.scratch.pe_lane.ff[ch];
-                    form_factor_f64_into(
-                        spec_slice,
-                        &c.offsets,
-                        c.cnt,
-                        c.per,
-                        max_common,
-                        ff_buf,
-                    );
+                    form_factor_f64_into(spec_slice, &c.offsets, c.cnt, c.per, max_common, ff_buf);
                 }
                 {
                     let ff_slice = self.scratch.pe_lane.ff[ch].as_slice();
@@ -2708,31 +2783,32 @@ impl StreamEncoder {
         if self.channels == 2 {
             assert_eq!(mask_vec.len(), live[0].cnt, "mask spans channel bands");
             self.scratch.ms_mask.extend_from_slice(&mask_vec);
+            // Return the pooled mask container for the next frame.
+            self.scratch.mask_pool = mask_vec;
         }
-        // Step 3a: the Q31 S1 input view is unused on the FPE arm (the float
-        // chain feeds itself; `pe_calculation(&pe_inputs…)` runs only on Q31,
-        // and no test snapshot reads `pe_inputs`). `Vec::new()` allocates
-        // nothing, so the FPE production frame skips 1 allocation here.
-        let pe_inputs: Vec<PeChannelInput> = if fpe_s1s2 && !cfg!(test) {
-            Vec::new()
-        } else {
-            live.iter()
-                .enumerate()
-                .map(|(ch, c)| PeChannelInput {
-                    energy_ld: &c.e_ld,
-                    threshold_ld: &c.t_ld,
-                    energy_linear: &c.e_stored,
-                    form_factor_ld: &c.ff,
-                    offsets: &c.offsets,
-                    sfb_cnt: c.cnt,
-                    sfb_per_group: c.per,
-                    max_sfb_per_group: max_common,
-                    is_book: &self.scratch.books[ch],
-                    is_scale: &self.scratch.scales[ch],
-                    short_block: c.short,
-                })
-                .collect()
+        // Step 3: the Q31 S1 input view is a stack array (channels ≤
+        // `MAX_CHANNELS`; second slot duplicates channel 0 on mono, never
+        // read past `..channels`). It is unused on the FPE arm (the float
+        // chain feeds itself) but building it costs no allocation there
+        // either, replacing the Step 3a `Vec::new()` skip.
+        let pe_second = if self.channels == 2 { 1 } else { 0 };
+        let make_pe_input = |ch: usize| {
+            let c = &live[ch];
+            PeChannelInput {
+                energy_ld: &c.e_ld,
+                threshold_ld: &c.t_ld,
+                energy_linear: &c.e_stored,
+                form_factor_ld: &c.ff,
+                offsets: &c.offsets,
+                sfb_cnt: c.cnt,
+                sfb_per_group: c.per,
+                max_sfb_per_group: max_common,
+                is_book: &self.scratch.books[ch],
+                is_scale: &self.scratch.scales[ch],
+                short_block: c.short,
+            }
         };
+        let pe_inputs = [make_pe_input(0), make_pe_input(pe_second)];
         // Test-only causality capture: pre-PE ATS state must be read
         // before the mutating call below.
         #[cfg(test)]
@@ -2763,24 +2839,25 @@ impl StreamEncoder {
             }
             // Step 3a: form-factor lane lives in the pooled scratch
             // (`pe_lane.ff`), not in a per-frame `Vec<Vec<f64>>`.
-            let finputs: Vec<PeChannelInputF64<'_>> = (0..self.channels)
-                .map(|ch| {
-                    let c = &live[ch];
-                    PeChannelInputF64 {
-                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
-                        threshold_ld: &self.scratch.pe_lane.t_ld[ch],
-                        energy_linear: &self.scratch.pe_lane.e_lin[ch],
-                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
-                        offsets: &c.offsets,
-                        sfb_cnt: c.cnt,
-                        sfb_per_group: c.per,
-                        max_sfb_per_group: max_common,
-                        is_book: &self.scratch.books[ch],
-                        is_scale: &self.scratch.scales[ch],
-                        short_block: c.short,
-                    }
-                })
-                .collect();
+            // Step 3: stack array (second slot duplicates channel 0 on
+            // mono, never read past `..channels`).
+            let make_finput = |ch: usize| {
+                let c = &live[ch];
+                PeChannelInputF64 {
+                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                    threshold_ld: &self.scratch.pe_lane.t_ld[ch],
+                    energy_linear: &self.scratch.pe_lane.e_lin[ch],
+                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
+                    offsets: &c.offsets,
+                    sfb_cnt: c.cnt,
+                    sfb_per_group: c.per,
+                    max_sfb_per_group: max_common,
+                    is_book: &self.scratch.books[ch],
+                    is_scale: &self.scratch.scales[ch],
+                    short_block: c.short,
+                }
+            };
+            let finputs = [make_finput(0), make_finput(pe_second)];
             // Step 3b: pooled float S1 result (filled in place; contents
             // fully overwritten before any read).
             let mut pooled = self
@@ -2790,7 +2867,7 @@ impl StreamEncoder {
                 .take()
                 .unwrap_or_default();
             pe_calculation_f64_into(
-                &finputs,
+                &finputs[..self.channels],
                 &self.scratch.ms_mask,
                 &mut self.ats,
                 &mut pooled,
@@ -2814,7 +2891,7 @@ impl StreamEncoder {
                 .take()
                 .unwrap_or_else(empty_pe_result);
             pe_calculation_into(
-                &pe_inputs,
+                &pe_inputs[..self.channels],
                 &self.scratch.ms_mask,
                 &mut self.ats,
                 &mut dst,
@@ -2919,7 +2996,7 @@ impl StreamEncoder {
         snap.static_bits = s1static;
 
         // --- S2: VBR threshold adjustment ---
-        for (ch, (_, gl)) in groupings.iter().enumerate() {
+        for (ch, (_, gl)) in groupings[..self.channels].iter().enumerate() {
             let out = &mut self.scratch.group_lens[ch];
             out.clear();
             out.extend(gl.iter().map(|&v| v as i32));
@@ -2954,35 +3031,33 @@ impl StreamEncoder {
                 }
             }
         }
-        // Step 3a: the Q31 S2 input view is unused on the FPE production arm
-        // (`adapt_thresholds_vbr(&s2_inputs…)` runs only on Q31). The test-only
-        // S2 causality snapshot below reads `s2_inputs`, so test builds still
-        // materialize it; `Vec::new()` in FPE production allocates nothing.
-        let s2_inputs: Vec<S2ChannelInput> = if fpe_s1s2 && !cfg!(test) {
-            Vec::new()
-        } else {
-            live.iter()
-                .enumerate()
-                .map(|(ch, c)| S2ChannelInput {
-                    energy_lin: &c.e_stored,
-                    energy_ld: &c.e_ld,
-                    weighted_energy_ld: &pe.weighted_energy_ld[ch],
-                    threshold_ld: &pe.threshold_ld[ch],
-                    form_factor_ld: &c.ff,
-                    enfac_ld: &pe.enfac_ld[ch],
-                    min_snr_ld: &self.scratch.minsnrs[ch],
-                    spread: &c.spread,
-                    geo: SfbGeometry {
-                        offsets: &c.offsets,
-                        group_len: &self.scratch.group_lens[ch],
-                        sfb_cnt: c.cnt,
-                        sfb_per_group: c.per,
-                        max_sfb_per_group: max_common,
-                        seq: seqs[ch] as u8,
-                    },
-                })
-                .collect()
+        // Step 3: the Q31 S2 input view is a stack array (channels ≤
+        // `MAX_CHANNELS`; second slot duplicates channel 0 on mono, never
+        // read past `..channels`). It is unused on the FPE production arm
+        // except for the test-only S2 causality snapshot below, which
+        // reads the same `..channels` slice.
+        let make_s2_input = |ch: usize| {
+            let c = &live[ch];
+            S2ChannelInput {
+                energy_lin: &c.e_stored,
+                energy_ld: &c.e_ld,
+                weighted_energy_ld: &pe.weighted_energy_ld[ch],
+                threshold_ld: &pe.threshold_ld[ch],
+                form_factor_ld: &c.ff,
+                enfac_ld: &pe.enfac_ld[ch],
+                min_snr_ld: &self.scratch.minsnrs[ch],
+                spread: &c.spread,
+                geo: SfbGeometry {
+                    offsets: &c.offsets,
+                    group_len: &self.scratch.group_lens[ch],
+                    sfb_cnt: c.cnt,
+                    sfb_per_group: c.per,
+                    max_sfb_per_group: max_common,
+                    seq: seqs[ch] as u8,
+                },
+            }
         };
+        let s2_inputs = [make_s2_input(0), make_s2_input(pe_second)];
         let ms_opt = if self.channels == 2 {
             Some(self.scratch.ms_mask.as_slice())
         } else {
@@ -3005,37 +3080,39 @@ impl StreamEncoder {
         // Step 3a: form-factor lane lives in the pooled scratch (see S1).
         let mut s2_f: Option<AdaptResultF64> = None;
         if let Some(pf) = pe_f.as_ref() {
-            let finputs: Vec<S2ChannelInputF64<'_>> = (0..self.channels)
-                .map(|ch| {
-                    let c = &live[ch];
-                    S2ChannelInputF64 {
-                        energy_lin: &self.scratch.pe_lane.e_lin[ch],
-                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
-                        weighted_energy_ld: &pf.weighted_energy_ld[ch],
-                        threshold_ld: &pf.threshold_ld[ch],
-                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
-                        enfac_ld: &pf.enfac_ld[ch],
-                        min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
-                        spread: &self.scratch.pe_lane.spread[ch],
-                        geo: SfbGeometry {
-                            offsets: &c.offsets,
-                            group_len: &self.scratch.group_lens[ch],
-                            sfb_cnt: c.cnt,
-                            sfb_per_group: c.per,
-                            max_sfb_per_group: max_common,
-                            seq: seqs[ch] as u8,
-                        },
-                    }
-                })
-                .collect();
+            // Step 3: stack array (second slot duplicates channel 0 on
+            // mono, never read past `..channels`).
+            let make_s2_finput = |ch: usize| {
+                let c = &live[ch];
+                S2ChannelInputF64 {
+                    energy_lin: &self.scratch.pe_lane.e_lin[ch],
+                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                    weighted_energy_ld: &pf.weighted_energy_ld[ch],
+                    threshold_ld: &pf.threshold_ld[ch],
+                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
+                    enfac_ld: &pf.enfac_ld[ch],
+                    min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
+                    spread: &self.scratch.pe_lane.spread[ch],
+                    geo: SfbGeometry {
+                        offsets: &c.offsets,
+                        group_len: &self.scratch.group_lens[ch],
+                        sfb_cnt: c.cnt,
+                        sfb_per_group: c.per,
+                        max_sfb_per_group: max_common,
+                        seq: seqs[ch] as u8,
+                    },
+                }
+            };
+            let finputs = [make_s2_finput(0), make_s2_finput(pe_second)];
             // Step 3b: pooled float S2 result (filled in place).
-            let mut pooled = self
-                .scratch
-                .pe_lane
-                .s2_f_pool
-                .take()
-                .unwrap_or_default();
-            adapt_thresholds_vbr_f64_into(&finputs, ms_opt, &mut self.ats, &mut pooled);
+            let mut pooled = self.scratch.pe_lane.s2_f_pool.take().unwrap_or_default();
+            adapt_thresholds_vbr_f64_into(
+                &finputs[..self.channels],
+                ms_opt,
+                &mut self.ats,
+                &mut pooled,
+                &mut self.scratch.pe_lane.s2_scratch_f,
+            );
             let mut dst = self
                 .scratch
                 .pe_lane
@@ -3053,7 +3130,13 @@ impl StreamEncoder {
                 .mirror_s2
                 .take()
                 .unwrap_or_else(empty_adapt_result);
-            adapt_thresholds_vbr_into(&s2_inputs, ms_opt, &mut self.ats, &mut dst);
+            adapt_thresholds_vbr_into(
+                &s2_inputs[..self.channels],
+                ms_opt,
+                &mut self.ats,
+                &mut dst,
+                &mut self.scratch.pe_lane.s2_scratch_q,
+            );
             self.scratch.pe_lane.mirror_s2 = Some(dst);
         }
         let s2 = self
@@ -3067,7 +3150,7 @@ impl StreamEncoder {
         #[cfg(test)]
         {
             snap.s2_cap = Some(S2Cap {
-                ch: s2_inputs
+                ch: s2_inputs[..self.channels]
                     .iter()
                     .enumerate()
                     .map(|(ch, inp)| S2CapChannel {
@@ -3184,10 +3267,7 @@ impl StreamEncoder {
                         form_factor_ld: &self.scratch.pe_lane.ff[ch],
                         geo,
                     };
-                    let b = estimate_scale_factors_channel_reuse(
-                        &mut input,
-                        &mut self.s4_ws_f64,
-                    );
+                    let b = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws_f64);
                     self.scratch.s4_scf[ch].clear();
                     self.scratch.s4_scf[ch].extend_from_slice(b.scf);
                     self.scratch.s4_gain[ch] = b.global_gain;
@@ -3278,10 +3358,14 @@ impl StreamEncoder {
 
         // --- S6: QC gain loop ---
         let ms_digest = MsDigest::from_i32(digest).expect("ms digest range");
-        let qc_inputs: Vec<QcChannelInput> = live
-            .iter()
-            .enumerate()
-            .map(|(ch, c)| QcChannelInput {
+        // Step 3: stack array (channels ≤ `MAX_CHANNELS`) + slice entry
+        // point instead of a heap `Vec<QcChannelInput>` + owned
+        // `QcFrameInput`. On mono the second slot duplicates channel 0
+        // (never read: only `..channels` is passed).
+        let qc_second = if self.channels == 2 { 1 } else { 0 };
+        let make_qc_input = |ch: usize| {
+            let c = &live[ch];
+            QcChannelInput {
                 spectrum: &self.scratch.s4_mutated[ch],
                 scf: &self.scratch.s4_scf[ch],
                 global_gain: self.scratch.s4_gain[ch],
@@ -3299,20 +3383,9 @@ impl StreamEncoder {
                 // / `scf` above); QC copies the seed into its owned
                 // working buffer and never mutates the S4 output.
                 seed_quant: Some(&self.scratch.s4_quant[ch]),
-            })
-            .collect();
-        let qc_input = QcFrameInput {
-            channels: qc_inputs,
-            no_red_pe: pe.data.pe,
-            static_bits: s1static,
-            ms_digest,
-            glob_hdr_bits: ADTS_HEADER_BITS as i32,
-            max_bits_per_frame: self.init.max_bits,
-            max_bits_el: self.init.max_bits_el,
-            relative_bits_el: MAXVAL_DBL,
-            max_bit_fac: self.init.max_bit_fac,
-            bit_res_mode: BitResMode::Full,
+            }
         };
+        let qc_inputs = [make_qc_input(0), make_qc_input(qc_second)];
         // R2.2 Group A: pre-S6 carrier snapshots (test-only). `padding_rest`
         // is read here because `adjust_bitrate` evolves it below; `dist`
         // and the reservoir level are the exact `qc_main_frame` pre-state.
@@ -3345,7 +3418,21 @@ impl StreamEncoder {
         // aborts the run (frame in the harness log) and the encoder is
         // discarded, so no later frame can observe the partially mutated
         // `qc`/`dist` state. Expected `QcError`s stay structured skips.
-        let mut qc_out = match qc_main_frame(&mut self.qc, &mut self.dist, &qc_input, MAX_ITERATIONS) {
+        let mut qc_out = match super::rate::qc_main_frame_slice(
+            &mut self.qc,
+            &mut self.dist,
+            &qc_inputs[..self.channels],
+            pe.data.pe,
+            s1static,
+            ms_digest,
+            ADTS_HEADER_BITS as i32,
+            self.init.max_bits,
+            self.init.max_bits_el,
+            MAXVAL_DBL,
+            self.init.max_bit_fac,
+            BitResMode::Full,
+            MAX_ITERATIONS,
+        ) {
             Ok(o) => o,
             Err(e) => {
                 snap.notes.push(format!("qc error: {e:?}"));
@@ -3558,7 +3645,7 @@ impl StreamEncoder {
         if !snap.notes.is_empty() {
             return (None, snap);
         }
-        for (ch, (n, gl)) in groupings.iter().enumerate() {
+        for (ch, (n, gl)) in groupings[..self.channels].iter().enumerate() {
             self.scratch.gmasks[ch] = grouping_mask(*n, gl);
         }
         let el_type = if self.channels == 2 { ID_CPE } else { ID_SCE };
@@ -3569,34 +3656,36 @@ impl StreamEncoder {
             &[]
         };
         // Static agreement first (explicit element build, like the S8 test).
-        // (Built twice — once for the probe, once for the owned block —
-        // to keep borrow scopes simple.)
+        // Step 3: one stack array (channels ≤ `MAX_CHANNELS`) serves both
+        // the probe and the owned block — the former built the identical
+        // `Vec` twice. On mono the second slot duplicates channel 0
+        // (never read: only `..channels` is passed).
+        let ch_second = if self.channels == 2 { 1 } else { 0 };
+        let make_channel_input = |ch: usize| ChannelFrameInput {
+            block_type: seqs[ch] as i32,
+            window_shape: self.scratch.shapes[ch],
+            grouping_mask: self.scratch.gmasks[ch],
+            max_sfb_per_group: self.scratch.final_max[ch] as i32,
+            section_data: &qc_out.final_sections[ch],
+            scf: &self.scratch.s4_scf[ch],
+            global_gain: qc_out.final_gains[ch],
+            quant_spec: &final_quants[ch],
+            max_value_in_sfb: &final_qmaxs[ch],
+            sfb_offsets: &live[ch].offsets,
+            noise_nrg: noise,
+            is_scale: &self.scratch.scales[ch],
+            tns: &live[ch].tns,
+            mdct_scale: live[ch].mdct_scale,
+        };
+        let channels_arr = [make_channel_input(0), make_channel_input(ch_second)];
         let el_bits = {
-            let channels_probe: Vec<ChannelFrameInput> = (0..self.channels)
-                .map(|ch| ChannelFrameInput {
-                    block_type: seqs[ch] as i32,
-                    window_shape: self.scratch.shapes[ch],
-                    grouping_mask: self.scratch.gmasks[ch],
-                    max_sfb_per_group: self.scratch.final_max[ch] as i32,
-                    section_data: &qc_out.final_sections[ch],
-                    scf: &self.scratch.s4_scf[ch],
-                    global_gain: qc_out.final_gains[ch],
-                    quant_spec: &final_quants[ch],
-                    max_value_in_sfb: &final_qmaxs[ch],
-                    sfb_offsets: &live[ch].offsets,
-                    noise_nrg: noise,
-                    is_scale: &self.scratch.scales[ch],
-                    tns: &live[ch].tns,
-                    mdct_scale: live[ch].mdct_scale,
-                })
-                .collect();
             let el_probe = ElementFrameInput {
                 el_type,
                 instance_tag: 0,
                 common_window: true,
                 ms_digest: digest,
                 ms_mask: ms_mask_ref,
-                channels: channels_probe,
+                channels: &channels_arr[..self.channels],
             };
             // Step 3b: pooled probe writer (reset; identical 8192-byte cap).
             self.scratch.bit_writer.reset(8192);
@@ -3620,34 +3709,16 @@ impl StreamEncoder {
             snap.step_error = Some(StepError::Frame(e));
             return (None, snap);
         }
-        let channels_owned: Vec<ChannelFrameInput> = (0..self.channels)
-            .map(|ch| ChannelFrameInput {
-                block_type: seqs[ch] as i32,
-                window_shape: self.scratch.shapes[ch],
-                grouping_mask: self.scratch.gmasks[ch],
-                max_sfb_per_group: self.scratch.final_max[ch] as i32,
-                section_data: &qc_out.final_sections[ch],
-                scf: &self.scratch.s4_scf[ch],
-                global_gain: qc_out.final_gains[ch],
-                quant_spec: &final_quants[ch],
-                max_value_in_sfb: &final_qmaxs[ch],
-                sfb_offsets: &live[ch].offsets,
-                noise_nrg: noise,
-                is_scale: &self.scratch.scales[ch],
-                tns: &live[ch].tns,
-                mdct_scale: live[ch].mdct_scale,
-            })
-            .collect();
         let el_owned = ElementFrameInput {
             el_type,
             instance_tag: 0,
             common_window: true,
             ms_digest: digest,
             ms_mask: ms_mask_ref,
-            channels: channels_owned,
+            channels: &channels_arr[..self.channels],
         };
         let raw_input = RawBlockInput {
-            elements: vec![el_owned],
+            elements: std::slice::from_ref(&el_owned),
             tot_fill_bits: qc_out.tot_fill_bits,
             align_bits: qc_out.align_bits,
             total_bits: qc_out.total_bits,
@@ -3670,6 +3741,7 @@ impl StreamEncoder {
                 for (ch, lc) in live.drain(..).enumerate() {
                     self.scratch.recycle_live(ch, lc);
                 }
+                self.scratch.live_outer_pool = live;
                 if let Some(g) = ms_grouped_l.take() {
                     self.scratch.ms_grouped_e[0] = g.energies;
                     self.scratch.ms_grouped_ld[0] = g.ld;
@@ -3695,6 +3767,7 @@ impl StreamEncoder {
                 for (ch, lc) in live.drain(..).enumerate() {
                     self.scratch.recycle_live(ch, lc);
                 }
+                self.scratch.live_outer_pool = live;
                 if let Some(g) = ms_grouped_l.take() {
                     self.scratch.ms_grouped_e[0] = g.energies;
                     self.scratch.ms_grouped_ld[0] = g.ld;
@@ -3712,6 +3785,7 @@ impl StreamEncoder {
         for (ch, lc) in live.drain(..).enumerate() {
             self.scratch.recycle_live(ch, lc);
         }
+        self.scratch.live_outer_pool = live;
         if let Some(g) = ms_grouped_l.take() {
             self.scratch.ms_grouped_e[0] = g.energies;
             self.scratch.ms_grouped_ld[0] = g.ld;
@@ -3734,6 +3808,9 @@ impl StreamEncoder {
         // fully overwritten (clear + resize) on the next take.
         self.qc.quants_pool = final_quants;
         self.qc.maxes_pool = final_qmaxs;
+        // Step 3: recycle the outer sections container too (its inner
+        // section lists were taken into the bit-count pool above).
+        self.qc.sections_outer_pool = std::mem::take(&mut qc_out.final_sections);
         self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
         self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
         self.qc.passes_pool = std::mem::take(&mut qc_out.passes);

@@ -219,6 +219,7 @@ const SHORT_THR_FAC: i32 = 0x5a3d7080;
 const THREE_QUARTERS: i32 = 0x60000000;
 
 /// Per-channel SFB geometry shared by all S2 functions.
+#[derive(Debug, Clone, Copy)]
 pub struct SfbGeometry<'a> {
     pub offsets: &'a [i32],
     /// `groupLen` (`MAX_NO_OF_GROUPS` = 4 entries; short blocks only).
@@ -699,6 +700,17 @@ pub fn calc_chaos_measure(
     }
 }
 
+/// Step 3 (v0.8.0 Track 3): reusable reduction working buffers for
+/// [`adapt_thresholds_vbr_into`] (per-group energies and per-channel
+/// totals). Owned by the caller (the encoder, via its S1/S2 lane
+/// scratch); every lane is fully overwritten before any read, so reuse
+/// is output-neutral.
+#[derive(Debug, Default)]
+pub struct S2Scratch {
+    group_energy: Vec<Vec<i32>>,
+    ch_energy: Vec<i32>,
+}
+
 /// Reduction values and post-curve chaos from [`reduce_thresholds_vbr`].
 #[derive(Debug, Default)]
 pub struct ReduceResult {
@@ -723,6 +735,7 @@ pub struct ReduceResult {
 /// band therefore uses group 0's `redVal`/`groupLen`. Ported verbatim;
 /// the multi-group short corpus frames prove it.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub fn reduce_thresholds_vbr(
     weighted_energy_ld: &[&[i32]],
     threshold_ld: &mut [&mut [i32]],
@@ -739,7 +752,9 @@ pub fn reduce_thresholds_vbr(
 ) -> ReduceResult {
     // Body lives in `reduce_thresholds_vbr_impl` below (single
     // implementation; the split keeps the public signature stable).
-    reduce_thresholds_vbr_impl(
+    let mut scratch = S2Scratch::default();
+    let mut red_val = Vec::new();
+    let chaos_measure = reduce_thresholds_vbr_impl(
         weighted_energy_ld,
         threshold_ld,
         thr_exp,
@@ -752,7 +767,13 @@ pub fn reduce_thresholds_vbr(
         seq0_short,
         ah_flag,
         ats,
-    )
+        &mut red_val,
+        &mut scratch,
+    );
+    ReduceResult {
+        red_val,
+        chaos_measure,
+    }
 }
 
 /// Full S2 orchestration for one element, mirroring
@@ -785,7 +806,8 @@ pub fn adapt_thresholds_vbr(
     ats: &mut AtsElement,
 ) -> AdaptResult {
     let mut out = AdaptResult::default();
-    adapt_thresholds_vbr_into(channels, ms_mask, ats, &mut out);
+    let mut scratch = S2Scratch::default();
+    adapt_thresholds_vbr_into(channels, ms_mask, ats, &mut out, &mut scratch);
     out
 }
 
@@ -796,6 +818,7 @@ pub fn adapt_thresholds_vbr_into(
     ms_mask: Option<&[i32]>,
     ats: &mut AtsElement,
     out: &mut AdaptResult,
+    scratch: &mut S2Scratch,
 ) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
@@ -816,7 +839,13 @@ pub fn adapt_thresholds_vbr_into(
         out.min_snr_ld[i].extend_from_slice(ch.min_snr_ld);
     }
     for (i, ch) in channels.iter().enumerate() {
-        adapt_min_snr(ch.energy_lin, ch.energy_ld, &mut out.min_snr_ld[i], &ch.geo, ats);
+        adapt_min_snr(
+            ch.energy_lin,
+            ch.energy_ld,
+            &mut out.min_snr_ld[i],
+            &ch.geo,
+            ats,
+        );
     }
     // Avoid-hole init: mono cores, then the stereo MS section.
     out.spread.resize_with(nch, Vec::new);
@@ -873,40 +902,61 @@ pub fn adapt_thresholds_vbr_into(
         out.threshold_ld[i].clear();
         out.threshold_ld[i].extend_from_slice(ch.threshold_ld);
     }
-    let geos: Vec<SfbGeometry<'_>> = channels
-        .iter()
-        .map(|ch| SfbGeometry {
+    // Step 3: stack ref-views (nch ≤ 2 per the precondition above; slots
+    // past `nch` hold inert dummies never read past `..nch`).
+    let dummy_geo = SfbGeometry {
+        offsets: &[],
+        group_len: &[],
+        sfb_cnt: 0,
+        sfb_per_group: 0,
+        max_sfb_per_group: 0,
+        seq: 0,
+    };
+    let mut geos = [dummy_geo, dummy_geo];
+    let mut seqs_short = [false; 2];
+    let mut wvecs: [&[i32]; 2] = [&[], &[]];
+    let mut evecs: [&[i32]; 2] = [&[], &[]];
+    let mut lvecs: [&[i32]; 2] = [&[], &[]];
+    let mut fvecs: [&[i32]; 2] = [&[], &[]];
+    for i in 0..nch {
+        let ch = &channels[i];
+        geos[i] = SfbGeometry {
             offsets: ch.geo.offsets,
             group_len: ch.geo.group_len,
             sfb_cnt: ch.geo.sfb_cnt,
             sfb_per_group: ch.geo.sfb_per_group,
             max_sfb_per_group: ch.geo.max_sfb_per_group,
             seq: ch.geo.seq,
-        })
-        .collect();
-    let seqs_short: Vec<bool> = channels.iter().map(|ch| ch.geo.is_short()).collect();
+        };
+        seqs_short[i] = ch.geo.is_short();
+        wvecs[i] = ch.weighted_energy_ld;
+        evecs[i] = ch.energy_lin;
+        lvecs[i] = ch.energy_ld;
+        fvecs[i] = ch.form_factor_ld;
+    }
     let seq0_short = channels[0].geo.is_short();
-    // Borrow-split working vectors for the reduction call.
-    let wvecs: Vec<&[i32]> = channels.iter().map(|ch| ch.weighted_energy_ld).collect();
-    let evecs: Vec<&[i32]> = channels.iter().map(|ch| ch.energy_lin).collect();
-    let lvecs: Vec<&[i32]> = channels.iter().map(|ch| ch.energy_ld).collect();
-    let fvecs: Vec<&[i32]> = channels.iter().map(|ch| ch.form_factor_ld).collect();
-    let mut trefs: Vec<&mut [i32]> =
-        out.threshold_ld.iter_mut().map(|v| v.as_mut_slice()).collect();
+    let mut dummy0: [i32; 0] = [];
+    let mut dummy1: [i32; 0] = [];
+    let mut trefs: [&mut [i32]; 2] = [&mut dummy0[..], &mut dummy1[..]];
+    for (slot, lane) in trefs.iter_mut().zip(out.threshold_ld.iter_mut()) {
+        *slot = lane.as_mut_slice();
+    }
     let mut arefs: Vec<Vec<u8>> = std::mem::take(&mut out.ah_flag);
-    out.reduce = reduce_thresholds_vbr(
-        &wvecs,
-        &mut trefs,
+    out.reduce.chaos_measure = reduce_thresholds_vbr_impl(
+        &wvecs[..nch],
+        &mut trefs[..nch],
         &out.thr_exp,
         &out.min_snr_ld,
-        &evecs,
-        &lvecs,
-        &fvecs,
-        &geos,
-        &seqs_short,
+        &evecs[..nch],
+        &lvecs[..nch],
+        &fvecs[..nch],
+        &geos[..nch],
+        &seqs_short[..nch],
         seq0_short,
         &mut arefs,
         ats,
+        &mut out.reduce.red_val,
+        scratch,
     );
     out.ah_flag = arefs;
     out.threshold_pre_enfac.resize_with(nch, Vec::new);
@@ -944,15 +994,21 @@ fn reduce_thresholds_vbr_impl(
     seq0_short: bool,
     ah_flag: &mut [Vec<u8>],
     ats: &mut AtsElement,
-) -> ReduceResult {
+    red_val: &mut Vec<i32>,
+    scratch: &mut S2Scratch,
+) -> i32 {
     const SCALE_GROUP_ENERGY: i32 = 8;
     const WIN_TYPE_SCALE: i32 = 3;
     let nch = geos.len();
     debug_assert!(nch == 1 || nch == 2);
-    let mut group_energy: Vec<Vec<i32>> = Vec::with_capacity(nch);
-    let mut ch_energy: Vec<i32> = Vec::with_capacity(nch);
+    // Step 3: pooled group/channel energies (capacity reused; every lane
+    // fully overwritten below before any read).
+    scratch.group_energy.resize_with(nch, Vec::new);
+    scratch.group_energy.truncate(nch);
+    scratch.ch_energy.clear();
     for (ch, geo) in geos.iter().enumerate() {
-        let mut groups = Vec::new();
+        let groups = &mut scratch.group_energy[ch];
+        groups.clear();
         let mut total: i32 = 0;
         let mut grp = 0;
         while grp < geo.sfb_cnt {
@@ -964,11 +1020,12 @@ fn reduce_thresholds_vbr_impl(
             groups.push(g);
             grp += geo.sfb_per_group;
         }
-        group_energy.push(groups);
-        ch_energy.push(total);
+        scratch.ch_energy.push(total);
     }
+    let group_energy = &scratch.group_energy;
+    let ch_energy = &scratch.ch_energy;
     let mut frame_energy: i32 = 0;
-    for e in &ch_energy {
+    for e in ch_energy.iter() {
         frame_energy = frame_energy.wrapping_add(*e);
     }
     let mut chaos: i32 = 0;
@@ -1001,9 +1058,9 @@ fn reduce_thresholds_vbr_impl(
     chaos = (ONE_Q31 >> 2)
         .min((CHAOS_LO >> 2).max(chaos))
         .wrapping_shl(2);
-    let red_val: Vec<i32> = if seq0_short {
+    red_val.clear();
+    if seq0_short {
         let geo0 = &geos[0];
-        let mut rv = Vec::new();
         let mut grp = 0;
         let mut group_cnt = 0;
         while grp < geo0.sfb_cnt {
@@ -1014,7 +1071,7 @@ fn reduce_thresholds_vbr_impl(
             g = fmult(g, INV_INT[geo0.group_len[group_cnt] as usize]);
             g = g.min(frame_energy >> WIN_TYPE_SCALE);
             g >>= 2;
-            rv.push(
+            red_val.push(
                 fmult(
                     fmult(ats.vbr_qual_factor, chaos),
                     calc_inv_ld_data(calc_ld_data(g) >> 2),
@@ -1024,14 +1081,15 @@ fn reduce_thresholds_vbr_impl(
             grp += geo0.sfb_per_group;
             group_cnt += 1;
         }
-        rv
     } else {
-        vec![fmult(
-            fmult(ats.vbr_qual_factor, chaos),
-            calc_inv_ld_data(calc_ld_data(frame_energy) >> 2),
-        )
-        .wrapping_shl(2)]
-    };
+        red_val.push(
+            fmult(
+                fmult(ats.vbr_qual_factor, chaos),
+                calc_inv_ld_data(calc_ld_data(frame_energy) >> 2),
+            )
+            .wrapping_shl(2),
+        );
+    }
     for (ch, geo) in geos.iter().enumerate() {
         let short = seqs_short[ch];
         let w = &weighted_energy_ld[ch];
@@ -1087,10 +1145,7 @@ fn reduce_thresholds_vbr_impl(
             grp += geo.sfb_per_group;
         }
     }
-    ReduceResult {
-        red_val,
-        chaos_measure: chaos,
-    }
+    chaos
 }
 
 #[cfg(test)]

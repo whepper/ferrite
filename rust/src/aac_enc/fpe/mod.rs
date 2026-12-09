@@ -235,6 +235,19 @@ pub(crate) struct FpeScratch {
     /// it — the same discipline as `ms_out_pool`. Every `Vec` field plus all
     /// scalars are fully overwritten before any downstream read.
     out_pool: [Option<FpeChannelOutput>; 2],
+    /// Step 3 (v0.8.0 Track 3): spare inner vectors stashed when a
+    /// per-window lane shrinks (long frame after short) and popped back
+    /// on regrowth (`psy::resize_windows`), so long↔short alternation
+    /// never frees/reallocates inner buffers. Shared across lanes of the
+    /// same element type; contents fully overwritten before read.
+    spare_i32: Vec<Vec<i32>>,
+    spare_f64: Vec<Vec<f64>>,
+    /// Stashed grouped outputs while a channel runs long frames (the
+    /// mirror of `PsyScratch::grouped_spare` in the float lane).
+    grouped_spare: [Option<output::FpeGroupedOutput>; 2],
+    /// Stashed long-frame threshold-Ld vectors while a channel runs
+    /// short frames.
+    tld_spare: [Vec<f64>; 2],
     /// P3.1 per-band tonality, one entry per active band per window, fully
     /// overwritten by [`tonality::sfm_tonality_into`] before the threshold
     /// init loop reads it. Only touched when

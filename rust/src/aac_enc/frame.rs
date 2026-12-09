@@ -455,13 +455,13 @@ pub struct ElementFrameInput<'a> {
     /// `toolsInfo.msMask` bits (length `sfbCnt` of channel 0).
     pub ms_mask: &'a [i32],
     /// One (SCE/LFE) or two (CPE) channels in element order.
-    pub channels: Vec<ChannelFrameInput<'a>>,
+    pub channels: &'a [ChannelFrameInput<'a>],
 }
 
 /// Stripped `WriteBitstream` inputs for the supported single-element frame.
 pub struct RawBlockInput<'a> {
     /// Exactly one element (multi-element is refused explicitly).
-    pub elements: Vec<ElementFrameInput<'a>>,
+    pub elements: &'a [ElementFrameInput<'a>],
     /// S6 sized fill (`totFillBits` after `finalize_bit_consumption`).
     pub tot_fill_bits: i32,
     /// S6 alignment (`alignBits` after finalize).
@@ -1363,7 +1363,7 @@ mod tests {
             common_window: true,
             ms_digest: 0,
             ms_mask: &[],
-            channels: Vec::new(),
+            channels: &[],
         };
         let mut w = BitWriter::new(64);
         assert_eq!(
@@ -1378,7 +1378,7 @@ mod tests {
                     common_window: true,
                     ms_digest: 0,
                     ms_mask: &[],
-                    channels: Vec::new(),
+                    channels: &[],
                 },
                 AOT_AAC_LC,
                 1,
@@ -1565,7 +1565,7 @@ mod tests {
                 common_window: true,
                 ms_digest,
                 ms_mask: &ms_mask_vec,
-                channels: ch_inputs,
+                channels: &ch_inputs,
             };
             // Element assembly (level 1: side info + level 2: payloads).
             let mut w_el = BitWriter::new(8192);
@@ -1579,36 +1579,7 @@ mod tests {
             // Complete raw block (level 3: access unit).
             let max_bits = if is_stereo { 12288 } else { 6144 };
             let raw_input = RawBlockInput {
-                elements: vec![ElementFrameInput {
-                    el_type,
-                    instance_tag: 0,
-                    common_window: true,
-                    ms_digest,
-                    ms_mask: &ms_mask_vec,
-                    channels: {
-                        let mut v = Vec::new();
-                        for (idx, c5) in s5.ch.iter().enumerate() {
-                            let side = &s8.sides[idx];
-                            v.push(ChannelFrameInput {
-                                block_type: c5.block,
-                                window_shape: side.wshape,
-                                grouping_mask: side.gmask,
-                                max_sfb_per_group: c5.geo_max as i32,
-                                section_data: &sections_held[idx],
-                                scf: &levels_held[idx].1,
-                                global_gain: levels_held[idx].2,
-                                quant_spec: &levels_held[idx].0,
-                                max_value_in_sfb: &c5.qmax,
-                                sfb_offsets: &c5.offsets,
-                                noise_nrg: &c5.noise_nrg,
-                                is_scale: &c5.is_scale,
-                                tns: &tns_held[idx],
-                                mdct_scale: side.mdct,
-                            });
-                        }
-                        v
-                    },
-                }],
+                elements: std::slice::from_ref(&el),
                 tot_fill_bits: s6.totfill,
                 align_bits: s6.align,
                 total_bits: s6.total,

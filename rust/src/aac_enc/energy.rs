@@ -318,6 +318,7 @@ pub fn band_energy_long_into(
 /// `calc_ld` mirrors the long-block flag. Returns
 /// `(mid, side, mid_ld_true, side_ld_true)` with Ld in absolute log
 /// domain (`log2/64`, `-1.0` sentinel).
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub fn calc_ms_energies(
     spec_l: &[i32],
     spec_r: &[i32],
@@ -327,10 +328,51 @@ pub fn calc_ms_energies(
     sfb_active: usize,
     calc_ld: bool,
 ) -> (Vec<i32>, Vec<i32>, Vec<f64>, Vec<f64>) {
-    let mut mid = vec![0i32; sfb_active];
-    let mut side = vec![0i32; sfb_active];
-    let mut mid_ld = vec![-1.0f64; sfb_active];
-    let mut side_ld = vec![-1.0f64; sfb_active];
+    let (mut mid, mut side, mut mid_ld, mut side_ld) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    calc_ms_energies_into(
+        spec_l,
+        spec_r,
+        max_sc_l,
+        max_sc_r,
+        offsets,
+        sfb_active,
+        calc_ld,
+        &mut mid,
+        &mut side,
+        &mut mid_ld,
+        &mut side_ld,
+    );
+    (mid, side, mid_ld, side_ld)
+}
+
+/// Step 3 (v0.8.0 Track 3) in-place variant of [`calc_ms_energies`]:
+/// identical arithmetic and initializer contents (`clear` + `resize`
+/// reproduces the former `vec![0; active]` / `vec![-1.0; active]`), but
+/// writes into caller-owned buffers so steady-state calls allocate
+/// nothing once capacities are grown.
+#[allow(clippy::too_many_arguments)]
+pub fn calc_ms_energies_into(
+    spec_l: &[i32],
+    spec_r: &[i32],
+    max_sc_l: &[i32],
+    max_sc_r: &[i32],
+    offsets: &[u16],
+    sfb_active: usize,
+    calc_ld: bool,
+    mid: &mut Vec<i32>,
+    side: &mut Vec<i32>,
+    mid_ld: &mut Vec<f64>,
+    side_ld: &mut Vec<f64>,
+) {
+    mid.clear();
+    mid.resize(sfb_active, 0i32);
+    side.clear();
+    side.resize(sfb_active, 0i32);
+    mid_ld.clear();
+    mid_ld.resize(sfb_active, -1.0f64);
+    side_ld.clear();
+    side_ld.resize(sfb_active, -1.0f64);
     for b in 0..sfb_active {
         let min_scale = max_sc_l[b].min(max_sc_r[b]) - 4;
         let min_scale = min_scale.max(0);
@@ -385,7 +427,6 @@ pub fn calc_ms_energies(
             side[b] = shift_int(side[b], -scale);
         }
     }
-    (mid, side, mid_ld, side_ld)
 }
 
 /// Map float spectrum (stored domain) to Q31 ints by round-to-nearest

@@ -164,11 +164,7 @@ pub fn calc_thresh_exp_f64(threshold_ld: &[f64], geo: &SfbGeometry<'_>) -> Vec<f
 }
 
 /// Step 3b in-place variant of [`calc_thresh_exp_f64`].
-pub fn calc_thresh_exp_f64_into(
-    threshold_ld: &[f64],
-    geo: &SfbGeometry<'_>,
-    out: &mut Vec<f64>,
-) {
+pub fn calc_thresh_exp_f64_into(threshold_ld: &[f64], geo: &SfbGeometry<'_>, out: &mut Vec<f64>) {
     out.clear();
     out.resize(geo.sfb_cnt, 0.0f64);
     let mut grp = 0;
@@ -476,6 +472,15 @@ pub fn calc_chaos_measure_f64(
     }
 }
 
+/// Step 3 (v0.8.0 Track 3): reusable reduction working buffers for
+/// [`adapt_thresholds_vbr_f64_into`] (per-group energies and per-channel
+/// totals), mirroring `threshold_vbr::S2Scratch` in the float lane.
+#[derive(Debug, Default)]
+pub struct S2ScratchF64 {
+    group_energy: Vec<Vec<f64>>,
+    ch_energy: Vec<f64>,
+}
+
 /// Reduction values and post-curve chaos from [`reduce_thresholds_vbr_f64`].
 #[derive(Debug, Default)]
 pub struct ReduceResultF64 {
@@ -485,6 +490,7 @@ pub struct ReduceResultF64 {
 
 /// `reduceThresholdsVBR` in the float lane (R3 site 2).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // kept for test suites; production uses the `_into` form
 pub fn reduce_thresholds_vbr_f64(
     weighted_energy_ld: &[&[f64]],
     threshold_ld: &mut [&mut [f64]],
@@ -499,11 +505,57 @@ pub fn reduce_thresholds_vbr_f64(
     ah_flag: &mut [Vec<u8>],
     ats: &mut AtsElement,
 ) -> ReduceResultF64 {
+    let mut scratch = S2ScratchF64::default();
+    let mut red_val = Vec::new();
+    let chaos_measure = reduce_thresholds_vbr_f64_into(
+        weighted_energy_ld,
+        threshold_ld,
+        thr_exp,
+        min_snr_ld,
+        energy_lin,
+        energy_ld,
+        form_factor_ld,
+        geos,
+        seqs_short,
+        seq0_short,
+        ah_flag,
+        ats,
+        &mut red_val,
+        &mut scratch,
+    );
+    ReduceResultF64 {
+        red_val,
+        chaos_measure,
+    }
+}
+
+/// Step 3 in-place variant of [`reduce_thresholds_vbr_f64`]: identical
+/// arithmetic and order, but `red_val` and the group/channel energies are
+/// written into caller-owned buffers (capacity reused).
+#[allow(clippy::too_many_arguments)]
+fn reduce_thresholds_vbr_f64_into(
+    weighted_energy_ld: &[&[f64]],
+    threshold_ld: &mut [&mut [f64]],
+    thr_exp: &[Vec<f64>],
+    min_snr_ld: &[Vec<f64>],
+    energy_lin: &[&[f64]],
+    energy_ld: &[&[f64]],
+    form_factor_ld: &[&[f64]],
+    geos: &[SfbGeometry<'_>],
+    seqs_short: &[bool],
+    seq0_short: bool,
+    ah_flag: &mut [Vec<u8>],
+    ats: &mut AtsElement,
+    red_val: &mut Vec<f64>,
+    scratch: &mut S2ScratchF64,
+) -> f64 {
     let nch = geos.len();
-    let mut group_energy: Vec<Vec<f64>> = Vec::with_capacity(nch);
-    let mut ch_energy: Vec<f64> = Vec::with_capacity(nch);
+    scratch.group_energy.resize_with(nch, Vec::new);
+    scratch.group_energy.truncate(nch);
+    scratch.ch_energy.clear();
     for (ch, geo) in geos.iter().enumerate() {
-        let mut groups = Vec::new();
+        let groups = &mut scratch.group_energy[ch];
+        groups.clear();
         let mut total: f64 = 0.0;
         let mut grp = 0;
         while grp < geo.sfb_cnt {
@@ -515,9 +567,10 @@ pub fn reduce_thresholds_vbr_f64(
             groups.push(g);
             grp += geo.sfb_per_group;
         }
-        group_energy.push(groups);
-        ch_energy.push(total);
+        scratch.ch_energy.push(total);
     }
+    let group_energy = &scratch.group_energy;
+    let ch_energy = &scratch.ch_energy;
     let frame_energy: f64 = ch_energy.iter().sum();
     let mut chaos: f64 = 0.0;
     for (ch, geo) in geos.iter().enumerate() {
@@ -544,9 +597,9 @@ pub fn reduce_thresholds_vbr_f64(
     ats.chaos_measure_old = unlane(chaos);
     chaos = (lane(CHAOS_BASE) / 4.0) + lane(CHAOS_SLOPE) * (chaos - lane(CHAOS_BASE));
     chaos = (one() / 4.0).min((lane(CHAOS_LO) / 4.0).max(chaos)) * 4.0;
-    let red_val: Vec<f64> = if seq0_short {
+    red_val.clear();
+    if seq0_short {
         let geo0 = &geos[0];
-        let mut rv = Vec::new();
         let mut grp = 0;
         let mut group_cnt = 0;
         while grp < geo0.sfb_cnt {
@@ -557,18 +610,15 @@ pub fn reduce_thresholds_vbr_f64(
             g *= lane(INV_INT_L[geo0.group_len[group_cnt] as usize]);
             g = g.min(frame_energy / 8.0);
             g /= 4.0;
-            rv.push(
-                (lane(ats.vbr_qual_factor) * chaos * inv_ld_lane(ld_f(g) / 4.0)) * 16.0,
-            );
+            red_val.push((lane(ats.vbr_qual_factor) * chaos * inv_ld_lane(ld_f(g) / 4.0)) * 16.0);
             grp += geo0.sfb_per_group;
             group_cnt += 1;
         }
-        rv
     } else {
-        vec![
+        red_val.push(
             (lane(ats.vbr_qual_factor) * chaos * inv_ld_lane(ld_f(frame_energy) / 4.0)) * 4.0,
-        ]
-    };
+        );
+    }
     for (ch, geo) in geos.iter().enumerate() {
         let short = seqs_short[ch];
         let w = weighted_energy_ld[ch];
@@ -619,10 +669,7 @@ pub fn reduce_thresholds_vbr_f64(
             grp += geo.sfb_per_group;
         }
     }
-    ReduceResultF64 {
-        red_val,
-        chaos_measure: chaos,
-    }
+    chaos
 }
 
 /// One channel's S2 inputs in the float lane.
@@ -657,18 +704,21 @@ pub fn adapt_thresholds_vbr_f64(
     ats: &mut AtsElement,
 ) -> AdaptResultF64 {
     let mut out = AdaptResultF64::default();
-    adapt_thresholds_vbr_f64_into(channels, ms_mask, ats, &mut out);
+    let mut scratch = S2ScratchF64::default();
+    adapt_thresholds_vbr_f64_into(channels, ms_mask, ats, &mut out, &mut scratch);
     out
 }
 
 /// Step 3b in-place variant of [`adapt_thresholds_vbr_f64`]: refills `out`'s
-/// lanes (capacity-reused). Identical arithmetic and order. The small
-/// ref-view Vecs (`geos`/`wvecs`/…) still allocate per call (residual).
+/// lanes (capacity-reused). Identical arithmetic and order. Step 3 also
+/// stack-allocates the small ref-view arrays (`geos`/`wvecs`/…, channels
+/// ≤ 2) and pools the reduction scratch.
 pub fn adapt_thresholds_vbr_f64_into(
     channels: &[S2ChannelInputF64<'_>],
     ms_mask: Option<&[i32]>,
     ats: &mut AtsElement,
     out: &mut AdaptResultF64,
+    scratch: &mut S2ScratchF64,
 ) {
     let nch = channels.len();
     out.thr_exp.resize_with(nch, Vec::new);
@@ -683,7 +733,13 @@ pub fn adapt_thresholds_vbr_f64_into(
         out.min_snr_ld[i].extend_from_slice(ch.min_snr_ld);
     }
     for (i, ch) in channels.iter().enumerate() {
-        adapt_min_snr_f64(ch.energy_lin, ch.energy_ld, &mut out.min_snr_ld[i], &ch.geo, ats);
+        adapt_min_snr_f64(
+            ch.energy_lin,
+            ch.energy_ld,
+            &mut out.min_snr_ld[i],
+            &ch.geo,
+            ats,
+        );
     }
     out.spread.resize_with(nch, Vec::new);
     out.spread.truncate(nch);
@@ -737,38 +793,61 @@ pub fn adapt_thresholds_vbr_f64_into(
         out.threshold_ld[i].clear();
         out.threshold_ld[i].extend_from_slice(ch.threshold_ld);
     }
-    let geos: Vec<SfbGeometry<'_>> = channels
-        .iter()
-        .map(|ch| SfbGeometry {
+    // Step 3: stack ref-views (nch ≤ 2; slots past `nch` are inert
+    // dummies never read past `..nch`).
+    debug_assert!(nch == 1 || nch == 2);
+    let dummy_geo = SfbGeometry {
+        offsets: &[],
+        group_len: &[],
+        sfb_cnt: 0,
+        sfb_per_group: 0,
+        max_sfb_per_group: 0,
+        seq: 0,
+    };
+    let mut geos = [dummy_geo, dummy_geo];
+    let mut seqs_short = [false; 2];
+    let mut wvecs: [&[f64]; 2] = [&[], &[]];
+    let mut evecs: [&[f64]; 2] = [&[], &[]];
+    let mut lvecs: [&[f64]; 2] = [&[], &[]];
+    let mut fvecs: [&[f64]; 2] = [&[], &[]];
+    for i in 0..nch {
+        let ch = &channels[i];
+        geos[i] = SfbGeometry {
             offsets: ch.geo.offsets,
             group_len: ch.geo.group_len,
             sfb_cnt: ch.geo.sfb_cnt,
             sfb_per_group: ch.geo.sfb_per_group,
             max_sfb_per_group: ch.geo.max_sfb_per_group,
             seq: ch.geo.seq,
-        })
-        .collect();
-    let seqs_short: Vec<bool> = channels.iter().map(|ch| ch.geo.is_short()).collect();
+        };
+        seqs_short[i] = ch.geo.is_short();
+        wvecs[i] = ch.weighted_energy_ld;
+        evecs[i] = ch.energy_lin;
+        lvecs[i] = ch.energy_ld;
+        fvecs[i] = ch.form_factor_ld;
+    }
     let seq0_short = channels[0].geo.is_short();
-    let wvecs: Vec<&[f64]> = channels.iter().map(|ch| ch.weighted_energy_ld).collect();
-    let evecs: Vec<&[f64]> = channels.iter().map(|ch| ch.energy_lin).collect();
-    let lvecs: Vec<&[f64]> = channels.iter().map(|ch| ch.energy_ld).collect();
-    let fvecs: Vec<&[f64]> = channels.iter().map(|ch| ch.form_factor_ld).collect();
-    let mut trefs: Vec<&mut [f64]> =
-        out.threshold_ld.iter_mut().map(|v| v.as_mut_slice()).collect();
-    out.reduce = reduce_thresholds_vbr_f64(
-        &wvecs,
-        &mut trefs,
+    let mut dummy0: [f64; 0] = [];
+    let mut dummy1: [f64; 0] = [];
+    let mut trefs: [&mut [f64]; 2] = [&mut dummy0[..], &mut dummy1[..]];
+    for (slot, lane) in trefs.iter_mut().zip(out.threshold_ld.iter_mut()) {
+        *slot = lane.as_mut_slice();
+    }
+    out.reduce.chaos_measure = reduce_thresholds_vbr_f64_into(
+        &wvecs[..nch],
+        &mut trefs[..nch],
         &out.thr_exp,
         &out.min_snr_ld,
-        &evecs,
-        &lvecs,
-        &fvecs,
-        &geos,
-        &seqs_short,
+        &evecs[..nch],
+        &lvecs[..nch],
+        &fvecs[..nch],
+        &geos[..nch],
+        &seqs_short[..nch],
         seq0_short,
         &mut out.ah_flag,
         ats,
+        &mut out.reduce.red_val,
+        scratch,
     );
     out.threshold_pre_enfac.resize_with(nch, Vec::new);
     out.threshold_pre_enfac.truncate(nch);
@@ -1193,18 +1272,10 @@ mod tests {
                 }
                 within_thr += n_in;
                 total_thr += n;
-                worst_snr = worst_snr.max(agreement(
-                    &rf.min_snr_ld[ch],
-                    &to_lane(&rq.min_snr_ld[ch]),
-                    1e-6,
-                )
-                .0);
-                worst_spread = worst_spread.max(agreement(
-                    &rf.spread[ch],
-                    &to_lane(&rq.spread[ch]),
-                    1e-6,
-                )
-                .0);
+                worst_snr = worst_snr
+                    .max(agreement(&rf.min_snr_ld[ch], &to_lane(&rq.min_snr_ld[ch]), 1e-6).0);
+                worst_spread =
+                    worst_spread.max(agreement(&rf.spread[ch], &to_lane(&rq.spread[ch]), 1e-6).0);
             }
             worst_chaos = worst_chaos
                 .max((rf.reduce.chaos_measure - lane(rq.reduce.chaos_measure)).abs());

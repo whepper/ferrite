@@ -189,6 +189,15 @@ impl std::error::Error for FeederError {}
 pub struct PcmFeeder {
     channels: u32,
     delay: usize,
+    /// Step 3 (v0.8.0 Track 3): recycled [`PcmFrame`]s handed back by the
+    /// consuming encoder after stepping, so the per-frame
+    /// `Vec<[i16; FRAME_LENGTH]>` allocation (4 KiB stereo) is reused
+    /// instead of freed and reallocated every frame. Contents are fully
+    /// overwritten on reuse (`channels.clear()` + push per channel).
+    spare_frames: Vec<PcmFrame>,
+    /// Recycled outer `Vec<PcmFrame>` containers (capacity retained,
+    /// length zero) handed back by the encoder after draining a batch.
+    spare_frames_vec: Vec<PcmFrame>,
     pending: Vec<Vec<i16>>,
     /// Samples already consumed from the front of each `pending` buffer.
     ///
@@ -209,6 +218,8 @@ impl PcmFeeder {
         Self {
             channels: config.channels(),
             delay: config.encoder_delay(),
+            spare_frames: Vec::new(),
+            spare_frames_vec: Vec::new(),
             pending: vec![Vec::new(); channels],
             read_pos: 0,
             emitted_frames: 0,
@@ -252,6 +263,40 @@ impl PcmFeeder {
         self.finished
     }
 
+    /// Take a frame buffer for refilling, reusing a recycled frame's
+    /// channel allocation when one is available.
+    fn take_frame(&mut self) -> PcmFrame {
+        match self.spare_frames.pop() {
+            Some(mut frame) => {
+                frame.channels.clear();
+                frame
+            }
+            None => PcmFrame {
+                channels: Vec::with_capacity(self.channels as usize),
+            },
+        }
+    }
+
+    /// Take the outer batch container, reusing a recycled one's capacity.
+    fn take_frames_vec(&mut self) -> Vec<PcmFrame> {
+        let mut frames = std::mem::take(&mut self.spare_frames_vec);
+        frames.clear();
+        frames
+    }
+
+    /// Return a stepped frame to the pool for the next batch to refill.
+    /// The frame's contents are fully overwritten on reuse; only the
+    /// channel allocation is retained.
+    pub(crate) fn recycle_frame(&mut self, frame: PcmFrame) {
+        self.spare_frames.push(frame);
+    }
+
+    /// Return a drained batch container (length zero) to the pool so the
+    /// next batch reuses its capacity instead of reallocating.
+    pub(crate) fn recycle_frames_vec(&mut self, frames: Vec<PcmFrame>) {
+        self.spare_frames_vec = frames;
+    }
+
     /// Feed interleaved samples. Returns the complete frames this chunk
     /// completes, in order; an empty vector means the chunk did not fill a
     /// frame. A zero-length slice is a no-op returning no frames.
@@ -286,22 +331,22 @@ impl PcmFeeder {
             return Err(FeederError::AlreadyFinished);
         }
         self.finished = true;
-        let mut frames = Vec::new();
+        let mut frames = self.take_frames_vec();
         while self.zeros_appended < self.delay as u64 {
             // All channels always hold equal pending lengths (pushes are
             // channel-aligned, drains uniform), so the zero count is shared.
             let take = self.available().min(FRAME_LENGTH);
             let read_pos = self.read_pos;
-            let mut frame = Vec::with_capacity(self.channels as usize);
+            let mut frame = self.take_frame();
             for pending in self.pending.iter() {
                 let mut block = [0i16; FRAME_LENGTH];
                 block[..take].copy_from_slice(&pending[read_pos..read_pos + take]);
-                frame.push(block);
+                frame.channels.push(block);
             }
             self.read_pos += take;
             self.zeros_appended += (FRAME_LENGTH - take) as u64;
             self.emitted_frames += 1;
-            frames.push(PcmFrame { channels: frame });
+            frames.push(frame);
         }
         self.compact();
         Ok(frames)
@@ -312,18 +357,18 @@ impl PcmFeeder {
     /// The consumed prefix is not shifted here; [`compact`](Self::compact)
     /// removes it once after the push.
     fn drain_full_frames(&mut self) -> Vec<PcmFrame> {
-        let mut frames = Vec::new();
+        let mut frames = self.take_frames_vec();
         while self.available() >= FRAME_LENGTH {
             let read_pos = self.read_pos;
-            let mut frame = Vec::with_capacity(self.channels as usize);
+            let mut frame = self.take_frame();
             for pending in self.pending.iter() {
                 let mut block = [0i16; FRAME_LENGTH];
                 block.copy_from_slice(&pending[read_pos..read_pos + FRAME_LENGTH]);
-                frame.push(block);
+                frame.channels.push(block);
             }
             self.read_pos += FRAME_LENGTH;
             self.emitted_frames += 1;
-            frames.push(PcmFrame { channels: frame });
+            frames.push(frame);
         }
         frames
     }
