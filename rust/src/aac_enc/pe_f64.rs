@@ -169,6 +169,7 @@ fn table_inv_ld_lane(ld: f64) -> f64 {
 /// C's `LD_NEG_ONE_Q31` (the `FL2FXCONST_DBL(-1.0f)` debugging sentinel). A
 /// zero-energy band reads `ld_f(0)`, which is the same sentinel — mirroring
 /// `CalcLdData(0)`.
+#[cfg(test)]
 pub fn form_factor_f64(
     spectrum: &[f64],
     offsets: &[i32],
@@ -248,6 +249,7 @@ pub fn form_factor_f64_into(
 ///
 /// Every other float-lane site uses the exact `fLog2`/`CalcInvLdData`
 /// replacements; only this estimate stays table-accurate.
+#[cfg(test)]
 pub fn prepare_sfb_pe_f64(
     energy_ld: &[f64],
     threshold_ld: &[f64],
@@ -258,6 +260,33 @@ pub fn prepare_sfb_pe_f64(
     max_sfb_per_group: usize,
 ) -> Vec<f64> {
     let mut n_lines = vec![0.0f64; sfb_cnt];
+    prepare_sfb_pe_f64_into(
+        energy_ld,
+        threshold_ld,
+        form_factor_ld,
+        offsets,
+        sfb_cnt,
+        sfb_per_group,
+        max_sfb_per_group,
+        &mut n_lines,
+    );
+    n_lines
+}
+
+/// Step 3b in-place variant of [`prepare_sfb_pe_f64`].
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_sfb_pe_f64_into(
+    energy_ld: &[f64],
+    threshold_ld: &[f64],
+    form_factor_ld: &[f64],
+    offsets: &[i32],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    n_lines: &mut Vec<f64>,
+) {
+    n_lines.clear();
+    n_lines.resize(sfb_cnt, 0.0f64);
     let mut grp = 0;
     while grp < sfb_cnt {
         for sfb in 0..max_sfb_per_group {
@@ -273,7 +302,6 @@ pub fn prepare_sfb_pe_f64(
         }
         grp += sfb_per_group;
     }
-    n_lines
 }
 
 /// One channel's `calcSfbPe` output in the float lane. `sfb_pe`,
@@ -303,6 +331,7 @@ pub struct PeChannelDataF64 {
 /// the intensity provisions are unconditionally overwritten with zeros, so
 /// those bands contribute exactly 0 here too. The vectors are accepted so the
 /// caller contract matches [`super::pe::calc_sfb_pe`].
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn calc_sfb_pe_f64(
     n_lines: &[f64],
@@ -314,9 +343,46 @@ pub fn calc_sfb_pe_f64(
     is_book: &[i32],
     is_scale: &[i32],
 ) -> PeChannelDataF64 {
-    let mut sfb_pe = vec![0.0f64; sfb_cnt];
-    let mut sfb_const = vec![0.0f64; sfb_cnt];
-    let mut sfb_nact = vec![0.0f64; sfb_cnt];
+    let mut out = PeChannelDataF64::default();
+    calc_sfb_pe_f64_into(
+        n_lines,
+        weighted_energy_ld,
+        threshold_ld,
+        sfb_cnt,
+        sfb_per_group,
+        max_sfb_per_group,
+        is_book,
+        is_scale,
+        &mut out,
+    );
+    out
+}
+
+/// Step 3b in-place variant of [`calc_sfb_pe_f64`]: refills `out`'s lanes
+/// (`clear` + `resize`; identical initial zeros, identical writes).
+#[allow(clippy::too_many_arguments)]
+pub fn calc_sfb_pe_f64_into(
+    n_lines: &[f64],
+    weighted_energy_ld: &[f64],
+    threshold_ld: &[f64],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    is_book: &[i32],
+    is_scale: &[i32],
+    out: &mut PeChannelDataF64,
+) {
+    let sfb_pe = &mut out.sfb_pe;
+    let sfb_const = &mut out.sfb_const_part;
+    let sfb_nact = &mut out.sfb_n_active_lines;
+    sfb_pe.clear();
+    sfb_pe.resize(sfb_cnt, 0.0f64);
+    sfb_const.clear();
+    sfb_const.resize(sfb_cnt, 0.0f64);
+    sfb_nact.clear();
+    sfb_nact.resize(sfb_cnt, 0.0f64);
+    out.sfb_n_lines.clear();
+    out.sfb_n_lines.extend_from_slice(n_lines);
     let mut pe: f64 = 0.0;
     let mut const_part: f64 = 0.0;
     let mut n_active: f64 = 0.0;
@@ -353,15 +419,9 @@ pub fn calc_sfb_pe_f64(
         }
         grp += sfb_per_group;
     }
-    PeChannelDataF64 {
-        sfb_n_lines: n_lines.to_vec(),
-        sfb_pe,
-        sfb_const_part: sfb_const,
-        sfb_n_active_lines: sfb_nact,
-        pe: pe / PE_CONSTPART_SHIFT_DIV,
-        const_part: const_part / PE_CONSTPART_SHIFT_DIV,
-        n_active_lines: n_active,
-    }
+    out.pe = pe / PE_CONSTPART_SHIFT_DIV;
+    out.const_part = const_part / PE_CONSTPART_SHIFT_DIV;
+    out.n_active_lines = n_active;
 }
 
 /// One channel's [`calc_weighting_f64`] input.
@@ -385,20 +445,36 @@ pub struct WeightingInputF64<'a> {
 /// so `fdiv_norm`'s Q31 ratio is the real `lines_sum / totalLines` in lane
 /// units. State evolves in `ats` exactly like the C `ATS_ELEMENT`, written back
 /// through [`unlane`] so the shared element keeps its Q31 contract.
+#[cfg(test)]
 pub fn calc_weighting_f64(
     channels: &[WeightingInputF64<'_>],
     ms_mask: &[i32],
     ats: &mut AtsElement,
 ) -> Vec<Vec<f64>> {
+    let mut enfac: Vec<Vec<f64>> = Vec::new();
+    calc_weighting_f64_into(channels, ms_mask, ats, &mut enfac);
+    enfac
+}
+
+/// Step 3b in-place variant of [`calc_weighting_f64`]: refills `out`
+/// (`resize_with` + per-channel `clear` + `resize`, identical zeros).
+pub fn calc_weighting_f64_into(
+    channels: &[WeightingInputF64<'_>],
+    ms_mask: &[i32],
+    ats: &mut AtsElement,
+    enfac: &mut Vec<Vec<f64>>,
+) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
     if nch == 2 {
         debug_assert!(ms_mask.len() >= channels[0].sfb_cnt);
     }
-    let mut enfac: Vec<Vec<f64>> = channels
-        .iter()
-        .map(|ch| vec![0.0f64; ch.sfb_cnt])
-        .collect();
+    enfac.resize_with(nch, Vec::new);
+    enfac.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        enfac[i].clear();
+        enfac[i].resize(ch.sfb_cnt, 0.0f64);
+    }
     let no_short = channels.iter().all(|ch| !ch.short_block);
     let mut exe_patch_m = 0;
     for (ci, ch) in channels.iter().enumerate() {
@@ -468,7 +544,6 @@ pub fn calc_weighting_f64(
         ats.last_enfac_patch[ci] = if use_patch { 1 } else { 0 };
         exe_patch_m = exe_patch;
     }
-    enfac
 }
 
 /// One channel's [`pe_calculation_f64`] input: post-decision lane vectors plus
@@ -500,6 +575,7 @@ pub struct PeDataF64 {
 
 /// [`pe_calculation_f64`] outputs: PE state plus the weighted lane vectors that
 /// feed S2/S4.
+#[derive(Debug, Default)]
 pub struct PeResultF64 {
     pub data: PeDataF64,
     pub weighted_energy_ld: Vec<Vec<f64>>,
@@ -512,16 +588,39 @@ pub struct PeResultF64 {
 /// sum PE per channel and element. Same buffer roles as the Q31 original:
 /// `weighted` is zero-initialized scratch written on active bands only,
 /// `threshold` is a full copy with active-only subtracts.
+#[cfg(test)]
 pub fn pe_calculation_f64(
     channels: &[PeChannelInputF64<'_>],
     ms_mask: &[i32],
     ats: &mut AtsElement,
 ) -> PeResultF64 {
+    let mut out = PeResultF64 {
+        data: PeDataF64::default(),
+        weighted_energy_ld: Vec::new(),
+        threshold_ld: Vec::new(),
+        enfac_ld: Vec::new(),
+    };
+    let mut tmp_n_lines: Vec<Vec<f64>> = Vec::new();
+    pe_calculation_f64_into(channels, ms_mask, ats, &mut out, &mut tmp_n_lines);
+    out
+}
+
+/// Step 3b in-place variant of [`pe_calculation_f64`]: refills `out`'s lanes
+/// and the internal `tmp_n_lines` scratch (both capacity-reused). Identical
+/// arithmetic, identical order.
+pub fn pe_calculation_f64_into(
+    channels: &[PeChannelInputF64<'_>],
+    ms_mask: &[i32],
+    ats: &mut AtsElement,
+    out: &mut PeResultF64,
+    tmp_n_lines: &mut Vec<Vec<f64>>,
+) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
-    let mut n_lines: Vec<Vec<f64>> = Vec::with_capacity(nch);
-    for ch in channels {
-        n_lines.push(prepare_sfb_pe_f64(
+    tmp_n_lines.resize_with(nch, Vec::new);
+    tmp_n_lines.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        prepare_sfb_pe_f64_into(
             ch.energy_ld,
             ch.threshold_ld,
             ch.form_factor_ld,
@@ -529,11 +628,12 @@ pub fn pe_calculation_f64(
             ch.sfb_cnt,
             ch.sfb_per_group,
             ch.max_sfb_per_group,
-        ));
+            &mut tmp_n_lines[i],
+        );
     }
     let w_inputs: Vec<WeightingInputF64<'_>> = channels
         .iter()
-        .zip(n_lines.iter())
+        .zip(tmp_n_lines.iter())
         .map(|(ch, nl)| WeightingInputF64 {
             n_lines: nl,
             energy_linear: ch.energy_linear,
@@ -545,12 +645,19 @@ pub fn pe_calculation_f64(
             short_block: ch.short_block,
         })
         .collect();
-    let enfac = calc_weighting_f64(&w_inputs, ms_mask, ats);
-    let mut weighted: Vec<Vec<f64>> = Vec::with_capacity(nch);
-    let mut thresholds: Vec<Vec<f64>> = Vec::with_capacity(nch);
+    calc_weighting_f64_into(&w_inputs, ms_mask, ats, &mut out.enfac_ld);
+    let enfac = &out.enfac_ld;
+    out.weighted_energy_ld.resize_with(nch, Vec::new);
+    out.weighted_energy_ld.truncate(nch);
+    out.threshold_ld.resize_with(nch, Vec::new);
+    out.threshold_ld.truncate(nch);
     for (ci, ch) in channels.iter().enumerate() {
-        let mut w = vec![0.0f64; ch.sfb_cnt];
-        let mut t = ch.threshold_ld.to_vec();
+        let w = &mut out.weighted_energy_ld[ci];
+        w.clear();
+        w.resize(ch.sfb_cnt, 0.0f64);
+        let t = &mut out.threshold_ld[ci];
+        t.clear();
+        t.extend_from_slice(ch.threshold_ld);
         let mut grp = 0;
         while grp < ch.sfb_cnt {
             for sfb in 0..ch.max_sfb_per_group {
@@ -560,41 +667,33 @@ pub fn pe_calculation_f64(
             }
             grp += ch.sfb_per_group;
         }
-        weighted.push(w);
-        thresholds.push(t);
     }
-    let mut per_channel = Vec::with_capacity(nch);
+    out.data.channels.resize_with(nch, PeChannelDataF64::default);
+    out.data.channels.truncate(nch);
     let mut pe_sum: f64 = ats.pe_offset as f64;
     let mut const_sum: f64 = 0.0;
     let mut nact_sum: f64 = 0.0;
     for (ci, ch) in channels.iter().enumerate() {
-        let pc = calc_sfb_pe_f64(
-            &n_lines[ci],
-            &weighted[ci],
-            &thresholds[ci],
+        calc_sfb_pe_f64_into(
+            &tmp_n_lines[ci],
+            &out.weighted_energy_ld[ci],
+            &out.threshold_ld[ci],
             ch.sfb_cnt,
             ch.sfb_per_group,
             ch.max_sfb_per_group,
             ch.is_book,
             ch.is_scale,
+            &mut out.data.channels[ci],
         );
+        let pc = &out.data.channels[ci];
         pe_sum += pc.pe;
         const_sum += pc.const_part;
         nact_sum += pc.n_active_lines;
-        per_channel.push(pc);
     }
-    PeResultF64 {
-        data: PeDataF64 {
-            channels: per_channel,
-            pe: pe_sum,
-            const_part: const_sum,
-            n_active_lines: nact_sum,
-            offset: ats.pe_offset as f64,
-        },
-        weighted_energy_ld: weighted,
-        threshold_ld: thresholds,
-        enfac_ld: enfac,
-    }
+    out.data.pe = pe_sum;
+    out.data.const_part = const_sum;
+    out.data.n_active_lines = nact_sum;
+    out.data.offset = ats.pe_offset as f64;
 }
 
 #[cfg(test)]

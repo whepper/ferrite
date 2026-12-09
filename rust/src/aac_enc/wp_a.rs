@@ -322,8 +322,7 @@ mod wp_a_tests {
         let mut units = Vec::new();
         let mut snaps = Vec::new();
         for (f, fr) in frames.iter().enumerate() {
-            let fresh: Vec<Vec<i16>> = fr.channels().iter().map(|b| b.to_vec()).collect();
-            let (bytes, snap) = enc.step_frame(f as u32, &fresh);
+            let (bytes, snap) = enc.step_frame(f as u32, fr.channels());
             assert!(
                 snap.notes.is_empty(),
                 "{fixture} f={f} skipped: {:?}",

@@ -1011,10 +1011,15 @@ pub struct BitCountScratch {
     bit_lookup: Vec<[i32; 12]>,
     merge_cand: Vec<(i32, u32)>,
     work: Vec<SectionInfo>,
+    /// Step 3b: recycled `SectionData.sections` buffers (one per channel),
+    /// taken by `qc_main_frame` at init and returned by the stream driver
+    /// after S8. Capacity reuse only; contents fully overwritten per call.
+    pub sections_pool: [Vec<SectionInfo>; 2],
 }
 
 /// `noiselessCounter` (`dyn_bits.cpp:343-430`): per-group sectioning.
-/// Returns `(sections, side_info_bits, huffman_bits)`.
+/// Step 3b: fills caller-owned `out_sections` (`clear` + push, capacity
+/// reused) and returns `(side_info_bits, huffman_bits)`.
 #[allow(clippy::too_many_arguments)]
 fn noiseless_counter(
     quant_spec: &[i16],
@@ -1028,18 +1033,19 @@ fn noiseless_counter(
     is_book: &[i32],
     use_vcb11: bool,
     scratch: &mut BitCountScratch,
-) -> (Vec<SectionInfo>, i32, i32) {
+    out_sections: &mut Vec<SectionInfo>,
+) -> (i32, i32) {
     let side_info_tab: &[i16] = match block_type {
         BLOCK_SHORT => &SIDE_INFO_TAB_SHORT,
         BLOCK_LONG | BLOCK_START | BLOCK_STOP => &SIDE_INFO_TAB_LONG,
         _ => &SIDE_INFO_TAB_LONG,
     };
     let use_hcr = use_vcb11;
-    let mut out_sections = Vec::new();
+    out_sections.clear();
     let mut side_bits = 0i32;
     let mut huff_bits = 0i32;
     if max_sfb_per_group == 0 {
-        return (out_sections, side_bits, huff_bits);
+        return (side_bits, huff_bits);
     }
     let mut grp = 0;
     while grp < sfb_cnt {
@@ -1116,7 +1122,7 @@ fn noiseless_counter(
         }
         grp += sfb_per_group;
     }
-    (out_sections, side_bits, huff_bits)
+    (side_bits, huff_bits)
 }
 
 /// `scfCount` (`dyn_bits.cpp:467-586`): scalefactor DPCM costs with the
@@ -1264,12 +1270,37 @@ pub fn dyn_bit_count(input: &BitCountInput<'_>) -> (SectionData, i32) {
 /// [`dyn_bit_count`] with caller-owned scratch reuse (M5.22): identical
 /// integer arithmetic, comparison order, tie-breaking, loop order and
 /// early exits; the scratch only removes the per-group heap allocations.
+#[cfg(test)]
 pub fn dyn_bit_count_reuse(
     input: &BitCountInput<'_>,
     scratch: &mut BitCountScratch,
 ) -> (SectionData, i32) {
-    let no_of_groups = (input.sfb_cnt / input.sfb_per_group) as i32;
-    let (sections, side_info_bits, huffman_bits) = noiseless_counter(
+    let mut out = SectionData {
+        block_type: input.block_type,
+        no_of_groups: (input.sfb_cnt / input.sfb_per_group) as i32,
+        sfb_cnt: input.sfb_cnt as i32,
+        max_sfb_per_group: input.max_sfb_per_group as i32,
+        sfb_per_group: input.sfb_per_group as i32,
+        sections: Vec::new(),
+        side_info_bits: 0,
+        huffman_bits: 0,
+        scalefac_bits: 0,
+        noise_nrg_bits: 0,
+        first_scf: 0,
+    };
+    let dyn_used = dyn_bit_count_reuse_into(input, scratch, &mut out);
+    (out, dyn_used)
+}
+
+/// Step 3b in-place variant of [`dyn_bit_count_reuse`]: fills `out` (all
+/// scalar fields overwritten; `out.sections` via `clear` + push, capacity
+/// reused) and returns `dyn_used`. Identical arithmetic and order.
+pub fn dyn_bit_count_reuse_into(
+    input: &BitCountInput<'_>,
+    scratch: &mut BitCountScratch,
+    out: &mut SectionData,
+) -> i32 {
+    let (side_info_bits, huffman_bits) = noiseless_counter(
         input.quant_spec,
         input.max_value_in_sfb,
         input.sfb_offsets,
@@ -1281,27 +1312,22 @@ pub fn dyn_bit_count_reuse(
         input.is_book,
         input.use_vcb11,
         scratch,
+        &mut out.sections,
     );
     let (scalefac_bits, first_scf) =
-        scf_count(input.scf, input.max_value_in_sfb, &sections, input.is_scale);
-    let noise_nrg_bits = noise_count(&sections, input.noise_nrg);
-    let dyn_used = huffman_bits + side_info_bits + scalefac_bits + noise_nrg_bits;
-    (
-        SectionData {
-            block_type: input.block_type,
-            no_of_groups,
-            sfb_cnt: input.sfb_cnt as i32,
-            max_sfb_per_group: input.max_sfb_per_group as i32,
-            sfb_per_group: input.sfb_per_group as i32,
-            sections,
-            side_info_bits,
-            huffman_bits,
-            scalefac_bits,
-            noise_nrg_bits,
-            first_scf,
-        },
-        dyn_used,
-    )
+        scf_count(input.scf, input.max_value_in_sfb, &out.sections, input.is_scale);
+    let noise_nrg_bits = noise_count(&out.sections, input.noise_nrg);
+    out.block_type = input.block_type;
+    out.no_of_groups = (input.sfb_cnt / input.sfb_per_group) as i32;
+    out.sfb_cnt = input.sfb_cnt as i32;
+    out.max_sfb_per_group = input.max_sfb_per_group as i32;
+    out.sfb_per_group = input.sfb_per_group as i32;
+    out.side_info_bits = side_info_bits;
+    out.huffman_bits = huffman_bits;
+    out.scalefac_bits = scalefac_bits;
+    out.noise_nrg_bits = noise_nrg_bits;
+    out.first_scf = first_scf;
+    huffman_bits + side_info_bits + scalefac_bits + noise_nrg_bits
 }
 
 #[cfg(test)]

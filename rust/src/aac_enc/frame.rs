@@ -1087,19 +1087,36 @@ pub fn write_raw_block(input: &RawBlockInput<'_>, w: &mut BitWriter) -> Result<u
 }
 
 /// Complete raw-data-block bytes for one frame (byte-aligned).
+#[cfg(test)]
 pub fn build_raw_block(input: &RawBlockInput<'_>) -> Result<Vec<u8>, FrameError> {
+    let mut w = BitWriter::default();
+    let mut out = Vec::new();
+    build_raw_block_into(input, &mut w, &mut out)?;
+    Ok(out)
+}
+
+/// Step 3b in-place variant of [`build_raw_block`]: writes into pooled `w`
+/// (reset) and `out` (`clear` + extend). Identical bounds check, identical
+/// writer tally check, identical bytes.
+pub fn build_raw_block_into(
+    input: &RawBlockInput<'_>,
+    w: &mut BitWriter,
+    out: &mut Vec<u8>,
+) -> Result<(), FrameError> {
     // Worst case: total + small headroom; bounded like S7 (`BitWriter` is
     // bounded, C has no check).
     if input.total_bits < 0 || input.total_bits > 8 * 8192 {
         return Err(FrameError::BadFrameLength("totalBits bounds"));
     }
     let cap = (input.total_bits as usize).div_ceil(8) + 16;
-    let mut w = BitWriter::new(cap);
-    let raw = write_raw_block(input, &mut w)?;
+    w.reset(cap);
+    let raw = write_raw_block(input, w)?;
     if raw as usize != w.len_bits() {
         return Err(FrameError::BadFrameLength("writer tally"));
     }
-    Ok(w.used_bytes().to_vec())
+    out.clear();
+    out.extend_from_slice(w.used_bytes());
+    Ok(())
 }
 
 /// Complete ADTS frame: 7-byte header plus raw-data-block bytes.

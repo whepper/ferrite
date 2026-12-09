@@ -403,6 +403,7 @@ pub fn map_spectrum_to_q31_into(spectrum: &[f64], mdct_scale: i32, out: &mut Vec
     );
 }
 
+#[cfg(test)]
 pub fn map_spectrum_to_q31(spectrum: &[f64], mdct_scale: i32) -> Vec<i32> {
     let mut out = Vec::new();
     map_spectrum_to_q31_into(spectrum, mdct_scale, &mut out);

@@ -221,8 +221,7 @@ fn production_f32_corpus_baseline_is_unchanged() {
         let mut enc = StreamEncoder::with_mode(sr, ch, VbrMode::Vbr5);
         let mut adts = Vec::with_capacity(want_bytes);
         for (i, fr) in frames.iter().enumerate() {
-            let fresh: Vec<Vec<i16>> = fr.channels().iter().map(|b| b.to_vec()).collect();
-            let (bytes, snap) = enc.step_frame(i as u32, &fresh);
+            let (bytes, snap) = enc.step_frame(i as u32, fr.channels());
             assert!(snap.notes.is_empty(), "{stem} f{i}: notes {:?}", snap.notes);
             assert_eq!(snap.crash, -1, "{stem} f{i}: crash marker");
             let bytes = bytes.unwrap_or_else(|| panic!("{stem} f{i}: no bytes"));
@@ -269,8 +268,7 @@ fn production_default_profile_vbr6_music_baseline_is_unchanged() {
     assert_eq!(frames.len(), want_frames, "music-stereo: feeder frame law");
     let mut adts = Vec::with_capacity(want_bytes);
     for (i, fr) in frames.iter().enumerate() {
-        let fresh: Vec<Vec<i16>> = fr.channels().iter().map(|b| b.to_vec()).collect();
-        let (bytes, snap) = enc.step_frame(i as u32, &fresh);
+        let (bytes, snap) = enc.step_frame(i as u32, fr.channels());
         assert!(snap.notes.is_empty(), "f{i}: notes {:?}", snap.notes);
         assert_eq!(snap.crash, -1, "f{i}: crash marker");
         let bytes = bytes.unwrap_or_else(|| panic!("f{i}: no bytes"));

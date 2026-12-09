@@ -216,7 +216,7 @@ amm-info@iis.fraunhofer.de
 //!   future work; selected explicitly with panics, never silent defaults.
 
 use super::bitcount::{
-    count_values, dyn_bit_count_reuse, BitCountInput, BitCountScratch, SectionData,
+    count_values, dyn_bit_count_reuse_into, BitCountInput, BitCountScratch, SectionData,
     CODE_BOOK_PNS_NO,
 };
 use super::q31::{fdiv_norm, fdiv_norm_e, fmult, fmult_add_div2, fmult_i, schur_div};
@@ -1904,13 +1904,25 @@ pub struct QcFrameOutput {
 ///
 /// M5.22: no longer `Copy` — it now owns the reused bit-count scratch
 /// (`bc_scratch`); nothing in the crate relies on by-value copies of it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct QcState {
     pub bit_res_tot: i32,
     pub bit_res_tot_max: i32,
     /// Reused bit-count scratch (M5.22): owns the `noiseless_counter`
     /// working buffers so the sectioning path allocates nothing per group.
     pub bc_scratch: BitCountScratch,
+    /// Step 3b: gain-loop working buffers recycled across frames
+    /// (taken by `qc_main_frame` at init; `dyns`/`ch_ok`/`recalc` returned
+    /// internally, the rest via the output and recycled by the stream
+    /// driver after S8). Contents fully overwritten per call.
+    pub quants_pool: Vec<Vec<i16>>,
+    pub maxes_pool: Vec<Vec<u32>>,
+    pub gains_pool: Vec<i32>,
+    pub max_sfb_pool: Vec<usize>,
+    pub dyns_pool: Vec<i32>,
+    pub ch_ok_pool: Vec<bool>,
+    pub recalc_pool: Vec<bool>,
+    pub passes_pool: Vec<PassTrace>,
 }
 
 impl QcState {
@@ -1919,6 +1931,14 @@ impl QcState {
             bit_res_tot: bit_res_tot_max,
             bit_res_tot_max,
             bc_scratch: BitCountScratch::default(),
+            quants_pool: Vec::new(),
+            maxes_pool: Vec::new(),
+            gains_pool: Vec::new(),
+            max_sfb_pool: Vec::new(),
+            dyns_pool: Vec::new(),
+            ch_ok_pool: Vec::new(),
+            recalc_pool: Vec::new(),
+            passes_pool: Vec::new(),
         }
     }
 }
@@ -1988,27 +2008,40 @@ pub fn qc_main_frame(
     // 4. Gain loop working state. Pass 0 always re-quantizes
     // (`calculateQuant = 1`, `qc_main.cpp:879-882`), so no first-pass
     // inputs are needed beyond spectrum/scf/gain.
-    let mut gains: Vec<i32> = input.channels.iter().map(|c| c.global_gain).collect();
-    let mut quants: Vec<Vec<i16>> = input
-        .channels
-        .iter()
-        .map(|c| vec![0i16; c.spectrum.len()])
-        .collect();
-    let mut maxes: Vec<Vec<u32>> = input
-        .channels
-        .iter()
-        .map(|c| vec![0u32; c.sfb_cnt])
-        .collect();
-    let mut max_sfb: Vec<usize> = input.channels.iter().map(|c| c.max_sfb_per_group).collect();
+    //
+    // Step 3b: pooled buffers taken from `QcState` (returned after the loop /
+    // by the driver after S8); every lane fully re-initialized below.
+    let mut gains: Vec<i32> = std::mem::take(&mut qc.gains_pool);
+    gains.clear();
+    gains.extend(input.channels.iter().map(|c| c.global_gain));
+    let mut quants: Vec<Vec<i16>> = std::mem::take(&mut qc.quants_pool);
+    quants.resize_with(n_channels, Vec::new);
+    quants.truncate(n_channels);
+    for (i, c) in input.channels.iter().enumerate() {
+        quants[i].clear();
+        quants[i].resize(c.spectrum.len(), 0i16);
+    }
+    let mut maxes: Vec<Vec<u32>> = std::mem::take(&mut qc.maxes_pool);
+    maxes.resize_with(n_channels, Vec::new);
+    maxes.truncate(n_channels);
+    for (i, c) in input.channels.iter().enumerate() {
+        maxes[i].clear();
+        maxes[i].resize(c.sfb_cnt, 0u32);
+    }
+    let mut max_sfb: Vec<usize> = std::mem::take(&mut qc.max_sfb_pool);
+    max_sfb.clear();
+    max_sfb.extend(input.channels.iter().map(|c| c.max_sfb_per_group));
     let mut sections: Vec<SectionData> = Vec::new();
-    for c in &input.channels {
+    // Step 3b: seed each channel's `sections` buffer from the recycled pool
+    // (capacity reuse; contents fully overwritten by the recount below).
+    for (i, c) in input.channels.iter().enumerate() {
         sections.push(SectionData {
             block_type: c.block_type,
             no_of_groups: 0,
             sfb_cnt: c.sfb_cnt as i32,
             max_sfb_per_group: c.max_sfb_per_group as i32,
             sfb_per_group: c.sfb_per_group as i32,
-            sections: Vec::new(),
+            sections: std::mem::take(&mut qc.bc_scratch.sections_pool[i]),
             side_info_bits: 0,
             huffman_bits: 0,
             scalefac_bits: 0,
@@ -2016,11 +2049,17 @@ pub fn qc_main_frame(
             first_scf: 0,
         });
     }
-    let mut dyns = vec![0i32; n_channels];
+    let mut dyns: Vec<i32> = std::mem::take(&mut qc.dyns_pool);
+    dyns.clear();
+    dyns.resize(n_channels, 0);
     let mut iterations = 0i32;
     let mut constraints = true;
-    let mut ch_ok = vec![true; n_channels];
-    let mut recalc = vec![true; n_channels];
+    let mut ch_ok: Vec<bool> = std::mem::take(&mut qc.ch_ok_pool);
+    ch_ok.clear();
+    ch_ok.resize(n_channels, true);
+    let mut recalc: Vec<bool> = std::mem::take(&mut qc.recalc_pool);
+    recalc.clear();
+    recalc.resize(n_channels, true);
     let mut decrease = -1i32;
     let mut done = false;
     let mut el_dyn = 0i32;
@@ -2037,7 +2076,8 @@ pub fn qc_main_frame(
         total_avail,
     );
     let mut crash_mark = -1i32;
-    let mut passes = Vec::new();
+    let mut passes: Vec<PassTrace> = std::mem::take(&mut qc.passes_pool);
+    passes.clear();
     let mut outer_guard = 0i32;
     // R1b: per-channel S4 seed quants for pass 0. `.take()` consumes each
     // seed exactly once, so any gain-loop retry falls through to fresh
@@ -2255,8 +2295,9 @@ pub fn qc_main_frame(
                     is_scale: c.is_scale,
                     use_vcb11: false,
                 };
-                let (sd, d) = dyn_bit_count_reuse(&bc_input, &mut qc.bc_scratch);
-                sections[ch] = sd;
+                // Step 3b: in-place recount into the pooled `sections[ch]`
+                // slot (capacity reused across gain-loop passes).
+                let d = dyn_bit_count_reuse_into(&bc_input, &mut qc.bc_scratch, &mut sections[ch]);
                 dyns[ch] = d;
                 el_dyn += d;
             }
@@ -2419,6 +2460,12 @@ pub fn qc_main_frame(
             npass: passes.len(),
         });
     }
+    // Step 3b: return loop-internal buffers to the pools (the output-moving
+    // lanes — passes/sections/gains/max_sfb/quants/maxes — are recycled by
+    // the stream driver after S8).
+    qc.dyns_pool = dyns;
+    qc.ch_ok_pool = ch_ok;
+    qc.recalc_pool = recalc;
     Ok(QcFrameOutput {
         granted_dyn_bits: granted,
         max_dyn_bits: max_dyn,
@@ -2865,6 +2912,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
                 .expect("s6 frame converges");
@@ -2903,6 +2951,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             let out_fresh =
                 qc_main_frame(&mut qc_fresh, &mut dist_fresh, &fresh_input, MAX_ITERATIONS)
@@ -2912,6 +2961,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             let out_seeded = qc_main_frame(
                 &mut qc_seeded,
@@ -3134,6 +3184,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             qc_main_frame(&mut qc_fresh, &mut dist_fresh, &input, MAX_ITERATIONS)
         };
@@ -3153,6 +3204,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             qc_main_frame(&mut qc_seeded, &mut dist_seeded, &input, MAX_ITERATIONS)
         };
@@ -3198,6 +3250,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
                 .expect("chain frame converges");
@@ -3283,6 +3336,7 @@ pub(crate) mod tests {
             bit_res_tot: 2000,
             bit_res_tot_max: 2000,
             bc_scratch: Default::default(),
+        ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("tiny-budget frame converges");
@@ -3364,6 +3418,7 @@ pub(crate) mod tests {
             bit_res_tot: 1200,
             bit_res_tot_max: 1200,
             bc_scratch: Default::default(),
+        ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("starvation frame converges via crash");
@@ -3512,6 +3567,7 @@ pub(crate) mod tests {
             bit_res_tot: 400,
             bit_res_tot_max: 400,
             bc_scratch: Default::default(),
+        ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("starvation frame converges via crash");
@@ -3805,6 +3861,7 @@ pub(crate) mod tests {
             bit_res_tot: bit_res,
             bit_res_tot_max: bit_res_max,
             bc_scratch: Default::default(),
+        ..Default::default()
         };
         probe::set_enabled(true);
         probe::clear();
@@ -4500,6 +4557,7 @@ pub(crate) mod tests {
                     bit_res_tot: init.max,
                     bit_res_tot_max: init.max,
                     bc_scratch: Default::default(),
+                ..Default::default()
                 };
                 probe::set_enabled(enabled);
                 probe::clear();
@@ -4554,7 +4612,7 @@ pub(crate) mod tests {
                     StreamEncoder::with_mode(sr, pcm.len(), crate::aac_enc::config::VbrMode::Vbr5);
                 let mut outs = Vec::new();
                 for frame in 0..6u32 {
-                    let mut fresh = vec![vec![0i16; 1024]; pcm.len()];
+                    let mut fresh = vec![[0i16; 1024]; pcm.len()];
                     for (ch, buf) in fresh.iter_mut().enumerate() {
                         for (i, v) in buf.iter_mut().enumerate() {
                             let t = frame as usize * 1024 + i;

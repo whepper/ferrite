@@ -119,8 +119,7 @@ fn push_frame(
     frame: &PcmFrame,
     capture: bool,
 ) {
-    let fresh: Vec<Vec<i16>> = frame.channels().iter().map(|b| b.to_vec()).collect();
-    let (bytes, snap) = inner.step_frame(*index, &fresh);
+    let (bytes, snap) = inner.step_frame(*index, frame.channels());
     *index += 1;
     let bytes = bytes.expect("every frame must complete");
     assert!(
@@ -679,15 +678,13 @@ fn arm_policy_stream(mode: VbrMode, policy: ms_probe::Policy, pcm: &[i16]) -> Ve
     let mut out = Vec::new();
     let mut index = 0u32;
     for frame in feeder.push_interleaved(pcm).expect("push") {
-        let fresh: Vec<Vec<i16>> = frame.channels().iter().map(|b| b.to_vec()).collect();
-        let (bytes, snap) = inner.step_frame(index, &fresh);
+        let (bytes, snap) = inner.step_frame(index, frame.channels());
         index += 1;
         out.extend_from_slice(&bytes.expect("frame"));
         assert!(snap.step_error.is_none(), "frame {index} error");
     }
     for frame in feeder.finish().expect("flush") {
-        let fresh: Vec<Vec<i16>> = frame.channels().iter().map(|b| b.to_vec()).collect();
-        let (bytes, snap) = inner.step_frame(index, &fresh);
+        let (bytes, snap) = inner.step_frame(index, frame.channels());
         index += 1;
         out.extend_from_slice(&bytes.expect("frame"));
         assert!(snap.step_error.is_none(), "frame {index} error");

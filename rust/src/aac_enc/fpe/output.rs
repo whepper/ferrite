@@ -88,7 +88,7 @@ use super::thresholds::FpePreEchoState;
 // MS lane: there is no placeholder left. `FpeMsOutput`'s `mid`/`side` are the
 // kernel's continuous fraction energies (env `energy::calc_ms_energies_f_into`)
 // and `FpeGroupedOutput`'s `ms_energies`/`ms_ld` are the native-`f64` regroup
-// of that lane ([`regroup_ms_f`]) with the `05` §6.8 `log2(E)/64` convention,
+// of that lane ([`regroup_ms_f_into`]) with the `05` §6.8 `log2(E)/64` convention,
 // so the stereo MS lane never round-trips through a stored `i32` image on any
 // frame shape. The remaining per-window lanes (energy/threshold/spread) are
 // still the §7-boundary stored values the Q31 contract hands over.
@@ -164,6 +164,7 @@ fn stored_rows_from_fraction(rows: &[Vec<f64>]) -> Vec<Vec<i32>> {
 /// Exact `i32` → fraction-domain `f64` for the P2.1 placeholder lanes (`2^31`
 /// is a power of two, so the round trip through [`stored_from_fraction`] is
 /// the identity).
+#[cfg(test)]
 fn fraction_from_stored(v: i32) -> f64 {
     f64::from(v) / 2_147_483_648.0
 }
@@ -223,6 +224,7 @@ impl FpeMsOutput {
 /// (`docs/fpe/05` §6.8) and is never shifted — the deleted
 /// representation lane used to lift it by `final_shift·2/64`; P2.2 removed
 /// that lift, so the sentinel must stay `−1.0` in every exponent domain.
+#[cfg(test)]
 fn shift_one_ld(v: f64, ld_shift: f64) -> f64 {
     if v == LD_ZERO {
         v
@@ -231,6 +233,7 @@ fn shift_one_ld(v: f64, ld_shift: f64) -> f64 {
     }
 }
 
+#[cfg(test)]
 fn shifted_ld(row: &[f64], ld_shift: f64) -> Vec<f64> {
     row.iter().map(|&v| shift_one_ld(v, ld_shift)).collect()
 }
@@ -396,7 +399,7 @@ impl FpeChannelOutput {
 /// ([`psy::group_short_channel`], `nrgAddSaturate` window sums, grouped
 /// offsets, maxSfb, spectrum interleave) for the energy/threshold/spread
 /// lanes per `05` §6.7, while the **MS lane is regrouped natively in `f64`**
-/// ([`regroup_ms_f`]) from the kernel's continuous MS energies. The
+/// ([`regroup_ms_f_into`]) from the kernel's continuous MS energies. The
 /// grouped/long Ld vectors use the shared [`psy::grouped_ld`] /
 /// [`psy::grouped_ld_clamped`] helpers. The energy/threshold/spread lanes
 /// stay **bit-identical by construction** to
@@ -522,6 +525,7 @@ pub(super) fn assemble_channel_f_into(
     // seam the quantizer will use, so their meaning is unchanged.
     guard_channel_output(out, conf, short_ch, active, grouping);
 }
+/// Native-`f64` short-block regroup of one continuous value lane (`05`
 /// §6.7, `grp_data.cpp:118-264`): the group's window values summed in the
 /// fraction domain, in the same `no_of_groups · sfb_cnt` flat layout as
 /// [`psy::group_short_channel`] with the stride padding left at zero.
@@ -532,21 +536,8 @@ pub(super) fn assemble_channel_f_into(
 /// minus the projection error of its operands — which is the whole point:
 /// under the P2.2 exponent rule the stored image is a projection onto the
 /// frame's own grid, so summing images would sum per-window rounding.
-fn regroup_rows_f(
-    rows: &[Vec<f64>],
-    conf: &SfbConfig,
-    active: usize,
-    no_of_groups: usize,
-    group_len: &[u8; 4],
-) -> Vec<f64> {
-    let sfb_cnt = conf.sfb_count();
-    let mut out = vec![0.0f64; no_of_groups * sfb_cnt];
-    regroup_rows_f_into(rows, conf, active, no_of_groups, group_len, &mut out);
-    out
-}
-
-/// Step 3a in-place variant of [`regroup_rows_f`]: fills `out` via `clear` +
-/// `resize` + the identical accumulation loop. Bit-identical.
+///
+/// Fills `out` via `clear` + `resize` (Step 3a pooling).
 fn regroup_rows_f_into(
     rows: &[Vec<f64>],
     conf: &SfbConfig,
@@ -575,18 +566,11 @@ fn regroup_rows_f_into(
     }
 }
 
-/// Ld image of a grouped lane (`05` §6.8): `log2(E_f)/64` with the `−1.0`
-/// sentinel for non-positive energy, and the `-33/64` floor on the threshold
-/// lane (`psy_main.cpp:1071-1075`). Exactly [`psy::grouped_ld`] /
-/// [`psy::grouped_ld_clamped`] with the fraction value in place of its stored
-/// image.
-fn regroup_ld_f(values: &[f64], threshold: bool) -> Vec<f64> {
-    let mut out = Vec::new();
-    regroup_ld_f_into(values, threshold, &mut out);
-    out
-}
-
-/// Step 3a in-place variant of [`regroup_ld_f`].
+/// Ld image of a grouped lane into `out` (`05` §6.8): `log2(E_f)/64` with
+/// the `−1.0` sentinel for non-positive energy, and the `-33/64` floor on
+/// the threshold lane (`psy_main.cpp:1071-1075`). Exactly
+/// [`psy::grouped_ld`] / [`psy::grouped_ld_clamped`] with the fraction value
+/// in place of its stored image (Step 3a pooling: `clear` + `extend`).
 fn regroup_ld_f_into(values: &[f64], threshold: bool, out: &mut Vec<f64>) {
     out.clear();
     out.reserve(values.len());
@@ -596,8 +580,8 @@ fn regroup_ld_f_into(values: &[f64], threshold: bool, out: &mut Vec<f64>) {
     }
 }
 
-/// Native-`f64` short-block regroup of the MS lane (`05` §6.7,
-/// `grp_data.cpp:118-264`).
+/// Native-`f64` short-block regroup of the MS lane into `energies`/`ld`
+/// (`05` §6.7, `grp_data.cpp:118-264`; Step 3a pooling: `clear` + `resize`).
 ///
 /// Mirrors the integer `regroup` inside [`psy::group_short_channel`] — one
 /// stride slot per `(group, active band)`, the group's window energies summed,
@@ -609,20 +593,6 @@ fn regroup_ld_f_into(values: &[f64], threshold: bool, out: &mut Vec<f64>) {
 ///
 /// The per-slot cap mirrors the Q31 kernel's `nrgAddSaturate`: a group sum is
 /// bounded by `MAXVAL_F` (the fraction image of `i32::MAX`).
-fn regroup_ms_f(
-    ms_f: &[Vec<f64>],
-    conf: &SfbConfig,
-    active: usize,
-    no_of_groups: usize,
-    group_len: &[u8; 4],
-) -> (Vec<f64>, Vec<f64>) {
-    let mut energies = Vec::new();
-    let mut ld = Vec::new();
-    regroup_ms_f_into(ms_f, conf, active, no_of_groups, group_len, &mut energies, &mut ld);
-    (energies, ld)
-}
-
-/// Step 3a in-place variant of [`regroup_ms_f`].
 #[allow(clippy::too_many_arguments)]
 fn regroup_ms_f_into(
     ms_f: &[Vec<f64>],

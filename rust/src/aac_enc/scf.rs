@@ -827,6 +827,19 @@ pub struct ScfChannelOutput {
     pub mutated_spectrum: Vec<i32>,
 }
 
+/// Step 3b: borrowed S4 channel outputs. Same values, same order, same
+/// initialization semantics as [`ScfChannelOutput`], but the four lanes live
+/// in the caller-owned [`ScfWorkspace`] output slots (refilled in place per
+/// call). The owning `ScfChannelOutput` remains the test convenience form.
+pub struct ScfChannelOutputBorrow<'ws> {
+    pub scf: &'ws [i32],
+    pub global_gain: i32,
+    pub quant_spec: &'ws [i16],
+    pub mutated_spectrum: &'ws [i32],
+    /// Owned snapshot lengths (the lanes themselves are borrowed).
+    pub scf_len: usize,
+}
+
 /// `calcSfbRelevantLines` (`sf_estim.cpp:183-224`). Writes into the
 /// caller-owned `out` (M5.19: resized and zero-filled to the exact
 /// former `vec![0i32; cnt]` initial state before the conditional writes).
@@ -2292,6 +2305,15 @@ pub struct ScfWorkspace<L = i32> {
     prev_next: Vec<i32>,
     last_delta: Vec<L>,
     dist_cache: DistCache,
+    /// Step 3b pooled output slots (`spec`/`quant`/`scf`/`dist`). Reused
+    /// across channels and frames via `resize` + `fill` (identical initial
+    /// state to the former per-call `to_vec()`/`vec!` allocations). Borrowed
+    /// outputs (`ScfChannelOutputBorrow`) are valid until the next estimate
+    /// on the same workspace.
+    out_spec: Vec<i32>,
+    out_quant: Vec<i16>,
+    out_scf: Vec<i32>,
+    out_dist: Vec<L>,
 }
 
 /// Channel orchestrator `EstimateScaleFactorsChannel` (`:1046-1277`)
@@ -2307,34 +2329,59 @@ pub fn estimate_scale_factors_channel<L: ScfLd>(
     estimate_channel_with_inv_ws(input, 2, &mut ws)
 }
 
-/// [`estimate_scale_factors_channel`] with caller-owned scratch reuse
-/// (M5.19): identical arithmetic and initialization semantics; the
-/// workspace only removes the per-call heap allocations. The returned
-/// output vectors are still freshly owned by the caller.
-pub fn estimate_scale_factors_channel_reuse<L: ScfLd>(
+/// [`estimate_scale_factors_channel`] with caller-owned output reuse
+/// (Step 3b): identical arithmetic and initialization semantics; the output
+/// lanes live in the workspace slots and are valid until the next estimate
+/// on the same workspace. The [`ScfChannelOutput`] form above remains the
+/// test convenience wrapper that copies out of the borrowed lanes.
+pub fn estimate_scale_factors_channel_reuse<'ws, L: ScfLd>(
     input: &mut ScfChannelInput<'_, L>,
-    ws: &mut ScfWorkspace<L>,
-) -> ScfChannelOutput {
-    estimate_channel_with_inv_ws(input, 2, ws)
+    ws: &'ws mut ScfWorkspace<L>,
+) -> ScfChannelOutputBorrow<'ws> {
+    estimate_channel_with_inv_ws_borrowed(input, 2, ws)
 }
 
 /// Test-only entry covering the oracle's `inv = 0/1` checkpoints with the
 /// same code path: `0` stops after the initial formula (+ clamp/inversion),
 /// `1` adds `improveScf` + single assimilation, `2` is the full afterburner.
 /// Production callers use [`estimate_scale_factors_channel_reuse`] (`inv = 2`).
+#[cfg(test)]
 pub(crate) fn estimate_channel_with_inv<L: ScfLd>(
     input: &mut ScfChannelInput<'_, L>,
     inv_quant: i32,
 ) -> ScfChannelOutput {
     let mut ws = ScfWorkspace::default();
-    estimate_channel_with_inv_ws(input, inv_quant, &mut ws)
+    let b = estimate_channel_with_inv_ws_borrowed(input, inv_quant, &mut ws);
+    ScfChannelOutput {
+        scf: b.scf.to_vec(),
+        global_gain: b.global_gain,
+        quant_spec: b.quant_spec.to_vec(),
+        mutated_spectrum: b.mutated_spectrum.to_vec(),
+    }
 }
 
+/// Owned-output wrapper retained for test helpers that need owned vectors;
+/// delegates to the pooled borrowed core and copies out (test-only).
+#[cfg(test)]
 fn estimate_channel_with_inv_ws<L: ScfLd>(
     input: &mut ScfChannelInput<'_, L>,
     inv_quant: i32,
     ws: &mut ScfWorkspace<L>,
 ) -> ScfChannelOutput {
+    let b = estimate_channel_with_inv_ws_borrowed(input, inv_quant, ws);
+    ScfChannelOutput {
+        scf: b.scf.to_vec(),
+        global_gain: b.global_gain,
+        quant_spec: b.quant_spec.to_vec(),
+        mutated_spectrum: b.mutated_spectrum.to_vec(),
+    }
+}
+
+fn estimate_channel_with_inv_ws_borrowed<'ws, L: ScfLd>(
+    input: &mut ScfChannelInput<'_, L>,
+    inv_quant: i32,
+    ws: &'ws mut ScfWorkspace<L>,
+) -> ScfChannelOutputBorrow<'ws> {
     assert!((0..=2).contains(&inv_quant), "invQuant envelope");
     assert_eq!(input.spectrum.len(), 1024);
     // One memo generation per channel estimate: band/gain results are only
@@ -2360,21 +2407,33 @@ fn estimate_channel_with_inv_ws<L: ScfLd>(
     ws.threshold_ld.extend_from_slice(input.threshold_ld);
     ws.form_factor.clear();
     ws.form_factor.extend_from_slice(input.form_factor_ld);
-    let offsets = &ws.offsets[..];
-    let energy_ld = &ws.energy_ld[..];
-    let threshold_ld = &ws.threshold_ld[..];
-    let form_factor = &ws.form_factor[..];
-    let mut spec = input.spectrum.to_vec();
-    let mut quant = vec![0i16; 1024];
+    // Step 3b: pooled output slots (identical init values to the former
+    // per-call `to_vec()`/`vec!` allocations).
+    ws.out_spec.clear();
+    ws.out_spec.extend_from_slice(input.spectrum);
+    ws.out_quant.clear();
+    ws.out_quant.resize(1024, 0i16);
     ws.tmp.resize(1024, 0);
     ws.tmp.fill(0);
-    let tmp = &mut ws.tmp[..];
-    let mut scf = vec![NO_SCF; cnt];
-    let mut dist = vec![L::from_q31(0); cnt];
+    ws.out_scf.clear();
+    ws.out_scf.resize(cnt, NO_SCF);
+    ws.out_dist.clear();
+    ws.out_dist.resize(cnt, L::from_q31(0));
     ws.min_scf_calc.resize(cnt, NO_SCF);
     ws.min_scf_calc.fill(NO_SCF);
     ws.min_max_quant.resize(cnt, NO_SCF);
     ws.min_max_quant.fill(NO_SCF);
+    // Step 3b: disjoint-field local views (each is a distinct workspace
+    // field — the borrow checker splits `ws` field borrows soundly).
+    let offsets = &ws.offsets[..];
+    let energy_ld = &ws.energy_ld[..];
+    let threshold_ld = &ws.threshold_ld[..];
+    let form_factor = &ws.form_factor[..];
+    let tmp = &mut ws.tmp[..];
+    let mut scf = &mut ws.out_scf[..cnt];
+    let mut dist = &mut ws.out_dist[..cnt];
+    let mut spec = &mut ws.out_spec[..];
+    let mut quant = &mut ws.out_quant[..];
     let min_scf_calc = &mut ws.min_scf_calc[..];
     let min_max_quant = &mut ws.min_max_quant[..];
     // Initial formula.
@@ -2651,13 +2710,16 @@ fn estimate_channel_with_inv_ws<L: ScfLd>(
         gain,
         bands: gain_bands,
     });
-    // Write back the mutated spectrum for the caller.
-    input.spectrum.copy_from_slice(&spec);
-    ScfChannelOutput {
-        scf,
+    // Write back the mutated spectrum for the caller (Step 3b borrowed output:
+    // the pooled slots double as the result; `input.spectrum` was already
+    // overwritten per-band above for the S4 contract).
+    input.spectrum.copy_from_slice(&spec[..]);
+    ScfChannelOutputBorrow {
+        scf: &ws.out_scf[..cnt],
         global_gain: gain,
-        quant_spec: quant,
-        mutated_spectrum: spec,
+        quant_spec: &ws.out_quant[..],
+        mutated_spectrum: &ws.out_spec[..],
+        scf_len: cnt,
     }
 }
 

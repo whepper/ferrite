@@ -366,6 +366,7 @@ fn phase1b_isolated_differential() {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
+            ..Default::default()
             };
             match qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS) {
                 Err(e) => {

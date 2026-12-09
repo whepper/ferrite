@@ -303,6 +303,7 @@ impl AtsElement {
 /// with wrap, then `CalcLdData`. `spectrum_q31` is the post-TNS rescaled
 /// spectrum; `offsets` has at least `sfb_cnt + 1` entries. Bands past
 /// `max_sfb_per_group` read the `-1.0` sentinel (debugging aid in C).
+#[cfg(test)]
 pub fn form_factor(
     spectrum_q31: &[i32],
     offsets: &[i32],
@@ -368,6 +369,7 @@ pub fn form_factor_into(
 /// line count per band from energy/threshold/form-factor Ld vectors.
 /// Bands at/below threshold read 0; the estimate clamps to the band width
 /// (same `fMin` as C, guarding `CalcInvLdData` overshoot).
+#[cfg(test)]
 pub fn prepare_sfb_pe(
     energy_ld: &[i32],
     threshold_ld: &[i32],
@@ -378,6 +380,33 @@ pub fn prepare_sfb_pe(
     max_sfb_per_group: usize,
 ) -> Vec<i32> {
     let mut n_lines = vec![0i32; sfb_cnt];
+    prepare_sfb_pe_into(
+        energy_ld,
+        threshold_ld,
+        form_factor_ld,
+        offsets,
+        sfb_cnt,
+        sfb_per_group,
+        max_sfb_per_group,
+        &mut n_lines,
+    );
+    n_lines
+}
+
+/// Step 3b in-place variant of [`prepare_sfb_pe`].
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_sfb_pe_into(
+    energy_ld: &[i32],
+    threshold_ld: &[i32],
+    form_factor_ld: &[i32],
+    offsets: &[i32],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    n_lines: &mut Vec<i32>,
+) {
+    n_lines.clear();
+    n_lines.resize(sfb_cnt, 0i32);
     let mut grp = 0;
     while grp < sfb_cnt {
         for sfb in 0..max_sfb_per_group {
@@ -397,7 +426,6 @@ pub fn prepare_sfb_pe(
         }
         grp += sfb_per_group;
     }
-    n_lines
 }
 
 /// `FDKaacEnc_calcSfbPe` (`line_pe.cpp:161-234`): PE, constant part and
@@ -410,6 +438,7 @@ pub fn prepare_sfb_pe(
 /// (their cost is counted later in S5 `scfCount`). This port replicates
 /// the observable zeros; `is_scale` is accepted (and asserted in tests)
 /// but likewise contributes nothing.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn calc_sfb_pe(
     n_lines: &[i32],
@@ -421,10 +450,46 @@ pub fn calc_sfb_pe(
     is_book: &[i32],
     is_scale: &[i32],
 ) -> PeChannelData {
+    let mut out = PeChannelData::default();
+    calc_sfb_pe_into(
+        n_lines,
+        weighted_energy_ld,
+        threshold_ld,
+        sfb_cnt,
+        sfb_per_group,
+        max_sfb_per_group,
+        is_book,
+        is_scale,
+        &mut out,
+    );
+    out
+}
+
+/// Step 3b in-place variant of [`calc_sfb_pe`].
+#[allow(clippy::too_many_arguments)]
+pub fn calc_sfb_pe_into(
+    n_lines: &[i32],
+    weighted_energy_ld: &[i32],
+    threshold_ld: &[i32],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    is_book: &[i32],
+    is_scale: &[i32],
+    out: &mut PeChannelData,
+) {
     const FACTOR_SHIFT: u32 = 6 + 16 + 1; // LD_DATA_SHIFT + PE_CONSTPART_SHIFT + 1
-    let mut sfb_pe = vec![0i32; sfb_cnt];
-    let mut sfb_const = vec![0i32; sfb_cnt];
-    let mut sfb_nact = vec![0i32; sfb_cnt];
+    let sfb_pe = &mut out.sfb_pe;
+    let sfb_const = &mut out.sfb_const_part;
+    let sfb_nact = &mut out.sfb_n_active_lines;
+    sfb_pe.clear();
+    sfb_pe.resize(sfb_cnt, 0i32);
+    sfb_const.clear();
+    sfb_const.resize(sfb_cnt, 0i32);
+    sfb_nact.clear();
+    sfb_nact.resize(sfb_cnt, 0i32);
+    out.sfb_n_lines.clear();
+    out.sfb_n_lines.extend_from_slice(n_lines);
     let mut pe: i32 = 0;
     let mut const_part: i32 = 0;
     let mut n_active: i32 = 0;
@@ -468,15 +533,9 @@ pub fn calc_sfb_pe(
         }
         grp += sfb_per_group;
     }
-    PeChannelData {
-        sfb_n_lines: n_lines.to_vec(),
-        sfb_pe,
-        sfb_const_part: sfb_const,
-        sfb_n_active_lines: sfb_nact,
-        pe: pe >> 16, // PE_CONSTPART_SHIFT == FRACT_BITS == 16
-        const_part: const_part >> 16,
-        n_active_lines: n_active,
-    }
+    out.pe = pe >> 16; // PE_CONSTPART_SHIFT == FRACT_BITS == 16
+    out.const_part = const_part >> 16;
+    out.n_active_lines = n_active;
 }
 
 /// One channel's weighting input for [`calc_weighting`].
@@ -501,17 +560,35 @@ pub struct WeightingInput<'a> {
 /// frames (`usePatch && lastEnFacPatch`) with MS-coupled bands of channel
 /// 1 following channel 0's decision (`exePatchM`). State evolves in
 /// `ats` exactly like the C `ATS_ELEMENT`.
+#[cfg(test)]
 pub fn calc_weighting(
     channels: &[WeightingInput<'_>],
     ms_mask: &[i32],
     ats: &mut AtsElement,
 ) -> Vec<Vec<i32>> {
+    let mut enfac: Vec<Vec<i32>> = Vec::new();
+    calc_weighting_into(channels, ms_mask, ats, &mut enfac);
+    enfac
+}
+
+/// Step 3b in-place variant of [`calc_weighting`].
+pub fn calc_weighting_into(
+    channels: &[WeightingInput<'_>],
+    ms_mask: &[i32],
+    ats: &mut AtsElement,
+    enfac: &mut Vec<Vec<i32>>,
+) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
     if nch == 2 {
         debug_assert!(ms_mask.len() >= channels[0].sfb_cnt);
     }
-    let mut enfac: Vec<Vec<i32>> = channels.iter().map(|ch| vec![0i32; ch.sfb_cnt]).collect();
+    enfac.resize_with(nch, Vec::new);
+    enfac.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        enfac[i].clear();
+        enfac[i].resize(ch.sfb_cnt, 0i32);
+    }
     let no_short = channels.iter().all(|ch| !ch.short_block);
     let mut exe_patch_m: i32 = 0;
     for (ci, ch) in channels.iter().enumerate() {
@@ -579,7 +656,6 @@ pub fn calc_weighting(
         ats.last_enfac_patch[ci] = if use_patch { 1 } else { 0 };
         exe_patch_m = exe_patch;
     }
-    enfac
 }
 
 /// One channel's input for [`pe_calculation`]: post-decision vectors in
@@ -613,17 +689,38 @@ pub struct PeResult {
 /// `FDKaacEnc_peCalculation` (`adj_thr.cpp:908-944`): prepare, weight,
 /// apply (`weighted = energy - enFac`, `threshold -= enFac` over the
 /// active bands) and sum PE per channel and element.
+#[cfg(test)]
 pub fn pe_calculation(
     channels: &[PeChannelInput<'_>],
     ms_mask: &[i32],
     ats: &mut AtsElement,
 ) -> PeResult {
+    let mut out = PeResult {
+        data: PeData::default(),
+        weighted_energy_ld: Vec::new(),
+        threshold_ld: Vec::new(),
+        enfac_ld: Vec::new(),
+    };
+    let mut tmp_n_lines: Vec<Vec<i32>> = Vec::new();
+    pe_calculation_into(channels, ms_mask, ats, &mut out, &mut tmp_n_lines);
+    out
+}
+
+/// Step 3b in-place variant of [`pe_calculation`].
+pub fn pe_calculation_into(
+    channels: &[PeChannelInput<'_>],
+    ms_mask: &[i32],
+    ats: &mut AtsElement,
+    out: &mut PeResult,
+    tmp_n_lines: &mut Vec<Vec<i32>>,
+) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
     // prepareSfbPe per channel.
-    let mut n_lines: Vec<Vec<i32>> = Vec::with_capacity(nch);
-    for ch in channels {
-        n_lines.push(prepare_sfb_pe(
+    tmp_n_lines.resize_with(nch, Vec::new);
+    tmp_n_lines.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        prepare_sfb_pe_into(
             ch.energy_ld,
             ch.threshold_ld,
             ch.form_factor_ld,
@@ -631,12 +728,13 @@ pub fn pe_calculation(
             ch.sfb_cnt,
             ch.sfb_per_group,
             ch.max_sfb_per_group,
-        ));
+            &mut tmp_n_lines[i],
+        );
     }
     // Weighting factors (evolves ats).
     let w_inputs: Vec<WeightingInput<'_>> = channels
         .iter()
-        .zip(n_lines.iter())
+        .zip(tmp_n_lines.iter())
         .map(|(ch, nl)| WeightingInput {
             n_lines: nl,
             energy_linear: ch.energy_linear,
@@ -648,21 +746,25 @@ pub fn pe_calculation(
             short_block: ch.short_block,
         })
         .collect();
-    let enfac = calc_weighting(&w_inputs, ms_mask, ats);
+    calc_weighting_into(&w_inputs, ms_mask, ats, &mut out.enfac_ld);
+    let enfac = &out.enfac_ld;
     // Apply weighting over the active bands, mirroring the two C buffer
     // roles exactly (`adj_thr.cpp:925-939`):
-    // - `sfbWeightedEnergyLdData` is write-only scratch (memset in the
-    //   oracle, stale in the encoder, unread outside the active bands by
-    //   every downstream stage whose loops are all bounded by
-    //   maxSfbPerGroup: S2 AdaptThresholdsVBR, S4 scf search,
-    //   crashRecovery via sectionData). Zero-init + active-only writes.
-    // - `sfbThresholdLdData` is mutated in place: full input clone with
+    // - `sfbWeightedEnergyLdData` is write-only scratch (zero-init,
+    //   active-only writes).
+    // - `sfbThresholdLdData` is mutated in place: full input copy with
     //   active-only subtracts.
-    let mut weighted: Vec<Vec<i32>> = Vec::with_capacity(nch);
-    let mut thresholds: Vec<Vec<i32>> = Vec::with_capacity(nch);
+    out.weighted_energy_ld.resize_with(nch, Vec::new);
+    out.weighted_energy_ld.truncate(nch);
+    out.threshold_ld.resize_with(nch, Vec::new);
+    out.threshold_ld.truncate(nch);
     for (ci, ch) in channels.iter().enumerate() {
-        let mut w = vec![0i32; ch.sfb_cnt];
-        let mut t = ch.threshold_ld.to_vec();
+        let w = &mut out.weighted_energy_ld[ci];
+        w.clear();
+        w.resize(ch.sfb_cnt, 0i32);
+        let t = &mut out.threshold_ld[ci];
+        t.clear();
+        t.extend_from_slice(ch.threshold_ld);
         let mut grp = 0;
         while grp < ch.sfb_cnt {
             for sfb in 0..ch.max_sfb_per_group {
@@ -672,42 +774,34 @@ pub fn pe_calculation(
             }
             grp += ch.sfb_per_group;
         }
-        weighted.push(w);
-        thresholds.push(t);
     }
     // Sum PE.
-    let mut per_channel = Vec::with_capacity(nch);
+    out.data.channels.resize_with(nch, PeChannelData::default);
+    out.data.channels.truncate(nch);
     let mut pe_sum: i32 = ats.pe_offset;
     let mut const_sum: i32 = 0;
     let mut nact_sum: i32 = 0;
     for (ci, ch) in channels.iter().enumerate() {
-        let pc = calc_sfb_pe(
-            &n_lines[ci],
-            &weighted[ci],
-            &thresholds[ci],
+        calc_sfb_pe_into(
+            &tmp_n_lines[ci],
+            &out.weighted_energy_ld[ci],
+            &out.threshold_ld[ci],
             ch.sfb_cnt,
             ch.sfb_per_group,
             ch.max_sfb_per_group,
             ch.is_book,
             ch.is_scale,
+            &mut out.data.channels[ci],
         );
+        let pc = &out.data.channels[ci];
         pe_sum = pe_sum.wrapping_add(pc.pe);
         const_sum = const_sum.wrapping_add(pc.const_part);
         nact_sum = nact_sum.wrapping_add(pc.n_active_lines);
-        per_channel.push(pc);
     }
-    PeResult {
-        data: PeData {
-            channels: per_channel,
-            pe: pe_sum,
-            const_part: const_sum,
-            n_active_lines: nact_sum,
-            offset: ats.pe_offset,
-        },
-        weighted_energy_ld: weighted,
-        threshold_ld: thresholds,
-        enfac_ld: enfac,
-    }
+    out.data.pe = pe_sum;
+    out.data.const_part = const_sum;
+    out.data.n_active_lines = nact_sum;
+    out.data.offset = ats.pe_offset;
 }
 
 #[cfg(test)]

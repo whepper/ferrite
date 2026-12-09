@@ -39,8 +39,7 @@ fn run_fpe_to_frame(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_drive
     let mut enc = StreamEncoder::with_config(cfg);
     let mut snaps = Vec::new();
     for f in 0..=frame as usize {
-        let fresh: Vec<Vec<i16>> = frames[f].channels().iter().map(|b| b.to_vec()).collect();
-        let (_bytes, snap) = enc.step_frame(f as u32, &fresh);
+        let (_bytes, snap) = enc.step_frame(f as u32, frames[f].channels());
         snaps.push(snap);
     }
     snaps
@@ -506,7 +505,7 @@ fn tierb_q31_s2_control_sine_f5() {
     let pcm = crate::aac_enc::testdata::fixture_samples("sine-stereo");
     let mut snap5 = None;
     for f in 0..=5u32 {
-        let fresh: Vec<Vec<i16>> = pcm
+        let fresh: Vec<[i16; 1024]> = pcm
             .iter()
             .map(|ch| {
                 let mut b = [0i16; 1024];
@@ -514,7 +513,7 @@ fn tierb_q31_s2_control_sine_f5() {
                     let t = f as usize * 1024 + i;
                     *v = if t < ch.len() { ch[t] } else { 0 };
                 }
-                b.to_vec()
+                b
             })
             .collect();
         let (_bytes, snap) = enc.step_frame(f, &fresh);
