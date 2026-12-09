@@ -133,3 +133,83 @@ fn fpe_float_s1_s2_seam_holds_the_per_frame_allocation_budget() {
          Q31 {q31:.3}, FPE {fpe:.3}, delta {delta:+.3}"
     );
 }
+
+/// Steady-state allocations per frame for the legacy `push` path vs the
+/// caller-owned-buffer `push_into` path on one engine (same programme,
+/// same one-frame-per-call feeding). The counting harness above only
+/// counts while enabled, on this test's thread.
+fn allocs_per_frame_push_vs_into(engine: PsyEngineKind) -> (f64, f64) {
+    const WARMUP: usize = 12;
+    let pcm = programme(48);
+    let cfg = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts)
+        .expect("config")
+        .with_psy_engine(engine);
+
+    // Legacy path: fresh `Vec<AdtsFrame>` (and per-frame byte vectors) per call.
+    let mut enc_push = Encoder::new(cfg).expect("encoder");
+    for chunk in pcm.iter().take(WARMUP) {
+        let _ = enc_push.push(chunk).expect("warm push");
+    }
+    set_enabled(true);
+    let start = now();
+    let mut produced_push = 0usize;
+    for chunk in pcm.iter().skip(WARMUP) {
+        produced_push += enc_push.push(chunk).expect("push").len();
+    }
+    set_enabled(false);
+    let push_allocs = (now() - start) as f64 / produced_push as f64;
+
+    // Reuse path: caller buffers pre-sized once, cleared (capacity kept)
+    // between calls, exactly as a streaming muxer would drive it.
+    let mut enc_into = Encoder::new(cfg).expect("encoder");
+    let mut out: Vec<u8> = Vec::new();
+    let mut frame_lengths: Vec<usize> = Vec::new();
+    out.reserve(8192);
+    frame_lengths.reserve(64);
+    for chunk in pcm.iter().take(WARMUP) {
+        let _ = enc_into
+            .push_into(chunk, &mut out, &mut frame_lengths)
+            .expect("warm push_into");
+        out.clear();
+        frame_lengths.clear();
+    }
+    set_enabled(true);
+    let start = now();
+    let mut produced_into = 0usize;
+    for chunk in pcm.iter().skip(WARMUP) {
+        produced_into += enc_into
+            .push_into(chunk, &mut out, &mut frame_lengths)
+            .expect("push_into");
+        out.clear();
+        frame_lengths.clear();
+    }
+    set_enabled(false);
+    let into_allocs = (now() - start) as f64 / produced_into as f64;
+
+    assert_eq!(produced_push, produced_into, "paths must produce equal frames");
+    assert!(produced_push > 0, "no frames produced");
+    (push_allocs, into_allocs)
+}
+
+#[test]
+fn reuse_into_path_allocates_less_per_frame_than_push() {
+    for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+        let (push_allocs, into_allocs) = allocs_per_frame_push_vs_into(engine);
+        let saved = push_allocs - into_allocs;
+        println!(
+            "reuse API per-frame allocations ({engine:?}): push {push_allocs:.3}, \
+             push_into {into_allocs:.3}, saved {saved:.3}/frame"
+        );
+        assert!(
+            into_allocs < push_allocs,
+            "push_into must allocate less per frame than push ({engine:?}): \
+             push {push_allocs:.3} vs push_into {into_allocs:.3}"
+        );
+        // At least the per-frame ADTS byte-vector allocation is saved.
+        assert!(
+            saved >= 1.0,
+            "push_into should save at least one output allocation per frame \
+             ({engine:?}): push {push_allocs:.3} vs push_into {into_allocs:.3}"
+        );
+    }
+}

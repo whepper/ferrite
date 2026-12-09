@@ -1124,6 +1124,7 @@ pub fn build_raw_block_into(
 /// `channel_mode`/`sample_rate` select the header (`adts::encode_header`,
 /// VBR fullness `0x7FF`); `raw` must already be byte-aligned. The header
 /// `frame_length` counts itself, so `adts_len == raw.len() + 7`.
+#[cfg(test)]
 pub fn build_adts_frame(
     channel_mode: ChannelMode,
     sample_rate: u32,
@@ -1132,11 +1133,33 @@ pub fn build_adts_frame(
     if raw.is_empty() {
         return Err(FrameError::BadFrameLength("empty raw block"));
     }
+    let mut out = Vec::with_capacity(raw.len() + adts::ADTS_HEADER_BYTES);
+    build_adts_frame_into(channel_mode, sample_rate, raw, &mut out)?;
+    Ok(out)
+}
+
+/// Append-variant of `build_adts_frame`: writes the same 7-byte header
+/// plus raw-data-block bytes onto the end of `out` and returns the number
+/// of bytes appended (`raw.len() + 7`).
+///
+/// Nothing is appended when the frame is rejected (empty raw block or a
+/// header failure), so a caller-owned buffer never holds a partial frame
+/// from a failed call. Reusing a buffer with spare capacity performs no
+/// allocation; bytes are identical to `build_adts_frame`.
+pub fn build_adts_frame_into(
+    channel_mode: ChannelMode,
+    sample_rate: u32,
+    raw: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<usize, FrameError> {
+    if raw.is_empty() {
+        return Err(FrameError::BadFrameLength("empty raw block"));
+    }
     let hdr = adts::encode_header(channel_mode, sample_rate, raw.len())?;
-    let mut out = Vec::with_capacity(hdr.len() + raw.len());
+    let start = out.len();
     out.extend_from_slice(&hdr);
     out.extend_from_slice(raw);
-    Ok(out)
+    Ok(out.len() - start)
 }
 
 #[cfg(test)]
