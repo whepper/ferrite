@@ -1,19 +1,9 @@
-use ferrite_aac::aac_enc::encoder::AdtsFrame;
-
 use crate::{AudioProperties, ConvertError};
 
 const ADTS_HEADER_LEN: usize = 7;
 
 /// Check the fixed ADTS fields and frame length emitted by the public encoder.
-pub(crate) fn validate(
-    frame: &AdtsFrame,
-    properties: AudioProperties,
-    expected_index: u64,
-) -> Result<(), ConvertError> {
-    let bytes = &frame.bytes;
-    if expected_index > u32::MAX as u64 || u64::from(frame.frame_index) != expected_index {
-        return Err(ConvertError::AdtsInvalid("non-sequential frame index"));
-    }
+pub(crate) fn validate(bytes: &[u8], properties: AudioProperties) -> Result<(), ConvertError> {
     if bytes.len() < ADTS_HEADER_LEN {
         return Err(ConvertError::AdtsInvalid("truncated header"));
     }
@@ -74,7 +64,7 @@ mod tests {
         sample_rate_index: u8,
         channel_configuration: u8,
         raw_blocks: u8,
-    ) -> AdtsFrame {
+    ) -> Vec<u8> {
         let mut bytes = vec![0u8; len];
         bytes[0] = 0xFF;
         bytes[1] = 0xF1;
@@ -85,10 +75,7 @@ mod tests {
         bytes[4] = (len >> 3) as u8;
         bytes[5] = ((len & 0x07) as u8) << 5 | 0x1F;
         bytes[6] = 0xFC | (raw_blocks & 0x03);
-        AdtsFrame {
-            bytes,
-            frame_index: 0,
-        }
+        bytes
     }
 
     fn properties() -> AudioProperties {
@@ -102,15 +89,15 @@ mod tests {
     #[test]
     fn accepts_valid_stereo_frame() {
         let frame = test_frame(32, 1, 3, 2, 0);
-        validate(&frame, properties(), 0).unwrap();
+        validate(&frame, properties()).unwrap();
     }
 
     #[test]
     fn rejects_bad_syncword() {
         let mut frame = test_frame(32, 1, 3, 2, 0);
-        frame.bytes[0] = 0;
+        frame[0] = 0;
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("bad syncword"))
         ));
     }
@@ -118,9 +105,9 @@ mod tests {
     #[test]
     fn rejects_non_mpeg4_id() {
         let mut frame = test_frame(32, 1, 3, 2, 0);
-        frame.bytes[1] |= 0x08;
+        frame[1] |= 0x08;
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("not MPEG-4 ADTS"))
         ));
     }
@@ -129,12 +116,12 @@ mod tests {
     fn rejects_bad_profile() {
         let mut frame = test_frame(32, 0, 3, 2, 0);
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("not AAC-LC profile"))
         ));
-        frame.bytes[2] = 0xF0;
+        frame[2] = 0xF0;
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("not AAC-LC profile"))
         ));
     }
@@ -143,13 +130,13 @@ mod tests {
     fn rejects_wrong_sample_rate_and_channels() {
         let frame = test_frame(32, 1, 4, 2, 0);
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("wrong ADTS sample rate"))
         ));
 
         let frame = test_frame(32, 1, 3, 1, 0);
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid(
                 "wrong ADTS channel configuration"
             ))
@@ -159,34 +146,24 @@ mod tests {
     #[test]
     fn rejects_length_and_payload_errors() {
         let frame = test_frame(32, 1, 3, 2, 0);
-        let truncated = AdtsFrame {
-            bytes: frame.bytes[..16].to_vec(),
-            frame_index: 0,
-        };
         assert!(matches!(
-            validate(&truncated, properties(), 0),
+            validate(&frame[..16], properties()),
             Err(ConvertError::AdtsInvalid("ADTS frame length mismatch"))
         ));
 
         let empty = test_frame(7, 1, 3, 2, 0);
         assert!(matches!(
-            validate(&empty, properties(), 0),
+            validate(&empty, properties()),
             Err(ConvertError::AdtsInvalid("empty AAC payload"))
         ));
     }
 
     #[test]
-    fn rejects_multiple_raw_blocks_and_wrong_index() {
+    fn rejects_multiple_raw_blocks() {
         let frame = test_frame(32, 1, 3, 2, 1);
         assert!(matches!(
-            validate(&frame, properties(), 0),
+            validate(&frame, properties()),
             Err(ConvertError::AdtsInvalid("multiple raw data blocks"))
-        ));
-
-        let frame = test_frame(32, 1, 3, 2, 0);
-        assert!(matches!(
-            validate(&frame, properties(), 1),
-            Err(ConvertError::AdtsInvalid("non-sequential frame index"))
         ));
     }
 }

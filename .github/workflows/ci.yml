@@ -43,6 +43,11 @@ jobs:
       - name: Build no-default-features configuration
         run: cargo build --locked --no-default-features
 
+      - name: Check wasm32-unknown-unknown library build
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --locked --target wasm32-unknown-unknown --lib
+
       # These 15 tests require external C artifacts, an external decoder, or
       # opt-in environment variables. The other phase1 tests use committed
       # vectors and remain in the self-contained Tier A set.
