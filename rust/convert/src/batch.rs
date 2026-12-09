@@ -25,9 +25,12 @@
 //!   symlinked files whose target is a regular file are accepted; hidden files
 //!   and directories are traversed without special-casing.
 //! - Only regular files (or symlinks to regular files) whose file name has a
-//!   `.flac`, `.wav`, `.aiff`, or `.aif` extension under ASCII
-//!   case-insensitive comparison are eligible. Everything else is tallied
-//!   as ignored, never a failure.
+//!   `.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`, or `.alac` extension under
+//!   ASCII case-insensitive comparison are eligible. Everything else is
+//!   tallied as ignored, never a failure. `.m4a`/`.alac` files are
+//!   additionally codec-sniffed at discovery: only ALAC audio tracks are
+//!   admitted, so batch outputs (AAC in `.m4a`) inside the input tree are
+//!   never rediscovered on a rerun.
 //! - The plan (and all reporting) is sorted by the byte representation of the
 //!   input-relative path, so runs are deterministic across platforms.
 //! - Output mapping preserves the relative directory structure and the source
@@ -114,8 +117,13 @@ pub use crate::progress::BatchProgress;
 pub const SYMLINKED_DIR_REASON: &str = "symlinked dir, not followed";
 
 /// Reason recorded for an entry whose file name is not a supported input
-/// extension (`.flac`, `.wav`, `.aiff`, `.aif`; case-insensitive).
+/// extension (`.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`, `.alac`;
+/// case-insensitive).
 pub const UNSUPPORTED_EXTENSION_REASON: &str = "unsupported extension";
+
+/// Reason recorded for a `.m4a`/`.alac` entry whose audio track is not
+/// ALAC (for example an AAC batch output from an earlier run).
+pub const NON_ALAC_MP4_REASON: &str = "non-ALAC MP4, not converted";
 
 /// Reason recorded for an entry that is not a regular file or a symlink to
 /// one (FIFO, socket, device, ...).
@@ -1873,7 +1881,9 @@ pub(crate) fn map_relative_output(relative_input: &Path, format: OutputFormat) -
 }
 
 /// ASCII case-insensitive supported-input file-name check (`.flac`,
-/// `.wav`, `.aiff`, `.aif`; byte-based, so non-UTF-8 names work).
+/// `.wav`, `.aiff`, `.aif`, `.m4a`, `.alac`; byte-based, so non-UTF-8
+/// names work). `.m4a`/`.alac` are additionally codec-sniffed during
+/// discovery (see [`mp4_codec_admits`]).
 pub(crate) fn is_supported_input_name(file_name: &OsStr) -> bool {
     Path::new(file_name).extension().is_some_and(|extension| {
         let bytes = extension.as_encoded_bytes();
@@ -1881,7 +1891,31 @@ pub(crate) fn is_supported_input_name(file_name: &OsStr) -> bool {
             || bytes.eq_ignore_ascii_case(b"wav")
             || bytes.eq_ignore_ascii_case(b"aiff")
             || bytes.eq_ignore_ascii_case(b"aif")
+            || is_mp4_container_name(file_name)
     })
+}
+
+/// Whether the file name has an MP4-container input extension (`.m4a` or
+/// `.alac`, case-insensitive) whose audio codec must be sniffed before
+/// admission. `.mp4` is deliberately not an admitted input extension.
+fn is_mp4_container_name(file_name: &OsStr) -> bool {
+    Path::new(file_name).extension().is_some_and(|extension| {
+        let bytes = extension.as_encoded_bytes();
+        bytes.eq_ignore_ascii_case(b"m4a") || bytes.eq_ignore_ascii_case(b"alac")
+    })
+}
+
+/// Discovery gate for `.m4a`/`.alac` candidates: admit when the probed
+/// audio codec is ALAC, or when the file cannot be probed at all (the
+/// conversion pass then reports it per-file, exactly like a broken
+/// FLAC). A successfully probed non-ALAC track (AAC in practice) is
+/// ignored, which is what stops a rerun from rediscovering its own
+/// AAC `.m4a` outputs when the output root sits inside the input tree.
+fn mp4_codec_admits(absolute_path: &Path) -> bool {
+    match crate::audio::probe_audio_codec(absolute_path) {
+        Some(codec) => crate::audio::is_alac_codec(codec),
+        None => true,
+    }
 }
 
 /// Byte sort key for deterministic, locale-independent ordering.
@@ -2047,6 +2081,13 @@ fn discover(
                                 relative,
                                 reason: Some(NON_RECURSIVE_REASON),
                             });
+                        } else if is_mp4_container_name(&entry.file_name())
+                            && !mp4_codec_admits(&input_root.join(&relative))
+                        {
+                            ignored.push(IgnoredEntry {
+                                relative,
+                                reason: Some(NON_ALAC_MP4_REASON),
+                            });
                         } else {
                             candidates.push(relative);
                         }
@@ -2078,6 +2119,13 @@ fn discover(
                     ignored.push(IgnoredEntry {
                         relative,
                         reason: Some(NON_RECURSIVE_REASON),
+                    });
+                } else if is_mp4_container_name(&entry.file_name())
+                    && !mp4_codec_admits(&input_root.join(&relative))
+                {
+                    ignored.push(IgnoredEntry {
+                        relative,
+                        reason: Some(NON_ALAC_MP4_REASON),
                     });
                 } else {
                     candidates.push(relative);
@@ -2128,12 +2176,16 @@ mod tests {
             "c.aiff",
             "C.AIF",
             "d.AiFf",
+            "e.m4a",
+            "F.M4A",
+            "g.alac",
+            "H.ALAC",
         ] {
             assert!(is_supported_input_name(OsStr::new(eligible)), "{eligible}");
         }
         for ignored in [
             "a.txt",
-            "a.m4a",
+            "a.mp4",
             "a.flac.bak",
             "a.wav.bak",
             "aflac",

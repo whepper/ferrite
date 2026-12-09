@@ -2,8 +2,16 @@ use std::fs::File;
 use std::path::Path;
 
 use symphonia::core::codecs::audio::well_known::{
-    CODEC_ID_PCM_F32BE, CODEC_ID_PCM_F32BE_PLANAR, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F32LE_PLANAR,
-    CODEC_ID_PCM_F64BE, CODEC_ID_PCM_F64BE_PLANAR, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_F64LE_PLANAR,
+    CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_PCM_F32BE, CODEC_ID_PCM_F32BE_PLANAR,
+    CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F32LE_PLANAR, CODEC_ID_PCM_F64BE, CODEC_ID_PCM_F64BE_PLANAR,
+    CODEC_ID_PCM_F64LE, CODEC_ID_PCM_F64LE_PLANAR, CODEC_ID_PCM_S16BE, CODEC_ID_PCM_S16BE_PLANAR,
+    CODEC_ID_PCM_S16LE, CODEC_ID_PCM_S16LE_PLANAR, CODEC_ID_PCM_S24BE, CODEC_ID_PCM_S24BE_PLANAR,
+    CODEC_ID_PCM_S24LE, CODEC_ID_PCM_S24LE_PLANAR, CODEC_ID_PCM_S32BE, CODEC_ID_PCM_S32BE_PLANAR,
+    CODEC_ID_PCM_S32LE, CODEC_ID_PCM_S32LE_PLANAR, CODEC_ID_PCM_S8, CODEC_ID_PCM_S8_PLANAR,
+    CODEC_ID_PCM_U16BE, CODEC_ID_PCM_U16BE_PLANAR, CODEC_ID_PCM_U16LE, CODEC_ID_PCM_U16LE_PLANAR,
+    CODEC_ID_PCM_U24BE, CODEC_ID_PCM_U24BE_PLANAR, CODEC_ID_PCM_U24LE, CODEC_ID_PCM_U24LE_PLANAR,
+    CODEC_ID_PCM_U32BE, CODEC_ID_PCM_U32BE_PLANAR, CODEC_ID_PCM_U32LE, CODEC_ID_PCM_U32LE_PLANAR,
+    CODEC_ID_PCM_U8, CODEC_ID_PCM_U8_PLANAR,
 };
 use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
@@ -25,6 +33,9 @@ pub(crate) fn hint_for_path(path: &Path) -> Option<&'static str> {
         Some("flac") => Some("flac"),
         Some("wav") => Some("wav"),
         Some("aiff" | "aif") => Some("aiff"),
+        Some("m4a") => Some("m4a"),
+        Some("mp4") => Some("mp4"),
+        Some("alac") => Some("alac"),
         _ => None,
     }
 }
@@ -48,7 +59,99 @@ fn float_pcm_bits(codec: AudioCodecId) -> Option<u32> {
     }
 }
 
-/// A validated FLAC, WAV, or AIFF stream and its decoder, producing
+/// Whether `codec` is admitted as converter input: FLAC, any PCM
+/// variant (width is gated separately by `AudioProperties::validate`),
+/// or ALAC. Everything else — AAC/MP3/Vorbis in an MP4 or other
+/// container — is rejected as `UnsupportedInput` at open, so e.g. an
+/// AAC `.m4a` can never be mistaken for an ALAC input.
+fn is_admitted_codec(codec: AudioCodecId) -> bool {
+    matches!(
+        codec,
+        CODEC_ID_ALAC
+            | CODEC_ID_FLAC
+            | CODEC_ID_PCM_S8
+            | CODEC_ID_PCM_S8_PLANAR
+            | CODEC_ID_PCM_S16LE
+            | CODEC_ID_PCM_S16LE_PLANAR
+            | CODEC_ID_PCM_S16BE
+            | CODEC_ID_PCM_S16BE_PLANAR
+            | CODEC_ID_PCM_S24LE
+            | CODEC_ID_PCM_S24LE_PLANAR
+            | CODEC_ID_PCM_S24BE
+            | CODEC_ID_PCM_S24BE_PLANAR
+            | CODEC_ID_PCM_S32LE
+            | CODEC_ID_PCM_S32LE_PLANAR
+            | CODEC_ID_PCM_S32BE
+            | CODEC_ID_PCM_S32BE_PLANAR
+            | CODEC_ID_PCM_U8
+            | CODEC_ID_PCM_U8_PLANAR
+            | CODEC_ID_PCM_U16LE
+            | CODEC_ID_PCM_U16LE_PLANAR
+            | CODEC_ID_PCM_U16BE
+            | CODEC_ID_PCM_U16BE_PLANAR
+            | CODEC_ID_PCM_U24LE
+            | CODEC_ID_PCM_U24LE_PLANAR
+            | CODEC_ID_PCM_U24BE
+            | CODEC_ID_PCM_U24BE_PLANAR
+            | CODEC_ID_PCM_U32LE
+            | CODEC_ID_PCM_U32LE_PLANAR
+            | CODEC_ID_PCM_U32BE
+            | CODEC_ID_PCM_U32BE_PLANAR
+            | CODEC_ID_PCM_F32LE
+            | CODEC_ID_PCM_F32LE_PLANAR
+            | CODEC_ID_PCM_F32BE
+            | CODEC_ID_PCM_F32BE_PLANAR
+            | CODEC_ID_PCM_F64LE
+            | CODEC_ID_PCM_F64LE_PLANAR
+            | CODEC_ID_PCM_F64BE
+            | CODEC_ID_PCM_F64BE_PLANAR
+    )
+}
+
+/// Bit depth from an ALAC magic cookie. Symphonia's isomp4 reader
+/// parses the cookie for channels/sample-rate/extra data but never
+/// copies its bit-depth byte into the codec parameters, so for ALAC
+/// tracks the width lives only at cookie offset 5 (after the u32
+/// frame length and the compatible-version byte). Verified against
+/// ffmpeg-encoded 16- and 24-bit fixtures.
+fn alac_cookie_bits(codec: AudioCodecId, extra_data: &Option<Box<[u8]>>) -> Option<u32> {
+    if codec != CODEC_ID_ALAC {
+        return None;
+    }
+    let cookie = extra_data.as_ref()?;
+    let depth = u32::from(*cookie.get(5)?);
+    (1..=32).contains(&depth).then_some(depth)
+}
+
+/// Probe only the audio codec identity of `path` (no decode), for
+/// batch discovery's `.m4a` sniff. `None` means the file could not be
+/// probed at all; callers decide how to treat unknown codecs.
+pub(crate) fn probe_audio_codec(path: &Path) -> Option<AudioCodecId> {
+    let file = File::open(path).ok()?;
+    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = hint_for_path(path) {
+        hint.with_extension(extension);
+    }
+    let format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            source,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+    let track = format.default_track(TrackType::Audio)?;
+    let params = track.codec_params.as_ref()?.audio()?;
+    Some(params.codec)
+}
+
+/// Whether `codec` is ALAC — the batch `.m4a` admission test.
+pub(crate) fn is_alac_codec(codec: AudioCodecId) -> bool {
+    codec == CODEC_ID_ALAC
+}
+
+/// A validated FLAC, WAV, AIFF, or ALAC-in-M4A stream and its decoder, producing
 /// interleaved `i16` PCM under the converter's fixed input envelope
 /// (44.1/48 kHz, mono/stereo, 16-bit or 24-bit integer; see
 /// `AudioProperties::validate`).
@@ -104,9 +207,13 @@ impl AudioSource {
                 .ok_or(ConvertError::MissingAudioProperties)?;
             let channels =
                 u32::try_from(channels).map_err(|_| ConvertError::MissingAudioProperties)?;
+            if !is_admitted_codec(params.codec) {
+                return Err(ConvertError::UnsupportedInput(path.to_path_buf()));
+            }
             let bits_per_sample = params
                 .bits_per_sample
                 .or_else(|| float_pcm_bits(params.codec))
+                .or_else(|| alac_cookie_bits(params.codec, &params.extra_data))
                 .ok_or(ConvertError::MissingAudioProperties)?;
             let properties = AudioProperties {
                 sample_rate,
@@ -393,6 +500,63 @@ mod tests {
                 "{name}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn alac_m4a_decode_is_sample_exact() {
+        // stereo-48k-16.m4a carries the exact PCM of the FLAC fixture;
+        // bit depth comes from the ALAC magic cookie (Symphonia's
+        // isomp4 reader does not surface it in codec parameters).
+        let mut source = AudioSource::open(&fixture("stereo-48k-16.m4a")).unwrap();
+        assert_eq!(
+            source.properties(),
+            AudioProperties {
+                sample_rate: 48_000,
+                channels: 2,
+                bits_per_sample: 16,
+            }
+        );
+        let mut pcm = Vec::new();
+        let mut all = Vec::new();
+        while source.next_pcm(&mut pcm).unwrap() {
+            all.extend_from_slice(&pcm);
+        }
+        source.verify().unwrap();
+        assert_eq!(all.len(), 12_000 * 2);
+        assert_eq!(
+            &all[0..6],
+            &[-12_000, 12_000, -11_998, 11_998, -11_996, 11_996]
+        );
+        assert_eq!(&all[all.len() - 4..], &[11_996, -11_996, 11_998, -11_998]);
+
+        let mut source = AudioSource::open(&fixture("stereo-48k-24.m4a")).unwrap();
+        assert_eq!(source.properties().bits_per_sample, 24);
+        let mut pcm = Vec::new();
+        assert!(source.next_pcm(&mut pcm).unwrap());
+        assert_eq!(&pcm[0..4], &[-1954, 1953, -1950, 1949]);
+        source.verify().unwrap();
+
+        let mut source = AudioSource::open(&fixture("mono-441k-16.m4a")).unwrap();
+        assert_eq!(
+            source.properties(),
+            AudioProperties {
+                sample_rate: 44_100,
+                channels: 1,
+                bits_per_sample: 16,
+            }
+        );
+        let mut pcm = Vec::new();
+        let mut frames = 0usize;
+        let mut is_first_packet = true;
+        while source.next_pcm(&mut pcm).unwrap() {
+            if is_first_packet {
+                assert_eq!(pcm[0], -10_000);
+                is_first_packet = false;
+            }
+            frames += pcm.len();
+        }
+        source.verify().unwrap();
+        assert_eq!(frames, 3_000);
     }
 
     #[test]

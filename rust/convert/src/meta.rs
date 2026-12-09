@@ -326,6 +326,21 @@ fn normalized_tag_key(raw_key: &str, std: &Option<StandardTag>) -> String {
         "anno" => return "comment".to_string(),
         "auth" => return "author".to_string(),
         "(c)" => return "copyright".to_string(),
+        // MP4 `ilst` atom names as surfaced by Symphonia's isomp4
+        // metadata reader (raw keys keep the © byte, lowercased here).
+        // `trkn`/`disk` are deliberately not translated here: Symphonia
+        // emits separate number/total tags whose standard-tag mapping
+        // below distinguishes them.
+        "\u{a9}nam" => return "title".to_string(),
+        "\u{a9}art" => return "artist".to_string(),
+        "\u{a9}alb" => return "album".to_string(),
+        "aart" => return "albumartist".to_string(),
+        "\u{a9}day" => return "date".to_string(),
+        "\u{a9}gen" => return "genre".to_string(),
+        "\u{a9}wrt" => return "composer".to_string(),
+        "\u{a9}cmt" => return "comment".to_string(),
+        "\u{a9}too" => return "encoder".to_string(),
+        "\u{a9}cpy" => return "copyright".to_string(),
         _ => {}
     }
     if RECOGNIZED_KEYS.contains(&lowered.as_str()) {
@@ -337,7 +352,7 @@ fn normalized_tag_key(raw_key: &str, std: &Option<StandardTag>) -> String {
             StandardTag::Artist(_) => Some("artist"),
             StandardTag::Album(_) => Some("album"),
             StandardTag::AlbumArtist(_) => Some("albumartist"),
-            StandardTag::Composer(_) => Some("composer"),
+            StandardTag::Composer(_) | StandardTag::Writer(_) => Some("composer"),
             StandardTag::Genre(_) => Some("genre"),
             StandardTag::Comment(_) => Some("comment"),
             StandardTag::RecordingDate(_) | StandardTag::ReleaseDate(_) => Some("date"),

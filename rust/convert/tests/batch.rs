@@ -13,8 +13,9 @@ use std::process::Command;
 
 use aac_convert::batch::{
     default_jobs, execute_plan, execute_plan_with_options_and_progress, plan_batch, BatchError,
-    BatchEvent, BatchFileOutcome, BatchOptions, BatchPlan, NON_RECURSIVE_REASON,
-    NON_REGULAR_FILE_REASON, SYMLINKED_DIR_REASON, UNSUPPORTED_EXTENSION_REASON,
+    BatchEvent, BatchFileOutcome, BatchOptions, BatchPlan, NON_ALAC_MP4_REASON,
+    NON_RECURSIVE_REASON, NON_REGULAR_FILE_REASON, SYMLINKED_DIR_REASON,
+    UNSUPPORTED_EXTENSION_REASON,
 };
 use aac_convert::OutputFormat;
 use common::{fixture, mp4_itunsmpb, mp4_mdhd, parse_adts, parse_mp4, TempDir};
@@ -390,6 +391,9 @@ fn extension_case_variants_map_to_lowercase_batch_extensions() {
         .map(|entry| entry.relative_output.clone())
         .collect();
     mapped.sort();
+    // `track.m4a` is now an admitted *name*: codec sniffing cannot
+    // prove the decoy text file is non-ALAC, so it is planned and
+    // fails per-file (like a broken FLAC) instead of being ignored.
     assert_eq!(
         mapped,
         vec![
@@ -397,14 +401,30 @@ fn extension_case_variants_map_to_lowercase_batch_extensions() {
             PathBuf::from("UPPER.m4a"),
             PathBuf::from("double.tar.m4a"),
             PathBuf::from("mixed.m4a"),
+            PathBuf::from("track.m4a"),
         ]
     );
-    assert_eq!(plan.ignored.len(), 3);
+    assert_eq!(plan.ignored.len(), 2);
 
     let outcome = execute_plan(&plan, OutputFormat::M4a, false, false).unwrap();
     assert_eq!(outcome.summary.converted, 4);
-    assert_eq!(outcome.summary.failed, 0);
-    for expected in &mapped {
+    assert_eq!(outcome.summary.failed, 1);
+    assert!(
+        outcome.results.iter().any(|result| {
+            result.relative_input == Path::new("track.m4a")
+                && matches!(
+                    &result.outcome,
+                    BatchFileOutcome::Failed {
+                        category: "UnsupportedInput",
+                        ..
+                    }
+                )
+        }),
+        "decoy .m4a must fail as UnsupportedInput: {:?}",
+        outcome.results
+    );
+    assert!(!output.join("track.m4a").exists());
+    for expected in &mapped[..4] {
         assert!(output.join(expected).is_file(), "{expected:?} missing");
         let extension = output
             .join(expected)
@@ -665,6 +685,56 @@ fn wav_aiff_dry_run_plans_without_writing() {
         "dry run must only plan, never convert"
     );
     assert!(!output.exists(), "dry run must not create the output root");
+}
+
+#[test]
+fn alac_batch_output_inside_input_tree_is_never_rediscovered() {
+    // Regression: `.m4a` is both an input (ALAC) and output (AAC)
+    // extension. With the output root inside the input tree, a rerun
+    // must admit only the original inputs — never its own AAC outputs.
+    let workspace = TempDir::new("batch-alac-rediscovery");
+    let input = workspace.join("in");
+    seed_file(&input, "song.wav", "stereo-48k-16.wav");
+    seed_file(&input, "alac.m4a", "stereo-48k-16.m4a");
+    let output = input.join("out");
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    assert_eq!(plan.entries.len(), 2);
+    let outcome = execute_plan(&plan, OutputFormat::M4a, false, false).unwrap();
+    assert_eq!(outcome.summary.converted, 2);
+    assert_eq!(outcome.summary.failed, 0);
+    assert!(output.join("song.m4a").is_file());
+    assert!(output.join("alac.m4a").is_file());
+
+    // Rerun on the same tree: the two AAC outputs are sniffed as
+    // non-ALAC and ignored; only the originals are planned (and then
+    // skipped via --skip-existing semantics), zero reconversions.
+    let plan2 = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    assert_eq!(plan2.entries.len(), 2, "rerun must plan only the originals");
+    let mut ignored: Vec<(String, Option<&'static str>)> = plan2
+        .ignored
+        .iter()
+        .map(|entry| (entry.relative.to_string_lossy().into_owned(), entry.reason))
+        .collect();
+    ignored.sort();
+    assert_eq!(
+        ignored,
+        vec![
+            ("out/alac.m4a".to_string(), Some(NON_ALAC_MP4_REASON)),
+            ("out/song.m4a".to_string(), Some(NON_ALAC_MP4_REASON)),
+        ]
+    );
+    let outcome2 = execute_plan(&plan2, OutputFormat::M4a, false, true).unwrap();
+    assert_eq!(outcome2.summary.converted, 0);
+    assert_eq!(outcome2.summary.skipped, 2);
+    assert_eq!(outcome2.summary.failed, 0);
+    let mut remaining: Vec<String> = fs::read_dir(&output)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    remaining.sort();
+    assert_eq!(remaining, vec!["alac.m4a", "song.m4a"]);
+    assert_no_temp_files_anywhere(&output);
 }
 
 /// True when both paths address the same file (case-folded filesystem).
