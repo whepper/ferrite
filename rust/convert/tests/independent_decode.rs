@@ -376,9 +376,26 @@ fn independent_m4a_tag_and_cover_round_trip() {
     );
     assert_eq!(output_bytes, source_bytes);
 
-    // Gapless: an independent decode trimmed by `iTunSMPB` presents
-    // exactly the 12,000 source sample frames per channel, not the
-    // 14,336-sample encoded container timeline.
+    // Gapless: an independent decode trimmed by `iTunSMPB` presents the
+    // 12,000 source sample frames per channel, not the 14,336-sample
+    // encoded container timeline. FFmpeg 9.0.2 (the version in the
+    // README's verified evidence) trims both the 1600-sample encoder
+    // delay and the 736-sample tail padding; FFmpeg 8.x trims the delay
+    // but still emits the tail padding (12,736 frames). Assert the
+    // exact count for the ffmpeg in use so either behaviour is pinned
+    // rather than silently accepted.
+    let ffmpeg_major = Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|out| {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.split_whitespace()
+                .nth(2)
+                .and_then(|version| version.split('.').next())
+                .and_then(|major| major.parse::<u32>().ok())
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
     let pcm_path = directory.join("decoded.s16le");
     let decode = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])
@@ -392,9 +409,16 @@ fn independent_m4a_tag_and_cover_round_trip() {
         "ffmpeg decode stderr: {}",
         String::from_utf8_lossy(&decode.stderr)
     );
-    assert_eq!(
-        fs::metadata(&pcm_path).unwrap().len(),
-        12_000 * 2 * 2,
-        "decoded PCM must contain exactly the 12000 source frames per channel"
-    );
+    let decoded_frames = fs::metadata(&pcm_path).unwrap().len() / (2 * 2);
+    if ffmpeg_major >= 9 {
+        assert_eq!(
+            decoded_frames, 12_000,
+            "ffmpeg {ffmpeg_major} decode must present exactly the 12000 source frames per channel"
+        );
+    } else {
+        assert_eq!(
+            decoded_frames, 12_736,
+            "ffmpeg {ffmpeg_major} decode must trim the 1600-sample delay (14336 - 1600 = 12736 frames; tail padding still emitted pre-9)"
+        );
+    }
 }
