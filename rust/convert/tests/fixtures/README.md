@@ -40,11 +40,27 @@ The files are intentionally tiny:
 | `loud-silence-48k-16.flac` | Stereo 48 kHz 2 s digital silence: unmeasurable, loudness atoms omitted with warnings (L3 incomplete-album rule) |
 | `loud-mono-441k-16.flac` | Mono 44.1 kHz 5 s 440 Hz sine, peak 4096: rate/channel lattice for analysis (L3) |
 | `loud-tagged-48k-16.flac` | Same audio as `loud-tone-48k-16.flac` plus `title`/`artist` Vorbis comments and the front-cover JPEG copied from `tagged-cover-jpeg-48k-16.flac`: text + `covr` + loudness `ilst` coexistence and ordering (L3) |
+| `tagged-full-48k-16.flac` | Same audio and all ten core Vorbis comments (incl. multi-valued text fields) as `tagged-multivalue-48k-16.flac`, plus the front-cover JPEG copied from `tagged-cover-jpeg-48k-16.flac`: single-fixture input for the independent ffprobe/ffmpeg M4A tag/cover/gapless round-trip test |
 
 Regenerate with:
 
 ```sh
 python3 generate.py
+```
+
+`tagged-full-48k-16.flac` is likewise a copy of
+`tagged-multivalue-48k-16.flac` with the front-cover picture from
+`tagged-cover-jpeg-48k-16.flac` added offline with `mutagen`:
+
+```sh
+cp tagged-multivalue-48k-16.flac tagged-full-48k-16.flac
+python3 -c "
+from mutagen.flac import FLAC
+src = FLAC('tagged-cover-jpeg-48k-16.flac')
+dst = FLAC('tagged-full-48k-16.flac')
+dst.add_picture(src.pictures[0])
+dst.save()
+"
 ```
 
 Then re-apply tags and cover art to `loud-tagged-48k-16.flac` (offline
