@@ -2476,6 +2476,168 @@ fn cli_jobs_rejects_zero_and_invalid_values() {
     assert!(!output.exists());
 }
 
+/// Every file under `root` as (relative path, bytes), sorted by path.
+fn tree_bytes(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(root: &Path, directory: &Path, rows: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(root, &path, rows);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                rows.push((relative, fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    walk(root, root, &mut rows);
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    rows
+}
+
+#[test]
+fn adts_parallel_batch_matches_the_sequential_arm_byte_for_byte() {
+    // ADTS has no container metadata, so this isolates encoder output from
+    // tag writing: parallel scheduling must not move a single payload byte.
+    let workspace = TempDir::new("jobs-adts-identity");
+    let input = workspace.join("in");
+    seed_file(&input, "album/a.flac", "stereo-48k-16.flac");
+    seed_file(&input, "album/b.flac", "mono-441k-16.flac");
+    seed_file(&input, "album/c.flac", "stereo-48k-16.flac");
+    seed_file(&input, "root.flac", "mono-441k-16.flac");
+    let sequential = workspace.join("sequential");
+    let parallel = workspace.join("parallel");
+
+    for (directory, jobs) in [(&sequential, "--jobs=1"), (&parallel, "--jobs=4")] {
+        let result = run_cli(&[
+            "--format",
+            "adts",
+            jobs,
+            input.to_str().unwrap(),
+            directory.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{jobs}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let lines = stdout_lines(&result);
+        assert!(
+            lines[0].starts_with("batch: 4 files, format ADTS"),
+            "{lines:?}"
+        );
+    }
+
+    let sequential_tree = tree_bytes(&sequential);
+    let parallel_tree = tree_bytes(&parallel);
+    assert_eq!(
+        sequential_tree, parallel_tree,
+        "ADTS output bytes must not depend on the worker count"
+    );
+    assert_eq!(parallel_tree.len(), 4);
+    for (relative, bytes) in &parallel_tree {
+        assert!(!parse_adts(bytes).is_empty(), "{relative}");
+    }
+    assert_no_temp_files_anywhere(&parallel);
+}
+
+#[test]
+fn repeated_parallel_runs_are_byte_identical() {
+    // Completion order varies between runs; the published bytes may not.
+    let workspace = TempDir::new("jobs-repeat");
+    let input = workspace.join("in");
+    for name in ["a", "b", "c", "d", "e"] {
+        seed_file(&input, &format!("album/{name}.flac"), "stereo-48k-16.flac");
+    }
+    let first = workspace.join("first");
+    let second = workspace.join("second");
+
+    for directory in [&first, &second] {
+        let result = run_cli(&[
+            "--jobs=4",
+            input.to_str().unwrap(),
+            directory.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    let first_tree = tree_bytes(&first);
+    assert_eq!(
+        first_tree,
+        tree_bytes(&second),
+        "repeated parallel runs must publish identical bytes"
+    );
+    assert_eq!(first_tree.len(), 5);
+    assert_no_temp_files_anywhere(&second);
+}
+
+#[test]
+fn single_file_conversion_matches_a_batch_of_one_file() {
+    // `--jobs` is a batch-only option and stays a usage error for a single
+    // file input, so the single-file path cannot be affected by worker count.
+    // Both halves of that guarantee are pinned here: the rejection, and byte
+    // identity with a one-file batch at either worker count.
+    let workspace = TempDir::new("jobs-single-file");
+    let input = workspace.join("in");
+    let source = seed_file(&input, "track.flac", "stereo-48k-16.flac");
+    let direct = workspace.join("direct.m4a");
+
+    let result = run_cli(&[source.to_str().unwrap(), direct.to_str().unwrap()]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let rejected = workspace.join("rejected.m4a");
+    let result = run_cli(&[
+        "--jobs",
+        "1",
+        source.to_str().unwrap(),
+        rejected.to_str().unwrap(),
+    ]);
+    assert_eq!(result.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("--jobs requires a directory input"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!rejected.exists());
+
+    let direct_bytes = fs::read(&direct).unwrap();
+    for jobs in ["--jobs=1", "--jobs=4"] {
+        let output = workspace.join(jobs.trim_start_matches("--jobs="));
+        let result = run_cli(&[jobs, input.to_str().unwrap(), output.to_str().unwrap()]);
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{jobs}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            fs::read(output.join("track.m4a")).unwrap(),
+            direct_bytes,
+            "{jobs} must reproduce the single-file bytes"
+        );
+        assert_no_temp_files_anywhere(&output);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn read_only_output_subdirectory_fails_only_its_own_files() {

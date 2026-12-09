@@ -1,17 +1,26 @@
-//! Minimal bounded-concurrency helpers for batch preparation and encoding.
+//! Bounded-concurrency helpers for batch preparation and encoding, executed by
+//! a per-stage `rayon` worker pool.
 //!
-//! Each stage runs at most `jobs` tasks at once, never more than one worker per
-//! task. Results are returned in index (plan) order regardless of completion
-//! order, so summaries and stdout reporting stay deterministic. No async
-//! runtime, thread pool crate, or other new dependency is involved.
+//! Each stage runs at most `jobs` tasks at once on one private
+//! [`rayon::ThreadPool`], never more than one worker per task. The pool is
+//! built and dropped inside the stage, and this crate never touches `rayon`'s
+//! global pool: no worker threads exist at library load time, and an embedding
+//! process keeps whatever global thread-pool configuration it already has.
 //!
-//! Event callbacks always run on the calling thread. Workers only send
-//! messages; the caller observes them in arrival order and updates progress
-//! state itself, so progress output is never interleaved.
+//! Results are returned in index (plan) order regardless of completion
+//! order, so summaries and stdout reporting stay deterministic. Tasks are
+//! independent and share no mutable state, so work stealing cannot affect a
+//! task's result.
+//!
+//! Event callbacks always run on the calling thread. A helper thread drives
+//! `ThreadPool::install` while the caller drains the event channel; workers
+//! only send messages, the caller observes them in arrival order and updates
+//! progress state itself, so progress output is never interleaved.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
+
+use rayon::prelude::*;
 
 /// Effective worker count for `tasks` work items under a `jobs` limit.
 ///
@@ -19,6 +28,15 @@ use std::thread;
 /// `tasks`; an empty task list returns one, and callers short-circuit it.
 pub(crate) fn worker_count(jobs: usize, tasks: usize) -> usize {
     jobs.max(1).min(tasks.max(1))
+}
+
+/// Build the private pool for one stage. Dropped when the stage ends.
+fn stage_pool(workers: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .thread_name(|index| format!("aac-convert-worker-{index}"))
+        .build()
+        .expect("aac-convert batch worker pool")
 }
 
 /// Event delivered to the calling thread while an indexed map runs.
@@ -82,30 +100,27 @@ where
         Finished(usize, T),
     }
 
-    let next = AtomicUsize::new(0);
+    let pool = stage_pool(workers);
+    let (sender, receiver) = mpsc::channel::<Message<T>>();
     let mut slots: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    // Shared read-only views, so the worker thread captures references
+    // instead of taking ownership of the stage's predicates.
+    let should_start = &should_start;
+    let task = &task;
     thread::scope(|scope| {
-        let (sender, receiver) = mpsc::channel::<Message<T>>();
-        for _ in 0..workers {
-            let sender = sender.clone();
-            let next = &next;
-            let should_start = &should_start;
-            let task = &task;
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                if index >= count {
-                    break;
-                }
-                if should_start(index) && sender.send(Message::Started(index)).is_err() {
-                    break;
-                }
-                let value = task(index);
-                if sender.send(Message::Finished(index, value)).is_err() {
-                    break;
-                }
+        // The sender moves into the worker thread, so the channel closes (and
+        // this drain loop ends) as soon as the pool finishes the stage.
+        scope.spawn(move || {
+            pool.install(move || {
+                (0..count).into_par_iter().for_each(|index| {
+                    if should_start(index) && sender.send(Message::Started(index)).is_err() {
+                        return;
+                    }
+                    let value = task(index);
+                    let _ = sender.send(Message::Finished(index, value));
+                });
             });
-        }
-        drop(sender);
+        });
         while let Ok(message) = receiver.recv() {
             match message {
                 Message::Started(index) => on_event(IndexEvent::Started(index)),
@@ -174,32 +189,28 @@ where
         Finished(usize, T),
     }
 
-    let next = AtomicUsize::new(0);
+    let pool = stage_pool(workers);
+    let (sender, receiver) = mpsc::channel::<Message<T, P>>();
     let mut slots: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    // Shared read-only view, so the worker thread captures a reference instead
+    // of taking ownership of the stage's task.
+    let task = &task;
     thread::scope(|scope| {
-        let (sender, receiver) = mpsc::channel::<Message<T, P>>();
-        for _ in 0..workers {
-            let sender = sender.clone();
-            let next = &next;
-            let task = &task;
-            scope.spawn(move || {
-                let progress_sender = sender.clone();
-                let report = move |message: P| {
-                    let _ = progress_sender.send(Message::Progress(message));
-                };
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= count {
-                        break;
-                    }
+        // The base sender moves into the worker thread; the per-task clones
+        // drop when their task returns, so the channel closes (and this drain
+        // loop ends) as soon as the pool finishes the stage.
+        scope.spawn(move || {
+            pool.install(move || {
+                (0..count).into_par_iter().for_each(|index| {
+                    let progress_sender = sender.clone();
+                    let report = move |message: P| {
+                        let _ = progress_sender.send(Message::Progress(message));
+                    };
                     let value = task(index, &report);
-                    if sender.send(Message::Finished(index, value)).is_err() {
-                        break;
-                    }
-                }
+                    let _ = sender.send(Message::Finished(index, value));
+                });
             });
-        }
-        drop(sender);
+        });
         while let Ok(message) = receiver.recv() {
             match message {
                 Message::Progress(message) => on_progress(message),
@@ -217,6 +228,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Mutex};
     use std::thread;
     use std::time::Duration;
@@ -398,5 +410,50 @@ mod tests {
         }
         let values = handle.join().unwrap();
         assert_eq!(values, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn parallel_map_never_exceeds_the_job_limit() {
+        // Upper-bound assertion only: it holds for every scheduling order, so
+        // the test cannot flake. A pool that over-subscribed its worker limit
+        // would report a peak above `JOBS`.
+        const JOBS: usize = 2;
+        let in_flight = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let values = map_indexed(8, JOBS, |index| {
+            let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(current, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(5));
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            index
+        });
+        assert_eq!(values, (0..8).collect::<Vec<_>>());
+        assert!(
+            peak.load(Ordering::SeqCst) <= JOBS,
+            "peak in-flight tasks {} exceeded the {JOBS}-worker limit",
+            peak.load(Ordering::SeqCst)
+        );
+    }
+
+    #[test]
+    fn parallel_progress_tasks_report_results_in_index_order() {
+        let mut messages = Vec::new();
+        let values = map_indexed_with_progress(
+            6,
+            3,
+            |index, report| {
+                report(index);
+                report(index * 10);
+                index
+            },
+            |message| messages.push(message),
+        );
+        assert_eq!(values, (0..6).collect::<Vec<_>>());
+        let mut expected = (0..6)
+            .flat_map(|index| [index, index * 10])
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        messages.sort_unstable();
+        assert_eq!(messages, expected);
     }
 }

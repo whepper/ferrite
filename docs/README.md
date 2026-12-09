@@ -20,6 +20,9 @@ decisions were reached, not as current normative guidance.
   acceptance policy (§§2 and 5 as implemented).
 - [M8.1 batch design](aac-convert-m8.1-batch-design.md) — batch conversion
   architecture, CLI, and output-safety invariants.
+- [M9.2 parallel batch design](aac-convert-m9.2-parallel-batch-design.md) —
+  `rayon` batch worker-pool execution model, `--jobs` semantics, ordering and
+  publication guarantees, and measured throughput.
 
 ### Encoder
 

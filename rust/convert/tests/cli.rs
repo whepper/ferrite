@@ -25,6 +25,18 @@ fn help_succeeds() {
     );
     assert!(stdout.contains("--no-tags"));
     assert!(stdout.contains("--jobs N"));
+    assert!(
+        stdout.contains("--jobs <N>"),
+        "help must document the batch worker-count flag: {stdout}"
+    );
+    assert!(
+        stdout.contains("1 disables parallel execution"),
+        "help must state that one worker means sequential: {stdout}"
+    );
+    assert!(
+        stdout.contains("Batch use only; a single input"),
+        "help must state that the flag is batch-only: {stdout}"
+    );
     assert!(stdout.contains("--vbr"));
     assert!(stdout.contains("VBR-6"));
     assert!(stdout.contains("16-bit"));
