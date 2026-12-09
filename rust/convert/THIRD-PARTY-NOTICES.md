@@ -53,7 +53,7 @@ must be assessed separately through Via Licensing or the patent owners.
 
 | Package | Version | License field | Bundled text |
 |---|---|---|---|
-| `symphonia` (+ `symphonia-bundle-flac`, `symphonia-common`, `symphonia-core`, `symphonia-metadata`; FLAC features only) | 0.6.1 | `MPL-2.0` | `LICENSE` in each crate |
+| `symphonia` (+ `symphonia-bundle-flac`, `symphonia-codec-pcm`, `symphonia-common`, `symphonia-core`, `symphonia-format-riff`, `symphonia-metadata`; `flac`/`wav`/`aiff`/`pcm` features) | 0.6.1 | `MPL-2.0` | `LICENSE` in each crate |
 | `shiguredo_mp4` | 2026.5.0 | `Apache-2.0` | `LICENSE` |
 | `ebur128` (direct; R128 loudness analysis) | 0.1.11 | `MIT` | `LICENSE` |
 | `rayon` (direct; batch worker pool only) | 1.12.0 | `MIT OR Apache-2.0` | `LICENSE-MIT`, `LICENSE-APACHE` |
@@ -72,6 +72,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `dasp_frame` (via `ebur128`) | 0.11.0 | `MIT OR Apache-2.0` |
 | `dasp_sample` (via `ebur128`) | 0.11.0 | `MIT OR Apache-2.0` |
 | `either` | 1.19.0 | `MIT OR Apache-2.0` |
+| `extended` (via `symphonia-format-riff`) | 0.1.0 | `MIT` |
 | `itertools` | 0.15.0 | `MIT/Apache-2.0` |
 | `lazy_static` | 1.5.1 | `MIT OR Apache-2.0` |
 | `log` | 0.4.34 | `MIT OR Apache-2.0` |
@@ -81,7 +82,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `rayon-core` (via `rayon`) | 1.13.0 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
 | `regex-lite` | 0.1.9 | `MIT OR Apache-2.0` |
 | `smallvec` | 1.16.3 | `MIT OR Apache-2.0` |
-| `zerocopy` | 0.8.63 | `BSD-2-Clause OR Apache-2.0 OR MIT` |
+| `zerocopy` | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` |
 
 All fields above were read from the crates' own `Cargo.toml` manifests in
 the local registry; bundled texts were confirmed present where noted.

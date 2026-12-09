@@ -28,7 +28,7 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual]
                    [--cover-art embedded|external|both] [--no-tags]
-                   <input.flac> <output>
+                   <input.flac|.wav|.aiff|.aif> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual]
@@ -37,13 +37,14 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
                    <input-dir> <output-root>
 
-Convert 16-bit FLAC files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC
-using the native Ferrite Rust AAC-LC encoder (VBR-6 default, derived from FDK AAC).
-24-bit FLAC input is truncated to 16-bit PCM before encoding (one warning per
-file); other bit depths are rejected.
+Convert FLAC, WAV, or AIFF files (44.1 kHz or 48 kHz, mono or stereo) to
+AAC-LC using the native Ferrite Rust AAC-LC encoder (VBR-6 default, derived
+from FDK AAC). 16-bit input is used as-is; 24-bit input is truncated to
+16-bit PCM before encoding (one warning per file); other bit depths
+(including 32-bit integer and floating point) are rejected.
 
 A regular file input converts one file; a directory input converts every
-discovered FLAC file, mirroring the input structure.
+discovered FLAC/WAV/AIFF file, mirroring the input structure.
 
 Output format:
   --format m4a    Audio-only MP4/M4A container

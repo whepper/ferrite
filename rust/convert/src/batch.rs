@@ -25,8 +25,9 @@
 //!   symlinked files whose target is a regular file are accepted; hidden files
 //!   and directories are traversed without special-casing.
 //! - Only regular files (or symlinks to regular files) whose file name has a
-//!   `.flac` extension under ASCII case-insensitive comparison are eligible.
-//!   Everything else is tallied as ignored, never a failure.
+//!   `.flac`, `.wav`, `.aiff`, or `.aif` extension under ASCII
+//!   case-insensitive comparison are eligible. Everything else is tallied
+//!   as ignored, never a failure.
 //! - The plan (and all reporting) is sorted by the byte representation of the
 //!   input-relative path, so runs are deterministic across platforms.
 //! - Output mapping preserves the relative directory structure and the source
@@ -112,15 +113,15 @@ pub use crate::progress::BatchProgress;
 /// Reason recorded for an ignored directory symlink (verbose reporting).
 pub const SYMLINKED_DIR_REASON: &str = "symlinked dir, not followed";
 
-/// Reason recorded for an entry whose file name is not `.flac`
-/// (case-insensitive).
+/// Reason recorded for an entry whose file name is not a supported input
+/// extension (`.flac`, `.wav`, `.aiff`, `.aif`; case-insensitive).
 pub const UNSUPPORTED_EXTENSION_REASON: &str = "unsupported extension";
 
 /// Reason recorded for an entry that is not a regular file or a symlink to
 /// one (FIFO, socket, device, ...).
 pub const NON_REGULAR_FILE_REASON: &str = "not a regular file";
 
-/// Reason recorded for an eligible FLAC below the top level when
+/// Reason recorded for an eligible input below the top level when
 /// `--no-recursive` is active.
 pub const NON_RECURSIVE_REASON: &str = "excluded by --no-recursive";
 
@@ -145,6 +146,7 @@ pub fn category_for(error: &ConvertError) -> &'static str {
         ConvertError::InputOpen(..) => "InputOpen",
         ConvertError::InputNotFile(..) => "InputNotFile",
         ConvertError::InputNotFlac(..) => "InputNotFlac",
+        ConvertError::UnsupportedInput(..) => "UnsupportedInput",
         ConvertError::MissingAudioTrack => "MissingAudioTrack",
         ConvertError::MissingAudioProperties => "MissingAudioProperties",
         ConvertError::UnsupportedSampleRate(..) => "UnsupportedSampleRate",
@@ -220,7 +222,7 @@ impl fmt::Display for BatchError {
             }
             Self::NoEligibleFiles { root, empty: false } => write!(
                 f,
-                "no FLAC files found in input directory: {}",
+                "no supported input files found in input directory: {}",
                 root.display()
             ),
             Self::DuplicateDestination {
@@ -1860,7 +1862,7 @@ pub(crate) fn map_relative_output(relative_input: &Path, format: OutputFormat) -
         .expect("planned inputs always have a file name");
     let stem = Path::new(file_name)
         .file_stem()
-        .expect("a .flac file name always has a stem");
+        .expect("a supported input file name always has a stem");
     let mut name = OsString::from(stem);
     name.push(".");
     name.push(extension);
@@ -1870,12 +1872,16 @@ pub(crate) fn map_relative_output(relative_input: &Path, format: OutputFormat) -
     }
 }
 
-/// ASCII case-insensitive `.flac` file-name check (byte-based, so non-UTF-8
-/// names work).
-pub(crate) fn is_flac_name(file_name: &OsStr) -> bool {
-    Path::new(file_name)
-        .extension()
-        .is_some_and(|extension| extension.as_encoded_bytes().eq_ignore_ascii_case(b"flac"))
+/// ASCII case-insensitive supported-input file-name check (`.flac`,
+/// `.wav`, `.aiff`, `.aif`; byte-based, so non-UTF-8 names work).
+pub(crate) fn is_supported_input_name(file_name: &OsStr) -> bool {
+    Path::new(file_name).extension().is_some_and(|extension| {
+        let bytes = extension.as_encoded_bytes();
+        bytes.eq_ignore_ascii_case(b"flac")
+            || bytes.eq_ignore_ascii_case(b"wav")
+            || bytes.eq_ignore_ascii_case(b"aiff")
+            || bytes.eq_ignore_ascii_case(b"aif")
+    })
 }
 
 /// Byte sort key for deterministic, locale-independent ordering.
@@ -2013,7 +2019,7 @@ fn discover(
             if file_type.is_dir() {
                 stack.push(relative);
             } else if file_type.is_symlink() {
-                if !is_flac_name(&entry.file_name()) {
+                if !is_supported_input_name(&entry.file_name()) {
                     // The extension alone already excludes this entry. When
                     // the target is a directory, report the more specific
                     // "not followed" reason without changing the outcome.
@@ -2063,7 +2069,7 @@ fn discover(
                     }
                 }
             } else if file_type.is_file() {
-                if !is_flac_name(&entry.file_name()) {
+                if !is_supported_input_name(&entry.file_name()) {
                     ignored.push(IgnoredEntry {
                         relative,
                         reason: Some(UNSUPPORTED_EXTENSION_REASON),
@@ -2111,16 +2117,35 @@ mod tests {
     }
 
     #[test]
-    fn flac_name_matching_is_case_insensitive() {
-        for eligible in ["a.flac", "A.FLAC", "mix.FlAc", ".hidden.flac"] {
-            assert!(is_flac_name(OsStr::new(eligible)), "{eligible}");
+    fn supported_input_name_matching_is_case_insensitive() {
+        for eligible in [
+            "a.flac",
+            "A.FLAC",
+            "mix.FlAc",
+            ".hidden.flac",
+            "b.wav",
+            "B.WAV",
+            "c.aiff",
+            "C.AIF",
+            "d.AiFf",
+        ] {
+            assert!(is_supported_input_name(OsStr::new(eligible)), "{eligible}");
         }
-        for ignored in ["a.txt", "a.m4a", "a.flac.bak", "aflac", "flac", ".flac-dir"] {
-            assert!(!is_flac_name(OsStr::new(ignored)), "{ignored}");
+        for ignored in [
+            "a.txt",
+            "a.m4a",
+            "a.flac.bak",
+            "a.wav.bak",
+            "aflac",
+            "flac",
+            ".flac-dir",
+            "a.aif.bak",
+        ] {
+            assert!(!is_supported_input_name(OsStr::new(ignored)), "{ignored}");
         }
         // Extensionless and empty-adjacent names are ignored.
-        assert!(!is_flac_name(OsStr::new("trackflac")));
-        assert!(!is_flac_name(OsStr::new("")));
+        assert!(!is_supported_input_name(OsStr::new("trackflac")));
+        assert!(!is_supported_input_name(OsStr::new("")));
     }
 
     #[test]
@@ -2137,6 +2162,14 @@ mod tests {
             (".hidden.flac", ".hidden.m4a", OutputFormat::M4a),
             ("track01.flac", "track01.aac", OutputFormat::Adts),
             ("Sub/UPPER.FLAC", "Sub/UPPER.aac", OutputFormat::Adts),
+            ("track02.wav", "track02.m4a", OutputFormat::M4a),
+            (
+                "Disc 1/Track 02.WAV",
+                "Disc 1/Track 02.aac",
+                OutputFormat::Adts,
+            ),
+            ("track03.aiff", "track03.m4a", OutputFormat::M4a),
+            ("track04.AIF", "track04.aac", OutputFormat::Adts),
         ];
         for (input, expected, format) in cases {
             assert_eq!(

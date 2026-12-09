@@ -1,9 +1,11 @@
-//! Single-file FLAC to AAC conversion (ADTS or M4A).
+//! Single-file FLAC/WAV/AIFF to AAC conversion (ADTS or M4A).
 //!
 //! This crate is deliberately a thin application around the existing
-//! `ferrite_aac::aac_enc` encoder. It accepts one 16-bit FLAC file at 44.1 kHz or
+//! `ferrite_aac::aac_enc` encoder. It accepts one FLAC, WAV, or AIFF file
+//! (16-bit, or 24-bit reduced to 16-bit with a warning) at 44.1 kHz or
 //! 48 kHz, mono or stereo, and writes either an ADTS stream or an audio-only
-//! M4A container.
+//! M4A container. Metadata is mapped from FLAC Vorbis comments, WAV RIFF
+//! `INFO`, or AIFF native chunks into the same M4A atom set.
 //!
 //! M4A is the intended user-facing output; ADTS remains available as an
 //! engineering/test format. M4A uses `shiguredo_mp4`'s streaming muxer with
@@ -26,14 +28,14 @@
 //! through the same per-file pipeline documented above. Each worker owns its
 //! own decoder, encoder, and output publication path. Batch preparation reuses
 //! conventional artwork files found in album directories before falling back
-//! to embedded FLAC pictures, and reports its progress through
+//! to embedded source pictures, and reports its progress through
 //! renderer-agnostic events in [`progress`]; terminal rendering stays in the
 //! CLI.
 
 mod adts;
 mod artwork;
+mod audio;
 pub mod batch;
-mod flac;
 mod gapless;
 pub(crate) mod loudness;
 mod m4a;
@@ -270,7 +272,7 @@ pub struct CoverArtReport {
 ///
 /// Batch preparation resolves artwork once per album directory and passes the
 /// result to every member conversion. When this is present, the converter does
-/// not re-select artwork from the source FLAC; `warnings` carries the
+/// not re-select artwork from the source file; `warnings` carries the
 /// diagnostics for that member from the album-level pass.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedCover {
@@ -280,7 +282,7 @@ pub(crate) struct ResolvedCover {
     pub(crate) warnings: Vec<String>,
 }
 
-/// Properties of the supported FLAC input.
+/// Properties of the supported input (FLAC, WAV, or AIFF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioProperties {
     /// Sample rate in Hz.
@@ -331,7 +333,12 @@ pub enum ConvertError {
     /// The input exists but is not a regular file.
     InputNotFile(PathBuf),
     /// The input was not recognized as a readable FLAC stream.
+    ///
+    /// Retained for compatibility with existing downstream matches; new
+    /// probe/decoder failures are reported as [`UnsupportedInput`](Self::UnsupportedInput).
     InputNotFlac(PathBuf),
+    /// The input was not recognized as a readable FLAC, WAV, or AIFF stream.
+    UnsupportedInput(PathBuf),
     /// No audio track was present.
     MissingAudioTrack,
     /// Sample rate, channels, or bit depth was absent from the stream.
@@ -397,9 +404,16 @@ impl fmt::Display for ConvertError {
             Self::InputNotFlac(path) => {
                 write!(f, "input is not a supported FLAC file: {}", path.display())
             }
+            Self::UnsupportedInput(path) => {
+                write!(
+                    f,
+                    "input is not a supported FLAC, WAV, or AIFF file: {}",
+                    path.display()
+                )
+            }
             Self::MissingAudioTrack => write!(f, "input contains no audio track"),
             Self::MissingAudioProperties => {
-                write!(f, "could not determine FLAC sample rate, channels, or bit depth")
+                write!(f, "could not determine sample rate, channels, or bit depth")
             }
             Self::UnsupportedSampleRate(rate) => write!(
                 f,
@@ -411,11 +425,11 @@ impl fmt::Display for ConvertError {
             ),
             Self::UnsupportedBitDepth(bits) => write!(
                 f,
-                "unsupported bit depth {bits}; only 16-bit and 24-bit FLAC input is supported"
+                "unsupported bit depth {bits}; only 16-bit and 24-bit input is supported"
             ),
             Self::DecodeFailed => write!(
                 f,
-                "could not decode the FLAC input; the file may be corrupt or use unsupported features"
+                "could not decode the input; the file may be corrupt or use unsupported features"
             ),
             Self::SamePath(path) => {
                 write!(f, "input and output refer to the same file: {}", path.display())
@@ -499,7 +513,7 @@ impl AudioProperties {
         }
         // The public encoder interface is `i16`. 24-bit input is accepted
         // through the existing decode path, which truncates left-justified
-        // samples to their top 16 bits (see `FlacSource::next_pcm`); a
+        // samples to their top 16 bits (see `AudioSource::next_pcm`); a
         // per-file warning discloses the precision reduction at conversion
         // time. Anything else is rejected rather than silently truncated.
         if !matches!(self.bits_per_sample, 16 | 24) {
@@ -509,7 +523,7 @@ impl AudioProperties {
     }
 }
 
-/// Convert one FLAC file to one ADTS file.
+/// Convert one FLAC, WAV, or AIFF file to one ADTS file.
 ///
 /// This keeps the original M7.3 behavior. Use
 /// [`convert_file_with_format`] to select M4A.
@@ -529,7 +543,7 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
     convert_file_with_format(input, output, OutputFormat::Adts)
 }
 
-/// Convert one FLAC file to ADTS or M4A, writing user metadata by default.
+/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A, writing user metadata by default.
 ///
 /// M4A writes an audio-only ISO BMFF file with one AAC-LC `mp4a` track. The
 /// encoder still runs in its existing ADTS mode; each frame's validated raw
@@ -561,7 +575,7 @@ pub fn convert_file_with_format(
     convert_file_with_format_vbr(input, output, format, VbrMode::Vbr6)
 }
 
-/// Convert one FLAC file to ADTS or M4A with an explicit VBR profile.
+/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A with an explicit VBR profile.
 ///
 /// Behaves like [`convert_file_with_format`], except `vbr_mode` selects
 /// VBR-1 through VBR-6 (default [`VbrMode::Vbr6`] in the wrapper above).
@@ -587,7 +601,7 @@ pub fn convert_file_with_format_vbr(
     .map(|(summary, _, _)| summary)
 }
 
-/// Convert one FLAC file to ADTS or M4A with explicit metadata control.
+/// Convert one FLAC, WAV, or AIFF file to ADTS or M4A with explicit metadata control.
 ///
 /// Behaves like [`convert_file_with_format`], except `write_tags` selects
 /// whether M4A output carries user metadata atoms (`true`) or gapless
@@ -613,7 +627,7 @@ pub fn convert_file_with_format_and_tags(
     convert_file_with_format_and_tags_vbr(input, output, format, write_tags, VbrMode::Vbr6)
 }
 
-/// Convert one FLAC file with explicit metadata control and VBR profile.
+/// Convert one FLAC, WAV, or AIFF file with explicit metadata control and VBR profile.
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except `vbr_mode`
 /// selects VBR-1 through VBR-6.
@@ -650,7 +664,7 @@ pub fn convert_file_with_format_and_tags_vbr(
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
 
-/// Convert one FLAC file with explicit user-metadata and cover-art control.
+/// Convert one FLAC, WAV, or AIFF file with explicit user-metadata and cover-art control.
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except
 /// [`CoverArtMode`] selects whether selected artwork is embedded, written
@@ -678,7 +692,7 @@ pub fn convert_file_with_format_tags_and_cover_art(
     )
 }
 
-/// Convert one FLAC file with explicit cover-art control and VBR profile.
+/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control and VBR profile.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art`], except
 /// `vbr_mode` selects VBR-1 through VBR-6. The psychoacoustic engine is
@@ -705,7 +719,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr(
     )
 }
 
-/// Convert one FLAC file with explicit cover-art control, VBR profile, and
+/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control, VBR profile, and
 /// psychoacoustic engine.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr`], except
@@ -736,7 +750,7 @@ pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
     )
 }
 
-/// Convert one FLAC file with explicit cover-art control, VBR profile,
+/// Convert one FLAC, WAV, or AIFF file with explicit cover-art control, VBR profile,
 /// psychoacoustic engine, and FPE perceptual options.
 ///
 /// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`],
@@ -865,7 +879,7 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
     Ok((summary, diagnostics, reports))
 }
 
-/// Convert one FLAC file with explicit metadata control plus precomputed
+/// Convert one FLAC, WAV, or AIFF file with explicit metadata control plus precomputed
 /// loudness atoms (batch loudness pre-pass).
 ///
 /// Behaves like [`convert_file_with_format_and_tags`], except the loudness
@@ -923,7 +937,7 @@ pub struct GaplessExperiment {
     pub edit_list: bool,
 }
 
-/// Convert one FLAC file to M4A with an experimental edit list on top of the
+/// Convert one FLAC, WAV, or AIFF file to M4A with an experimental edit list on top of the
 /// default `iTunSMPB` signalling.
 ///
 /// Behaves like [`convert_file_with_format`] with [`OutputFormat::M4a`],
@@ -975,7 +989,7 @@ fn convert_inner(
         return Err(ConvertError::PerceptualModelsRequireFpe);
     }
     let paths = output::resolve_paths(input, output)?;
-    let mut source = flac::FlacSource::open(&paths.input)?;
+    let mut source = audio::AudioSource::open(&paths.input)?;
     let properties = source.properties();
     properties.validate()?;
 
@@ -1122,7 +1136,7 @@ fn convert_inner(
     if properties.bits_per_sample == 24 {
         diagnostics.warnings.insert(
             0,
-            "24-bit FLAC input is truncated to 16-bit PCM (arithmetic right shift, no \
+            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no \
              dithering) before AAC encoding; low-order source precision is discarded"
                 .to_string(),
         );

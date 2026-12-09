@@ -1,8 +1,8 @@
-# aac-convert — FLAC to AAC (M4A or ADTS), single file or directory batch
+# aac-convert — FLAC, WAV, or AIFF to AAC (M4A or ADTS), single file or directory batch
 
 `aac-convert` is a separate application crate around the existing `ferrite-aac` encoder.
-It converts 16-bit FLAC files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
-24-bit FLAC is accepted with a per-file precision warning (reduced to 16-bit
+It converts FLAC, WAV, and AIFF files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
+24-bit input is accepted with a per-file precision warning (reduced to 16-bit
 PCM before encoding):
 
 - **M4A** — audio-only MP4 container, the intended user-facing output.
@@ -26,24 +26,26 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
 
 ## Supported input
 
-- Native FLAC files: one file, or a directory tree of files (batch mode).
+- FLAC (`.flac`), WAV (`.wav`), and AIFF (`.aiff`, `.aif`) files: one file,
+  or a directory tree of files (batch mode).
 - 44.1 kHz or 48 kHz.
 - Mono or stereo.
-- 16-bit samples, or 24-bit samples (reduced to 16-bit PCM with a warning;
-  see below).
+- 16-bit integer samples, or 24-bit integer samples (reduced to 16-bit PCM
+  with a warning; see below).
 
-24-bit FLAC input is accepted with an explicit per-file warning: the decoder
+24-bit input is accepted with an explicit per-file warning: the decoder
 reduces each sample to its top 16 bits (truncation, no rounding or dithering)
 before AAC encoding, so a maximum error of one 16-bit LSB per sample applies
 and low-order source precision is discarded. Sample rates, channel counts,
-and bit depths outside the supported sets are rejected; there is no
-resampling or downmixing.
+and bit depths outside the supported sets — including 32-bit integer and
+floating-point WAV/AIFF — are rejected; there is no resampling or downmixing.
 
 Integrity verification uses the FLAC StreamInfo MD5 when one is present. A
 present-but-mismatched checksum fails the conversion without publishing output.
 FLAC permits an absent or zero MD5; such files are accepted after successful
 decoding, and the application does not claim that their audio checksum was
-verified.
+verified. WAV and AIFF carry no equivalent whole-stream checksum, so no
+integrity verification is claimed for them.
 
 ## Usage
 
@@ -235,12 +237,12 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   a directory input activates batch mode. The input's file type selects the
   mode, never the output's.
 - **Traversal.** Recursive by default. `--no-recursive` converts only
-  top-level files (nested FLAC files are then tallied as ignored); if both
+  top-level files (nested supported files are then tallied as ignored); if both
   flags are given, the last one wins. Directory symlinks are never followed.
-  Symlinks to regular FLAC files are converted at the link's path. Hidden
+  Symlinks to regular supported files are converted at the link's path. Hidden
   files and directories are traversed like any other entry.
-- **Discovery.** File names with a `.flac` extension match case-insensitively
-  (`.flac`, `.FLAC`, …). All other entries — other extensions, extensionless
+- **Discovery.** File names with a `.flac`, `.wav`, `.aiff`, or `.aif`
+  extension match case-insensitively (`.flac`, `.WAV`, `.AIF`, …). All other entries — other extensions, extensionless
   files, FIFOs, sockets, devices — are tallied as ignored, never failures.
   Discovery and reporting order is deterministic: byte-sorted relative paths.
   `--verbose` appends the planner's reason when it can establish one:
@@ -252,7 +254,8 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   (explicit `--format adts`). Batch mode never emits `.mp4` or `.adts`.
 - **Preflight.** All destinations are mapped and checked before anything is
   converted. Two inputs mapping to the same destination — including ASCII
-  case-fold collisions such as `A.flac`/`a.flac` — abort the run with nothing
+  case-fold collisions such as `A.flac`/`a.flac` and same-stem cross-format
+  collisions such as `track.flac` + `track.wav` — abort the run with nothing
   converted. Identical input and output directories are refused. An output
   root inside the input tree is permitted: outputs are `.m4a`/`.aac`, so they
   are never rediscovered as inputs. `--dry-run` performs this planning and
@@ -414,7 +417,7 @@ universal gapless playback.
 
 M4A output carries a standard `©too` (Tool) atom identifying the generating
 encoder, plus the G0-approved core Vorbis-comment text tags read from the
-source FLAC file.
+source file.
 
 | Encoder metadata | M4A atom | Value |
 |---|---|---|
@@ -486,7 +489,7 @@ Rules (revised metadata policy):
   verbose-only `unmapped` diagnostic, and never an error. These deferred
   keys remain **unmapped in 0.8.0**: they are not written to M4A output in
   any form (including freeform atoms), so values such as ISRC or
-  MusicBrainz IDs survive only in the source FLAC. The always-present
+  MusicBrainz IDs survive only in the source file. The always-present
   `©too` encoder identification is generated independently and is never
   derived from these keys.
 - There is no stable, universally read core M4A atom for ISRC, barcode,
@@ -494,7 +497,25 @@ Rules (revised metadata policy):
   subset. They are therefore not guessed into freeform atoms. A future
   explicit freeform mapping (`----:com.apple.iTunes:...`) would need its own
   compatibility tests and a documented conflict policy; until then, keep
-  those identifiers in the source FLAC and read them from there.
+  those identifiers in the source file and read them from there.
+
+**WAV and AIFF tag sources.** The same G0 atom set is filled from each
+format's native metadata, with format-specific limits:
+
+- **WAV:** the RIFF `LIST`/`INFO` chunk (`INAM`→title, `IART`→artist,
+  `IPRD`→album, `IPRT`/`ITRK`→tracknumber, `ICRD`→date, `IGNR`→genre,
+  `IMUS`→composer, `ICMT`→comment; `ISFT` and `ICOP` stay deferred like
+  FLAC's `encoder`/copyright). Symphonia 0.6.1's WAV reader parses INFO
+  but does not expose it through its metadata log, so `aac-convert`
+  reads `LIST`/`INFO` directly with a bounded reader. An ID3 chunk
+  inside a WAV file is not read. WAV has no standard embedded-picture
+  source in this release; external album artwork discovery still applies.
+- **AIFF:** native chunks `NAME`→title and `ANNO`→comment enter the G0
+  set; `AUTH` (author) and `(c) ` (copyright) are deferred/unmapped,
+  matching ffprobe's semantics. An AIFF `ID3 ` chunk, when present and
+  readable by Symphonia, is merged with the native chunks into the same
+  pair stream (repeat text values then follow the multi-value join rules
+  above; numeric fields keep the first value).
 
 `--no-tags` omits user metadata from M4A output (gapless `iTunSMPB` signalling
 and the `©too` encoder identification stay); it is accepted for ADTS output as
@@ -506,7 +527,7 @@ gapless signalling is unchanged.
 
 M4A output can embed at most one JPEG or PNG image as a `covr` atom (appended
 after the text atoms). Artwork is selected deterministically from a
-conventional album image file when one exists, otherwise from the source FLAC
+conventional album image file when one exists, otherwise from the source file's
 pictures:
 
 1. Front-cover pictures first.
@@ -595,7 +616,7 @@ with or without cover art, and gapless signalling is unchanged.
 ## Loudness
 
 M4A output carries native ReplayGain 2.0 and iTunes Sound Check loudness
-metadata, analyzed from the source FLAC PCM with the `ebur128` R128
+metadata, analyzed from the source PCM with the `ebur128` R128
 implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
 
 - `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` (`"±X.XX dB"`, `"%.6f"`),
@@ -631,7 +652,9 @@ enable it by default and do not present it as gapless playback.
 ## Dependencies
 
 - [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6.1 with only the
-  `flac` feature: pure-Rust FLAC decode, MPL-2.0, no C or FFmpeg.
+  `flac`, `wav`, `aiff`, and `pcm` features (pulling in
+  `symphonia-format-riff` and `symphonia-codec-pcm`): pure-Rust
+  FLAC/WAV/AIFF decode, MPL-2.0, no C or FFmpeg.
 - [`shiguredo_mp4`](https://github.com/shiguredo/mp4-rs) 2026.5.0, pinned with
   `=`: Apache-2.0, zero dependencies, MSRV 1.93. Its `Mp4FileMuxer` is a real
   streaming muxer — sample bytes are written to the file as they are produced
@@ -668,7 +691,7 @@ the complete AAC output is buffered.
 cargo test -p aac-convert
 ```
 
-The app tests use committed synthetic FLAC fixtures; no external encoder is
+The app tests use committed synthetic FLAC/WAV/AIFF fixtures; no external encoder is
 needed. They verify ADTS output, M4A box structure and sample tables, payload
 equivalence between the two containers, integrity failures, output collisions,
 concurrent publication, metadata mapping and missing/multi-value policy,
@@ -691,8 +714,9 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
 
 ## Scope limits
 
-- Core Vorbis-comment text tags and single JPEG/PNG cover art are supported
-  for M4A (see Metadata). Text fields are single M4A atoms: multiple distinct
+- Core text tags (from FLAC Vorbis comments, WAV RIFF `INFO`, or AIFF
+  native chunks — see Metadata for per-format limits) and single JPEG/PNG
+  cover art are supported for M4A. Text fields are single M4A atoms: multiple distinct
   source values are joined with `; ` in source order, while numeric
   track/disc fields keep the first value and warn about the reduction. ISRC,
   barcode, publisher/label, catalogue number, copyright, and MusicBrainz IDs
