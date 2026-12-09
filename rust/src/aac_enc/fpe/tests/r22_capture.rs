@@ -377,9 +377,43 @@ fn replay_s4_channel(c: &R22S4Channel, ws: &mut ScfWorkspace, tag: &str) {
     assert_eq!(out.mutated_spectrum, c.mutated, "{tag} s4 mutated");
 }
 
+/// P2.5b: replay one S4 channel from the FPE arm's `f64` operands.
+fn replay_s4_channel_f64(c: &R22S4Channel, ws: &mut ScfWorkspace<f64>, tag: &str) {
+    let mut spec = c.spectrum_pre.clone();
+    let energy = c.energy_f.as_ref().expect("fpe s4 energy lane");
+    let threshold = c.threshold_f.as_ref().expect("fpe s4 threshold lane");
+    let ff = c.ff_f.as_ref().expect("fpe s4 form factor lane");
+    let mut input = ScfChannelInput::<f64> {
+        spectrum: &mut spec,
+        energy_ld: energy,
+        threshold_ld: threshold,
+        form_factor_ld: ff,
+        geo: ScfGeometry {
+            offsets: &c.offsets,
+            sfb_cnt: c.cnt,
+            sfb_per_group: c.per,
+            max_sfb_per_group: c.max,
+        },
+    };
+    let out = estimate_scale_factors_channel_reuse(&mut input, ws);
+    assert_eq!(out.scf, c.scf, "{tag} s4 scf");
+    assert_eq!(out.global_gain, c.gain, "{tag} s4 gain");
+    assert_eq!(out.quant_spec, c.quant_spec, "{tag} s4 quant");
+    assert_eq!(out.mutated_spectrum, c.mutated, "{tag} s4 mutated");
+}
+
 /// Replay S4 with one fresh workspace shared across the frame's channels
-/// (mirrors the production encoder-owned workspace reuse).
+/// (mirrors the production encoder-owned workspace reuse). The workspace and
+/// the operand lanes follow the arm that recorded the capture: S4 runs the
+/// Q31 lane on the Q31 arm and the `f64` lane on the FPE arm.
 fn replay_s4(cap: &R22S4Cap, tag: &str) {
+    if cap.ch.iter().any(|c| c.energy_f.is_some()) {
+        let mut ws = ScfWorkspace::<f64>::default();
+        for (i, c) in cap.ch.iter().enumerate() {
+            replay_s4_channel_f64(c, &mut ws, &format!("{tag} s4 ch{i}"));
+        }
+        return;
+    }
     let mut ws = ScfWorkspace::default();
     for (i, c) in cap.ch.iter().enumerate() {
         replay_s4_channel(c, &mut ws, &format!("{tag} s4 ch{i}"));
@@ -1363,8 +1397,14 @@ fn r22_s4_workspace_invariance() {
             for (k, (_, snap)) in steps.iter().enumerate() {
                 let cap = snap.r22_cap.as_ref().expect("r22 cap");
                 for (i, c) in cap.s4.ch.iter().enumerate() {
-                    let mut ws = ScfWorkspace::default();
-                    replay_s4_channel(c, &mut ws, &format!("{tag} f{} ch{i}", first + k as u32));
+                    let sub = format!("{tag} f{} ch{i}", first + k as u32);
+                    if c.energy_f.is_some() {
+                        let mut ws = ScfWorkspace::<f64>::default();
+                        replay_s4_channel_f64(c, &mut ws, &sub);
+                    } else {
+                        let mut ws = ScfWorkspace::default();
+                        replay_s4_channel(c, &mut ws, &sub);
+                    }
                 }
             }
         }

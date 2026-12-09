@@ -4060,7 +4060,9 @@ mod gate_tests {
                 //   3209/0x2ad1_d9f8_abf8_f956
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x6213_4709_3ba5_e7a4)
-                0x95b4_50da_eadc_a478,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   2729/0x95b4_50da_eadc_a478
+                0xafe3_9ec8_7a14_2dcd,
             ),
             (
                 "onset-stereo",
@@ -4068,12 +4070,14 @@ mod gate_tests {
                 49,
                 2359,
                 0x2a6c_a107_a2f0_ba5d,
-                2060,
+                2061,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   2471/0x5702_bfff_fd17_9e6c
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x1632_ff42_feab_f1d7)
-                0x97f4_d9c4_949d_08b6,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   2060/0x97f4_d9c4_949d_08b6
+                0x14cc_089f_4e2a_d38a,
             ),
             (
                 "stepdown-stereo",
@@ -4081,12 +4085,14 @@ mod gate_tests {
                 49,
                 2236,
                 0xc5e3_cf81_d7c9_051d,
-                1963,
+                1967,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   2323/0x853a_e46a_48cd_c10b
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x8880_54c9_9cab_b471)
-                0xdf82_b75c_b1c9_5339,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   1963/0xdf82_b75c_b1c9_5339
+                0xc632_87ff_005e_1865,
             ),
             (
                 "multitone-stereo",
@@ -4118,10 +4124,12 @@ mod gate_tests {
                 32,
                 2709,
                 0xcaf0_4c85_7e5d_6686,
-                2514,
+                2515,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 value (unchanged since OD-35) retained verbatim:
                 //   2543/0xe9d6_a158_f3a5_1c8d
-                0xc722_f722_4207_aa19,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   2514/0xc722_f722_4207_aa19
+                0x6b6e_4924_75cb_8527,
             ),
             (
                 "sine-stereo-44100",
@@ -4142,12 +4150,14 @@ mod gate_tests {
                 32,
                 1220,
                 0x66dc_3820_6189_19ee,
-                978,
+                975,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   1116/0xc302_064b_5bde_84b1
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x7125_aae4_60fa_74ab)
-                0x6aaa_2390_bfca_7057,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   978/0x6aaa_2390_bfca_7057
+                0x9406_cbe2_c023_fe29,
             ),
             (
                 "silence-stereo",
@@ -4180,12 +4190,14 @@ mod gate_tests {
                 12,
                 672,
                 0xa727_d13c_20dc_a705,
-                651,
+                652,
                 // OD-38 (2026-12-16) re-record; pre-OD-38 (OD-37-recorded) value retained verbatim:
                 //   719/0x0f1d_75f4_c3b1_fe50
                 // (that value's own superseded OD-35 literal, also retained:
                 //   0x8566_d213_4132_d92a)
-                0xf942_f100_4339_86e6,
+                // OD-40 (2026-12-16) re-record; OD-38 value retained verbatim:
+                //   651/0xf942_f100_4339_86e6
+                0x3e2b_645a_5830_9e5e,
             ),
             (
                 "probe-centred-48k",
@@ -4352,36 +4364,61 @@ mod gate_tests {
     /// to their historical values, which is why only the six carry a superseded
     /// note. The Q31 reference arm and every algorithmic constant remain
     /// untouched by this restatement.
+    ///
+    /// **OD-40 (2026-12-16) restatement.** P2.5b moves the FPE arm's S4/SCF Ld
+    /// lanes to `f64`; after the OD-40 faithfulness hybrid the opt-out lane
+    /// moves again on eleven of the fifteen materials, while four
+    /// (`tonal-noise-stereo`, `silence-stereo`, `probe-narrow-48k`,
+    /// `probe-quiet-48k`) are byte-identical to their OD-39 values. Every
+    /// superseded literal is retained verbatim beside its row. The Q31
+    /// reference arm and every algorithmic constant remain untouched.
     #[test]
     fn r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream() {
         const OPT_OUT_POST_P25A4B: [(&str, usize, u64); 15] = [
-            ("sine-stereo", 3209, 0x2ad1_d9f8_abf8_f956),
-            ("onset-stereo", 2471, 0x5702_bfff_fd17_9e6c),
-            ("stepdown-stereo", 2323, 0x853a_e46a_48cd_c10b),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   3209/0x2ad1_d9f8_abf8_f956
+            ("sine-stereo", 3212, 0xfc8d_790a_061a_0a17),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   2471/0x5702_bfff_fd17_9e6c
+            ("onset-stereo", 2475, 0x65ff_92d9_10f6_f532),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   2323/0x853a_e46a_48cd_c10b
+            ("stepdown-stereo", 2326, 0x4b4d_b955_8488_da8e),
             // pre-OD-38 (OD-37) literal 2475/0x1b57_41b3_6e58_b7a0;
-            // superseded by P2.5a-4b (OD-39).
-            ("multitone-stereo", 2337, 0x37c8_b77b_7065_6719),
+            // superseded by P2.5a-4b (OD-39), whose 2337/0x37c8_b77b_7065_6719
+            // is in turn superseded by OD-40.
+            ("multitone-stereo", 2312, 0xa558_0fd0_2113_2b70),
             ("tonal-noise-stereo", 10750, 0x357d_7b36_dbaf_d5ca),
-            ("quiet-sine-stereo", 2543, 0xe9d6_a158_f3a5_1c8d),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   2543/0xe9d6_a158_f3a5_1c8d
+            ("quiet-sine-stereo", 2543, 0x726c_1f49_4738_200c),
             // pre-OD-38 literal 1698/0x5a3e_ee02_d2cb_cd56; superseded by
-            // P2.5a-4b (OD-39).
-            ("sine-stereo-44100", 1694, 0xc9c4_7469_dbcb_468b),
-            ("onset-stereo-44100", 1116, 0xc302_064b_5bde_84b1),
+            // P2.5a-4b (OD-39), whose 1694/0xc9c4_7469_dbcb_468b is in turn
+            // superseded by OD-40.
+            ("sine-stereo-44100", 1697, 0x72b2_b55f_4e96_1385),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   1116/0xc302_064b_5bde_84b1
+            ("onset-stereo-44100", 1120, 0x2bde_f625_08ff_28de),
             ("silence-stereo", 120, 0x9602_83cc_693d_c38d),
             // pre-OD-38 literal 730/0xc16a_9204_c8a0_3998; superseded by
-            // P2.5a-4b (OD-39).
-            ("probe-panned-48k", 720, 0x08bd_c18e_c9d8_3e2a),
+            // P2.5a-4b (OD-39), whose 720/0x08bd_c18e_c9d8_3e2a is in turn
+            // superseded by OD-40.
+            ("probe-panned-48k", 726, 0x3694_a7bd_2ded_8e6b),
             // pre-OD-38 literal 719/0x0f1d_75f4_c3b1_fe50; superseded by
-            // P2.5a-4b (OD-39).
-            ("probe-outphase-48k", 711, 0xae3c_8157_3c6b_8071),
-            ("probe-centred-48k", 678, 0x7918_2141_12e0_5180),
+            // P2.5a-4b (OD-39), whose 711/0xae3c_8157_3c6b_8071 is in turn
+            // superseded by OD-40.
+            ("probe-outphase-48k", 714, 0x23d2_57de_0db8_a6e1),
+            // OD-40 (2026-12-16) re-record; OD-39 value retained verbatim:
+            //   678/0x7918_2141_12e0_5180
+            ("probe-centred-48k", 681, 0x37dd_ac23_eef2_ba05),
             // pre-OD-38 literal 1346/0x1aea_f116_0bd5_9fe8; superseded by
-            // P2.5a-4b (OD-39).
+            // P2.5a-4b (OD-39); byte-identical again under OD-40.
             ("probe-narrow-48k", 1303, 0x7542_9a91_125a_b941),
             ("probe-quiet-48k", 1048, 0x9c48_f3f2_62aa_fa47),
             // pre-OD-38 literal 716/0x905d_90ea_8555_8c60; superseded by
-            // P2.5a-4b (OD-39).
-            ("probe-panned-44100", 705, 0xe2fe_b177_87cc_9bb9),
+            // P2.5a-4b (OD-39), whose 705/0xe2fe_b177_87cc_9bb9 is in turn
+            // superseded by OD-40.
+            ("probe-panned-44100", 706, 0xf47d_5a32_3c85_8417),
         ];
         let mut matched_default = Vec::new();
         for m in materials() {

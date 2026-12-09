@@ -1082,9 +1082,13 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // and 1837 are retained verbatim above, and 1830 in the line below.
         // OD-39 re-record (owner-granted): P2.5a-4b moves the FPE arm's form
         // factor, PE and S2 to native `f64` (with the `prepareSfbPe` table
-        // hybrid), so this 1829 -> 1827; 1829 is retained verbatim here.
+        // hybrid), so this 1829 -> 1827.
+        // OD-40 re-record (owner-granted): P2.5b moves the FPE arm's S4/SCF Ld
+        // lanes to native `f64`; with the OD-40 faithfulness hybrid this
+        // returns to 1829. Both superseded values are retained verbatim above
+        // -- 1827 in the superseded string below and 1829 in the OD-39 note.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1827 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1829 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1629,9 +1633,12 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // (native float TNS autocorrelation and detection).
         // OD-39 re-record (owner-granted): 1829 -> 1827 with P2.5a-4b (native
         // `f64` S1/S2 on the FPE arm).
+        // OD-40 re-record (owner-granted): back to 1829 with P2.5b (native
+        // `f64` S4/SCF Ld lanes + the OD-40 faithfulness hybrid); 1827 is
+        // retained verbatim in the OD-39 note above.
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1827 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1829 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }
