@@ -1316,7 +1316,7 @@ pub(crate) fn group_short_channel(
     usize,
     Vec<f64>,
 ) {
-    let offsets: Vec<usize> = conf.offsets().iter().map(|&o| o as usize).collect();
+    let offs = conf.offsets();
     let active = conf.sfb_active();
     let sfb_cnt = conf.sfb_count();
     // maxSfbPerGroup from top non-zero band across windows.
@@ -1327,7 +1327,7 @@ pub(crate) fn group_short_channel(
             s -= 1;
             let su = s as usize;
             let mut found = false;
-            for line in (offsets[su]..offsets[su + 1]).rev() {
+            for line in (offs[su] as usize..offs[su + 1] as usize).rev() {
                 if spectrum[wnd * 128 + line] != 0.0 {
                     found = true;
                     break;
@@ -1352,7 +1352,7 @@ pub(crate) fn group_short_channel(
         for grp in 0..no_of_groups {
             let gl = group_len[grp] as usize;
             for sfb in 0..active + 1 {
-                grouped_off[i as usize] = offset + offsets[sfb] as i32 * gl as i32;
+                grouped_off[i as usize] = offset + offs[sfb] as i32 * gl as i32;
                 i += 1;
             }
             // C: `i += sfbCnt - sfb` with `sfb == sfbActive+1` on exit.
@@ -1402,16 +1402,16 @@ pub(crate) fn group_short_channel(
         for grp in 0..no_of_groups {
             let gl = group_len[grp] as usize;
             for sfb in 0..active {
-                let width = offsets[sfb + 1] - offsets[sfb];
+                let width = offs[sfb + 1] as usize - offs[sfb] as usize;
                 for j in 0..gl {
-                    let base = (wnd + j) * 128 + offsets[sfb];
+                    let base = (wnd + j) * 128 + offs[sfb] as usize;
                     for k in 0..width {
                         grouped_spec[i] = spectrum[base + k];
                         i += 1;
                     }
                 }
             }
-            i += gl * (offsets[sfb_cnt] - offsets[active]);
+            i += gl * (offs[sfb_cnt] as usize - offs[active] as usize);
             wnd += gl;
         }
     }
@@ -1425,6 +1425,202 @@ pub(crate) fn group_short_channel(
         max_sfb,
         grouped_spec,
     )
+}
+
+/// Shape-only short-block grouping (Step 3a allocation pooling).
+///
+/// Returns exactly the four shape-contract outputs of
+/// [`group_short_channel`] — `grouped_min_snr`, `grouped_off`, `max_sfb`,
+/// `grouped_spec` — without regrouping the four value lanes
+/// (`en/thr/spread/ms`). Bit-identical by construction: the four computations
+/// below are verbatim copies of the corresponding blocks in
+/// [`group_short_channel`] (highest/max_sfb scan, grouped offsets,
+/// min_snr map, spectrum interleave), which never read the value lanes.
+///
+/// The FPE arm calls this because its grouped *value* lanes are native-`f64`
+/// (`fpe::output::regroup_rows_f`); the integer helper is then shape-only and
+/// its four discarded `vec![0i32; no_sfb]` allocations disappear.
+pub(crate) fn group_short_channel_shape_only(
+    spectrum: &[f64],
+    min_snr: &[i32],
+    conf: &SfbConfig,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+) -> (Vec<i32>, Vec<i32>, usize, Vec<f64>) {
+    let offs = conf.offsets();
+    let active = conf.sfb_active();
+    let sfb_cnt = conf.sfb_count();
+    // maxSfbPerGroup from top non-zero band across windows (verbatim).
+    let mut highest = 0usize;
+    for wnd in 0..8 {
+        let mut s = active as i32;
+        while s > highest as i32 {
+            s -= 1;
+            let su = s as usize;
+            let mut found = false;
+            for line in (offs[su] as usize..offs[su + 1] as usize).rev() {
+                if spectrum[wnd * 128 + line] != 0.0 {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                highest = su;
+                break;
+            }
+        }
+    }
+    let max_sfb = highest + 1;
+    let no_sfb = no_of_groups * sfb_cnt;
+    // Grouped offsets (verbatim).
+    let mut grouped_off = vec![0i32; no_sfb + 1];
+    {
+        let mut i: isize = 0;
+        let mut offset = 0i32;
+        for grp in 0..no_of_groups {
+            let gl = group_len[grp] as usize;
+            for sfb in 0..active + 1 {
+                grouped_off[i as usize] = offset + offs[sfb] as i32 * gl as i32;
+                i += 1;
+            }
+            i += sfb_cnt as isize - (active as isize + 1);
+            offset += gl as i32 * 128;
+        }
+        grouped_off[i as usize] = 1024;
+    }
+    // min_snr map (verbatim).
+    let grouped_min_snr = {
+        let mut out = vec![0i32; no_sfb];
+        let mut i = 0usize;
+        for grp in 0..no_of_groups {
+            for sfb in 0..active {
+                out[i] = min_snr[sfb];
+                i += 1;
+            }
+            i += sfb_cnt - active;
+            let _ = grp;
+        }
+        out
+    };
+    // Regrouped spectrum interleave (verbatim).
+    let mut grouped_spec = vec![0.0f64; 1024];
+    {
+        let mut wnd = 0usize;
+        let mut i = 0usize;
+        for grp in 0..no_of_groups {
+            let gl = group_len[grp] as usize;
+            for sfb in 0..active {
+                let width = offs[sfb + 1] as usize - offs[sfb] as usize;
+                for j in 0..gl {
+                    let base = (wnd + j) * 128 + offs[sfb] as usize;
+                    for k in 0..width {
+                        grouped_spec[i] = spectrum[base + k];
+                        i += 1;
+                    }
+                }
+            }
+            i += gl * (offs[sfb_cnt] as usize - offs[active] as usize);
+            wnd += gl;
+        }
+    }
+    (grouped_min_snr, grouped_off, max_sfb, grouped_spec)
+}
+
+/// Step 3a in-place variant of [`group_short_channel_shape_only`]: fills
+/// `min_snr_out`, `off_out`, `spec_out` via `clear` + `resize`/`extend` with
+/// the identical loops, and writes `max_sfb_out`. Bit-identical, no per-call
+/// `Vec` allocation after the first growth.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn group_short_channel_shape_only_into(
+    spectrum: &[f64],
+    min_snr: &[i32],
+    conf: &SfbConfig,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+    min_snr_out: &mut Vec<i32>,
+    off_out: &mut Vec<i32>,
+    max_sfb_out: &mut usize,
+    spec_out: &mut Vec<f64>,
+) {
+    // Step 3a: no `Vec<usize>` temp — index the `&[u16]` table directly.
+    let offs = conf.offsets();
+    let active = conf.sfb_active();
+    let sfb_cnt = conf.sfb_count();
+    // maxSfbPerGroup from top non-zero band across windows (verbatim).
+    let mut highest = 0usize;
+    for wnd in 0..8 {
+        let mut s = active as i32;
+        while s > highest as i32 {
+            s -= 1;
+            let su = s as usize;
+            let mut found = false;
+            for line in (offs[su] as usize..offs[su + 1] as usize).rev() {
+                if spectrum[wnd * 128 + line] != 0.0 {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                highest = su;
+                break;
+            }
+        }
+    }
+    *max_sfb_out = highest + 1;
+    let no_sfb = no_of_groups * sfb_cnt;
+    // Grouped offsets (verbatim).
+    off_out.clear();
+    off_out.resize(no_sfb + 1, 0i32);
+    {
+        let mut i: isize = 0;
+        let mut offset = 0i32;
+        for grp in 0..no_of_groups {
+            let gl = group_len[grp] as usize;
+            for sfb in 0..active + 1 {
+                off_out[i as usize] = offset + offs[sfb] as i32 * gl as i32;
+                i += 1;
+            }
+            i += sfb_cnt as isize - (active as isize + 1);
+            offset += gl as i32 * 128;
+        }
+        off_out[i as usize] = 1024;
+    }
+    // min_snr map (verbatim).
+    min_snr_out.clear();
+    min_snr_out.resize(no_sfb, 0i32);
+    {
+        let mut i = 0usize;
+        for grp in 0..no_of_groups {
+            for sfb in 0..active {
+                min_snr_out[i] = min_snr[sfb];
+                i += 1;
+            }
+            i += sfb_cnt - active;
+            let _ = grp;
+        }
+    }
+    // Regrouped spectrum interleave (verbatim).
+    spec_out.clear();
+    spec_out.resize(1024, 0.0f64);
+    {
+        let mut wnd = 0usize;
+        let mut i = 0usize;
+        for grp in 0..no_of_groups {
+            let gl = group_len[grp] as usize;
+            for sfb in 0..active {
+                let width = offs[sfb + 1] as usize - offs[sfb] as usize;
+                for j in 0..gl {
+                    let base = (wnd + j) * 128 + offs[sfb] as usize;
+                    for k in 0..width {
+                        spec_out[i] = spectrum[base + k];
+                        i += 1;
+                    }
+                }
+            }
+            i += gl * (offs[sfb_cnt] as usize - offs[active] as usize);
+            wnd += gl;
+        }
+    }
 }
 
 /// Assemble one channel's output: grouping (short) or long outputs with
@@ -1548,6 +1744,21 @@ pub(crate) fn grouped_ld_clamped(stored: &[i32]) -> Vec<f64> {
         .into_iter()
         .map(|v| v.max(super::sfb::THRESHOLD_LD_FLOOR))
         .collect()
+}
+
+/// Step 3a in-place variant of [`grouped_ld_clamped`]: fills `out` via `clear`
+/// + `extend` with the identical per-element law. Bit-identical.
+pub(crate) fn grouped_ld_clamped_into(stored: &[i32], out: &mut Vec<f64>) {
+    out.clear();
+    out.reserve(stored.len());
+    for &v in stored {
+        let ld = if v <= 0 {
+            super::sfb::ld_data(0.0)
+        } else {
+            (v as f64 / 2_147_483_648.0).log2() / 64.0
+        };
+        out.push(ld.max(super::sfb::THRESHOLD_LD_FLOOR));
+    }
 }
 
 #[cfg(test)]

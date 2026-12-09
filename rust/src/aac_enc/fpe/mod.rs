@@ -217,15 +217,9 @@ pub(crate) struct FpeScratch {
     ms_side_f: Vec<f64>,
     ms_mid_ld: Vec<f64>,
     ms_side_ld: Vec<f64>,
-    /// The short-block regroup's `ms` argument
-    /// ([`super::psy::group_short_channel`]). That shared helper still
-    /// regroups a **stored-int** MS lane, but the FPE arm now derives its
-    /// grouped MS energies and Ld natively in `f64`
-    /// ([`output::regroup_ms_f`]) and discards the integer result, so the
-    /// integer MS lane no longer exists on this path and the zero
-    /// placeholder stands in.
-    ms_zeros_l: Vec<Vec<i32>>,
-    ms_zeros_r: Vec<Vec<i32>>,
+    /// Step 3a: the short-block integer-MS placeholder (`ms_zeros_*`) was
+    /// removed — the shape-only helper takes no stored-int `ms` lane and the
+    /// grouped MS lane is native-`f64`, so the zero placeholder is dead storage.
     /// Recycled [`FpeMsOutput`] storage.
     ///
     /// The MS lane is returned **by value** in `FrontendOut`, so its four float
@@ -234,6 +228,13 @@ pub(crate) struct FpeScratch {
     /// refills it in place (`clear` + `extend` reuse the inner capacity), so a
     /// steady-state stereo frame allocates nothing for the MS lane.
     ms_out_pool: Option<FpeMsOutput>,
+    /// Step 3a: recycled per-channel [`FpeChannelOutput`] storage (mono uses
+    /// slot 0, stereo uses 0+1). Taken in `orchestrate::process_pair`,
+    /// refilled in place by `assemble_channel_f_into`, returned by value, and
+    /// handed back through [`Self::recycle_out`] after the frontend consumes
+    /// it — the same discipline as `ms_out_pool`. Every `Vec` field plus all
+    /// scalars are fully overwritten before any downstream read.
+    out_pool: [Option<FpeChannelOutput>; 2],
     /// P3.1 per-band tonality, one entry per active band per window, fully
     /// overwritten by [`tonality::sfm_tonality_into`] before the threshold
     /// init loop reads it. Only touched when
@@ -333,6 +334,16 @@ impl FpeScratch {
     /// cannot carry data across frames.
     pub(crate) fn recycle_ms(&mut self, ms: FpeMsOutput) {
         self.ms_out_pool = Some(ms);
+    }
+
+    /// Return a consumed channel output so the next frame refills it in place.
+    ///
+    /// Same discipline as [`Self::recycle_ms`]: `assemble_channel_f_into`
+    /// fully overwrites every field before any reader touches it.
+    pub(crate) fn recycle_out(&mut self, ch: usize, out: FpeChannelOutput) {
+        if ch < self.out_pool.len() {
+            self.out_pool[ch] = Some(out);
+        }
     }
 }
 

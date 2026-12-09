@@ -794,33 +794,21 @@ pub(super) fn process_pair(
     };
 
     // --- Grouping + outputs per channel (`psy.rs:1059-1129`). ---
-    // MS vectors per channel for short-block regrouping (mid ch0/side ch1).
-    // Mono MS buffers stay zero (never written in C either).
-    ws.ms_zeros_l.resize(n_win_l, Vec::new());
-    for w in 0..n_win_l {
-        ws.ms_zeros_l[w].clear();
-        ws.ms_zeros_l[w].resize(active_l, 0);
-    }
-    ws.ms_zeros_r.resize(n_win_r, Vec::new());
-    for w in 0..n_win_r {
-        ws.ms_zeros_r[w].clear();
-        ws.ms_zeros_r[w].resize(active_r, 0);
-    }
-    // The shared integer regroup still takes a stored-int `ms` lane, but this
-    // path discards its result (the grouped MS lane is float-native), so the
-    // zero placeholder is the entire input contract it needs. The float lane
-    // that actually feeds the grouping is taken from the MS output below.
-    let (ms_l, ms_r): (&[Vec<i32>], &[Vec<i32>]) = (&ws.ms_zeros_l, &ws.ms_zeros_r);
+    // Step 3a: no stored-int `ms` placeholder — the shape-only helper takes no
+    // `ms` lane and the grouped MS lane is native-`f64` (`ms_f_*` below).
     let (ms_f_l, ms_f_r): (&[Vec<f64>], &[Vec<f64>]) = match ms_out.as_ref() {
         Some(m) if stereo && short_r => (&m.mid[..n_win_r], &m.side[..n_win_r]),
         _ => (&[], &[]),
     };
-    let left_out = output::assemble_channel_f(
+    // Step 3a: pooled channel outputs — take from `FpeScratch::out_pool`
+    // (fresh empty on the first frame), refill in place via
+    // `assemble_channel_f_into`, return owned (pool left empty until the
+    // frontend recycles via `recycle_out`). Values bit-identical.
+    let mut left_pooled = ws.out_pool[0].take().unwrap_or_default();
+    output::assemble_channel_f_into(
         &left.preecho,
         &ws.t_l,
-        &ws.e_l,
         &ws.eld_l,
-        &ws.spread_l,
         &ws.ef_l,
         &ws.tf_l[..n_win_l],
         &ws.spreadf_l[..n_win_l],
@@ -830,22 +818,22 @@ pub(super) fn process_pair(
         active_l,
         m_l,
         lin.grouping,
-        ms_l,
         ms_f_l,
         if short_l {
             &tables.min_snr_short
         } else {
             &tables.min_snr_long
         },
+        &mut left_pooled,
     );
+    let left_out = left_pooled;
     let right_out = if stereo {
         let rstate = right.as_deref_mut().expect("stereo state");
-        Some(output::assemble_channel_f(
+        let mut right_pooled = ws.out_pool[1].take().unwrap_or_default();
+        output::assemble_channel_f_into(
             &rstate.preecho,
             &ws.t_r,
-            &ws.e_r,
             &ws.eld_r,
-            &ws.spread_r,
             &ws.ef_r,
             &ws.tf_r[..n_win_r],
             &ws.spreadf_r[..n_win_r],
@@ -855,14 +843,15 @@ pub(super) fn process_pair(
             active_r,
             m_r,
             rgroup,
-            ms_r,
             ms_f_r,
             if short_r {
                 &tables.min_snr_short
             } else {
                 &tables.min_snr_long
             },
-        ))
+            &mut right_pooled,
+        );
+        Some(right_pooled)
     } else {
         None
     };
