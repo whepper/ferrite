@@ -631,11 +631,14 @@ pub fn pe_calculation_f64_into(
             &mut tmp_n_lines[i],
         );
     }
-    let w_inputs: Vec<WeightingInputF64<'_>> = channels
-        .iter()
-        .zip(tmp_n_lines.iter())
-        .map(|(ch, nl)| WeightingInputF64 {
-            n_lines: nl,
+    // Step 3: stack array (nch ≤ 2 per the precondition above; the second
+    // slot duplicates the last channel on mono and is never read past
+    // `..nch`).
+    let w_last = nch.saturating_sub(1);
+    let make_w_input = |i: usize| {
+        let ch = &channels[i];
+        WeightingInputF64 {
+            n_lines: &tmp_n_lines[i],
             energy_linear: ch.energy_linear,
             energy_ld: ch.energy_ld,
             offsets: ch.offsets,
@@ -643,9 +646,10 @@ pub fn pe_calculation_f64_into(
             sfb_per_group: ch.sfb_per_group,
             max_sfb_per_group: ch.max_sfb_per_group,
             short_block: ch.short_block,
-        })
-        .collect();
-    calc_weighting_f64_into(&w_inputs, ms_mask, ats, &mut out.enfac_ld);
+        }
+    };
+    let w_inputs = [make_w_input(0), make_w_input(w_last)];
+    calc_weighting_f64_into(&w_inputs[..nch], ms_mask, ats, &mut out.enfac_ld);
     let enfac = &out.enfac_ld;
     out.weighted_energy_ld.resize_with(nch, Vec::new);
     out.weighted_energy_ld.truncate(nch);

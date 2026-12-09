@@ -295,12 +295,12 @@ pub(super) fn process_pair(
     let zero_elem = zero_l && (!stereo || zero_r == Some(true));
     // `t_*` initial zeros are observable on the all-zero path (they are
     // the `thresholds` outputs there), so reset to exact length+zeros.
-    ws.t_l.resize(n_win_l, Vec::new());
+    psy::resize_windows(&mut ws.t_l, &mut ws.spare_i32, n_win_l);
     for w in 0..n_win_l {
         ws.t_l[w].clear();
         ws.t_l[w].resize(active_l, 0);
     }
-    ws.t_r.resize(n_win_r, Vec::new());
+    psy::resize_windows(&mut ws.t_r, &mut ws.spare_i32, n_win_r);
     for w in 0..n_win_r {
         ws.t_r[w].clear();
         ws.t_r[w].resize(active_r, 0);
@@ -326,24 +326,24 @@ pub(super) fn process_pair(
     // `e_l`/`e_r` are the stored images of the same fraction energies (the
     // threshold chain, IS and the grouping still consume them); the float
     // lanes below are the continuous values the output carries.
-    ws.e_l.resize(n_win_l, Vec::new());
-    ws.eld_l.resize(n_win_l, Vec::new());
+    psy::resize_windows(&mut ws.e_l, &mut ws.spare_i32, n_win_l);
+    psy::resize_windows(&mut ws.eld_l, &mut ws.spare_f64, n_win_l);
     for w in 0..n_win_l {
         ws.e_l[w].clear();
         ws.e_l[w].resize(active_l, 0);
         ws.eld_l[w].clear();
         ws.eld_l[w].resize(active_l, -1.0);
     }
-    ws.ef_l.resize(n_win_l, Vec::new());
-    ws.e_r.resize(n_win_r, Vec::new());
-    ws.eld_r.resize(n_win_r, Vec::new());
+    psy::resize_windows(&mut ws.ef_l, &mut ws.spare_f64, n_win_l);
+    psy::resize_windows(&mut ws.e_r, &mut ws.spare_i32, n_win_r);
+    psy::resize_windows(&mut ws.eld_r, &mut ws.spare_f64, n_win_r);
     for w in 0..n_win_r {
         ws.e_r[w].clear();
         ws.e_r[w].resize(active_r, 0);
         ws.eld_r[w].clear();
         ws.eld_r[w].resize(active_r, -1.0);
     }
-    ws.ef_r.resize(n_win_r, Vec::new());
+    psy::resize_windows(&mut ws.ef_r, &mut ws.spare_f64, n_win_r);
     let mut mdct_scale = if zero_elem {
         0
     } else {
@@ -638,7 +638,7 @@ pub(super) fn process_pair(
     // M4.3–M6 suites). `spread_*` placeholders
     // are fully overwritten per band by the advance mirror, reset here to
     // the exact former zeros and exact length. ---
-    ws.spread_l.resize(n_win_l, Vec::new());
+    psy::resize_windows(&mut ws.spread_l, &mut ws.spare_i32, n_win_l);
     if ws.tf_l.len() < n_win_l {
         ws.tf_l.resize(n_win_l, Vec::new());
     }
@@ -680,9 +680,8 @@ pub(super) fn process_pair(
         lin.seq,
         lin.is_lfe,
     );
-    ws.spread_r.clear();
+    psy::resize_windows(&mut ws.spread_r, &mut ws.spare_i32, n_win_r);
     if stereo {
-        ws.spread_r.resize(n_win_r, Vec::new());
         if ws.tf_r.len() < n_win_r {
             ws.tf_r.resize(n_win_r, Vec::new());
         }
@@ -747,7 +746,7 @@ pub(super) fn process_pair(
             &mut ms_lane.mid_ld,
             &mut ms_lane.side_ld,
         ] {
-            lane.resize(n_win_r, Vec::new());
+            psy::resize_windows(lane, &mut ws.spare_f64, n_win_r);
         }
         for w in 0..n_win_r {
             // Phase 1 (M1): the kernel writes into FPE scratch buffers, so
@@ -825,6 +824,9 @@ pub(super) fn process_pair(
             &tables.min_snr_long
         },
         &mut left_pooled,
+        &mut ws.spare_f64,
+        &mut ws.grouped_spare[0],
+        &mut ws.tld_spare[0],
     );
     let left_out = left_pooled;
     let right_out = if stereo {
@@ -850,6 +852,9 @@ pub(super) fn process_pair(
                 &tables.min_snr_long
             },
             &mut right_pooled,
+            &mut ws.spare_f64,
+            &mut ws.grouped_spare[1],
+            &mut ws.tld_spare[1],
         );
         Some(right_pooled)
     } else {

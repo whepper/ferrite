@@ -1834,6 +1834,7 @@ pub struct QcChannelInput<'a> {
 }
 
 /// Element-level frame inputs (single element; `channels.len()` is 1 or 2).
+#[allow(dead_code)] // constructed by tests; production uses the slice entry point
 pub struct QcFrameInput<'a> {
     pub channels: Vec<QcChannelInput<'a>>,
     /// Element PE without reduction (`peData.pe`, oracle S1 `PE` line).
@@ -1923,6 +1924,9 @@ pub struct QcState {
     pub ch_ok_pool: Vec<bool>,
     pub recalc_pool: Vec<bool>,
     pub passes_pool: Vec<PassTrace>,
+    /// Step 3 (v0.8.0 Track 3): recycled outer `final_sections` container
+    /// (returned by the stream driver after S8; elements cleared on take).
+    pub sections_outer_pool: Vec<SectionData>,
 }
 
 impl QcState {
@@ -1939,6 +1943,7 @@ impl QcState {
             ch_ok_pool: Vec::new(),
             recalc_pool: Vec::new(),
             passes_pool: Vec::new(),
+            sections_outer_pool: Vec::new(),
         }
     }
 }
@@ -1954,16 +1959,55 @@ impl QcState {
 /// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
 /// silent); trips a [`MAX_OUTER_PASSES`] panic only on implementation bugs
 /// (C terminates via the same exit matrix on valid inputs).
+#[allow(dead_code)] // production driver uses `qc_main_frame_slice` directly
 pub fn qc_main_frame(
     qc: &mut QcState,
     dist: &mut DistributeState,
     input: &QcFrameInput<'_>,
     max_iterations: i32,
 ) -> Result<QcFrameOutput, QcError> {
+    qc_main_frame_slice(
+        qc,
+        dist,
+        &input.channels,
+        input.no_red_pe,
+        input.static_bits,
+        input.ms_digest,
+        input.glob_hdr_bits,
+        input.max_bits_per_frame,
+        input.max_bits_el,
+        input.relative_bits_el,
+        input.max_bit_fac,
+        input.bit_res_mode,
+        max_iterations,
+    )
+}
+
+/// Step 3 (v0.8.0 Track 3) slice entry point behind [`qc_main_frame`]:
+/// identical gain-loop body and decisions, but the per-channel inputs are
+/// a borrowed slice (the production driver passes a stack array) instead
+/// of an owned `Vec`. The scalar fields are the [`QcFrameInput`] fields
+/// minus `channels`, in the same order.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn qc_main_frame_slice(
+    qc: &mut QcState,
+    dist: &mut DistributeState,
+    channels: &[QcChannelInput<'_>],
+    no_red_pe: i32,
+    static_bits: i32,
+    ms_digest: MsDigest,
+    glob_hdr_bits: i32,
+    max_bits_per_frame: i32,
+    max_bits_el: i32,
+    relative_bits_el: i32,
+    max_bit_fac: i32,
+    bit_res_mode: BitResMode,
+    max_iterations: i32,
+) -> Result<QcFrameOutput, QcError> {
     use super::bitcount::BLOCK_SHORT;
     use super::quant::quantize_spectrum;
 
-    let n_channels = input.channels.len();
+    let n_channels = channels.len();
     assert!(
         n_channels == 1 || n_channels == 2,
         "qc_main_frame: single element mono/stereo"
@@ -1972,38 +2016,35 @@ pub fn qc_main_frame(
     let (bit_res_level_el, bit_res_max_el) = bit_res_redistribution(
         qc.bit_res_tot,
         qc.bit_res_tot_max,
-        input.max_bits_per_frame,
-        input.max_bits_per_frame,
-        input.relative_bits_el,
+        max_bits_per_frame,
+        max_bits_per_frame,
+        relative_bits_el,
     )?;
     // 2. Grants (VBR arg = maxBitsPerFrame).
     let (granted, max_dyn) = prepare_grants(
-        input.max_bits_per_frame,
-        input.max_bits_per_frame,
-        input.glob_hdr_bits,
+        max_bits_per_frame,
+        max_bits_per_frame,
+        glob_hdr_bits,
         GLOBAL_EXT_BITS,
-        input.static_bits,
+        static_bits,
         0,
         qc.bit_res_tot,
     )?;
-    let mut el_granted = distribute_element_dyn_bits(input.relative_bits_el, granted);
-    let total_avail = fix_min(
-        input.max_bits_per_frame,
-        input.max_bits_per_frame + bit_res_level_el,
-    );
+    let mut el_granted = distribute_element_dyn_bits(relative_bits_el, granted);
+    let total_avail = fix_min(max_bits_per_frame, max_bits_per_frame + bit_res_level_el);
     // 3. Real DistributeBits (mutates grant state, like C). Either channel
     // short selects the SHORT bit-factor branch (`adj_thr.cpp:2733-2742`).
-    let any_short = input.channels.iter().any(|c| c.block_type == BLOCK_SHORT);
+    let any_short = channels.iter().any(|c| c.block_type == BLOCK_SHORT);
     let (granted_pe, granted_pe_corr) = distribute_bits(
         dist,
         any_short,
-        input.no_red_pe,
+        no_red_pe,
         n_channels as i32,
         el_granted,
         bit_res_level_el,
         bit_res_max_el,
-        input.max_bit_fac,
-        input.bit_res_mode,
+        max_bit_fac,
+        bit_res_mode,
     );
     // 4. Gain loop working state. Pass 0 always re-quantizes
     // (`calculateQuant = 1`, `qc_main.cpp:879-882`), so no first-pass
@@ -2013,28 +2054,29 @@ pub fn qc_main_frame(
     // by the driver after S8); every lane fully re-initialized below.
     let mut gains: Vec<i32> = std::mem::take(&mut qc.gains_pool);
     gains.clear();
-    gains.extend(input.channels.iter().map(|c| c.global_gain));
+    gains.extend(channels.iter().map(|c| c.global_gain));
     let mut quants: Vec<Vec<i16>> = std::mem::take(&mut qc.quants_pool);
     quants.resize_with(n_channels, Vec::new);
     quants.truncate(n_channels);
-    for (i, c) in input.channels.iter().enumerate() {
+    for (i, c) in channels.iter().enumerate() {
         quants[i].clear();
         quants[i].resize(c.spectrum.len(), 0i16);
     }
     let mut maxes: Vec<Vec<u32>> = std::mem::take(&mut qc.maxes_pool);
     maxes.resize_with(n_channels, Vec::new);
     maxes.truncate(n_channels);
-    for (i, c) in input.channels.iter().enumerate() {
+    for (i, c) in channels.iter().enumerate() {
         maxes[i].clear();
         maxes[i].resize(c.sfb_cnt, 0u32);
     }
     let mut max_sfb: Vec<usize> = std::mem::take(&mut qc.max_sfb_pool);
     max_sfb.clear();
-    max_sfb.extend(input.channels.iter().map(|c| c.max_sfb_per_group));
-    let mut sections: Vec<SectionData> = Vec::new();
+    max_sfb.extend(channels.iter().map(|c| c.max_sfb_per_group));
+    let mut sections: Vec<SectionData> = std::mem::take(&mut qc.sections_outer_pool);
+    sections.clear();
     // Step 3b: seed each channel's `sections` buffer from the recycled pool
     // (capacity reuse; contents fully overwritten by the recount below).
-    for (i, c) in input.channels.iter().enumerate() {
+    for (i, c) in channels.iter().enumerate() {
         sections.push(SectionData {
             block_type: c.block_type,
             no_of_groups: 0,
@@ -2063,7 +2105,7 @@ pub fn qc_main_frame(
     let mut decrease = -1i32;
     let mut done = false;
     let mut el_dyn = 0i32;
-    let mut el_static = input.static_bits;
+    let mut el_static = static_bits;
     let mut frame_granted = granted;
     let mut frame_max_dyn = max_dyn;
     #[cfg(test)]
@@ -2082,7 +2124,12 @@ pub fn qc_main_frame(
     // R1b: per-channel S4 seed quants for pass 0. `.take()` consumes each
     // seed exactly once, so any gain-loop retry falls through to fresh
     // `quantize_spectrum`, exactly as before.
-    let mut seeds: Vec<Option<&[i16]>> = input.channels.iter().map(|c| c.seed_quant).collect();
+    // Step 3: stack array (channels ≤ 2, asserted above) instead of a
+    // per-call `Vec` collect.
+    let mut seeds: [Option<&[i16]>; 2] = [None, None];
+    for (i, c) in channels.iter().enumerate() {
+        seeds[i] = c.seed_quant;
+    }
     // Static recount for crash recovery (`ChannelElementWrite(NULL)`
     // mirror over `static_bits`, run after `maxSfbPerGroup` was reduced
     // like C `crashRecovery :1484-1486`). `surv_max_sfb` is the surviving
@@ -2097,27 +2144,23 @@ pub fn qc_main_frame(
             tns1 = TnsChannel::default();
             (&tns0, &tns1)
         } else if n_channels == 2 {
-            (input.channels[0].tns, input.channels[1].tns)
+            (channels[0].tns, channels[1].tns)
         } else {
-            (input.channels[0].tns, input.channels[0].tns)
+            (channels[0].tns, channels[0].tns)
         };
         let (digest, bands) = if wipeout {
             (MsDigest::None, 0)
-        } else if input.ms_digest == MsDigest::Some {
+        } else if ms_digest == MsDigest::Some {
             (
-                input.ms_digest,
-                ms_mask_bits(
-                    input.channels[0].sfb_cnt,
-                    input.channels[0].sfb_per_group,
-                    surv_max_sfb,
-                ),
+                ms_digest,
+                ms_mask_bits(channels[0].sfb_cnt, channels[0].sfb_per_group, surv_max_sfb),
             )
         } else {
-            (input.ms_digest, 0)
+            (ms_digest, 0)
         };
-        let s0 = input.channels[0].block_type == BLOCK_SHORT;
+        let s0 = channels[0].block_type == BLOCK_SHORT;
         if n_channels == 2 {
-            let s1 = input.channels[1].block_type == BLOCK_SHORT;
+            let s1 = channels[1].block_type == BLOCK_SHORT;
             static_bits_cpe(true, s0, s1, digest, bands, t0, t1)
         } else {
             static_bits_sce(s0, t0)
@@ -2168,7 +2211,7 @@ pub fn qc_main_frame(
                         bit_res_level_el,
                         el_granted,
                         el_static,
-                        input.max_bits_el,
+                        max_bits_el,
                     )? {
                         ReduceOutcome::GainBumped => {}
                         ReduceOutcome::CrashRequired { bits_to_save } => {
@@ -2188,22 +2231,18 @@ pub fn qc_main_frame(
                                 });
                             }
                             if bits_to_save > 0 {
-                                let short_win: Vec<bool> = input
-                                    .channels
+                                let short_win: Vec<bool> = channels
                                     .iter()
                                     .map(|c| c.block_type == BLOCK_SHORT)
                                     .collect();
-                                let offs: Vec<Vec<i32>> = input
-                                    .channels
-                                    .iter()
-                                    .map(|c| c.sfb_offsets.to_vec())
-                                    .collect();
+                                let offs: Vec<Vec<i32>> =
+                                    channels.iter().map(|c| c.sfb_offsets.to_vec()).collect();
                                 let surv = crash_recovery(
                                     &quants,
                                     &mut sections,
                                     &mut max_sfb,
-                                    input.channels[0].sfb_cnt,
-                                    input.channels[0].sfb_per_group,
+                                    channels[0].sfb_cnt,
+                                    channels[0].sfb_per_group,
                                     &offs,
                                     &short_win,
                                     bits_to_save,
@@ -2227,7 +2266,7 @@ pub fn qc_main_frame(
                     ch_ok[ch] = true;
                     if recalc[ch] {
                         recalc[ch] = false;
-                        let c = &input.channels[ch];
+                        let c = &channels[ch];
                         if let Some(seed) = seeds[ch].take() {
                             // R1b: reuse S4's winning quantization for pass
                             // 0 (length-checked copy; S4 guarantees
@@ -2280,7 +2319,7 @@ pub fn qc_main_frame(
             // Dynamic bit count per channel (`:988-1003`).
             el_dyn = 0;
             for ch in 0..n_channels {
-                let c = &input.channels[ch];
+                let c = &channels[ch];
                 let bc_input = BitCountInput {
                     quant_spec: &quants[ch],
                     max_value_in_sfb: &maxes[ch],
@@ -2314,8 +2353,7 @@ pub fn qc_main_frame(
             }
         }
         // Frame accounting + pass trace (`:1026-1037`).
-        let sum_bits =
-            total_consumed_bits(el_dyn, el_static, 0, GLOBAL_EXT_BITS, input.glob_hdr_bits);
+        let sum_bits = total_consumed_bits(el_dyn, el_static, 0, GLOBAL_EXT_BITS, glob_hdr_bits);
         let mut maxq = [0u32; 2];
         for ch in 0..n_channels {
             let mut m = 0u32;
@@ -2434,11 +2472,11 @@ pub fn qc_main_frame(
         tot_fill,
         0,
         GLOBAL_EXT_BITS,
-        input.glob_hdr_bits,
-        input.max_bits_per_frame,
+        glob_hdr_bits,
+        max_bits_per_frame,
         0,
     )?;
-    qc.bit_res_tot = update_bitres_vbr(input.max_bits_per_frame, qc.bit_res_tot_max);
+    qc.bit_res_tot = update_bitres_vbr(max_bits_per_frame, qc.bit_res_tot_max);
     #[cfg(test)]
     {
         let (f_lvl, f_max, f_gr, f_md, f_el_init, f_av) = probe_frame_entry;

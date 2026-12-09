@@ -487,7 +487,7 @@ impl Encoder {
             return Ok(Vec::new());
         }
         let frames = self.feed(samples)?;
-        self.emit_frames(&frames)
+        self.emit_frames(frames)
     }
 
     /// Feed interleaved i16 PCM into caller-owned buffers, appending one
@@ -544,7 +544,7 @@ impl Encoder {
             return Ok(0);
         }
         let frames = self.feed(samples)?;
-        self.emit_frames_into(&frames, out, frame_lengths)
+        self.emit_frames_into(frames, out, frame_lengths)
     }
 
     /// [`push_into`](Self::push_into) for an [`AdtsBuffer`]: same bytes,
@@ -581,7 +581,7 @@ impl Encoder {
     pub fn flush(&mut self) -> Result<Vec<AdtsFrame>, EncodeError> {
         self.ensure_open()?;
         let frames = self.finish_feeder()?;
-        let out = self.emit_frames(&frames)?;
+        let out = self.emit_frames(frames)?;
         self.state = Lifecycle::Finished;
         Ok(out)
     }
@@ -621,7 +621,7 @@ impl Encoder {
     ) -> Result<usize, EncodeError> {
         self.ensure_open()?;
         let frames = self.finish_feeder()?;
-        let n = self.emit_frames_into(&frames, out, frame_lengths)?;
+        let n = self.emit_frames_into(frames, out, frame_lengths)?;
         self.state = Lifecycle::Finished;
         Ok(n)
     }
@@ -683,7 +683,7 @@ impl Encoder {
 
     /// Drive one [`PcmFrame`] batch through the shared emit core into
     /// owned [`AdtsFrame`]s (the legacy `push`/`flush` sink).
-    fn emit_frames(&mut self, frames: &[PcmFrame]) -> Result<Vec<AdtsFrame>, EncodeError> {
+    fn emit_frames(&mut self, frames: Vec<PcmFrame>) -> Result<Vec<AdtsFrame>, EncodeError> {
         let mut out = Vec::with_capacity(frames.len());
         self.emit_frames_sink(frames, EmitSink::Frames(&mut out))?;
         Ok(out)
@@ -694,7 +694,7 @@ impl Encoder {
     /// the number of frames appended by this call.
     fn emit_frames_into(
         &mut self,
-        frames: &[PcmFrame],
+        frames: Vec<PcmFrame>,
         out: &mut Vec<u8>,
         frame_lengths: &mut Vec<usize>,
     ) -> Result<usize, EncodeError> {
@@ -715,7 +715,7 @@ impl Encoder {
     /// lengths, so a failed call appends nothing net.
     fn emit_frames_sink(
         &mut self,
-        frames: &[PcmFrame],
+        mut frames: Vec<PcmFrame>,
         mut sink: EmitSink<'_>,
     ) -> Result<usize, EncodeError> {
         let (entry_out_len, entry_lengths_len) = match &sink {
@@ -723,7 +723,11 @@ impl Encoder {
             EmitSink::Buffer { out, frame_lengths } => (out.len(), frame_lengths.len()),
         };
         let mut completed = 0usize;
-        for fr in frames {
+        // Drain by value so each stepped frame (and finally the empty batch
+        // container) can be handed back to the feeder pool for reuse; the
+        // stepping order is unchanged. On failure the encoder is poisoned
+        // and the unstepped remainder is simply dropped.
+        for fr in frames.drain(..) {
             let idx = self.frame_index;
             // Step 3b: borrow the PCM channels directly (no `to_vec` copies).
             let stepped = match &mut sink {
@@ -750,6 +754,9 @@ impl Encoder {
                     }
                 }
             };
+            // The frame has been fully consumed by the step above; return
+            // its allocation to the feeder pool for the next batch.
+            self.feeder.recycle_frame(fr);
             self.frame_index += 1;
             // Test-only failure injection: the step has already run, so
             // the inner state advanced exactly as in a real terminal
@@ -804,6 +811,8 @@ impl Encoder {
                 }
             }
         }
+        // Batch fully drained: hand the empty container back to the pool.
+        self.feeder.recycle_frames_vec(frames);
         Ok(completed)
     }
 

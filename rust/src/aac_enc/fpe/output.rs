@@ -411,13 +411,12 @@ impl FpeChannelOutput {
 /// Step 3a: the owned `assemble_channel_f` wrapper was removed; all
 /// callers use `assemble_channel_f_into` with pooled storage (identical values).
 
-/// Refill a `Vec<Vec<f64>>` lane in place (`clear` + `extend` per row,
-/// outer `resize_with` only on growth). Bit-identical values.
-fn refill_rows(dst: &mut Vec<Vec<f64>>, src: &[Vec<f64>]) {
-    if dst.len() < src.len() {
-        dst.resize_with(src.len(), Vec::new);
-    }
-    dst.truncate(src.len());
+/// Refill a `Vec<Vec<f64>>` lane in place (`clear` + `extend` per row).
+/// Step 3: the window count is preserved through `spare` instead of
+/// truncating (which dropped the inner allocations on every
+/// long↔short transition). Bit-identical values.
+fn refill_rows(dst: &mut Vec<Vec<f64>>, src: &[Vec<f64>], spare: &mut Vec<Vec<f64>>) {
+    psy::resize_windows(dst, spare, src.len());
     for (d, s) in dst.iter_mut().zip(src.iter()) {
         d.clear();
         d.extend_from_slice(s);
@@ -451,21 +450,29 @@ pub(super) fn assemble_channel_f_into(
     ms_f: &[Vec<f64>],
     min_snr_in: &[i32],
     out: &mut FpeChannelOutput,
+    spare_rows: &mut Vec<Vec<f64>>,
+    grouped_spare: &mut Option<FpeGroupedOutput>,
+    tld_spare: &mut Vec<f64>,
 ) {
     out.repr = FpeRepr { mdct_scale };
-    refill_rows(&mut out.energies, en_f);
-    refill_rows(&mut out.thresholds, thr_f);
-    refill_rows(&mut out.spread, spread_f);
-    refill_rows(&mut out.energy_ld, eld_true);
+    refill_rows(&mut out.energies, en_f, spare_rows);
+    refill_rows(&mut out.thresholds, thr_f, spare_rows);
+    refill_rows(&mut out.spread, spread_f, spare_rows);
+    refill_rows(&mut out.energy_ld, eld_true, spare_rows);
     out.nm1.clear();
     out.nm1.extend_from_slice(&preecho.prev_f()[..active]);
     out.m_nm1 = preecho.prev_scale();
     out.calc_pre_echo = i32::from(preecho.is_enabled());
     if short_ch {
         let (no_groups, lens) = grouping;
-        // Reuse the previous grouped value if present, else start empty
-        // (no alloc until the first `resize` inside the `_into` regroups).
-        let mut g = out.grouped.take().unwrap_or_default();
+        // Reuse the previous grouped value if present, else the stashed
+        // one from the last short run, else start empty (no alloc until
+        // the first `resize` inside the `_into` regroups).
+        let mut g = out
+            .grouped
+            .take()
+            .or_else(|| grouped_spare.take())
+            .unwrap_or_default();
         psy::group_short_channel_shape_only_into(
             spectrum,
             min_snr_in,
@@ -493,8 +500,11 @@ pub(super) fn assemble_channel_f_into(
         );
         out.max_sfb_per_group = g.max_sfb_per_group;
         out.grouped = Some(g);
-        // Short frames carry no per-channel `threshold_ld` (grouped only).
-        out.threshold_ld = None;
+        // Short frames carry no per-channel `threshold_ld` (grouped
+        // only); stash its allocation for the next long frame.
+        if let Some(v) = out.threshold_ld.take() {
+            *tld_spare = v;
+        }
     } else {
         // Long maxSfbPerGroup from top non-zero line (psy_main:1092-1101).
         // Step 3a: no `Vec<usize>` temp — index the `&[u16]` table directly.
@@ -516,9 +526,14 @@ pub(super) fn assemble_channel_f_into(
         // floor at min(5, active) (C: max(fixMin(5,active), found)).
         max_sfb = max_sfb.max(5.min(active));
         out.max_sfb_per_group = max_sfb;
-        // Long frames carry no `grouped` output.
-        out.grouped = None;
-        let tld = out.threshold_ld.get_or_insert_with(Vec::new);
+        // Long frames carry no `grouped` output; stash it for the next
+        // short frame instead of dropping its allocations.
+        if out.grouped.is_some() {
+            *grouped_spare = out.grouped.take();
+        }
+        let tld = out
+            .threshold_ld
+            .get_or_insert_with(|| std::mem::take(tld_spare));
         psy::grouped_ld_clamped_into(&thr[0], tld);
     }
     // Invariant guards stay active; they read the float lanes through the same
@@ -815,6 +830,9 @@ pub(super) fn assemble_channel(
     // Step 3a: exercise the pooled production path (`assemble_channel_f_into`)
     // so the suites pin the same code the encoder runs.
     let mut out = FpeChannelOutput::default();
+    let mut spare_rows = Vec::new();
+    let mut grouped_spare = None;
+    let mut tld_spare = Vec::new();
     assemble_channel_f_into(
         preecho,
         thr,
@@ -831,6 +849,9 @@ pub(super) fn assemble_channel(
         &ms_f,
         min_snr_in,
         &mut out,
+        &mut spare_rows,
+        &mut grouped_spare,
+        &mut tld_spare,
     );
     out.to_stored()
 }
