@@ -195,6 +195,37 @@ pub fn form_factor_f64(
     out
 }
 
+/// Step 3a in-place variant of [`form_factor_f64`]: fills `out` via
+/// `clear` + `resize` + the identical accumulation loop, so the per-frame
+/// `vec![0.0; sfb_cnt]` allocation disappears. Bit-identical by construction
+/// (same reads, same writes, same order).
+pub fn form_factor_f64_into(
+    spectrum: &[f64],
+    offsets: &[i32],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    out: &mut Vec<f64>,
+) {
+    debug_assert!(sfb_per_group > 0 && max_sfb_per_group <= sfb_per_group);
+    debug_assert!(offsets.len() > sfb_cnt);
+    out.clear();
+    out.resize(sfb_cnt, 0.0f64);
+    let mut grp = 0;
+    while grp < sfb_cnt {
+        for sfb in 0..max_sfb_per_group {
+            let start = offsets[grp + sfb] as usize;
+            let stop = offsets[grp + sfb + 1] as usize;
+            let acc: f64 = spectrum[start..stop].iter().map(|x| x.abs().sqrt()).sum();
+            out[grp + sfb] = ld_f(acc / FORM_FAC_DIV);
+        }
+        for sfb in max_sfb_per_group..sfb_per_group {
+            out[grp + sfb] = LD_SENTINEL_F;
+        }
+        grp += sfb_per_group;
+    }
+}
+
 /// `FDKaacEnc_prepareSfbPe` in the float lane. Returns **plain line counts**,
 /// not lanes — see the module docs on the three non-Q31 domains.
 ///

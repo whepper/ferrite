@@ -332,6 +332,38 @@ pub fn form_factor(
     out
 }
 
+/// Step 3a in-place variant of [`form_factor`]: fills `out` via `clear` +
+/// `resize` + the identical accumulation loop. Bit-identical.
+pub fn form_factor_into(
+    spectrum_q31: &[i32],
+    offsets: &[i32],
+    sfb_cnt: usize,
+    sfb_per_group: usize,
+    max_sfb_per_group: usize,
+    out: &mut Vec<i32>,
+) {
+    debug_assert!(sfb_per_group > 0 && max_sfb_per_group <= sfb_per_group);
+    debug_assert!(offsets.len() > sfb_cnt);
+    out.clear();
+    out.resize(sfb_cnt, 0i32);
+    let mut grp = 0;
+    while grp < sfb_cnt {
+        for sfb in 0..max_sfb_per_group {
+            let mut acc: i32 = 0;
+            let start = offsets[grp + sfb] as usize;
+            let stop = offsets[grp + sfb + 1] as usize;
+            for &q in &spectrum_q31[start..stop] {
+                acc = acc.wrapping_add(sqrt_fixp(q.wrapping_abs()) >> FORM_FAC_SHIFT);
+            }
+            out[grp + sfb] = calc_ld_data(acc);
+        }
+        for sfb in max_sfb_per_group..sfb_per_group {
+            out[grp + sfb] = LD_NEG_ONE_Q31;
+        }
+        grp += sfb_per_group;
+    }
+}
+
 /// `FDKaacEnc_prepareSfbPe` (`line_pe.cpp:116-150`): estimated relevant
 /// line count per band from energy/threshold/form-factor Ld vectors.
 /// Bands at/below threshold read 0; the estimate clamps to the band width

@@ -80,9 +80,11 @@ use super::intensity::intensity_stereo;
 use super::pcm::PcmFeeder;
 #[cfg(test)]
 use super::pe::PeChannelData;
-use super::pe::{form_factor, pe_calculation, AtsElement, PeChannelInput, PeResult};
+use super::pe::{form_factor, form_factor_into, pe_calculation, AtsElement, PeChannelInput, PeResult};
 use super::ld_float::q31_of_ld_f;
-use super::pe_f64::{form_factor_f64, pe_calculation_f64, PeChannelInputF64, PeResultF64};
+use super::pe_f64::{
+    form_factor_f64_into, pe_calculation_f64, PeChannelInputF64, PeResultF64,
+};
 use super::psy::{
     process_pair_reuse, ChannelInput, ChannelOutput, MsOutput, PsyChannel, PsyScratch, PsyTables,
 };
@@ -1385,6 +1387,11 @@ struct PeLaneScratch {
     spread: [Vec<f64>; MAX_CHANNELS],
     /// S2 minimum-SNR seed lane.
     minsnr: [Vec<f64>; MAX_CHANNELS],
+    /// Step 3a: pooled form-factor lane (`form_factor_f64` output, `cnt`
+    /// entries per channel). Filled in place via `form_factor_f64_into`, so
+    /// the per-frame `Vec<Vec<f64>>` + inner `Vec<f64>` allocations disappear.
+    /// Values are frame-local (fully overwritten before every S1/S2 read).
+    ff: [Vec<f64>; MAX_CHANNELS],
     /// Q31 compatibility view of the float S1 result, refilled in place. Held
     /// here rather than rebuilt so the seam keeps the Phase 2 per-frame
     /// allocation ceiling; see [`refill_pe_mirror`].
@@ -1527,6 +1534,47 @@ struct FrameScratch {
     s4_spec: [Vec<i32>; 2],
     /// P2.5a-4b native-`f64` S1/S2 lane storage (FPE arm only).
     pe_lane: PeLaneScratch,
+    /// Step 3a: pooled `LiveChannel`s, one slot per channel. Taken in
+    /// `frontend`, refilled in place (`clear` + `extend` / `resize` + `fill`),
+    /// returned via [`FrameScratch::recycle_live`] at the end of `step_frame`.
+    /// Every `Vec` field plus all scalars are fully overwritten in `frontend`
+    /// before any downstream read, so recycling cannot carry data across
+    /// frames. `TnsChannel` is overwritten via `clone()` (fixed-size arrays,
+    /// no heap).
+    live_pool: [Option<LiveChannel>; MAX_CHANNELS],
+    /// Step 3a: pooled grouped-MS vectors, one slot per channel. Filled in
+    /// `frontend` via `take_grouped_ms_into`, moved into
+    /// `FrontendOut::ms_grouped_*`, recycled at the end of `step_frame`.
+    ms_grouped_e: [Vec<i32>; MAX_CHANNELS],
+    ms_grouped_ld: [Vec<i32>; MAX_CHANNELS],
+}
+
+impl FrameScratch {
+    /// Take a pooled `LiveChannel` for `ch`, or a fresh empty one on the first
+    /// frame. The caller fully refills it before use.
+    fn take_live(&mut self, ch: usize) -> LiveChannel {
+        self.live_pool[ch].take().unwrap_or_else(|| LiveChannel {
+            spec_q31: Vec::new(),
+            e_stored: Vec::new(),
+            t_stored: Vec::new(),
+            spread: Vec::new(),
+            e_ld: Vec::new(),
+            t_ld: Vec::new(),
+            ff: Vec::new(),
+            offsets: Vec::new(),
+            cnt: 0,
+            per: 0,
+            short: false,
+            mdct_scale: 0,
+            tns: TnsChannel::new(),
+        })
+    }
+
+    /// Return a consumed `LiveChannel` to the pool. Capacities are retained;
+    /// contents are fully overwritten on the next `take_live` + refill.
+    fn recycle_live(&mut self, ch: usize, live: LiveChannel) {
+        self.live_pool[ch] = Some(live);
+    }
 }
 
 /// Test-only streaming encoder: owns all cross-frame state.
@@ -1871,6 +1919,31 @@ impl PsyOut {
         }
     }
 
+    /// Step 3a in-place variant of [`PsyOut::long_lane`]: fills `out` via
+    /// `clear` + `extend`, so the per-lane `Vec` allocation disappears.
+    /// Bit-identical (same per-element seam or copy).
+    fn long_lane_into(&self, lane: Lane, cnt: usize, out: &mut Vec<i32>) {
+        out.clear();
+        match self {
+            PsyOut::Q31(o) => {
+                let rows = match lane {
+                    Lane::Energy => &o.energies,
+                    Lane::Threshold => &o.thresholds,
+                    Lane::Spread => &o.spread,
+                };
+                out.extend_from_slice(&rows[0][..cnt]);
+            }
+            PsyOut::Fpe(o) => {
+                let rows = match lane {
+                    Lane::Energy => &o.energies,
+                    Lane::Threshold => &o.thresholds,
+                    Lane::Spread => &o.spread,
+                };
+                out.extend(rows[0][..cnt].iter().map(|&v| fpe::stored_from_fraction(v)));
+            }
+        }
+    }
+
     /// Long-block energy Ld, Q31 stored form (`psy_main.cpp:1124-1128`).
     fn long_energy_ld_q31(&self, channel: usize, cnt: usize) -> Result<Vec<i32>, String> {
         let rows = match self {
@@ -1884,6 +1957,28 @@ impl PsyOut {
             ));
         }
         Ok(q31_of_ld_vec(&rows[0]))
+    }
+
+    /// Step 3a in-place variant of [`PsyOut::long_energy_ld_q31`].
+    fn long_energy_ld_q31_into(
+        &self,
+        channel: usize,
+        cnt: usize,
+        out: &mut Vec<i32>,
+    ) -> Result<(), String> {
+        let rows = match self {
+            PsyOut::Q31(o) => &o.energy_ld,
+            PsyOut::Fpe(o) => &o.energy_ld,
+        };
+        if rows[0].len() != cnt {
+            return Err(format!(
+                "ch{channel} energy_ld len {} != cnt {cnt}",
+                rows[0].len()
+            ));
+        }
+        out.clear();
+        out.extend(rows[0].iter().map(|&v| q31_of_ld(v)));
+        Ok(())
     }
 
     /// Short-block grouped lanes, regrouped into the driver's flat layout.
@@ -1916,6 +2011,65 @@ impl PsyOut {
                     &g.offsets,
                     &g.spectrum,
                 )
+            }
+        }
+    }
+
+    /// Step 3a in-place variant of [`PsyOut::short_lanes`]: fills `off`, `e`,
+    /// `t`, `s` via `clear` + push (same regroup math, same order) and returns
+    /// the grouped spectrum slice borrowed from the psy output (no
+    /// `spectrum.to_vec()` copy). The caller computes `spec_q31` directly
+    /// from the returned slice via `map_spectrum_to_q31_into`.
+    fn short_lanes_into<'a>(
+        &'a self,
+        no_groups: usize,
+        per: usize,
+        off: &mut Vec<i32>,
+        e: &mut Vec<i32>,
+        t: &mut Vec<i32>,
+        s: &mut Vec<i32>,
+    ) -> &'a [f64] {
+        off.clear();
+        e.clear();
+        t.clear();
+        s.clear();
+        let cnt = no_groups * per;
+        off.reserve(cnt + 1);
+        e.reserve(cnt);
+        t.reserve(cnt);
+        s.reserve(cnt);
+        match self {
+            PsyOut::Q31(o) => {
+                let g = o.grouped.as_ref().expect("short grouped output");
+                let e_stride = g.energies.len() / no_groups;
+                let o_stride = (g.offsets.len() - 1) / no_groups;
+                for grp in 0..no_groups {
+                    for b in 0..per {
+                        let i = grp * e_stride + b;
+                        e.push(g.energies[i]);
+                        t.push(g.thresholds[i]);
+                        s.push(g.spread[i]);
+                        off.push(g.offsets[grp * o_stride + b]);
+                    }
+                }
+                off.push(g.offsets[(no_groups - 1) * o_stride + per]);
+                &g.spectrum
+            }
+            PsyOut::Fpe(o) => {
+                let g = o.grouped.as_ref().expect("short grouped output");
+                let e_stride = g.energies.len() / no_groups;
+                let o_stride = (g.offsets.len() - 1) / no_groups;
+                for grp in 0..no_groups {
+                    for b in 0..per {
+                        let i = grp * e_stride + b;
+                        e.push(fpe::stored_from_fraction(g.energies[i]));
+                        t.push(fpe::stored_from_fraction(g.thresholds[i]));
+                        s.push(fpe::stored_from_fraction(g.spread[i]));
+                        off.push(g.offsets[grp * o_stride + b]);
+                    }
+                }
+                off.push(g.offsets[(no_groups - 1) * o_stride + per]);
+                &g.spectrum
             }
         }
     }
@@ -2005,6 +2159,58 @@ impl PsyOut {
                     ms_energies,
                     ms_ld,
                 )
+            }
+        }
+    }
+
+    /// Step 3a in-place variant of [`PsyOut::take_grouped_ms`]: borrows the
+    /// grouped output and fills caller-owned `energies`/`ld` via `clear` +
+    /// `extend` (Q31: verbatim copy; FPE: §7 seam per element). Returns `Ok(None)`
+    /// on long frames (no grouped output), `Ok(Some(()))` on short frames after
+    /// the span check. Bit-identical values; no per-frame allocation after the
+    /// first growth. The consuming `take_grouped_ms` (move semantics) is
+    /// retained for any non-pooled caller.
+    fn take_grouped_ms_into(
+        &self,
+        channel: usize,
+        cnt: usize,
+        energies: &mut Vec<i32>,
+        ld: &mut Vec<i32>,
+    ) -> Result<Option<()>, String> {
+        match self {
+            PsyOut::Q31(o) => {
+                let Some(g) = o.grouped.as_ref() else {
+                    return Ok(None);
+                };
+                if g.ms_energies.len() != cnt || g.ms_ld.len() != cnt {
+                    return Err(format!(
+                        "ch{channel} grouped MS span e={} ld={} != cnt {cnt}",
+                        g.ms_energies.len(),
+                        g.ms_ld.len()
+                    ));
+                }
+                energies.clear();
+                energies.extend_from_slice(&g.ms_energies);
+                ld.clear();
+                ld.extend_from_slice(&g.ms_ld);
+                Ok(Some(()))
+            }
+            PsyOut::Fpe(o) => {
+                let Some(g) = o.grouped.as_ref() else {
+                    return Ok(None);
+                };
+                if g.ms_energies.len() != cnt || g.ms_ld.len() != cnt {
+                    return Err(format!(
+                        "ch{channel} grouped MS span e={} ld={} != cnt {cnt}",
+                        g.ms_energies.len(),
+                        g.ms_ld.len()
+                    ));
+                }
+                energies.clear();
+                energies.extend(g.ms_energies.iter().map(|&v| fpe::stored_from_fraction(v)));
+                ld.clear();
+                ld.extend(g.ms_ld.iter().map(|&v| fpe::stored_from_fraction(v)));
+                Ok(Some(()))
             }
         }
     }
@@ -2187,7 +2393,16 @@ impl StreamEncoder {
         let outs_slots = [&out_l, out_r.as_ref().unwrap_or(&out_l)];
         let outs = &outs_slots[..self.channels];
 
-        // --- Live Q31 working sets ---
+        // --- Live Q31 working sets (Step 3a pooled) ---
+        //
+        // Pooled `LiveChannel`s are taken from `FrameScratch::live_pool`,
+        // refilled in place (`clear` + `extend`, `resize`, `_into` seams), and
+        // pushed into `live`. The outer `Vec` (capacity = channels) still
+        // allocates once per frame; all eight inner `Vec`s reuse capacity
+        // after the first growth. Every field is fully overwritten before any
+        // downstream read, so recycling (at the end of `step_frame`) is
+        // output-neutral. `ff` starts empty here and is filled in S1
+        // (`clear`+`extend` on FPE, `form_factor_into` on Q31).
         let mut live: Vec<LiveChannel> = Vec::with_capacity(self.channels);
         for (ch, out) in outs.iter().enumerate() {
             let short = seqs[ch] == WindowSequence::Short;
@@ -2196,70 +2411,83 @@ impl StreamEncoder {
             } else {
                 (self.long_ac, self.long_ac)
             };
-            let (offsets, e_stored, t_stored, spread, spec_f64): (
-                Vec<i32>,
-                Vec<i32>,
-                Vec<i32>,
-                Vec<i32>,
-                Vec<f64>,
-            ) = if short {
-                out.short_lanes(groupings[ch].0 as usize, per)
+            let mut lc = self.scratch.take_live(ch);
+            if short {
+                let grouped_spectrum = out.short_lanes_into(
+                    groupings[ch].0 as usize,
+                    per,
+                    &mut lc.offsets,
+                    &mut lc.e_stored,
+                    &mut lc.t_stored,
+                    &mut lc.spread,
+                );
+                // No `spec_f64` temp: map directly from the grouped spectrum.
+                energy::map_spectrum_to_q31_into(
+                    grouped_spectrum,
+                    out.mdct_scale(),
+                    &mut lc.spec_q31,
+                );
             } else {
-                let off: Vec<i32> = self.tables.long_cfg.offsets()[..cnt + 1]
-                    .iter()
-                    .map(|&v| v as i32)
-                    .collect();
-                (
-                    off,
-                    out.long_lane(Lane::Energy, cnt),
-                    out.long_lane(Lane::Threshold, cnt),
-                    out.long_lane(Lane::Spread, cnt),
-                    specs[ch].to_vec(),
-                )
-            };
-            if offsets.len() != cnt + 1 || e_stored.len() != cnt {
+                {
+                    let src = &self.tables.long_cfg.offsets()[..cnt + 1];
+                    lc.offsets.clear();
+                    lc.offsets.extend(src.iter().map(|&v| v as i32));
+                }
+                out.long_lane_into(Lane::Energy, cnt, &mut lc.e_stored);
+                out.long_lane_into(Lane::Threshold, cnt, &mut lc.t_stored);
+                out.long_lane_into(Lane::Spread, cnt, &mut lc.spread);
+                // No `spec_f64` temp: `specs[ch]` is already `[f64; 1024]`.
+                energy::map_spectrum_to_q31_into(
+                    &specs[ch],
+                    out.mdct_scale(),
+                    &mut lc.spec_q31,
+                );
+            }
+            if lc.offsets.len() != cnt + 1 || lc.e_stored.len() != cnt {
                 return Err(format!(
                     "ch{ch} geometry len mismatch off={} e={} cnt={cnt}",
-                    offsets.len(),
-                    e_stored.len()
+                    lc.offsets.len(),
+                    lc.e_stored.len()
                 ));
             }
-            let spec_q31 = energy::map_spectrum_to_q31(&spec_f64, out.mdct_scale());
-            if spec_q31.len() != 1024 {
-                return Err(format!("ch{ch} spec len {}", spec_q31.len()));
+            if lc.spec_q31.len() != 1024 {
+                return Err(format!("ch{ch} spec len {}", lc.spec_q31.len()));
             }
             // Energy Ld source differs by block type (C rescale mechanics):
             // long frames carry the unshifted-accumulation Ld (float lane,
             // Q31-converted); short frames take Ld of the grouped shifted
             // sums (exact fLog2, mirrors `groupedELd`).
-            let e_ld = if short {
-                ld_of(&e_stored)
+            //
+            // Step 3a in-place: same per-element laws (`calc_ld_data`,
+            // `q31_of_ld`), no `Vec` return.
+            if short {
+                lc.e_ld.clear();
+                lc.e_ld.extend(lc.e_stored.iter().map(|&v| calc_ld_data(v)));
             } else {
-                out.long_energy_ld_q31(ch, cnt)?
-            };
+                out.long_energy_ld_q31_into(ch, cnt, &mut lc.e_ld)?;
+            }
             // Threshold Ld carries the C floor (`psy_main.cpp:1071-1075`
             // short, `:1124-1128` long): `fixMax(LdDataVector, -0.515625)`.
-            let t_ld = threshold_ld_of(&t_stored);
-            live.push(LiveChannel {
-                spec_q31,
-                e_stored,
-                t_stored,
-                spread,
-                e_ld,
-                t_ld,
-                ff: Vec::new(),
-                offsets,
-                cnt,
-                per,
-                short,
-                mdct_scale: out.mdct_scale(),
-                tns: self.psy_tns_info(ch).clone(),
-            });
+            {
+                lc.t_ld.clear();
+                lc.t_ld.extend(
+                    lc.t_stored
+                        .iter()
+                        .map(|&v| calc_ld_data(v).max(THRESHOLD_LD_FLOOR_Q31)),
+                );
+            }
+            lc.ff.clear();
+            lc.cnt = cnt;
+            lc.per = per;
+            lc.short = short;
+            lc.mdct_scale = out.mdct_scale();
+            lc.tns = self.psy_tns_info(ch).clone();
             // P2.5a-2: refill the continuous float lane in place. Nothing reads
             // it yet, so this cannot move either engine's output; it exists to
             // prove the plumbing and the zero-allocation discipline before
             // P2.5a-3/P2.5a-4 convert the consuming stages.
             out.float_lane_into(&mut self.fpe_lane, ch, cnt, short);
+            live.push(lc);
         }
         // Common maxSfbPerGroup from psy outputs (exact C rule,
         // common-window max for stereo).
@@ -2270,16 +2498,56 @@ impl StreamEncoder {
         } else {
             out_l.max_sfb_per_group()
         };
-        // --- Canonical grouped MS vectors (short blocks) ---
+        // --- Canonical grouped MS vectors, pooled (Step 3a) ---
         // The pre-grouping `MsOutput` Ld lane is stale by C design on short
         // frames; the fresh values are the model's `GroupedOutput` vectors.
-        // Move them out here so the MS decision borrows exactly what the
-        // psychoacoustic model produced (no re-regroup, no `CalcLdData`).
-        let ms_grouped_l = out_l.take_grouped_ms(0, live[0].cnt)?;
-        let ms_grouped_r = match out_r {
-            Some(o) => o.take_grouped_ms(1, live[1].cnt)?,
+        // `take_grouped_ms_into` borrows the psy output and fills the pooled
+        // `ms_grouped_*` buffers (`clear` + `extend`, no alloc steady-state);
+        // the filled buffers are moved into `GroupedMs` (pool left empty until
+        // recycled at the end of `step_frame`). Long frames carry `None`.
+        // Bit-identical values (same seam / copy as `take_grouped_ms`).
+        let ms_grouped_l = match out_l.take_grouped_ms_into(
+            0,
+            live[0].cnt,
+            &mut self.scratch.ms_grouped_e[0],
+            &mut self.scratch.ms_grouped_ld[0],
+        )? {
+            Some(()) => Some(GroupedMs {
+                energies: std::mem::take(&mut self.scratch.ms_grouped_e[0]),
+                ld: std::mem::take(&mut self.scratch.ms_grouped_ld[0]),
+            }),
             None => None,
         };
+        let ms_grouped_r = match &out_r {
+            Some(o) => match o.take_grouped_ms_into(
+                1,
+                live[1].cnt,
+                &mut self.scratch.ms_grouped_e[1],
+                &mut self.scratch.ms_grouped_ld[1],
+            )? {
+                Some(()) => Some(GroupedMs {
+                    energies: std::mem::take(&mut self.scratch.ms_grouped_e[1]),
+                    ld: std::mem::take(&mut self.scratch.ms_grouped_ld[1]),
+                }),
+                None => None,
+            },
+            None => None,
+        };
+        // Step 3a: recycle pooled FPE channel outputs now that `live`,
+        // `float_lane`, `max_common` and the grouped-MS copies above have all
+        // been derived from them. Q31 outputs are dropped as before (Q31 psy
+        // layer not pooled in Step 3a). This returns the four per-window float
+        // lanes + grouped buffers to `FpeScratch::out_pool` for the next frame.
+        match out_l {
+            PsyOut::Fpe(o) => self.fpe_ws.recycle_out(0, o),
+            PsyOut::Q31(_) => {}
+        }
+        if let Some(o) = out_r {
+            match o {
+                PsyOut::Fpe(o) => self.fpe_ws.recycle_out(1, o),
+                PsyOut::Q31(_) => {}
+            }
+        }
         Ok(FrontendOut {
             seqs,
             groupings,
@@ -2326,8 +2594,8 @@ impl StreamEncoder {
             ms,
             mut live,
             max_common,
-            ms_grouped_l,
-            ms_grouped_r,
+            mut ms_grouped_l,
+            mut ms_grouped_r,
         } = fe;
 
         let cnt = live[0].cnt;
@@ -2494,23 +2762,47 @@ impl StreamEncoder {
         // P2.5a-4b: on the FPE arm form factor, PE and S2 run natively in `f64`
         // and feed each other directly, so the chain never round-trips through
         // Q31 between stages. The Q31 arm keeps its own calls verbatim.
+        //
+        // Step 3a: pooled form-factor lane — `form_factor_f64_into` fills
+        // `pe_lane.ff[ch]` in place, so the per-frame `Vec<Vec<f64>>` outer
+        // plus per-channel `Vec<f64>` allocations disappear. Values are
+        // bit-identical (same loop, same order); `c.ff` is still refilled from
+        // the pooled lane for the Q31 compatibility view.
         let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
-        let mut ff_lane: Option<Vec<Vec<f64>>> = None;
         if fpe_s1s2 {
-            let mut per_ch: Vec<Vec<f64>> = Vec::with_capacity(self.channels);
             for (ch, c) in live.iter_mut().enumerate() {
-                let spec = &mut self.scratch.pe_lane.spec[ch];
-                spec.clear();
-                spec.extend(c.spec_q31.iter().map(|&q| lane_of_q31(q)));
-                let ff = form_factor_f64(spec.as_slice(), &c.offsets, c.cnt, c.per, max_common);
-                c.ff.clear();
-                c.ff.extend(ff.iter().map(|&v| q31_of_ld_f(v)));
-                per_ch.push(ff);
+                {
+                    let spec = &mut self.scratch.pe_lane.spec[ch];
+                    spec.clear();
+                    spec.extend(c.spec_q31.iter().map(|&q| lane_of_q31(q)));
+                }
+                {
+                    let spec_slice = self.scratch.pe_lane.spec[ch].as_slice();
+                    let ff_buf = &mut self.scratch.pe_lane.ff[ch];
+                    form_factor_f64_into(
+                        spec_slice,
+                        &c.offsets,
+                        c.cnt,
+                        c.per,
+                        max_common,
+                        ff_buf,
+                    );
+                }
+                {
+                    let ff_slice = self.scratch.pe_lane.ff[ch].as_slice();
+                    c.ff.clear();
+                    c.ff.extend(ff_slice.iter().map(|&v| q31_of_ld_f(v)));
+                }
             }
-            ff_lane = Some(per_ch);
         } else {
+            // Step 3a: in-place Q31 form factor into the pooled `LiveChannel.ff`
+            // (`clear` + `resize` reuse; same loop, bit-identical).
             for c in live.iter_mut() {
-                c.ff = form_factor(&c.spec_q31, &c.offsets, c.cnt, c.per, max_common);
+                let cnt = c.cnt;
+                let per = c.per;
+                // Disjoint field borrows: inputs immutably, output mutably.
+                let (spec_q31, offsets) = (&c.spec_q31 as &[i32], &c.offsets as &[i32]);
+                form_factor_into(spec_q31, offsets, cnt, per, max_common, &mut c.ff);
             }
         }
         self.scratch.ms_mask.clear();
@@ -2518,23 +2810,30 @@ impl StreamEncoder {
             assert_eq!(mask_vec.len(), live[0].cnt, "mask spans channel bands");
             self.scratch.ms_mask.extend_from_slice(&mask_vec);
         }
-        let pe_inputs: Vec<PeChannelInput> = live
-            .iter()
-            .enumerate()
-            .map(|(ch, c)| PeChannelInput {
-                energy_ld: &c.e_ld,
-                threshold_ld: &c.t_ld,
-                energy_linear: &c.e_stored,
-                form_factor_ld: &c.ff,
-                offsets: &c.offsets,
-                sfb_cnt: c.cnt,
-                sfb_per_group: c.per,
-                max_sfb_per_group: max_common,
-                is_book: &self.scratch.books[ch],
-                is_scale: &self.scratch.scales[ch],
-                short_block: c.short,
-            })
-            .collect();
+        // Step 3a: the Q31 S1 input view is unused on the FPE arm (the float
+        // chain feeds itself; `pe_calculation(&pe_inputs…)` runs only on Q31,
+        // and no test snapshot reads `pe_inputs`). `Vec::new()` allocates
+        // nothing, so the FPE production frame skips 1 allocation here.
+        let pe_inputs: Vec<PeChannelInput> = if fpe_s1s2 && !cfg!(test) {
+            Vec::new()
+        } else {
+            live.iter()
+                .enumerate()
+                .map(|(ch, c)| PeChannelInput {
+                    energy_ld: &c.e_ld,
+                    threshold_ld: &c.t_ld,
+                    energy_linear: &c.e_stored,
+                    form_factor_ld: &c.ff,
+                    offsets: &c.offsets,
+                    sfb_cnt: c.cnt,
+                    sfb_per_group: c.per,
+                    max_sfb_per_group: max_common,
+                    is_book: &self.scratch.books[ch],
+                    is_scale: &self.scratch.scales[ch],
+                    short_block: c.short,
+                })
+                .collect()
+        };
         // Test-only causality capture: pre-PE ATS state must be read
         // before the mutating call below.
         #[cfg(test)]
@@ -2563,7 +2862,8 @@ impl StreamEncoder {
                 s.e_lin[ch].clear();
                 s.e_lin[ch].extend(c.e_stored.iter().map(|&q| lane_of_q31(q)));
             }
-            let ff_ref = ff_lane.as_ref().expect("fpe form factor lane");
+            // Step 3a: form-factor lane lives in the pooled scratch
+            // (`pe_lane.ff`), not in a per-frame `Vec<Vec<f64>>`.
             let finputs: Vec<PeChannelInputF64<'_>> = (0..self.channels)
                 .map(|ch| {
                     let c = &live[ch];
@@ -2571,7 +2871,7 @@ impl StreamEncoder {
                         energy_ld: &self.scratch.pe_lane.e_ld[ch],
                         threshold_ld: &self.scratch.pe_lane.t_ld[ch],
                         energy_linear: &self.scratch.pe_lane.e_lin[ch],
-                        form_factor_ld: &ff_ref[ch],
+                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
                         offsets: &c.offsets,
                         sfb_cnt: c.cnt,
                         sfb_per_group: c.per,
@@ -2658,7 +2958,17 @@ impl StreamEncoder {
             weighted: pe.weighted_energy_ld.clone(),
             thresholds: pe.threshold_ld.clone(),
             enfac: pe.enfac_ld.clone(),
-            ff_f: ff_lane.clone(),
+            // Step 3a (test-only clone): pooled `pe_lane.ff` holds the same
+            // values the removed per-frame `ff_lane` carried.
+            ff_f: if fpe_s1s2 {
+                Some(
+                    (0..self.channels)
+                        .map(|ch| self.scratch.pe_lane.ff[ch].clone())
+                        .collect(),
+                )
+            } else {
+                None
+            },
             ats_pre,
         });
         let s1static = if self.channels == 2 {
@@ -2718,28 +3028,35 @@ impl StreamEncoder {
                 }
             }
         }
-        let s2_inputs: Vec<S2ChannelInput> = live
-            .iter()
-            .enumerate()
-            .map(|(ch, c)| S2ChannelInput {
-                energy_lin: &c.e_stored,
-                energy_ld: &c.e_ld,
-                weighted_energy_ld: &pe.weighted_energy_ld[ch],
-                threshold_ld: &pe.threshold_ld[ch],
-                form_factor_ld: &c.ff,
-                enfac_ld: &pe.enfac_ld[ch],
-                min_snr_ld: &self.scratch.minsnrs[ch],
-                spread: &c.spread,
-                geo: SfbGeometry {
-                    offsets: &c.offsets,
-                    group_len: &self.scratch.group_lens[ch],
-                    sfb_cnt: c.cnt,
-                    sfb_per_group: c.per,
-                    max_sfb_per_group: max_common,
-                    seq: seqs[ch] as u8,
-                },
-            })
-            .collect();
+        // Step 3a: the Q31 S2 input view is unused on the FPE production arm
+        // (`adapt_thresholds_vbr(&s2_inputs…)` runs only on Q31). The test-only
+        // S2 causality snapshot below reads `s2_inputs`, so test builds still
+        // materialize it; `Vec::new()` in FPE production allocates nothing.
+        let s2_inputs: Vec<S2ChannelInput> = if fpe_s1s2 && !cfg!(test) {
+            Vec::new()
+        } else {
+            live.iter()
+                .enumerate()
+                .map(|(ch, c)| S2ChannelInput {
+                    energy_lin: &c.e_stored,
+                    energy_ld: &c.e_ld,
+                    weighted_energy_ld: &pe.weighted_energy_ld[ch],
+                    threshold_ld: &pe.threshold_ld[ch],
+                    form_factor_ld: &c.ff,
+                    enfac_ld: &pe.enfac_ld[ch],
+                    min_snr_ld: &self.scratch.minsnrs[ch],
+                    spread: &c.spread,
+                    geo: SfbGeometry {
+                        offsets: &c.offsets,
+                        group_len: &self.scratch.group_lens[ch],
+                        sfb_cnt: c.cnt,
+                        sfb_per_group: c.per,
+                        max_sfb_per_group: max_common,
+                        seq: seqs[ch] as u8,
+                    },
+                })
+                .collect()
+        };
         let ms_opt = if self.channels == 2 {
             Some(self.scratch.ms_mask.as_slice())
         } else {
@@ -2758,9 +3075,10 @@ impl StreamEncoder {
         super::threshold_vbr::ah_probe::clear();
         // P2.5b: on the FPE arm S4/SCF consumes the float S2 and S1 lanes
         // directly, so the S2->S4 edge no longer round-trips through Q31.
+        //
+        // Step 3a: form-factor lane lives in the pooled scratch (see S1).
         let mut s2_f: Option<AdaptResultF64> = None;
         if let Some(pf) = pe_f.as_ref() {
-            let ff_ref = ff_lane.as_ref().expect("fpe form factor lane");
             let finputs: Vec<S2ChannelInputF64<'_>> = (0..self.channels)
                 .map(|ch| {
                     let c = &live[ch];
@@ -2769,7 +3087,7 @@ impl StreamEncoder {
                         energy_ld: &self.scratch.pe_lane.e_ld[ch],
                         weighted_energy_ld: &pf.weighted_energy_ld[ch],
                         threshold_ld: &pf.threshold_ld[ch],
-                        form_factor_ld: &ff_ref[ch],
+                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
                         enfac_ld: &pf.enfac_ld[ch],
                         min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
                         spread: &self.scratch.pe_lane.spread[ch],
@@ -2857,7 +3175,12 @@ impl StreamEncoder {
             weighted_f: pe_f.as_ref().map(|p| p.weighted_energy_ld.clone()),
             threshold_f: pe_f.as_ref().map(|p| p.threshold_ld.clone()),
             enfac_f: pe_f.as_ref().map(|p| p.enfac_ld.clone()),
-            ff_f: ff_lane.clone(),
+            // Step 3a (test-only): pooled ff carries the removed `ff_lane` values.
+            ff_f: pe_f.as_ref().map(|_| {
+                (0..self.channels)
+                    .map(|ch| self.scratch.pe_lane.ff[ch].clone())
+                    .collect()
+            }),
             ats_post: self.ats.clone(),
             threshold_ld: s2.threshold_ld.clone(),
             threshold_pre_enfac: s2.threshold_pre_enfac.clone(),
@@ -2912,13 +3235,16 @@ impl StreamEncoder {
             // M5.19: the encoder-owned `ScfWorkspace` removes the
             // per-call scratch allocations; semantics are unchanged
             // (every field re-initialized per call, outputs still fresh).
-            let o = match (pe_f.as_ref(), s2_f.as_ref(), ff_lane.as_ref()) {
-                (Some(_), Some(s2f), Some(ffr)) => {
+            //
+            // Step 3a: pooled `pe_lane.ff` replaces the removed per-frame
+            // `ff_lane`; the Q31 arm is untouched.
+            let o = match (pe_f.as_ref(), s2_f.as_ref()) {
+                (Some(_), Some(s2f)) => {
                     let mut input = ScfChannelInput::<f64> {
                         spectrum: spec.as_mut_slice(),
                         energy_ld: &self.scratch.pe_lane.e_ld[ch],
                         threshold_ld: &s2f.threshold_ld[ch],
-                        form_factor_ld: &ffr[ch],
+                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
                         geo,
                     };
                     estimate_scale_factors_channel_reuse(
@@ -2950,7 +3276,10 @@ impl StreamEncoder {
                         .as_ref()
                         .map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
                     threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[ch].clone()),
-                    ff_f: ff_lane.as_ref().map(|f| f[ch].clone()),
+                    // Step 3a (test-only): pooled ff replaces `ff_lane`.
+                    ff_f: s2_f
+                        .as_ref()
+                        .map(|_| self.scratch.pe_lane.ff[ch].clone()),
                     offsets: c.offsets.clone(),
                     cnt: c.cnt,
                     per: c.per,
@@ -3374,6 +3703,19 @@ impl StreamEncoder {
             Err(e) => {
                 snap.notes.push(format!("raw block: {e:?}"));
                 snap.step_error = Some(StepError::Frame(e));
+                // Step 3a: return pooled LiveChannels + grouped-MS vectors even
+                // on the error path, so the pools are not drained.
+                for (ch, lc) in live.drain(..).enumerate() {
+                    self.scratch.recycle_live(ch, lc);
+                }
+                if let Some(g) = ms_grouped_l.take() {
+                    self.scratch.ms_grouped_e[0] = g.energies;
+                    self.scratch.ms_grouped_ld[0] = g.ld;
+                }
+                if let Some(g) = ms_grouped_r.take() {
+                    self.scratch.ms_grouped_e[1] = g.energies;
+                    self.scratch.ms_grouped_ld[1] = g.ld;
+                }
                 return (None, snap);
             }
         };
@@ -3382,10 +3724,35 @@ impl StreamEncoder {
             Err(e) => {
                 snap.notes.push(format!("adts: {e:?}"));
                 snap.step_error = Some(StepError::Frame(e));
+                // Step 3a: same recycle on the error path.
+                for (ch, lc) in live.drain(..).enumerate() {
+                    self.scratch.recycle_live(ch, lc);
+                }
+                if let Some(g) = ms_grouped_l.take() {
+                    self.scratch.ms_grouped_e[0] = g.energies;
+                    self.scratch.ms_grouped_ld[0] = g.ld;
+                }
+                if let Some(g) = ms_grouped_r.take() {
+                    self.scratch.ms_grouped_e[1] = g.energies;
+                    self.scratch.ms_grouped_ld[1] = g.ld;
+                }
                 return (None, snap);
             }
         };
         snap.adts_len = adts.len();
+        // Step 3a: recycle pooled LiveChannels + grouped-MS vectors; all fields
+        // are fully overwritten in `frontend` before any downstream read.
+        for (ch, lc) in live.drain(..).enumerate() {
+            self.scratch.recycle_live(ch, lc);
+        }
+        if let Some(g) = ms_grouped_l.take() {
+            self.scratch.ms_grouped_e[0] = g.energies;
+            self.scratch.ms_grouped_ld[0] = g.ld;
+        }
+        if let Some(g) = ms_grouped_r.take() {
+            self.scratch.ms_grouped_e[1] = g.energies;
+            self.scratch.ms_grouped_ld[1] = g.ld;
+        }
         (Some(adts), snap)
     }
 }

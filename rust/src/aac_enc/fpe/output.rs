@@ -405,12 +405,37 @@ impl FpeChannelOutput {
 /// `calc_ld_data` pair by the float-sum/log class (see the M7.2 suite's
 /// documented envelope).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn assemble_channel_f(
+/// Step 3a: the owned `assemble_channel_f` wrapper was removed; all
+/// callers use `assemble_channel_f_into` with pooled storage (identical values).
+
+/// Refill a `Vec<Vec<f64>>` lane in place (`clear` + `extend` per row,
+/// outer `resize_with` only on growth). Bit-identical values.
+fn refill_rows(dst: &mut Vec<Vec<f64>>, src: &[Vec<f64>]) {
+    if dst.len() < src.len() {
+        dst.resize_with(src.len(), Vec::new);
+    }
+    dst.truncate(src.len());
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        d.clear();
+        d.extend_from_slice(s);
+    }
+}
+
+/// Step 3a in-place variant of [`assemble_channel_f`]: fills `out` via the
+/// pooled buffers above instead of returning a fresh owned value.
+/// Bit-identical (same reads, same writes, same order; `guard_channel_output`
+/// unchanged).
+///
+/// The stored value lanes are unused (see `assemble_channel_f` note); only
+/// `thr` is read on the long path. `grouped`/`threshold_ld` are handled with
+/// take-and-refill so steady-state long runs and steady-state short runs each
+/// reuse after the first growth; only a long↔short transition reallocates the
+/// lane that appears/disappears (rare, amortized).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assemble_channel_f_into(
     preecho: &FpePreEchoState,
     thr: &[Vec<i32>],
-    en: &[Vec<i32>],
     eld_true: &[Vec<f64>],
-    spread: &[Vec<i32>],
     en_f: &[Vec<f64>],
     thr_f: &[Vec<f64>],
     spread_f: &[Vec<f64>],
@@ -420,80 +445,61 @@ pub(super) fn assemble_channel_f(
     active: usize,
     mdct_scale: i32,
     grouping: (u8, [u8; 4]),
-    ms: &[Vec<i32>],
     ms_f: &[Vec<f64>],
     min_snr_in: &[i32],
-) -> FpeChannelOutput {
-    // The float lanes are the continuous fraction-domain values handed in by
-    // the orchestration (`en_f` = `E_f`, `thr_f` / `spread_f` = the pre-
-    // `fraction_to_stored` thresholds and spread energies), so no boundary
-    // rounding happens here. The stored `i32` lanes stay available in P2.1
-    // because the short-block grouping still reuses the exact integer regroup
-    // (P2.3 replaces it with float grouping and drops the stored parameters).
-    // The pre-echo readout (`nm1`) is the single `05` §7 image of the
-    // persistent float holder's pre-clamp history, which is exactly the `nm1`
-    // lane Q31 exposes.
-    let mut out = FpeChannelOutput {
-        repr: FpeRepr { mdct_scale },
-        energies: en_f.to_vec(),
-        thresholds: thr_f.to_vec(),
-        spread: spread_f.to_vec(),
-        energy_ld: eld_true.to_vec(),
-        nm1: preecho.prev_f()[..active].to_vec(),
-        m_nm1: preecho.prev_scale(),
-        calc_pre_echo: i32::from(preecho.is_enabled()),
-        grouped: None,
-        threshold_ld: None,
-        max_sfb_per_group: 0,
-    };
+    out: &mut FpeChannelOutput,
+) {
+    out.repr = FpeRepr { mdct_scale };
+    refill_rows(&mut out.energies, en_f);
+    refill_rows(&mut out.thresholds, thr_f);
+    refill_rows(&mut out.spread, spread_f);
+    refill_rows(&mut out.energy_ld, eld_true);
+    out.nm1.clear();
+    out.nm1.extend_from_slice(&preecho.prev_f()[..active]);
+    out.m_nm1 = preecho.prev_scale();
+    out.calc_pre_echo = i32::from(preecho.is_enabled());
     if short_ch {
         let (no_groups, lens) = grouping;
-        // **P2.3:** every grouped *value* lane is the native-`f64` regroup of
-        // the continuous lane below; the shared integer helper is still called
-        // for the shape contract only (grouped offsets, `min_snr` map,
-        // regrouped spectrum, `maxSfbPerGroup`), and its value lanes are
-        // discarded. Summing the stored `i32` images instead — the pre-P2.3
-        // behaviour — accumulates each window's projection error, and on a
-        // frame whose exponent is coarse enough that a window rounds to zero
-        // the whole group lane collapses with it.
-        let (_ge, _gt, _gs, _gms_int, gminsnr, goff, max_sfb, gspec) = psy::group_short_channel(
+        // Reuse the previous grouped value if present, else start empty
+        // (no alloc until the first `resize` inside the `_into` regroups).
+        let mut g = out.grouped.take().unwrap_or_default();
+        psy::group_short_channel_shape_only_into(
             spectrum,
-            thr,
-            en,
-            ms,
-            spread,
             min_snr_in,
             conf,
             no_groups as usize,
             &lens,
+            &mut g.min_snr,
+            &mut g.offsets,
+            &mut g.max_sfb_per_group,
+            &mut g.spectrum,
         );
-        let ge = regroup_rows_f(en_f, conf, active, no_groups as usize, &lens);
-        let gt = regroup_rows_f(thr_f, conf, active, no_groups as usize, &lens);
-        let gs = regroup_rows_f(spread_f, conf, active, no_groups as usize, &lens);
-        let g_energy_ld = regroup_ld_f(&ge, false);
-        let g_threshold_ld = regroup_ld_f(&gt, true);
-        let (gms, gms_ld) = regroup_ms_f(ms_f, conf, active, no_groups as usize, &lens);
-        out.grouped = Some(FpeGroupedOutput {
-            energies: ge,
-            thresholds: gt,
-            spread: gs,
-            energy_ld: g_energy_ld,
-            threshold_ld: g_threshold_ld,
-            offsets: goff,
-            min_snr: gminsnr,
-            spectrum: gspec,
-            max_sfb_per_group: max_sfb,
-            ms_energies: gms,
-            ms_ld: gms_ld,
-        });
-        out.max_sfb_per_group = max_sfb;
+        regroup_rows_f_into(en_f, conf, active, no_groups as usize, &lens, &mut g.energies);
+        regroup_rows_f_into(thr_f, conf, active, no_groups as usize, &lens, &mut g.thresholds);
+        regroup_rows_f_into(spread_f, conf, active, no_groups as usize, &lens, &mut g.spread);
+        regroup_ld_f_into(&g.energies, false, &mut g.energy_ld);
+        regroup_ld_f_into(&g.thresholds, true, &mut g.threshold_ld);
+        regroup_ms_f_into(
+            ms_f,
+            conf,
+            active,
+            no_groups as usize,
+            &lens,
+            &mut g.ms_energies,
+            &mut g.ms_ld,
+        );
+        out.max_sfb_per_group = g.max_sfb_per_group;
+        out.grouped = Some(g);
+        // Short frames carry no per-channel `threshold_ld` (grouped only).
+        out.threshold_ld = None;
     } else {
         // Long maxSfbPerGroup from top non-zero line (psy_main:1092-1101).
-        let offsets: Vec<usize> = conf.offsets().iter().map(|&o| o as usize).collect();
+        // Step 3a: no `Vec<usize>` temp — index the `&[u16]` table directly.
+        let offs = conf.offsets();
         let mut max_sfb = 0usize;
         for sfb in (0..active).rev() {
             let mut found = false;
-            for line in (offsets[sfb]..offsets[sfb + 1]).rev() {
+            for line in (offs[sfb] as usize..offs[sfb + 1] as usize).rev() {
                 if spectrum[line] != 0.0 {
                     found = true;
                     break;
@@ -507,15 +513,15 @@ pub(super) fn assemble_channel_f(
         // floor at min(5, active) (C: max(fixMin(5,active), found)).
         max_sfb = max_sfb.max(5.min(active));
         out.max_sfb_per_group = max_sfb;
-        out.threshold_ld = Some(psy::grouped_ld_clamped(&thr[0]));
+        // Long frames carry no `grouped` output.
+        out.grouped = None;
+        let tld = out.threshold_ld.get_or_insert_with(Vec::new);
+        psy::grouped_ld_clamped_into(&thr[0], tld);
     }
     // Invariant guards stay active; they read the float lanes through the same
     // seam the quantizer will use, so their meaning is unchanged.
-    guard_channel_output(&out, conf, short_ch, active, grouping);
-    out
+    guard_channel_output(out, conf, short_ch, active, grouping);
 }
-
-/// Native-`f64` short-block regroup of one continuous value lane (`05`
 /// §6.7, `grp_data.cpp:118-264`): the group's window values summed in the
 /// fraction domain, in the same `no_of_groups · sfb_cnt` flat layout as
 /// [`psy::group_short_channel`] with the stride padding left at zero.
@@ -535,6 +541,23 @@ fn regroup_rows_f(
 ) -> Vec<f64> {
     let sfb_cnt = conf.sfb_count();
     let mut out = vec![0.0f64; no_of_groups * sfb_cnt];
+    regroup_rows_f_into(rows, conf, active, no_of_groups, group_len, &mut out);
+    out
+}
+
+/// Step 3a in-place variant of [`regroup_rows_f`]: fills `out` via `clear` +
+/// `resize` + the identical accumulation loop. Bit-identical.
+fn regroup_rows_f_into(
+    rows: &[Vec<f64>],
+    conf: &SfbConfig,
+    active: usize,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+    out: &mut Vec<f64>,
+) {
+    let sfb_cnt = conf.sfb_count();
+    out.clear();
+    out.resize(no_of_groups * sfb_cnt, 0.0f64);
     let mut wnd = 0usize;
     let mut i = 0usize;
     for grp in 0..no_of_groups {
@@ -550,7 +573,6 @@ fn regroup_rows_f(
         i += sfb_cnt - active;
         wnd += gl;
     }
-    out
 }
 
 /// Ld image of a grouped lane (`05` §6.8): `log2(E_f)/64` with the `−1.0`
@@ -559,17 +581,19 @@ fn regroup_rows_f(
 /// [`psy::grouped_ld_clamped`] with the fraction value in place of its stored
 /// image.
 fn regroup_ld_f(values: &[f64], threshold: bool) -> Vec<f64> {
-    values
-        .iter()
-        .map(|&v| {
-            let ld = crate::aac_enc::sfb::ld_data(v);
-            if threshold {
-                ld.max(THRESHOLD_LD_FLOOR)
-            } else {
-                ld
-            }
-        })
-        .collect()
+    let mut out = Vec::new();
+    regroup_ld_f_into(values, threshold, &mut out);
+    out
+}
+
+/// Step 3a in-place variant of [`regroup_ld_f`].
+fn regroup_ld_f_into(values: &[f64], threshold: bool, out: &mut Vec<f64>) {
+    out.clear();
+    out.reserve(values.len());
+    for &v in values {
+        let ld = crate::aac_enc::sfb::ld_data(v);
+        out.push(if threshold { ld.max(THRESHOLD_LD_FLOOR) } else { ld });
+    }
 }
 
 /// Native-`f64` short-block regroup of the MS lane (`05` §6.7,
@@ -592,6 +616,23 @@ fn regroup_ms_f(
     no_of_groups: usize,
     group_len: &[u8; 4],
 ) -> (Vec<f64>, Vec<f64>) {
+    let mut energies = Vec::new();
+    let mut ld = Vec::new();
+    regroup_ms_f_into(ms_f, conf, active, no_of_groups, group_len, &mut energies, &mut ld);
+    (energies, ld)
+}
+
+/// Step 3a in-place variant of [`regroup_ms_f`].
+#[allow(clippy::too_many_arguments)]
+fn regroup_ms_f_into(
+    ms_f: &[Vec<f64>],
+    conf: &SfbConfig,
+    active: usize,
+    no_of_groups: usize,
+    group_len: &[u8; 4],
+    energies: &mut Vec<f64>,
+    ld: &mut Vec<f64>,
+) {
     let total_windows: usize = group_len[..no_of_groups]
         .iter()
         .map(|&g| g as usize)
@@ -600,14 +641,14 @@ fn regroup_ms_f(
     // the grouped MS lane is unused downstream there, so the zero lane is the
     // exact value rather than a fallback.
     if ms_f.len() < total_windows {
-        return (
-            vec![0.0f64; no_of_groups * conf.sfb_count()],
-            vec![LD_ZERO; no_of_groups * conf.sfb_count()],
-        );
+        energies.clear();
+        energies.resize(no_of_groups * conf.sfb_count(), 0.0f64);
+        ld.clear();
+        ld.resize(no_of_groups * conf.sfb_count(), LD_ZERO);
+        return;
     }
-    let energies = regroup_rows_f(ms_f, conf, active, no_of_groups, group_len);
-    let ld = regroup_ld_f(&energies, false);
-    (energies, ld)
+    regroup_rows_f_into(ms_f, conf, active, no_of_groups, group_len, energies);
+    regroup_ld_f_into(energies, false, ld);
 }
 
 /// FPE fraction → stored `i32` boundary quantization (`docs/fpe/05` §7):
@@ -801,12 +842,13 @@ pub(super) fn assemble_channel(
     // The stored `ms` lane is the exact image the suites compare against; the
     // float lane the regroup consumes is its lossless `2^31` image.
     let ms_f = as_f(ms);
-    assemble_channel_f(
+    // Step 3a: exercise the pooled production path (`assemble_channel_f_into`)
+    // so the suites pin the same code the encoder runs.
+    let mut out = FpeChannelOutput::default();
+    assemble_channel_f_into(
         preecho,
         thr,
-        en,
         eld_true,
-        spread,
         &en_f,
         &thr_f,
         &spread_f,
@@ -816,11 +858,11 @@ pub(super) fn assemble_channel(
         active,
         mdct_scale,
         grouping,
-        ms,
         &ms_f,
         min_snr_in,
-    )
-    .to_stored()
+        &mut out,
+    );
+    out.to_stored()
 }
 
 #[cfg(test)]
