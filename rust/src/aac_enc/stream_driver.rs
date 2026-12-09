@@ -1126,6 +1126,80 @@ pub(crate) struct LiveChannel {
     tns: TnsChannel,
 }
 
+/// Phase 2 **P2.5a-2**: one channel's continuous `f64` lanes, populated on the
+/// FPE arm only.
+///
+/// These are the values IS/PE/S2 will consume natively once P2.5a-3/P2.5a-4
+/// land. **Nothing reads this lane yet**, so it cannot move a single byte of
+/// either engine's output; P2.5a-2 exists to prove the plumbing and the
+/// allocation discipline before any numeric stage changes.
+///
+/// **Why the lane lives here and not inside [`LiveChannel`].**
+/// `LiveChannel` is rebuilt per frame in `StreamEncoder::frontend` and owns fresh
+/// `Vec`s, so a lane field there would add six allocations per channel per
+/// frame (~+12/frame stereo, ≈+7.6 % on the measured baseline) and would need
+/// a recycle catch on every one of `encode_frame`'s early-return paths. This
+/// buffer set is encoder-owned instead: it is sized once, then `clear` +
+/// `extend_from_slice` refill it **in place**, so a steady-state frame
+/// allocates nothing for the float lane (the P2.5a acceptance ceiling is
+/// +0.001 calls/frame). The lane is still the per-channel companion of
+/// `LiveChannel` and is indexed by the same channel number.
+#[derive(Default, Debug)]
+pub(crate) struct FloatLane {
+    /// Post-TNS fraction-domain band energies (`E_f`) for the active block type.
+    pub(crate) energies: Vec<f64>,
+    pub(crate) thresholds: Vec<f64>,
+    pub(crate) spread: Vec<f64>,
+    /// `log2(E_f)/64` (decision record §4.2).
+    pub(crate) energy_ld: Vec<f64>,
+    pub(crate) threshold_ld: Vec<f64>,
+    /// Active bands the lane carries this frame.
+    pub(crate) bands: usize,
+    /// Whether the producing frame was a SHORT block (the short lane is the
+    /// native grouped float vector; the long lane is window 0).
+    pub(crate) short: bool,
+    /// True only when the FPE arm populated this lane this frame.
+    pub(crate) populated: bool,
+}
+
+impl FloatLane {
+    /// Lane whose five vectors are preallocated for the widest frame shape, so
+    /// [`FloatLane::set`] never has to grow during encoding. `cap` covers the
+    /// greater of the long active band count and the short grouped span
+    /// (`groups · per`, bounded by the four-entry grouping table).
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            energies: Vec::with_capacity(cap),
+            thresholds: Vec::with_capacity(cap),
+            spread: Vec::with_capacity(cap),
+            energy_ld: Vec::with_capacity(cap),
+            threshold_ld: Vec::with_capacity(cap),
+            bands: 0,
+            short: false,
+            populated: false,
+        }
+    }
+
+    /// Empty the lane for the Q31 arm. Keeps the capacity.
+    fn clear(&mut self) {
+        self.energies.clear();
+        self.thresholds.clear();
+        self.spread.clear();
+        self.energy_ld.clear();
+        self.threshold_ld.clear();
+        self.bands = 0;
+        self.short = false;
+        self.populated = false;
+    }
+
+    /// Refill from a slice in place (`clear` + `extend_from_slice` reuses the
+    /// allocation, so a steady-state frame allocates nothing).
+    fn set(dest: &mut Vec<f64>, src: &[f64]) {
+        dest.clear();
+        dest.extend_from_slice(src);
+    }
+}
+
 /// Test-only read inspection for the R2 downstream harness
 /// (`fpe/tests/decision.rs`): pure getters over the production-built
 /// working sets. No numerical behavior change; compiled out of production.
@@ -1246,6 +1320,10 @@ pub(crate) struct StreamEncoder {
     /// FPE working buffers (encoder-owned, mirrors `psy_ws`; unused for
     /// Q31, default-empty so carries no allocation).
     fpe_ws: FpeScratch,
+    /// P2.5a-2: per-channel continuous `f64` lanes, populated on the FPE arm
+    /// and refilled in place (see [`FloatLane`]). Sized once at construction,
+    /// so it adds no per-frame allocation on either arm.
+    fpe_lane: Vec<FloatLane>,
     init: QcInitParams,
     // Init constants kept for gated phase-1 diagnostics (`init_summary`);
     // unread in production builds by design.
@@ -1390,6 +1468,9 @@ impl StreamEncoder {
             scratch: FrameScratch::default(),
             psy_ws: PsyScratch::default(),
             fpe_ws: fpe_ws_seeded,
+            fpe_lane: (0..channels)
+                .map(|_| FloatLane::with_capacity(long_ac.max(short_sp.saturating_mul(4))))
+                .collect(),
             init,
             b2m,
             b2e,
@@ -1591,6 +1672,50 @@ impl PsyOut {
                 )
             }
         }
+    }
+
+    /// P2.5a-2: refill `dest` in place from the FPE arm's native float lanes.
+    ///
+    /// No conversion and no regroup: the long lane is window 0 truncated to the
+    /// active band count (exactly the row the stored seam converts), the short
+    /// lane is the grouped float vector the FPE arm already produced. The Q31
+    /// arm clears the lane — it has no float source, and deriving one from its
+    /// stored ints would fabricate a lane that arm does not own.
+    fn float_lane_into(&self, dest: &mut FloatLane, cnt: usize, short: bool) {
+        let PsyOut::Fpe(o) = self else {
+            dest.clear();
+            return;
+        };
+        dest.short = short;
+        if short {
+            let Some(g) = o.grouped.as_ref() else {
+                dest.clear();
+                return;
+            };
+            FloatLane::set(&mut dest.energies, &g.energies);
+            FloatLane::set(&mut dest.thresholds, &g.thresholds);
+            FloatLane::set(&mut dest.spread, &g.spread);
+            FloatLane::set(&mut dest.energy_ld, &g.energy_ld);
+            FloatLane::set(&mut dest.threshold_ld, &g.threshold_ld);
+        } else {
+            fn row(dest: &mut Vec<f64>, rows: &[Vec<f64>], cnt: usize) {
+                let src = rows
+                    .first()
+                    .map(|r| &r[..r.len().min(cnt)])
+                    .unwrap_or(&[]);
+                FloatLane::set(dest, src);
+            }
+            row(&mut dest.energies, &o.energies, cnt);
+            row(&mut dest.thresholds, &o.thresholds, cnt);
+            row(&mut dest.spread, &o.spread, cnt);
+            row(&mut dest.energy_ld, &o.energy_ld, cnt);
+            match o.threshold_ld.as_ref() {
+                Some(t) => FloatLane::set(&mut dest.threshold_ld, &t[..t.len().min(cnt)]),
+                None => dest.threshold_ld.clear(),
+            }
+        }
+        dest.bands = dest.energies.len();
+        dest.populated = true;
     }
 
     /// Move the canonical grouped MS vectors out (`grp_data.cpp:211-224` +
@@ -1885,6 +2010,13 @@ impl StreamEncoder {
                 mdct_scale: out.mdct_scale(),
                 tns: self.psy_tns_info(ch).clone(),
             });
+            // P2.5a-2: refill the continuous float lane in place. Nothing reads
+            // it yet, so this cannot move either engine's output; it exists to
+            // prove the plumbing and the zero-allocation discipline before
+            // P2.5a-3/P2.5a-4 convert the consuming stages.
+            if let Some(lane) = self.fpe_lane.get_mut(ch) {
+                out.float_lane_into(lane, cnt, short);
+            }
         }
         // Common maxSfbPerGroup from psy outputs (exact C rule,
         // common-window max for stereo).
@@ -9309,5 +9441,137 @@ mod fpe_seam_tests {
             StreamEncoder::new(48000, 2).psy_engine(),
             PsyEngineKind::Q31
         );
+    }
+
+    /// P2.5a-2: the continuous float lane must hold **exactly the values the
+    /// stored seam converts**, so a P2.5a-3 stage that reads the lane reads the
+    /// same numbers the Q31 lane carries. That is the whole contract of this
+    /// increment, and it is asserted per band rather than described.
+    ///
+    /// Long frames only for the exact equality: on short frames the stored lane
+    /// is the product of `short_regroup` (`grp_data.cpp`) while the float lane
+    /// is the native grouped vector, so their relationship is a P2.5b question,
+    /// not a P2.5a one. Short frames still assert population and length.
+    #[test]
+    fn float_lane_mirrors_the_stored_seam_on_the_fpe_arm_only() {
+        let mut long_frames = 0usize;
+        let mut short_frames = 0usize;
+        for name in ["music-stereo", "onset-stereo", "sine-stereo", "stepdown-stereo"] {
+            let pcm = testdata::fixture_samples(name);
+            let sr = testdata::fixture_sample_rate(name);
+            let ch = pcm.len();
+            let mut interleaved: Vec<i16> = Vec::with_capacity(pcm[0].len() * ch);
+            for i in 0..pcm[0].len() {
+                for c in 0..ch {
+                    interleaved.push(pcm[c][i]);
+                }
+            }
+            let mut feeder = PcmFeeder::new(
+                EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts).expect("cfg"),
+            );
+            let mut frames = feeder.push_interleaved(&interleaved).expect("push");
+            frames.extend(feeder.finish().expect("finish"));
+
+            let mut enc =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Fpe));
+            for (f, fr) in frames.iter().enumerate() {
+                let fresh: Vec<[i16; 1024]> = fr
+                    .channels()
+                    .iter()
+                    .map(|b| {
+                        let mut block = [0i16; 1024];
+                        block.copy_from_slice(&b[..1024]);
+                        block
+                    })
+                    .collect();
+                // Fresh clone per frame keeps the frame-0 borrow simple and does
+                // not touch the encoder's own allocation path.
+                let fresh_owned = fresh.clone();
+                let fe = enc.frontend(f as u32, &fresh_owned).expect("frontend");
+                let short = fe.seqs[0] == WindowSequence::Short;
+
+                for c in 0..ch {
+                    let lane = &enc.fpe_lane[c];
+                    assert!(lane.populated, "{name} f{f} ch{c}: lane populated");
+                    assert_eq!(lane.short, short, "{name} f{f} ch{c}: block type");
+                    let live = &fe.live[c];
+                    assert_eq!(
+                        lane.bands,
+                        live.e_stored().len(),
+                        "{name} f{f} ch{c}: band count matches the stored lane"
+                    );
+                    assert!(lane.bands > 0, "{name} f{f} ch{c}: non-empty lane");
+                    assert_eq!(lane.thresholds.len(), lane.bands, "{name} f{f} ch{c} t");
+                    assert_eq!(lane.spread.len(), lane.bands, "{name} f{f} ch{c} spread");
+                    assert_eq!(lane.energy_ld.len(), lane.bands, "{name} f{f} ch{c} e_ld");
+
+                    if short {
+                        continue;
+                    }
+                    // Long: the lane is exactly the row the seam converts.
+                    for i in 0..lane.bands {
+                        assert_eq!(
+                            fpe::stored_from_fraction(lane.energies[i]),
+                            live.e_stored()[i],
+                            "{name} f{f} ch{c} b{i}: energy seam"
+                        );
+                        assert_eq!(
+                            fpe::stored_from_fraction(lane.thresholds[i]),
+                            live.t_stored()[i],
+                            "{name} f{f} ch{c} b{i}: threshold seam"
+                        );
+                        assert_eq!(
+                            fpe::stored_from_fraction(lane.spread[i]),
+                            live.spread()[i],
+                            "{name} f{f} ch{c} b{i}: spread seam"
+                        );
+                        assert_eq!(
+                            q31_of_ld(lane.energy_ld[i]),
+                            live.e_ld()[i],
+                            "{name} f{f} ch{c} b{i}: energy Ld seam"
+                        );
+                    }
+                }
+                if short {
+                    short_frames += 1;
+                } else {
+                    long_frames += 1;
+                }
+            }
+            // The Q31 arm owns no float source: the lane must be cleared, never
+            // populated from stored ints.
+            let mut q31 = StreamEncoder::with_config(cfg_with_engine(
+                sr,
+                ch as u32,
+                PsyEngineKind::Q31,
+            ));
+            let mut q31_feeder = PcmFeeder::new(
+                EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts).expect("cfg"),
+            );
+            let mut qframes = q31_feeder.push_interleaved(&interleaved).expect("push");
+            qframes.extend(q31_feeder.finish().expect("finish"));
+            for (f, fr) in qframes.iter().take(3).enumerate() {
+                let fresh: Vec<[i16; 1024]> = fr
+                    .channels()
+                    .iter()
+                    .map(|b| {
+                        let mut block = [0i16; 1024];
+                        block.copy_from_slice(&b[..1024]);
+                        block
+                    })
+                    .collect();
+                let fe = q31.frontend(f as u32, &fresh).expect("frontend");
+                assert!(!fe.live.is_empty());
+                for c in 0..ch {
+                    assert!(
+                        !q31.fpe_lane[c].populated,
+                        "{name} f{f} ch{c}: Q31 arm must not populate the float lane"
+                    );
+                    assert!(q31.fpe_lane[c].energies.is_empty());
+                }
+            }
+        }
+        assert!(long_frames > 0, "no long frames exercised");
+        assert!(short_frames > 0, "no short frames exercised");
     }
 }

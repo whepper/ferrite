@@ -123,6 +123,9 @@ pub(crate) mod energy;
 pub(crate) mod fpe;
 pub(crate) mod frame;
 pub(crate) mod intensity;
+// Phase 2 P2.5a-1: native f64 log-domain primitives for the float lane.
+// Additive only — no `q31` behavior and no existing call site changes.
+pub(crate) mod ld_float;
 #[cfg(test)]
 pub(crate) mod m5a_decode;
 #[cfg(test)]
