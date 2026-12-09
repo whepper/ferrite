@@ -172,6 +172,8 @@ pub(crate) mod stream_driver;
 #[cfg(test)]
 pub(crate) mod testdata;
 pub(crate) mod threshold_vbr;
+// Phase 2 P2.5a-3: native f64 S2 threshold adaptation (parallel definition).
+pub(crate) mod threshold_vbr_f64;
 pub(crate) mod thresholds;
 pub(crate) mod tns;
 pub(crate) mod transform;
