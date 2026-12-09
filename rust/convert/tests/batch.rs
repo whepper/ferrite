@@ -587,6 +587,86 @@ fn duplicate_destinations_abort_before_any_conversion() {
     );
 }
 
+#[test]
+fn mixed_flac_wav_aiff_batch_converts_all() {
+    let workspace = TempDir::new("batch-mixed-inputs");
+    let input = workspace.join("in");
+    seed_file(&input, "a.flac", "stereo-48k-16.flac");
+    seed_file(&input, "b.wav", "stereo-48k-16.wav");
+    seed_file(&input, "c.aiff", "stereo-48k-16.aiff");
+    seed_file(&input, "sub/d.aif", "mono-441k-16.aiff");
+    seed_file(&input, "sub/e.WAV", "mono-441k-16.wav");
+    let output = workspace.join("out");
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    assert_eq!(plan.entries.len(), 5);
+    // Deterministic byte-sorted plan order across formats.
+    let planned_inputs: Vec<String> = plan
+        .entries
+        .iter()
+        .map(|entry| entry.relative_input.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        planned_inputs,
+        vec!["a.flac", "b.wav", "c.aiff", "sub/d.aif", "sub/e.WAV"]
+    );
+    let outcome = execute_plan(&plan, OutputFormat::M4a, false, false).unwrap();
+    assert_eq!(outcome.summary.converted, 5);
+    assert_eq!(outcome.summary.failed, 0);
+    for converted in ["a.m4a", "b.m4a", "c.m4a", "sub/d.m4a", "sub/e.m4a"] {
+        assert!(output.join(converted).is_file(), "{converted} must exist");
+    }
+    // Same PCM in three containers encodes to the same samples: the
+    // three stereo outputs differ only in container metadata, but their
+    // ADTS payloads are proven identical in conversion.rs.
+    assert_no_temp_files_anywhere(&output);
+}
+
+#[test]
+fn same_stem_cross_format_collision_aborts_preflight() {
+    let workspace = TempDir::new("batch-dup-cross-format");
+    let input = workspace.join("in");
+    seed_file(&input, "track.flac", "stereo-48k-16.flac");
+    seed_file(&input, "track.wav", "stereo-48k-16.wav");
+    let output = workspace.join("out");
+    let err = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap_err();
+    match err {
+        BatchError::DuplicateDestination {
+            first,
+            second,
+            destination,
+        } => {
+            assert_eq!(destination, PathBuf::from("track.m4a"));
+            assert_ne!(first, second);
+        }
+        other => panic!("expected DuplicateDestination, got {other:?}"),
+    }
+    assert!(!output.exists(), "collision preflight must create nothing");
+}
+
+#[test]
+fn wav_aiff_dry_run_plans_without_writing() {
+    let workspace = TempDir::new("batch-wav-aiff-dryrun");
+    let input = workspace.join("in");
+    seed_file(&input, "x.wav", "stereo-48k-16.wav");
+    seed_file(&input, "y.aiff", "stereo-48k-16.aiff");
+    let output = workspace.join("out");
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    assert_eq!(plan.entries.len(), 2);
+    assert_eq!(plan.entries[0].relative_output, PathBuf::from("x.m4a"));
+    assert_eq!(plan.entries[1].relative_output, PathBuf::from("y.m4a"));
+    let outcome = execute_plan(&plan, OutputFormat::M4a, true, false).unwrap();
+    assert!(
+        outcome
+            .results
+            .iter()
+            .all(|result| matches!(result.outcome, BatchFileOutcome::Planned)),
+        "dry run must only plan, never convert"
+    );
+    assert!(!output.exists(), "dry run must not create the output root");
+}
+
 /// True when both paths address the same file (case-folded filesystem).
 fn same_file_hard_check(a: &Path, b: &Path) -> bool {
     match (fs::metadata(a), fs::metadata(b)) {
@@ -680,7 +760,7 @@ fn mixed_16_and_24_bit_batch_converts_both_with_targeted_warning() {
                     let precision = tags
                         .warnings
                         .iter()
-                        .filter(|w| w.contains("24-bit FLAC input"))
+                        .filter(|w| w.contains("24-bit input"))
                         .count();
                     if properties.bits_per_sample == 24 {
                         assert!(result.relative_input.ends_with("deep.flac"));
@@ -1415,7 +1495,7 @@ fn cli_batch_24_bit_warns_once_per_affected_file() {
     // also be present; they are out of scope for this assertion.)
     let precision: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.contains("24-bit FLAC input is truncated to 16-bit PCM"))
+        .filter(|line| line.contains("24-bit input is truncated to 16-bit PCM"))
         .collect();
     assert_eq!(precision.len(), 1, "{stderr}");
     assert!(precision[0].contains("deep.flac"), "{stderr}");
@@ -1469,7 +1549,7 @@ fn cli_batch_24_bit_no_tags_still_warns_about_precision() {
     // warnings but must preserve it.
     let precision: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.contains("24-bit FLAC input is truncated to 16-bit PCM"))
+        .filter(|line| line.contains("24-bit input is truncated to 16-bit PCM"))
         .collect();
     assert_eq!(precision.len(), 1, "{stderr}");
     assert!(

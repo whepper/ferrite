@@ -1,6 +1,6 @@
 //! Native loudness analysis and ReplayGain 2.0 + Sound Check tagging (L3).
 //!
-//! Analysis runs on source FLAC PCM through the validated `ebur128` 0.1.10
+//! Analysis runs on source PCM through the validated `ebur128` 0.1.10
 //! dependency (EBU R128, HISTOGRAM mode). Albums are source-parent
 //! directories; every member is analyzed before any conversion publishes, so
 //! the single-publication/no-rewrite guarantee holds by construction.
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use ebur128::{Channel, EbuR128, Mode};
 
-use crate::flac::FlacSource;
+use crate::audio::AudioSource;
 use crate::gapless::boxed;
 use crate::progress::LoudnessOutcome;
 use crate::ConvertError;
@@ -73,10 +73,10 @@ struct TrackMeasurement {
 }
 
 /// Open a source for analysis: validated properties plus a fresh track
-/// analyzer. `FlacSource::open` already enforces the 44.1/48 kHz mono/stereo
+/// analyzer. `AudioSource::open` already enforces the 44.1/48 kHz mono/stereo
 /// gate; anything else is unanalyzable here (conversion reports it genuinely).
-fn open_track(path: &Path) -> Option<(FlacSource, EbuR128)> {
-    let source = FlacSource::open(path).ok()?;
+fn open_track(path: &Path) -> Option<(AudioSource, EbuR128)> {
+    let source = AudioSource::open(path).ok()?;
     let properties = source.properties();
     let channels = map_channels(properties.channels)?;
     let mut track = EbuR128::new(

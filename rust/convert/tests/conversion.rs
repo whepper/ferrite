@@ -92,7 +92,7 @@ fn accepts_24_bit_input_with_truncation_warning() {
     assert_eq!(
         diagnostics.warnings,
         [
-            "24-bit FLAC input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
+            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
              before AAC encoding; low-order source precision is discarded"
         ]
     );
@@ -118,7 +118,7 @@ fn accepts_24_bit_m4a_with_warning_and_gapless() {
     // only loudness warnings for the short fixture.
     assert_eq!(
         diagnostics.warnings[0],
-        "24-bit FLAC input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
+        "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
          before AAC encoding; low-order source precision is discarded"
     );
     assert!(
@@ -283,7 +283,7 @@ fn rejects_non_flac_input() {
     let output = directory.join("out.aac");
     fs::write(&input, b"not a flac stream").unwrap();
     let err = convert_file(&input, &output).unwrap_err();
-    assert!(matches!(err, ConvertError::InputNotFlac(_)));
+    assert!(matches!(err, ConvertError::UnsupportedInput(_)));
     assert!(!output.exists());
 }
 
@@ -294,9 +294,36 @@ fn rejects_empty_input() {
     let output = directory.join("out.aac");
     fs::write(&input, b"").unwrap();
     let err = convert_file(&input, &output).unwrap_err();
-    assert!(matches!(err, ConvertError::InputNotFlac(_)));
+    assert!(matches!(err, ConvertError::UnsupportedInput(_)));
     assert!(!output.exists());
     assert!(temp_output_files(directory.path()).is_empty());
+}
+
+#[test]
+fn wav_and_aiff_adts_payloads_are_byte_identical_to_flac() {
+    // The WAV/AIFF fixtures carry the exact PCM of their FLAC twins, so
+    // the encoded ADTS streams must match byte-for-byte (zero encoder
+    // churn, bit-exact PCM decoding for 16-bit and truncated 24-bit).
+    for (flac_name, other_name) in [
+        ("stereo-48k-16.flac", "stereo-48k-16.wav"),
+        ("stereo-48k-16.flac", "stereo-48k-16.aiff"),
+        ("stereo-48k-24.flac", "stereo-48k-24.wav"),
+        ("stereo-48k-24.flac", "stereo-48k-24.aiff"),
+        ("mono-441k-16.flac", "mono-441k-16.wav"),
+        ("mono-441k-16.flac", "mono-441k-16.aiff"),
+    ] {
+        let directory = TempDir::new("pcm-equiv");
+        let expected_out = directory.join("expected.aac");
+        let actual_out = directory.join("actual.aac");
+        convert_file(&fixture(flac_name), &expected_out).unwrap();
+        convert_file(&fixture(other_name), &actual_out).unwrap();
+        assert_eq!(
+            fs::read(&actual_out).unwrap(),
+            fs::read(&expected_out).unwrap(),
+            "{other_name} ADTS must equal {flac_name} ADTS byte-for-byte"
+        );
+        assert!(temp_output_files(directory.path()).is_empty());
+    }
 }
 
 fn assert_m4a_structure(

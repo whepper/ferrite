@@ -41,6 +41,14 @@ The files are intentionally tiny:
 | `loud-mono-441k-16.flac` | Mono 44.1 kHz 5 s 440 Hz sine, peak 4096: rate/channel lattice for analysis (L3) |
 | `loud-tagged-48k-16.flac` | Same audio as `loud-tone-48k-16.flac` plus `title`/`artist` Vorbis comments and the front-cover JPEG copied from `tagged-cover-jpeg-48k-16.flac`: text + `covr` + loudness `ilst` coexistence and ordering (L3) |
 | `tagged-full-48k-16.flac` | Same audio and all ten core Vorbis comments (incl. multi-valued text fields) as `tagged-multivalue-48k-16.flac`, plus the front-cover JPEG copied from `tagged-cover-jpeg-48k-16.flac`: single-fixture input for the independent ffprobe/ffmpeg M4A tag/cover/gapless round-trip test |
+| `stereo-48k-16.wav` / `stereo-48k-16.aiff` | Exact PCM of `stereo-48k-16.flac` (12,000 frames) as 16-bit WAV (LE) / AIFF (BE): payload-equivalence inputs |
+| `mono-441k-16.wav` / `mono-441k-16.aiff` | Exact PCM of `mono-441k-16.flac` as 16-bit WAV / AIFF |
+| `stereo-48k-24.wav` / `stereo-48k-24.aiff` | Exact PCM of `stereo-48k-24.flac` as 24-bit WAV / AIFF: truncation-equivalence inputs |
+| `mono-441k-24.wav` / `mono-441k-24.aiff` | Exact PCM of `mono-441k-24.flac` as 24-bit WAV / AIFF |
+| `float-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit float WAV: must be rejected with `UnsupportedBitDepth` |
+| `int32-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit integer WAV: must be rejected with `UnsupportedBitDepth` |
+| `tagged-wav-48k-16.wav` | Same audio as `stereo-48k-16.flac` plus RIFF `LIST`/`INFO` tags (INAM/IART/IPRD/IPRT/ICRD/IGNR/ICMT from ffmpeg, IMUS inserted offline, ISFT encoder): WAV tag-path input |
+| `tagged-aiff-48k-16.aiff` | Same audio as `stereo-48k-16.flac` plus AIFF NAME (ffmpeg) and AUTH/ANNO/(c) chunks inserted offline: AIFF tag-path input |
 
 Regenerate with:
 
@@ -62,6 +70,18 @@ dst.add_picture(src.pictures[0])
 dst.save()
 "
 ```
+
+The WAV/AIFF fixtures were generated offline with `ffmpeg` from the FLAC
+twins above (`-c:a pcm_s16le` / `pcm_s16be` for 16-bit, `pcm_s24le` /
+`pcm_s24be` for 24-bit, `pcm_f32le` / `pcm_s32le` for the rejection cases;
+`tagged-wav-48k-16.wav` also used `-metadata` for title/artist/album/track/
+date/genre/comment, and `tagged-aiff-48k-16.aiff` used `-metadata title=...`).
+Two chunks ffmpeg does not write were inserted afterwards with a small
+offline `python3` struct script (never a build or runtime dependency) that
+updates the enclosing chunk sizes: an `IMUS` subchunk (`WAV Composer`) at
+the end of tagged-wav's `LIST`/`INFO` (growing LIST and RIFF sizes), and
+`AUTH` (`WAV Artist`), `ANNO` (`AIFF Comment`), and `(c) ` (`AIFF Copyright`)
+chunks after the AIFF `NAME` chunk (growing the FORM size).
 
 Then re-apply tags and cover art to `loud-tagged-48k-16.flac` (offline
 `mutagen` on the committed inputs only; never a build or runtime

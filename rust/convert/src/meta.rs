@@ -4,7 +4,7 @@
 //! G0-approved core keys to M4A text atoms plus `trkn`/`disk` tuples.
 //! Everything else is counted as unmapped, never an error.
 //!
-//! Cover art (S1.3): at most one JPEG/PNG image from the probed FLAC
+//! Cover art (S1.3): at most one JPEG/PNG image from the probed source
 //! pictures (`revision.media.visuals`) is serialized as a `covr` ilst child.
 //! Selection is deterministic (usage tier, then emission order); invalid,
 //! unsupported, or oversized candidates are skipped with warnings, never
@@ -39,12 +39,13 @@
 //!   artwork candidates still warn; selection never fails a conversion.
 
 use std::collections::BTreeSet;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::{MetadataOptions, RawValue, StandardVisualKey, Visual};
+use symphonia::core::meta::{MetadataOptions, RawValue, StandardTag, StandardVisualKey, Visual};
 
 use ferrite_aac::aac_enc::config::PsyEngineKind;
 
@@ -304,6 +305,151 @@ fn covr_atom(cover: &CoverArt) -> Result<Vec<u8>, ConvertError> {
     boxed(b"covr", &data).map_err(|_| ConvertError::Metadata("cover art too large"))
 }
 
+/// Lowercased file extension of `path`, for format-specific tag reading.
+fn lower_extension(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+}
+
+/// Map a Symphonia tag key to the vocabulary `build_tag_set` expects.
+///
+/// FLAC Vorbis keys already match. AIFF native chunks are translated by
+/// container semantics (NAME→title, ANNO→comment; AUTH→author and
+/// `(c)`→copyright stay deferred/unmapped, matching ffprobe). For any
+/// other unrecognized raw key (e.g. ID3 frames in an AIFF `ID3 ` chunk),
+/// Symphonia's standard-tag mapping supplies the G0 key when it has one.
+fn normalized_tag_key(raw_key: &str, std: &Option<StandardTag>) -> String {
+    let lowered = raw_key.trim().to_ascii_lowercase();
+    match lowered.as_str() {
+        "name" => return "title".to_string(),
+        "anno" => return "comment".to_string(),
+        "auth" => return "author".to_string(),
+        "(c)" => return "copyright".to_string(),
+        _ => {}
+    }
+    if RECOGNIZED_KEYS.contains(&lowered.as_str()) {
+        return lowered;
+    }
+    if let Some(std) = std {
+        let mapped = match std {
+            StandardTag::TrackTitle(_) => Some("title"),
+            StandardTag::Artist(_) => Some("artist"),
+            StandardTag::Album(_) => Some("album"),
+            StandardTag::AlbumArtist(_) => Some("albumartist"),
+            StandardTag::Composer(_) => Some("composer"),
+            StandardTag::Genre(_) => Some("genre"),
+            StandardTag::Comment(_) => Some("comment"),
+            StandardTag::RecordingDate(_) | StandardTag::ReleaseDate(_) => Some("date"),
+            StandardTag::RecordingYear(_) | StandardTag::ReleaseYear(_) => Some("year"),
+            StandardTag::TrackNumber(_) => Some("tracknumber"),
+            StandardTag::TrackTotal(_) => Some("tracktotal"),
+            StandardTag::DiscNumber(_) => Some("discnumber"),
+            StandardTag::DiscTotal(_) => Some("disctotal"),
+            _ => None,
+        };
+        if let Some(mapped) = mapped {
+            return mapped.to_string();
+        }
+    }
+    lowered
+}
+
+/// Read RIFF `LIST`/`INFO` pairs from a WAVE file directly.
+///
+/// Symphonia 0.6.1's WAV reader parses the INFO chunk during probing
+/// but constructs the reader with an empty external metadata log, so
+/// INFO tags never reach the metadata log. This bounded reader fills
+/// that gap: values are read with a per-chunk cap, structural errors
+/// degrade to whatever pairs were collected so far (the Symphonia log
+/// is the fallback), and known INFO ids are translated to the
+/// Vorbis-style keys `build_tag_set` expects. Unknown ids pass through
+/// lowercased so they still count as unmapped diagnostics.
+fn read_riff_info_pairs(path: &Path) -> Vec<(String, TagValue)> {
+    const MAX_VALUE_BYTES: u64 = 1024 * 1024;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut header = [0u8; 12];
+    if file.read_exact(&mut header).is_err()
+        || &header[0..4] != b"RIFF"
+        || &header[8..12] != b"WAVE"
+    {
+        return Vec::new();
+    }
+    let mut pairs = Vec::new();
+    loop {
+        let mut chunk_header = [0u8; 8];
+        if file.read_exact(&mut chunk_header).is_err() {
+            break;
+        }
+        let id = &chunk_header[0..4];
+        let size = u64::from(u32::from_le_bytes(chunk_header[4..8].try_into().unwrap()));
+        if id == b"LIST" {
+            if size < 4 {
+                break;
+            }
+            let mut form = [0u8; 4];
+            if file.read_exact(&mut form).is_err() {
+                break;
+            }
+            let mut remaining = size - 4;
+            if &form == b"INFO" {
+                while remaining >= 8 {
+                    let mut sub_header = [0u8; 8];
+                    if file.read_exact(&mut sub_header).is_err() {
+                        return pairs;
+                    }
+                    let sub_id = String::from_utf8_lossy(&sub_header[0..4]).to_ascii_uppercase();
+                    let sub_size =
+                        u64::from(u32::from_le_bytes(sub_header[4..8].try_into().unwrap()));
+                    let sub_padded = sub_size + (sub_size % 2);
+                    if sub_size <= MAX_VALUE_BYTES {
+                        let mut buf = vec![0u8; sub_size as usize];
+                        if file.read_exact(&mut buf).is_err() {
+                            return pairs;
+                        }
+                        while buf.last() == Some(&0) {
+                            buf.pop();
+                        }
+                        let value = String::from_utf8_lossy(&buf).to_string();
+                        let key = match sub_id.as_str() {
+                            "INAM" => "title".to_string(),
+                            "IART" => "artist".to_string(),
+                            "IPRD" => "album".to_string(),
+                            "ICMT" => "comment".to_string(),
+                            "IGNR" => "genre".to_string(),
+                            "ICRD" => "date".to_string(),
+                            "IMUS" => "composer".to_string(),
+                            "ITRK" | "IPRT" => "tracknumber".to_string(),
+                            "ISFT" => "encoder".to_string(),
+                            "ICOP" => "copyright".to_string(),
+                            _ => sub_id.to_ascii_lowercase(),
+                        };
+                        pairs.push((key, TagValue::Text(value)));
+                        if sub_size % 2 == 1 && file.seek(SeekFrom::Current(1)).is_err() {
+                            return pairs;
+                        }
+                    } else if file.seek(SeekFrom::Current(sub_padded as i64)).is_err() {
+                        return pairs;
+                    }
+                    remaining = remaining.saturating_sub(8 + sub_padded);
+                }
+            }
+            let skip = remaining + (size % 2);
+            if file.seek(SeekFrom::Current(skip as i64)).is_err() {
+                break;
+            }
+        } else if file
+            .seek(SeekFrom::Current((size + (size % 2)) as i64))
+            .is_err()
+        {
+            break;
+        }
+    }
+    pairs
+}
+
 /// Open `path` and probe only its metadata container.
 ///
 /// Any probe failure maps to [`ConvertError::Metadata`]: callers have already
@@ -316,7 +462,9 @@ fn probe_format(
         std::fs::File::open(path).map_err(|_| ConvertError::Metadata("could not read tags"))?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
-    hint.with_extension("flac");
+    if let Some(extension) = crate::audio::hint_for_path(path) {
+        hint.with_extension(extension);
+    }
     symphonia::default::get_probe()
         .probe(
             &hint,
@@ -327,23 +475,30 @@ fn probe_format(
         .map_err(|_| ConvertError::Metadata("could not read tags"))
 }
 
-/// Read Vorbis comments from `path` through Symphonia and build the core set.
+/// Read source tags from `path` through Symphonia and build the core set.
 ///
-/// Only the metadata log is read; no audio is decoded. Cover selection runs on
-/// the same probed revision when `select_cover_art` is set; external-only
-/// extraction passes `true` so cover diagnostics still surface, then drops the
-/// selected image before atom serialization. `--no-tags` passes `false` and
-/// skips artwork entirely.
+/// FLAC Vorbis comments, AIFF native chunks (plus an AIFF `ID3 ` chunk
+/// when present), and WAV `LIST`/`INFO` are all normalized into the
+/// same pair stream. Only metadata logs are read; no audio is decoded.
+/// Cover selection runs on the probed visuals when `select_cover_art`
+/// is set; external-only extraction passes `true` so cover diagnostics
+/// still surface, then drops the selected image before atom
+/// serialization. `--no-tags` passes `false` and skips artwork entirely.
 pub(crate) fn read_tags(path: &Path, select_cover_art: bool) -> Result<TagSet, ConvertError> {
     let mut format = probe_format(path)?;
 
     let mut pairs: Vec<(String, TagValue)> = Vec::new();
     let mut cover: Option<CoverArt> = None;
     let mut cover_warnings: Vec<String> = Vec::new();
+    let mut visuals: Vec<Visual> = Vec::new();
+    // Merge every metadata revision (AIFF can carry a native-chunk
+    // revision followed by an ID3-chunk revision); FLAC has exactly one.
+    // `pop()` discards the just-read oldest revision and advances.
     let mut metadata = format.metadata();
-    if let Some(revision) = metadata.skip_to_latest() {
+    while let Some(revision) = metadata.current() {
         for tag in &revision.media.tags {
             let key = tag.raw.key.clone();
+            let key = normalized_tag_key(&key, &tag.std);
             match &tag.raw.value {
                 RawValue::String(value) => {
                     pairs.push((key, TagValue::Text(value.to_string())));
@@ -353,14 +508,33 @@ pub(crate) fn read_tags(path: &Path, select_cover_art: bool) -> Result<TagSet, C
                         pairs.push((key.clone(), TagValue::Text(value.to_string())));
                     }
                 }
+                RawValue::UnsignedInt(value) => {
+                    pairs.push((key, TagValue::Text(value.to_string())));
+                }
+                RawValue::SignedInt(value) => {
+                    pairs.push((key, TagValue::Text(value.to_string())));
+                }
                 _ => pairs.push((key, TagValue::Opaque)),
             }
         }
-        if select_cover_art {
-            let (selected, warnings) = select_cover(&revision.media.visuals);
-            cover = selected;
-            cover_warnings = warnings;
+        visuals.extend(revision.media.visuals.iter().cloned());
+        if metadata.pop().is_none() {
+            break;
         }
+    }
+    // WAV LIST/INFO is dropped by Symphonia's reader (see
+    // `read_riff_info_pairs`); prefer the directly-read INFO pairs when
+    // the file carries them.
+    if lower_extension(path).as_deref() == Some("wav") {
+        let info_pairs = read_riff_info_pairs(path);
+        if !info_pairs.is_empty() {
+            pairs = info_pairs;
+        }
+    }
+    if select_cover_art && !visuals.is_empty() {
+        let (selected, warnings) = select_cover(&visuals);
+        cover = selected;
+        cover_warnings = warnings;
     }
     let mut set = build_tag_set(&pairs);
     set.cover = cover;

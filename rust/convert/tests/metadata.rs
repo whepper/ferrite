@@ -239,6 +239,72 @@ fn core_tags_round_trip_mono_441() {
 }
 
 #[test]
+fn wav_riff_info_tags_round_trip() {
+    let directory = TempDir::new("meta-wav");
+    let output = directory.join("tagged.m4a");
+    let (summary, diagnostics) = convert_file_with_format_and_tags(
+        &fixture("tagged-wav-48k-16.wav"),
+        &output,
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+    assert_eq!(summary.encoded_frames, 14);
+    // INAM/IART/IPRD/IPRT/ICRD/IGNR/IMUS/ICMT map into the G0 set; the
+    // ISFT encoder string stays deferred.
+    assert_eq!(diagnostics.mapped, 8, "{diagnostics:?}");
+    assert_eq!(diagnostics.unmapped, vec!["encoder"], "{diagnostics:?}");
+
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9nam"), vec!["WAV Title"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9ART"), vec!["WAV Artist"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9alb"), vec!["WAV Album"]);
+    assert_eq!(mp4_ilst_pair(&bytes, list, b"trkn"), Some((5, 12)));
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9day"), vec!["2024-03-07"]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9gen"), vec!["WAV Genre"]);
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9wrt"),
+        vec!["WAV Composer"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9cmt"), vec!["WAV Comment"]);
+    assert!(temp_output_files(directory.path()).is_empty());
+}
+
+#[test]
+fn aiff_native_chunk_tags_round_trip() {
+    let directory = TempDir::new("meta-aiff");
+    let output = directory.join("tagged.m4a");
+    let (summary, diagnostics) = convert_file_with_format_and_tags(
+        &fixture("tagged-aiff-48k-16.aiff"),
+        &output,
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+    assert_eq!(summary.encoded_frames, 14);
+    // NAME→title and ANNO→comment enter the G0 set; AUTH (author) and
+    // (c) (copyright) stay deferred, matching ffprobe semantics.
+    assert_eq!(diagnostics.mapped, 2, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics.unmapped,
+        vec!["author", "copyright"],
+        "{diagnostics:?}"
+    );
+
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9nam"), vec!["AIFF Title"]);
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9cmt"),
+        vec!["AIFF Comment"]
+    );
+    assert!(temp_output_files(directory.path()).is_empty());
+}
+
+#[test]
 fn edge_year_fallback_tracktotal_and_unmapped() {
     let directory = TempDir::new("meta-edge");
     let output = directory.join("edge.m4a");
@@ -621,7 +687,7 @@ fn adts_never_carries_tags() {
 fn tag_error_has_stable_category_and_message() {
     // The Metadata variant is only reachable when tag reading itself fails
     // (decode succeeds first); assert the taxonomy wiring directly. An
-    // undecodable input still fails earlier with `InputNotFlac`, never with
+    // undecodable input still fails earlier with `UnsupportedInput`, never with
     // a metadata error.
     let err = aac_convert::ConvertError::Metadata("could not read tags");
     assert_eq!(aac_convert::batch::category_for(&err), "Metadata");
@@ -634,7 +700,7 @@ fn tag_error_has_stable_category_and_message() {
     let err =
         convert_file_with_format_and_tags(&input, &output, OutputFormat::M4a, true).unwrap_err();
     assert!(
-        matches!(err, aac_convert::ConvertError::InputNotFlac(_)),
+        matches!(err, aac_convert::ConvertError::UnsupportedInput(_)),
         "{err:?}"
     );
     assert!(!output.exists());

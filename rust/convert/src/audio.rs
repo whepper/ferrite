@@ -1,7 +1,11 @@
 use std::fs::File;
 use std::path::Path;
 
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_PCM_F32BE, CODEC_ID_PCM_F32BE_PLANAR, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F32LE_PLANAR,
+    CODEC_ID_PCM_F64BE, CODEC_ID_PCM_F64BE_PLANAR, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_F64LE_PLANAR,
+};
+use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
@@ -9,15 +13,53 @@ use symphonia::core::meta::MetadataOptions;
 
 use crate::{AudioProperties, ConvertError};
 
-/// A validated FLAC stream and its decoder.
-pub(crate) struct FlacSource {
+/// Probe hint for a supported input extension, or `None` to let Symphonia
+/// score by content alone for any other file name.
+pub(crate) fn hint_for_path(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("flac") => Some("flac"),
+        Some("wav") => Some("wav"),
+        Some("aiff" | "aif") => Some("aiff"),
+        _ => None,
+    }
+}
+
+/// Effective bits per sample for floating-point PCM codecs. The RIFF
+/// reader reports `bits_per_sample = None` for float WAVE/AIFF, so the
+/// codec identity is the only source for the exact width; returning it
+/// here lets `AudioProperties::validate` reject float input with
+/// `UnsupportedBitDepth` instead of a generic missing-properties error.
+fn float_pcm_bits(codec: AudioCodecId) -> Option<u32> {
+    match codec {
+        CODEC_ID_PCM_F32LE
+        | CODEC_ID_PCM_F32LE_PLANAR
+        | CODEC_ID_PCM_F32BE
+        | CODEC_ID_PCM_F32BE_PLANAR => Some(32),
+        CODEC_ID_PCM_F64LE
+        | CODEC_ID_PCM_F64LE_PLANAR
+        | CODEC_ID_PCM_F64BE
+        | CODEC_ID_PCM_F64BE_PLANAR => Some(64),
+        _ => None,
+    }
+}
+
+/// A validated FLAC, WAV, or AIFF stream and its decoder, producing
+/// interleaved `i16` PCM under the converter's fixed input envelope
+/// (44.1/48 kHz, mono/stereo, 16-bit or 24-bit integer; see
+/// `AudioProperties::validate`).
+pub(crate) struct AudioSource {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     properties: AudioProperties,
 }
 
-impl FlacSource {
+impl AudioSource {
     pub(crate) fn open(path: &Path) -> Result<Self, ConvertError> {
         let file =
             File::open(path).map_err(|err| ConvertError::InputOpen(path.to_path_buf(), err))?;
@@ -30,7 +72,9 @@ impl FlacSource {
 
         let source = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
-        hint.with_extension("flac");
+        if let Some(extension) = hint_for_path(path) {
+            hint.with_extension(extension);
+        }
         let format = symphonia::default::get_probe()
             .probe(
                 &hint,
@@ -38,7 +82,7 @@ impl FlacSource {
                 FormatOptions::default(),
                 MetadataOptions::default(),
             )
-            .map_err(|_| ConvertError::InputNotFlac(path.to_path_buf()))?;
+            .map_err(|_| ConvertError::UnsupportedInput(path.to_path_buf()))?;
 
         let (track_id, properties, decoder) = {
             let track = format
@@ -62,6 +106,7 @@ impl FlacSource {
                 u32::try_from(channels).map_err(|_| ConvertError::MissingAudioProperties)?;
             let bits_per_sample = params
                 .bits_per_sample
+                .or_else(|| float_pcm_bits(params.codec))
                 .ok_or(ConvertError::MissingAudioProperties)?;
             let properties = AudioProperties {
                 sample_rate,
@@ -74,7 +119,7 @@ impl FlacSource {
             options.verify = true;
             let decoder = symphonia::default::get_codecs()
                 .make_audio_decoder(params, &options)
-                .map_err(|_| ConvertError::InputNotFlac(path.to_path_buf()))?;
+                .map_err(|_| ConvertError::UnsupportedInput(path.to_path_buf()))?;
 
             (track.id, properties, decoder)
         };
@@ -126,7 +171,8 @@ impl FlacSource {
     /// Run the decoder's end-of-stream verification.
     ///
     /// FLAC carries an MD5 of the unencoded PCM. A present-but-mismatched
-    /// checksum is treated as a decode failure.
+    /// checksum is treated as a decode failure. WAV/AIFF PCM decoders
+    /// report no verification result (`None`), which passes.
     pub(crate) fn verify(&mut self) -> Result<(), ConvertError> {
         if self.decoder.finalize().verify_ok == Some(false) {
             return Err(ConvertError::DecodeFailed);
@@ -149,7 +195,7 @@ mod tests {
 
     #[test]
     fn decodes_stereo_16_bit_interleaved_pcm() {
-        let mut source = FlacSource::open(&fixture("stereo-48k-16.flac")).unwrap();
+        let mut source = AudioSource::open(&fixture("stereo-48k-16.flac")).unwrap();
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -181,7 +227,7 @@ mod tests {
 
     #[test]
     fn accepts_24_bit_input_truncated_to_top_16_bits() {
-        let mut source = FlacSource::open(&fixture("stereo-48k-24.flac")).unwrap();
+        let mut source = AudioSource::open(&fixture("stereo-48k-24.flac")).unwrap();
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -206,7 +252,7 @@ mod tests {
 
     #[test]
     fn truncates_24_bit_boundary_values_exactly() {
-        let mut source = FlacSource::open(&fixture("boundary-48k-24.flac")).unwrap();
+        let mut source = AudioSource::open(&fixture("boundary-48k-24.flac")).unwrap();
         assert_eq!(source.properties().bits_per_sample, 24);
 
         let mut pcm = Vec::new();
@@ -243,7 +289,7 @@ mod tests {
 
     #[test]
     fn accepts_mono_24_bit_input() {
-        let mut source = FlacSource::open(&fixture("mono-441k-24.flac")).unwrap();
+        let mut source = AudioSource::open(&fixture("mono-441k-24.flac")).unwrap();
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -264,7 +310,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_sample_rate() {
-        let err = match FlacSource::open(&fixture("mono-32k-16.flac")) {
+        let err = match AudioSource::open(&fixture("mono-32k-16.flac")) {
             Ok(_) => panic!("32 kHz input was accepted"),
             Err(err) => err,
         };
@@ -272,8 +318,86 @@ mod tests {
     }
 
     #[test]
+    fn wav_and_aiff_decode_the_same_pcm_as_flac() {
+        // stereo-48k-16.wav/.aiff carry the exact PCM of the FLAC fixture.
+        for name in ["stereo-48k-16.wav", "stereo-48k-16.aiff"] {
+            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            assert_eq!(
+                source.properties(),
+                AudioProperties {
+                    sample_rate: 48_000,
+                    channels: 2,
+                    bits_per_sample: 16,
+                },
+                "{name}"
+            );
+            let mut pcm = Vec::new();
+            let mut all = Vec::new();
+            while source.next_pcm(&mut pcm).unwrap() {
+                all.extend_from_slice(&pcm);
+            }
+            source.verify().unwrap();
+            assert_eq!(all.len(), 12_000 * 2, "{name}");
+            assert_eq!(
+                &all[0..6],
+                &[-12_000, 12_000, -11_998, 11_998, -11_996, 11_996],
+                "{name}"
+            );
+        }
+        // mono-441k-16.wav/.aiff: same 3,000-frame signal as the FLAC.
+        for name in ["mono-441k-16.wav", "mono-441k-16.aiff"] {
+            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            assert_eq!(source.properties().sample_rate, 44_100, "{name}");
+            assert_eq!(source.properties().channels, 1, "{name}");
+            let mut pcm = Vec::new();
+            let mut frames = 0usize;
+            while source.next_pcm(&mut pcm).unwrap() {
+                frames += pcm.len();
+            }
+            source.verify().unwrap();
+            assert_eq!(frames, 3_000, "{name}");
+        }
+    }
+
+    #[test]
+    fn wav_and_aiff_24_bit_truncate_like_flac() {
+        for name in ["stereo-48k-24.wav", "stereo-48k-24.aiff"] {
+            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            assert_eq!(source.properties().bits_per_sample, 24, "{name}");
+            let mut pcm = Vec::new();
+            assert!(source.next_pcm(&mut pcm).unwrap(), "{name}");
+            assert_eq!(&pcm[0..4], &[-1954, 1953, -1950, 1949], "{name}");
+            source.verify().unwrap();
+        }
+        for name in ["mono-441k-24.wav", "mono-441k-24.aiff"] {
+            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            let mut pcm = Vec::new();
+            let mut frames = 0usize;
+            while source.next_pcm(&mut pcm).unwrap() {
+                frames += pcm.len();
+            }
+            source.verify().unwrap();
+            assert_eq!(frames, 1_000, "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_32_bit_float_and_int_wav() {
+        for name in ["float-stereo-48k.wav", "int32-stereo-48k.wav"] {
+            let err = match AudioSource::open(&fixture(name)) {
+                Ok(_) => panic!("32-bit input was accepted: {name}"),
+                Err(err) => err,
+            };
+            assert!(
+                matches!(err, ConvertError::UnsupportedBitDepth(32)),
+                "{name}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_unsupported_channel_count() {
-        let err = match FlacSource::open(&fixture("three-channel-48k-16.flac")) {
+        let err = match AudioSource::open(&fixture("three-channel-48k-16.flac")) {
             Ok(_) => panic!("three-channel input was accepted"),
             Err(err) => err,
         };

@@ -149,7 +149,7 @@ fn accepts_24_bit_with_single_precision_warning() {
     assert_eq!(warnings.len(), 1, "{stderr}");
     assert!(
         stderr.contains(
-            "24-bit FLAC input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
+            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
              before AAC encoding; low-order source precision is discarded"
         ),
         "{stderr}"
