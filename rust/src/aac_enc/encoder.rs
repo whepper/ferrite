@@ -24,6 +24,14 @@
 //! [`EncoderConfig::audio_specific_config`] (the two-byte AAC-LC
 //! AudioSpecificConfig). Encoded bytes, transport selection, delay, and flush
 //! behavior are unchanged.
+//!
+//! Additive reuse API: [`Encoder::push_into`] / [`Encoder::flush_into`]
+//! append ADTS bytes to caller-owned buffers instead of allocating a fresh
+//! `Vec<AdtsFrame>` (and a fresh byte vector per frame) on every call, and
+//! [`AdtsBuffer`] bundles those buffers with frame/payload slicing helpers
+//! for muxers. Output bytes, frame boundaries, and failure semantics are
+//! identical to `push`/`flush` on both psychoacoustic engines; the existing
+//! `push`/`flush`/`AdtsFrame` surface is unchanged.
 
 pub use super::adts::AdtsError;
 pub use super::bitenc::BitEncError;
@@ -106,6 +114,95 @@ impl AdtsFrame {
             ));
         }
         Ok(&bytes[ADTS_HEADER_BYTES..])
+    }
+}
+
+/// Caller-owned reusable buffer for [`Encoder::push_into_buffer`] /
+/// [`Encoder::flush_into_buffer`]: the flat concatenation of every ADTS
+/// frame appended since the last [`clear`](Self::clear), plus the exact
+/// byte length of each frame in order.
+///
+/// Keeping the two vectors bundled (and the fields private) preserves the
+/// invariant `frame_lengths().iter().sum::<usize>() == bytes().len()`.
+/// Callers drain it with [`clear`](Self::clear) — which retains capacity —
+/// after consuming each batch, so a pre-sized buffer performs no
+/// allocation in steady state. Slices handed out by [`frames`](Self::frames)
+/// are complete ADTS frames; [`raw_payloads`](Self::raw_payloads) strips the
+/// 7-byte header, giving a muxer the bare AAC access units directly.
+#[derive(Debug, Clone, Default)]
+pub struct AdtsBuffer {
+    bytes: Vec<u8>,
+    frame_lengths: Vec<usize>,
+}
+
+impl AdtsBuffer {
+    /// An empty buffer holding no allocation.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An empty buffer pre-sized for `byte_capacity` ADTS bytes and
+    /// `frame_capacity` frames, so steady-state appends do not reallocate.
+    pub fn with_capacity(byte_capacity: usize, frame_capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(byte_capacity),
+            frame_lengths: Vec::with_capacity(frame_capacity),
+        }
+    }
+
+    /// Drop all buffered frames while retaining capacity for reuse.
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+        self.frame_lengths.clear();
+    }
+
+    /// Flat ADTS bytes in stream order (sum of all frame lengths).
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Byte length of each buffered frame, in stream order.
+    pub fn frame_lengths(&self) -> &[usize] {
+        &self.frame_lengths
+    }
+
+    /// Number of complete ADTS frames buffered.
+    pub fn frame_count(&self) -> usize {
+        self.frame_lengths.len()
+    }
+
+    /// Whether no frames are buffered.
+    pub fn is_empty(&self) -> bool {
+        self.frame_lengths.is_empty()
+    }
+
+    /// Capacity of the underlying byte buffer, in bytes.
+    pub fn byte_capacity(&self) -> usize {
+        self.bytes.capacity()
+    }
+
+    /// Capacity of the underlying frame-length buffer, in frames.
+    pub fn frame_capacity(&self) -> usize {
+        self.frame_lengths.capacity()
+    }
+
+    /// Iterate the buffered frames as complete ADTS byte slices (header
+    /// included), in stream order.
+    pub fn frames(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        let bytes: &[u8] = &self.bytes;
+        let mut offset = 0usize;
+        self.frame_lengths.iter().map(move |&len| {
+            let frame = &bytes[offset..offset + len];
+            offset += len;
+            frame
+        })
+    }
+
+    /// Iterate the buffered frames' raw AAC access-unit payloads (the ADTS
+    /// header removed), in stream order — the slices an MP4/M4A muxer wants.
+    pub fn raw_payloads(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        self.frames()
+            .map(|frame| frame.get(ADTS_HEADER_BYTES..).unwrap_or(&[]))
     }
 }
 
@@ -245,6 +342,12 @@ enum Lifecycle {
 /// threads is safe because it owns only plain data, but concurrent encoding
 /// through one encoder is not supported.
 ///
+/// For allocation-sensitive streaming or muxing loops,
+/// [`push_into`](Self::push_into) / [`flush_into`](Self::flush_into) (or
+/// their [`AdtsBuffer`] forms) append to caller-owned buffers
+/// with byte-identical output and no per-call output allocation in steady
+/// state.
+///
 /// # Examples
 ///
 /// Encode one second of mono 48 kHz silence and collect the ADTS stream:
@@ -274,6 +377,38 @@ pub struct Encoder {
     /// production builds: fail the frame with this index.
     #[cfg(test)]
     failure_injection: Option<(u32, EncodeFailure)>,
+}
+
+/// Destination for completed frames in the shared emit core. `Frames` is
+/// the legacy owned-frames sink; `Buffer` appends ADTS bytes and frame
+/// lengths to caller-owned vectors.
+enum EmitSink<'a> {
+    Frames(&'a mut Vec<AdtsFrame>),
+    Buffer {
+        out: &'a mut Vec<u8>,
+        frame_lengths: &'a mut Vec<usize>,
+    },
+}
+
+/// One step's outcome, normalized across both sinks: exactly one of
+/// `owned_bytes` (Frames) / `appended_len` (Buffer) is present when
+/// `has_bytes` is true.
+struct SteppedFrame {
+    has_bytes: bool,
+    appended_len: Option<usize>,
+    owned_bytes: Option<Vec<u8>>,
+    step_error: Option<StepError>,
+    crash: i32,
+    notes: Vec<String>,
+}
+
+/// Restore a `Buffer` sink to its entry lengths (no-op for `Frames`,
+/// whose in-call frames are dropped by the caller on error).
+fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usize) {
+    if let EmitSink::Buffer { out, frame_lengths } = sink {
+        out.truncate(out_len);
+        frame_lengths.truncate(frame_lengths_len);
+    }
 }
 
 impl Encoder {
@@ -347,50 +482,198 @@ impl Encoder {
     /// is linear for any push size; a chunk target around 8,000 sample frames
     /// per channel keeps peak memory small.
     pub fn push(&mut self, samples: &[i16]) -> Result<Vec<AdtsFrame>, EncodeError> {
-        match self.state {
-            Lifecycle::Open => {}
-            Lifecycle::Finished => return Err(EncodeError::AlreadyFinished),
-            Lifecycle::Poisoned => return Err(EncodeError::Poisoned),
-        }
+        self.ensure_open()?;
         if samples.is_empty() {
             return Ok(Vec::new());
         }
-        let frames = match self.feeder.push_interleaved(samples) {
-            Ok(frames) => frames,
-            Err(FeederError::UnalignedInput { len, channels }) => {
-                return Err(EncodeError::UnalignedInput { len, channels })
-            }
-            // Unreachable: state is Open, so the feeder cannot be finished.
-            // Fail closed (poison) rather than inventing a recovery mapping.
-            Err(FeederError::AlreadyFinished) => {
-                self.state = Lifecycle::Poisoned;
-                return Err(EncodeError::Poisoned);
-            }
-        };
+        let frames = self.feed(samples)?;
         self.emit_frames(&frames)
+    }
+
+    /// Feed interleaved i16 PCM into caller-owned buffers, appending one
+    /// complete ADTS frame per completed 1024-sample block.
+    ///
+    /// Bytes are appended to `out` and each frame's exact byte length to
+    /// `frame_lengths`, in order; neither buffer is cleared, so frames
+    /// slice out as `out[prefix..prefix + frame_lengths[i]]`. Returns the
+    /// number of frames appended by this call. Keeping both buffers across
+    /// calls (draining them together, e.g. with [`Vec::clear`] on each, or
+    /// via [`AdtsBuffer`]) makes steady-state calls allocation-free:
+    /// pre-size once with `reserve`/`with_capacity` and no per-frame byte
+    /// vector is ever allocated.
+    ///
+    /// Termination and error semantics are identical to
+    /// [`push`](Self::push). In particular, on a terminal
+    /// [`EncodeError::FrameFailed`] both buffers are restored to their
+    /// entry lengths (frames completed earlier in this call are discarded
+    /// and counted in `completed_before`) and the encoder is poisoned; on
+    /// recoverable or lifecycle errors (`UnalignedInput`,
+    /// `AlreadyFinished`, `Poisoned`) the buffers are untouched. Empty
+    /// input is a successful no-op returning `0`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::Encoder;
+    ///
+    /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// let mut out = Vec::new();
+    /// let mut frame_lengths = Vec::new();
+    /// let n = encoder
+    ///     .push_into(&vec![0i16; 2048], &mut out, &mut frame_lengths)
+    ///     .unwrap();
+    /// assert_eq!(n, 2);
+    /// assert_eq!(frame_lengths.iter().sum::<usize>(), out.len());
+    /// assert_eq!(&out[..2], &[0xFF, 0xF1], "ADTS syncword");
+    /// // First frame's raw AAC payload: header stripped, bounds exact.
+    /// let payload = &out[7..frame_lengths[0]];
+    /// assert!(!payload.is_empty());
+    /// assert!(encoder.flush_into(&mut out, &mut frame_lengths).unwrap() > 0);
+    /// assert!(encoder.is_finished());
+    /// ```
+    pub fn push_into(
+        &mut self,
+        samples: &[i16],
+        out: &mut Vec<u8>,
+        frame_lengths: &mut Vec<usize>,
+    ) -> Result<usize, EncodeError> {
+        self.ensure_open()?;
+        if samples.is_empty() {
+            return Ok(0);
+        }
+        let frames = self.feed(samples)?;
+        self.emit_frames_into(&frames, out, frame_lengths)
+    }
+
+    /// [`push_into`](Self::push_into) for an [`AdtsBuffer`]: same bytes,
+    /// boundaries, and failure semantics, with the buffer invariant
+    /// (`sum(frame_lengths) == bytes.len()`) maintained by the type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::{AdtsBuffer, Encoder};
+    ///
+    /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// let mut buf = AdtsBuffer::with_capacity(4096, 16);
+    /// assert_eq!(encoder.push_into_buffer(&vec![0i16; 2048], &mut buf).unwrap(), 2);
+    /// assert_eq!(buf.frame_count(), 2);
+    /// for payload in buf.raw_payloads() {
+    ///     assert!(!payload.is_empty());
+    /// }
+    /// buf.clear(); // retains capacity for the next batch
+    /// assert!(buf.is_empty() && buf.byte_capacity() >= 4096);
+    /// ```
+    pub fn push_into_buffer(
+        &mut self,
+        samples: &[i16],
+        buf: &mut AdtsBuffer,
+    ) -> Result<usize, EncodeError> {
+        self.push_into(samples, &mut buf.bytes, &mut buf.frame_lengths)
     }
 
     /// End of input: emit the padded partial frame (if any) plus zero-padded
     /// delay frames, exactly once. Marks the encoder finished.
     pub fn flush(&mut self) -> Result<Vec<AdtsFrame>, EncodeError> {
+        self.ensure_open()?;
+        let frames = self.finish_feeder()?;
+        let out = self.emit_frames(&frames)?;
+        self.state = Lifecycle::Finished;
+        Ok(out)
+    }
+
+    /// [`flush`](Self::flush) into caller-owned buffers: appends the
+    /// padded partial frame (if any) plus zero-padded delay frames to
+    /// `out`/`frame_lengths` exactly as [`flush`](Self::flush) returns
+    /// them, marks the encoder finished, and returns the number of frames
+    /// appended by this call. Buffers are appended to, never cleared.
+    ///
+    /// Failure semantics mirror [`flush`](Self::flush): on a terminal
+    /// `FrameFailed` both buffers are restored to their entry lengths and
+    /// the encoder is poisoned (not finished); lifecycle errors leave the
+    /// buffers untouched.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::Encoder;
+    ///
+    /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// let mut out = Vec::new();
+    /// let mut frame_lengths = Vec::new();
+    /// let n = encoder.flush_into(&mut out, &mut frame_lengths).unwrap();
+    /// assert!(n > 0);
+    /// assert_eq!(n, frame_lengths.len());
+    /// assert_eq!(frame_lengths.iter().sum::<usize>(), out.len());
+    /// assert_eq!(&out[..2], &[0xFF, 0xF1], "ADTS syncword");
+    /// assert!(encoder.is_finished());
+    /// ```
+    pub fn flush_into(
+        &mut self,
+        out: &mut Vec<u8>,
+        frame_lengths: &mut Vec<usize>,
+    ) -> Result<usize, EncodeError> {
+        self.ensure_open()?;
+        let frames = self.finish_feeder()?;
+        let n = self.emit_frames_into(&frames, out, frame_lengths)?;
+        self.state = Lifecycle::Finished;
+        Ok(n)
+    }
+
+    /// [`flush_into`](Self::flush_into) for an [`AdtsBuffer`]; see
+    /// [`push_into_buffer`](Self::push_into_buffer).
+    pub fn flush_into_buffer(&mut self, buf: &mut AdtsBuffer) -> Result<usize, EncodeError> {
+        self.flush_into(&mut buf.bytes, &mut buf.frame_lengths)
+    }
+
+    /// Lifecycle gate shared by `push`/`flush` and their `_into` twins:
+    /// the check precedes every other branch (including empty input), so a
+    /// finished or poisoned encoder rejects all calls uniformly.
+    fn ensure_open(&self) -> Result<(), EncodeError> {
         match self.state {
-            Lifecycle::Open => {}
-            Lifecycle::Finished => return Err(EncodeError::AlreadyFinished),
-            Lifecycle::Poisoned => return Err(EncodeError::Poisoned),
+            Lifecycle::Open => Ok(()),
+            Lifecycle::Finished => Err(EncodeError::AlreadyFinished),
+            Lifecycle::Poisoned => Err(EncodeError::Poisoned),
         }
-        let frames = match self.feeder.finish() {
-            Ok(frames) => frames,
+    }
+
+    /// Buffer one push of interleaved PCM, mapping feeder errors exactly
+    /// as the legacy `push` did. Caller must have passed
+    /// [`ensure_open`](Self::ensure_open) and the empty-input check.
+    fn feed(&mut self, samples: &[i16]) -> Result<Vec<PcmFrame>, EncodeError> {
+        match self.feeder.push_interleaved(samples) {
+            Ok(frames) => Ok(frames),
+            Err(FeederError::UnalignedInput { len, channels }) => {
+                Err(EncodeError::UnalignedInput { len, channels })
+            }
+            // Unreachable: state is Open, so the feeder cannot be finished.
+            // Fail closed (poison) rather than inventing a recovery mapping.
+            Err(FeederError::AlreadyFinished) => {
+                self.state = Lifecycle::Poisoned;
+                Err(EncodeError::Poisoned)
+            }
+        }
+    }
+
+    /// Finish the feeder for `flush`/`flush_into`; same fail-closed
+    /// mapping as the legacy `flush`.
+    fn finish_feeder(&mut self) -> Result<Vec<PcmFrame>, EncodeError> {
+        match self.feeder.finish() {
+            Ok(frames) => Ok(frames),
             // Unreachable: state is Open, so the feeder is unfinished. Fail
             // closed: poison so `is_finished` stays truthful for a terminal
             // error instead of reporting an untouched encoder.
             Err(_) => {
                 self.state = Lifecycle::Poisoned;
-                return Err(EncodeError::Poisoned);
+                Err(EncodeError::Poisoned)
             }
-        };
-        let out = self.emit_frames(&frames)?;
-        self.state = Lifecycle::Finished;
-        Ok(out)
+        }
     }
 
     /// True after successful `flush` or after any terminal error.
@@ -398,44 +681,130 @@ impl Encoder {
         self.state != Lifecycle::Open
     }
 
-    /// Drive one [`PcmFrame`] batch through `step_frame`, mapping the
-    /// (bytes, snapshot) outcome to the fail-closed contract. In-call
-    /// completed frames are discarded on failure (reported via
-    /// `completed_before`); the encoder is poisoned.
+    /// Drive one [`PcmFrame`] batch through the shared emit core into
+    /// owned [`AdtsFrame`]s (the legacy `push`/`flush` sink).
     fn emit_frames(&mut self, frames: &[PcmFrame]) -> Result<Vec<AdtsFrame>, EncodeError> {
         let mut out = Vec::with_capacity(frames.len());
+        self.emit_frames_sink(frames, EmitSink::Frames(&mut out))?;
+        Ok(out)
+    }
+
+    /// Drive one [`PcmFrame`] batch through the shared emit core into
+    /// caller-owned buffers (the `push_into`/`flush_into` sink). Returns
+    /// the number of frames appended by this call.
+    fn emit_frames_into(
+        &mut self,
+        frames: &[PcmFrame],
+        out: &mut Vec<u8>,
+        frame_lengths: &mut Vec<usize>,
+    ) -> Result<usize, EncodeError> {
+        self.emit_frames_sink(frames, EmitSink::Buffer { out, frame_lengths })
+    }
+
+    /// Shared emit core behind `push`/`flush` and `push_into`/`flush_into`:
+    /// one loop, one outcome classification, one failure contract. The
+    /// sinks differ only in where a completed frame's bytes land — a fresh
+    /// owned `Vec` per frame (`Frames`, via `step_frame`) or an append to
+    /// the caller's buffer (`Buffer`, via `step_frame_into`, allocating
+    /// nothing when the buffer has spare capacity).
+    ///
+    /// Fail-closed contract, identical for both sinks: in-call completed
+    /// frames are discarded on failure (reported via `completed_before`)
+    /// and the encoder is poisoned. For the `Buffer` sink "discarded"
+    /// means both caller buffers are truncated back to their entry
+    /// lengths, so a failed call appends nothing net.
+    fn emit_frames_sink(
+        &mut self,
+        frames: &[PcmFrame],
+        mut sink: EmitSink<'_>,
+    ) -> Result<usize, EncodeError> {
+        let (entry_out_len, entry_lengths_len) = match &sink {
+            EmitSink::Frames(_) => (0, 0),
+            EmitSink::Buffer { out, frame_lengths } => (out.len(), frame_lengths.len()),
+        };
+        let mut completed = 0usize;
         for fr in frames {
-            // Step 3b: borrow the PCM channels directly (no `to_vec` copies).
-            let (bytes, snap) = self.inner.step_frame(self.frame_index, fr.channels());
             let idx = self.frame_index;
+            // Step 3b: borrow the PCM channels directly (no `to_vec` copies).
+            let stepped = match &mut sink {
+                EmitSink::Frames(_) => {
+                    let (bytes, snap) = self.inner.step_frame(idx, fr.channels());
+                    SteppedFrame {
+                        has_bytes: bytes.is_some(),
+                        appended_len: None,
+                        owned_bytes: bytes,
+                        step_error: snap.step_error,
+                        crash: snap.crash,
+                        notes: snap.notes,
+                    }
+                }
+                EmitSink::Buffer { out, .. } => {
+                    let (len, snap) = self.inner.step_frame_into(idx, fr.channels(), out);
+                    SteppedFrame {
+                        has_bytes: len.is_some(),
+                        appended_len: len,
+                        owned_bytes: None,
+                        step_error: snap.step_error,
+                        crash: snap.crash,
+                        notes: snap.notes,
+                    }
+                }
+            };
             self.frame_index += 1;
-            // Test-only failure injection: `step_frame` has already run, so
-            // the inner state advanced exactly as in a real terminal failure.
+            // Test-only failure injection: the step has already run, so
+            // the inner state advanced exactly as in a real terminal
+            // failure. The Buffer sink rolls back to its entry lengths,
+            // mirroring the Frames sink dropping its in-call frames.
             #[cfg(test)]
             if let Some((at, kind)) = self.failure_injection.clone() {
                 if idx == at {
+                    rollback_sink(&mut sink, entry_out_len, entry_lengths_len);
                     self.state = Lifecycle::Poisoned;
                     return Err(EncodeError::FrameFailed {
                         frame_index: idx,
-                        completed_before: out.len(),
+                        completed_before: completed,
                         kind,
                     });
                 }
             }
-            match map_outcome(idx, bytes, snap.step_error, snap.crash, snap.notes) {
-                Ok(None) => {}
-                Ok(Some(frame)) => out.push(frame),
+            let SteppedFrame {
+                has_bytes,
+                appended_len,
+                owned_bytes,
+                step_error,
+                crash,
+                notes,
+            } = stepped;
+            match classify_outcome(has_bytes, step_error, crash, notes) {
+                Ok(()) => {
+                    completed += 1;
+                    match &mut sink {
+                        EmitSink::Frames(frames_out) => {
+                            frames_out.push(AdtsFrame {
+                                bytes: owned_bytes
+                                    .expect("classify Ok implies bytes present (Frames sink)"),
+                                frame_index: idx,
+                            });
+                        }
+                        EmitSink::Buffer { frame_lengths, .. } => {
+                            frame_lengths.push(
+                                appended_len.expect("classify Ok implies a length (Buffer sink)"),
+                            );
+                        }
+                    }
+                }
                 Err(kind) => {
+                    rollback_sink(&mut sink, entry_out_len, entry_lengths_len);
                     self.state = Lifecycle::Poisoned;
                     return Err(EncodeError::FrameFailed {
                         frame_index: idx,
-                        completed_before: out.len(),
+                        completed_before: completed,
                         kind,
                     });
                 }
             }
         }
-        Ok(out)
+        Ok(completed)
     }
 
     /// Test-only seam: fail the frame with index `at` after `step_frame` has
@@ -452,7 +821,11 @@ impl Encoder {
 /// encoder. Ordering is deliberate — a typed error always wins; a crash
 /// marker without bytes discards; notes-with-bytes discards; a clean frame
 /// (including a crash-recovered frame that emitted bytes with no notes)
-/// emits.
+/// emits. Delegates the decision to [`classify_outcome`] so the owned and
+/// appended sinks can never drift apart. Test-only: production goes
+/// through `classify_outcome` directly, and this wrapper exists to pin
+/// the owned-bytes mapping shape in `outcome_mapping_table`.
+#[cfg(test)]
 fn map_outcome(
     frame_index: u32,
     bytes: Option<Vec<u8>>,
@@ -460,20 +833,34 @@ fn map_outcome(
     crash: i32,
     notes: Vec<String>,
 ) -> Result<Option<AdtsFrame>, EncodeFailure> {
-    match (bytes, step_error, crash, notes.is_empty()) {
+    let has_bytes = bytes.is_some();
+    classify_outcome(has_bytes, step_error, crash, notes)?;
+    Ok(Some(AdtsFrame {
+        bytes: bytes.expect("classify_outcome Ok implies bytes present"),
+        frame_index,
+    }))
+}
+
+/// Sink-independent core of [`map_outcome`]: `Ok(())` means the frame
+/// emits; `Err` carries the failure kind (diagnostic notes ride along,
+/// except on typed-error arms where they are dropped, as before).
+fn classify_outcome(
+    has_bytes: bool,
+    step_error: Option<StepError>,
+    crash: i32,
+    notes: Vec<String>,
+) -> Result<(), EncodeFailure> {
+    match (has_bytes, step_error, crash, notes.is_empty()) {
         (_, Some(StepError::Qc(e)), _, _) => Err(EncodeFailure::QcFailed(e)),
         (_, Some(StepError::Frame(e)), _, _) => Err(EncodeFailure::FrameWrite(e)),
         // Crash-marked frame with no bytes: discarded (crash recovery that
         // could not produce output; the driver now emits recoverable crash
         // frames instead of returning None for them).
-        (None, None, c, _) if c != -1 => Err(EncodeFailure::CrashedFrame { notes }),
-        (None, None, _, _) => Err(EncodeFailure::SkippedFrame { notes }),
+        (false, None, c, _) if c != -1 => Err(EncodeFailure::CrashedFrame { notes }),
+        (false, None, _, _) => Err(EncodeFailure::SkippedFrame { notes }),
         // Defensive: notes on a frame that produced bytes are disqualifying.
-        (Some(_), None, _, false) => Err(EncodeFailure::CrashedFrame { notes }),
-        (Some(b), None, _, true) => Ok(Some(AdtsFrame {
-            bytes: b,
-            frame_index,
-        })),
+        (true, None, _, false) => Err(EncodeFailure::CrashedFrame { notes }),
+        (true, None, _, true) => Ok(()),
     }
 }
 
@@ -1204,5 +1591,358 @@ mod tests {
             explicit_fpe, explicit_q31,
             "the two lanes must remain distinguishable"
         );
+    }
+
+    // ---- Additive reuse API (`push_into`/`flush_into`/`AdtsBuffer`) ----
+
+    /// Deterministic non-trivial programme: per-channel pseudo-noise mixed
+    /// with a sine, so frames exercise window switching and real payloads.
+    fn pattern_pcm(per_channel: usize, channels: usize) -> Vec<i16> {
+        let mut pcm = Vec::with_capacity(per_channel * channels);
+        for t in 0..per_channel {
+            for ch in 0..channels {
+                let noise = ((((t.wrapping_mul(1103515245).wrapping_add(12345 + ch * 7919)) >> 16)
+                    & 0x7FFF) as i16)
+                    - 0x1000;
+                let tone = ((t as f32 * 0.05 + ch as f32).sin() * 4000.0) as i16;
+                pcm.push(noise.wrapping_add(tone));
+            }
+        }
+        pcm
+    }
+
+    fn cfg_for(sr: u32, ch: u32, engine: PsyEngineKind) -> EncoderConfig {
+        EncoderConfig::new(sr, ch, 1024, TransportType::Adts)
+            .unwrap()
+            .with_psy_engine(engine)
+    }
+
+    /// Slice buffered ADTS bytes by frame lengths (test-side mirror of the
+    /// documented caller contract).
+    fn split_frames<'a>(bytes: &'a [u8], lengths: &[usize]) -> Vec<&'a [u8]> {
+        let mut out = Vec::with_capacity(lengths.len());
+        let mut offset = 0;
+        for &len in lengths {
+            out.push(&bytes[offset..offset + len]);
+            offset += len;
+        }
+        assert_eq!(offset, bytes.len(), "lengths must tile the buffer");
+        out
+    }
+
+    // Byte-identical parity: push/flush vs push_into/flush_into across the
+    // full validated matrix on both engines, fed in frame-unaligned chunks.
+    #[test]
+    fn into_matches_push_flush_across_matrix() {
+        for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+            for (sr, ch) in [(44100u32, 1usize), (44100, 2), (48000, 1), (48000, 2)] {
+                let ctx = format!("{engine:?} {sr}Hz {ch}ch");
+                let pcm = pattern_pcm(5000, ch);
+                let chunk = 333 * ch;
+
+                let mut reference = Encoder::new(cfg_for(sr, ch as u32, engine)).unwrap();
+                let mut want_frames: Vec<AdtsFrame> = Vec::new();
+                for part in pcm.chunks(chunk) {
+                    want_frames.extend(reference.push(part).unwrap());
+                }
+                want_frames.extend(reference.flush().unwrap());
+                assert!(reference.is_finished(), "{ctx}");
+
+                let mut into = Encoder::new(cfg_for(sr, ch as u32, engine)).unwrap();
+                let mut out: Vec<u8> = Vec::new();
+                let mut lengths: Vec<usize> = Vec::new();
+                let mut appended = 0usize;
+                for part in pcm.chunks(chunk) {
+                    appended += into.push_into(part, &mut out, &mut lengths).unwrap();
+                }
+                appended += into.flush_into(&mut out, &mut lengths).unwrap();
+                assert!(into.is_finished(), "{ctx}");
+
+                assert_eq!(appended, want_frames.len(), "{ctx}: frame count");
+                assert_eq!(
+                    lengths,
+                    want_frames
+                        .iter()
+                        .map(|f| f.bytes.len())
+                        .collect::<Vec<_>>(),
+                    "{ctx}: frame boundaries"
+                );
+                let got_frames = split_frames(&out, &lengths);
+                for (i, (got, want)) in got_frames.iter().zip(&want_frames).enumerate() {
+                    assert_eq!(*got, want.bytes.as_slice(), "{ctx} frame {i}: bytes");
+                    assert_adts(want);
+                    // Raw-payload access for muxing: buffer slice after the
+                    // header equals AdtsFrame::raw_payload on the reference.
+                    assert_eq!(
+                        &got[ADTS_HEADER_BYTES..],
+                        want.raw_payload().unwrap(),
+                        "{ctx} frame {i}: raw payload"
+                    );
+                }
+            }
+        }
+    }
+
+    // Append semantics: successive calls accumulate; clearing both buffers
+    // and reusing them reproduces a fresh-buffer stream byte-for-byte.
+    #[test]
+    fn into_appends_across_calls_and_reuse_after_clear_matches_fresh() {
+        let pcm = pattern_pcm(4096, 1);
+        let mut enc = Encoder::new(mono48()).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut lengths: Vec<usize> = Vec::new();
+        assert_eq!(
+            enc.push_into(&pcm[..2048], &mut out, &mut lengths).unwrap(),
+            2
+        );
+        assert_eq!(
+            enc.push_into(&pcm[2048..], &mut out, &mut lengths).unwrap(),
+            2
+        );
+        assert_eq!(lengths.len(), 4);
+        let first_stream = out.clone();
+        enc.flush_into(&mut out, &mut lengths).unwrap();
+
+        // Fresh reference buffers, single-push feeding.
+        let mut fresh = Encoder::new(mono48()).unwrap();
+        let mut want: Vec<u8> = Vec::new();
+        let mut want_lengths: Vec<usize> = Vec::new();
+        for f in fresh.push(&pcm).unwrap() {
+            want_lengths.push(f.bytes.len());
+            want.extend_from_slice(&f.bytes);
+        }
+        for f in fresh.flush().unwrap() {
+            want_lengths.push(f.bytes.len());
+            want.extend_from_slice(&f.bytes);
+        }
+        // The pre-flush prefix appended by two calls is the reference prefix.
+        assert_eq!(
+            &first_stream,
+            &want[..first_stream.len()],
+            "split into-calls must prefix-match a single push"
+        );
+
+        // Reuse after clear: a new stream into the same buffers (cleared)
+        // is byte-identical to the fresh-buffer result obtained above.
+        out.clear();
+        lengths.clear();
+        let mut again = Encoder::new(mono48()).unwrap();
+        again.push_into(&pcm, &mut out, &mut lengths).unwrap();
+        again.flush_into(&mut out, &mut lengths).unwrap();
+        assert_eq!(out, want, "cleared reuse must reproduce the fresh stream");
+        assert_eq!(lengths, want_lengths);
+    }
+
+    // Empty input, unaligned input, and lifecycle/poisoned states must
+    // leave caller buffers untouched (exactly as push leaves no residue).
+    #[test]
+    fn into_errors_leave_buffers_untouched() {
+        let mut enc = Encoder::new(stereo48()).unwrap();
+        let mut out = vec![0xEEu8; 3];
+        let mut lengths = vec![3usize];
+        assert_eq!(enc.push_into(&[], &mut out, &mut lengths).unwrap(), 0);
+        assert_eq!(out, [0xEE; 3]);
+        assert_eq!(lengths, [3]);
+        assert!(matches!(
+            enc.push_into(&[0i16; 3], &mut out, &mut lengths),
+            Err(EncodeError::UnalignedInput {
+                len: 3,
+                channels: 2
+            })
+        ));
+        assert_eq!(out, [0xEE; 3], "unaligned input must not append");
+        assert_eq!(lengths, [3]);
+        assert!(!enc.is_finished(), "unaligned input is recoverable");
+        // Retry with aligned input after clearing the sentinels.
+        out.clear();
+        lengths.clear();
+        assert_eq!(
+            enc.push_into(&vec![0i16; 2048], &mut out, &mut lengths)
+                .unwrap(),
+            1
+        );
+
+        // After flush_into, both into-methods reject with AlreadyFinished.
+        let snapshot = (out.clone(), lengths.clone());
+        enc.flush_into(&mut out, &mut lengths).unwrap();
+        assert!(enc.is_finished());
+        let after_flush = (out.clone(), lengths.clone());
+        assert!(matches!(
+            enc.push_into(&[0i16; 2], &mut out, &mut lengths),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert!(matches!(
+            enc.flush_into(&mut out, &mut lengths),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert_eq!((out.clone(), lengths.clone()), after_flush);
+        assert_ne!(after_flush, snapshot, "flush must have appended");
+
+        // Poisoned encoder: both into-methods reject, buffers untouched.
+        let mut poisoned = Encoder::new(mono48()).unwrap();
+        poisoned.state = Lifecycle::Poisoned;
+        let mut p_out = vec![0x11u8; 2];
+        let mut p_lengths = vec![2usize];
+        assert!(matches!(
+            poisoned.push_into(&[0i16; 4], &mut p_out, &mut p_lengths),
+            Err(EncodeError::Poisoned)
+        ));
+        assert!(matches!(
+            poisoned.flush_into(&mut p_out, &mut p_lengths),
+            Err(EncodeError::Poisoned)
+        ));
+        assert_eq!(p_out, [0x11; 2]);
+        assert_eq!(p_lengths, [2]);
+    }
+
+    // Terminal failure mid-call: buffers restored to entry state (in-call
+    // frames discarded, counted in completed_before), encoder poisoned —
+    // the push contract, transactionally applied to the caller buffers.
+    #[test]
+    fn into_push_failure_restores_buffers_and_poisons() {
+        let mut enc = Encoder::new(mono48()).unwrap();
+        enc.inject_failure(
+            2,
+            EncodeFailure::CrashedFrame {
+                notes: vec!["injected".to_string()],
+            },
+        );
+        // Pre-existing buffered content must survive the failed call.
+        let mut out = vec![0xEEu8; 5];
+        let mut lengths = vec![5usize];
+        match enc.push_into(&vec![0i16; 4096], &mut out, &mut lengths) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 2);
+                assert_eq!(completed_before, 2, "two frames completed, then discarded");
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(out, [0xEE; 5], "failed call must append nothing net");
+        assert_eq!(lengths, [5]);
+        assert!(enc.is_finished(), "terminal failure poisons");
+        assert!(matches!(
+            enc.push_into(&[0i16; 4], &mut out, &mut lengths),
+            Err(EncodeError::Poisoned)
+        ));
+        assert!(matches!(
+            enc.flush_into(&mut out, &mut lengths),
+            Err(EncodeError::Poisoned)
+        ));
+    }
+
+    #[test]
+    fn into_flush_failure_restores_buffers_and_poisons() {
+        let mut enc = Encoder::new(mono48()).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut lengths: Vec<usize> = Vec::new();
+        // 1500 samples: one frame now, 476 buffered for flush.
+        assert_eq!(
+            enc.push_into(&vec![0i16; 1500], &mut out, &mut lengths)
+                .unwrap(),
+            1
+        );
+        let before = (out.clone(), lengths.clone());
+        enc.inject_failure(1, EncodeFailure::QcFailed(QcError::BitresTooLow));
+        match enc.flush_into(&mut out, &mut lengths) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 1);
+                assert_eq!(completed_before, 0);
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(
+            (out, lengths),
+            before,
+            "failed flush must restore the pre-call buffers"
+        );
+        assert!(enc.is_finished(), "flush failure poisons");
+    }
+
+    // AdtsBuffer: bundled buffers slice into exactly the push/flush frames
+    // and payloads; clear() resets content but retains capacity.
+    #[test]
+    fn adts_buffer_matches_push_and_clear_retains_capacity() {
+        let pcm = pattern_pcm(5000, 2);
+        let mut reference = Encoder::new(stereo48()).unwrap();
+        let mut want: Vec<AdtsFrame> = Vec::new();
+        for part in pcm.chunks(333 * 2) {
+            want.extend(reference.push(part).unwrap());
+        }
+        want.extend(reference.flush().unwrap());
+
+        let mut enc = Encoder::new(stereo48()).unwrap();
+        let mut buf = AdtsBuffer::with_capacity(4096, 16);
+        assert!(buf.byte_capacity() >= 4096);
+        assert!(buf.frame_capacity() >= 16);
+        let mut appended = 0;
+        for part in pcm.chunks(333 * 2) {
+            appended += enc.push_into_buffer(part, &mut buf).unwrap();
+        }
+        appended += enc.flush_into_buffer(&mut buf).unwrap();
+        assert_eq!(appended, want.len());
+        assert_eq!(buf.frame_count(), want.len());
+        assert_eq!(buf.frame_lengths().iter().sum::<usize>(), buf.bytes().len());
+        for (got, want_frame) in buf.frames().zip(&want) {
+            assert_eq!(got, want_frame.bytes.as_slice());
+        }
+        for (payload, want_frame) in buf.raw_payloads().zip(&want) {
+            assert_eq!(payload, want_frame.raw_payload().unwrap());
+        }
+        let (bytes_cap, frames_cap) = (buf.byte_capacity(), buf.frame_capacity());
+        buf.clear();
+        assert!(buf.is_empty());
+        assert!(buf.bytes().is_empty() && buf.frame_lengths().is_empty());
+        assert_eq!(
+            buf.byte_capacity(),
+            bytes_cap,
+            "clear retains byte capacity"
+        );
+        assert_eq!(
+            buf.frame_capacity(),
+            frames_cap,
+            "clear retains frame capacity"
+        );
+    }
+
+    // Steady-state reuse: after warm-up (and a one-time reserve), clearing
+    // and refilling the caller buffers performs zero reallocations.
+    #[test]
+    fn into_output_buffers_do_not_reallocate_in_steady_state() {
+        let chunk = pattern_pcm(1024, 2); // exactly one stereo frame per call
+        let mut enc = Encoder::new(stereo48()).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut lengths: Vec<usize> = Vec::new();
+        out.reserve(8192);
+        lengths.reserve(64);
+        // Warm-up: encoder scratch and buffer growth settle here.
+        for _ in 0..8 {
+            assert_eq!(enc.push_into(&chunk, &mut out, &mut lengths).unwrap(), 1);
+            out.clear();
+            lengths.clear();
+        }
+        let (out_ptr, out_cap, len_ptr, len_cap) = (
+            out.as_ptr(),
+            out.capacity(),
+            lengths.as_ptr(),
+            lengths.capacity(),
+        );
+        assert!(out_cap >= 8192 && len_cap >= 64, "pre-sized capacities");
+        for _ in 0..32 {
+            assert_eq!(enc.push_into(&chunk, &mut out, &mut lengths).unwrap(), 1);
+            assert_eq!(out.as_ptr(), out_ptr, "byte buffer reallocated");
+            assert_eq!(out.capacity(), out_cap, "byte buffer grew");
+            assert_eq!(lengths.as_ptr(), len_ptr, "length buffer reallocated");
+            assert_eq!(lengths.capacity(), len_cap, "length buffer grew");
+            out.clear();
+            lengths.clear();
+        }
     }
 }

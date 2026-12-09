@@ -72,7 +72,7 @@ use super::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_
 use super::energy;
 use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
-    build_adts_frame, build_raw_block_into, channel_element_write, check_static_agreement,
+    build_adts_frame_into, build_raw_block_into, channel_element_write, check_static_agreement,
     ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput, ID_CPE, ID_SCE,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
@@ -2430,6 +2430,40 @@ impl StreamEncoder {
         // (always true for well-formed frames) is subsumed.
         fresh: &[[i16; 1024]],
     ) -> (Option<Vec<u8>>, FrameSnapshot) {
+        let mut buf = Vec::new();
+        let (len, snap) = self.step_frame_into(frame, fresh, &mut buf);
+        match len {
+            Some(_) => (Some(buf), snap),
+            None => (None, snap),
+        }
+    }
+
+    /// Append-variant of [`step_frame`](Self::step_frame): identical encode
+    /// path and identical bytes, but a completed frame's ADTS bytes are
+    /// appended to the caller-owned `out` instead of a fresh per-frame
+    /// `Vec`. Returns `(appended_len_or_none, snapshot)`; the length is the
+    /// complete ADTS frame size (header included). On every `None` path
+    /// nothing is appended, so `out` never holds a partial frame from a
+    /// failed step (the `Encoder` emit core additionally truncates a
+    /// completed step's bytes when outcome classification rejects it).
+    pub(crate) fn step_frame_into(
+        &mut self,
+        frame: u32,
+        fresh: &[[i16; 1024]],
+        out: &mut Vec<u8>,
+    ) -> (Option<usize>, FrameSnapshot) {
+        self.step_frame_inner(frame, fresh, out)
+    }
+
+    /// Shared encode body behind `step_frame`/`step_frame_into`. The only
+    /// difference between the wrappers is the destination of the finished
+    /// ADTS frame; every decision above the append is the same code.
+    fn step_frame_inner(
+        &mut self,
+        frame: u32,
+        fresh: &[[i16; 1024]],
+        out: &mut Vec<u8>,
+    ) -> (Option<usize>, FrameSnapshot) {
         let mut snap = FrameSnapshot {
             frame,
             ..FrameSnapshot::default()
@@ -3620,8 +3654,8 @@ impl StreamEncoder {
             max_bits_per_frame: self.init.max_bits,
             min_bits_per_frame: 0,
         };
-        // Step 3b: pooled writer + raw bytes (identical bytes; ADTS product
-        // below still allocates its owned frame, as the contract requires).
+        // Step 3b: pooled writer + raw bytes (identical bytes; the ADTS
+        // product below appends header+raw into the destination buffer).
         match build_raw_block_into(
             &raw_input,
             &mut self.scratch.bit_writer,
@@ -3647,8 +3681,13 @@ impl StreamEncoder {
                 return (None, snap);
             }
         };
-        let adts = match build_adts_frame(self.mode, self.sample_rate, &self.scratch.raw_bytes) {
-            Ok(b) => b,
+        let adts_len = match build_adts_frame_into(
+            self.mode,
+            self.sample_rate,
+            &self.scratch.raw_bytes,
+            out,
+        ) {
+            Ok(n) => n,
             Err(e) => {
                 snap.notes.push(format!("adts: {e:?}"));
                 snap.step_error = Some(StepError::Frame(e));
@@ -3667,7 +3706,7 @@ impl StreamEncoder {
                 return (None, snap);
             }
         };
-        snap.adts_len = adts.len();
+        snap.adts_len = adts_len;
         // Step 3a: recycle pooled LiveChannels + grouped-MS vectors; all fields
         // are fully overwritten in `frontend` before any downstream read.
         for (ch, lc) in live.drain(..).enumerate() {
@@ -3698,7 +3737,7 @@ impl StreamEncoder {
         self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
         self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
         self.qc.passes_pool = std::mem::take(&mut qc_out.passes);
-        (Some(adts), snap)
+        (Some(adts_len), snap)
     }
 }
 

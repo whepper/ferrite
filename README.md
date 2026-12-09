@@ -17,6 +17,7 @@ The `ferrite-aac` Rust library provides the AAC-LC encoding engine:
 - VBR-1 through VBR-6 encoding profiles, with VBR-6 as the default.
 - Mono and stereo encoding at 44.1 kHz and 48 kHz.
 - Streaming PCM input and ADTS access-unit output through a native Rust API.
+- Caller-owned reusable output buffers (`Encoder::push_into`/`flush_into`, or the bundled `AdtsBuffer`) for allocation-sensitive streaming and muxing loops; byte-identical to `push`/`flush`, with no per-frame output allocation in steady state.
 - No FFI layer and no production dependency on the upstream C/C++ encoder.
 - Reusable as a library by other Rust applications.
 
