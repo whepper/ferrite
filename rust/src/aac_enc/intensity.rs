@@ -120,6 +120,17 @@ pub(crate) struct IntensityResult {
     pub ms_digest: i32,
 }
 
+/// Step 3b: caller-owned intensity working buffers. Filled via `clear` +
+/// `resize` (identical zero-init to the former per-call `vec![0i32; cnt]`)
+/// and fully overwritten before any read. One instance per encoder.
+#[derive(Default)]
+pub(crate) struct IntensityScratch {
+    hrr_err: Vec<i32>,
+    norm_loudness: Vec<i32>,
+    real_scale: Vec<i32>,
+    is_mask: Vec<i32>,
+}
+
 #[inline]
 fn fix_abs(v: i32) -> i32 {
     if v < 0 {
@@ -439,6 +450,7 @@ pub(crate) fn finalize_decisions(
 }
 
 /// `FDKaacEnc_IntensityStereoProcessing` (`intensity.cpp:620-817`).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn intensity_stereo(
     e_l: &[i32],
@@ -458,27 +470,94 @@ pub(crate) fn intensity_stereo(
     max: usize,
     allow_is: bool,
 ) -> IntensityResult {
-    let mut is_book = vec![0i32; cnt];
-    let mut is_scale = vec![0i32; cnt];
-    let mut ms_mask = vec![0i32; cnt];
+    let mut ws = IntensityScratch::default();
+    let mut is_book: Vec<i32> = Vec::new();
+    let mut is_scale: Vec<i32> = Vec::new();
+    let mut ms_mask: Vec<i32> = Vec::new();
+    let ms_digest = intensity_stereo_into(
+        e_l,
+        e_r,
+        spec_l,
+        spec_r,
+        threshold_l,
+        threshold_r,
+        threshold_ld_r,
+        spread_l,
+        spread_r,
+        e_ld_l,
+        e_ld_r,
+        offsets,
+        cnt,
+        per,
+        max,
+        allow_is,
+        &mut ws,
+        &mut is_book,
+        &mut is_scale,
+        &mut ms_mask,
+    );
+    IntensityResult {
+        is_book,
+        is_scale,
+        ms_mask,
+        ms_digest,
+    }
+}
+
+/// Step 3b in-place variant of [`intensity_stereo`]: writes `is_book`/
+/// `is_scale`/`ms_mask` via `clear` + `resize` (identical zero-init) and
+/// returns the MS digest. The four internal decision lanes live in
+/// `ws`. Identical arithmetic, identical order.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn intensity_stereo_into(
+    e_l: &[i32],
+    e_r: &mut [i32],
+    spec_l: &mut [i32],
+    spec_r: &mut [i32],
+    threshold_l: &[i32],
+    threshold_r: &mut [i32],
+    threshold_ld_r: &mut [i32],
+    spread_l: &[i32],
+    spread_r: &mut [i32],
+    e_ld_l: &[i32],
+    e_ld_r: &mut [i32],
+    offsets: &[i32],
+    cnt: usize,
+    per: usize,
+    max: usize,
+    allow_is: bool,
+    ws: &mut IntensityScratch,
+    is_book: &mut Vec<i32>,
+    is_scale: &mut Vec<i32>,
+    ms_mask: &mut Vec<i32>,
+) -> i32 {
+    is_book.clear();
+    is_book.resize(cnt, 0);
+    is_scale.clear();
+    is_scale.resize(cnt, 0);
+    ms_mask.clear();
+    ms_mask.resize(cnt, 0);
     let mut ms_digest = 0i32;
 
     if !allow_is || cnt == 0 {
-        return IntensityResult {
-            is_book,
-            is_scale,
-            ms_mask,
-            ms_digest,
-        };
+        return ms_digest;
     }
 
     assert!(per > 0 && max <= per && offsets.len() > cnt);
     assert!(cnt <= MAX_GROUPED_SFB, "grouped SFB bound");
 
-    let mut hrr_err = vec![0i32; cnt];
-    let mut norm_loudness = vec![0i32; cnt];
-    let mut real_scale = vec![0i32; cnt];
-    let mut is_mask = vec![0i32; cnt];
+    ws.hrr_err.clear();
+    ws.hrr_err.resize(cnt, 0);
+    ws.norm_loudness.clear();
+    ws.norm_loudness.resize(cnt, 0);
+    ws.real_scale.clear();
+    ws.real_scale.resize(cnt, 0);
+    ws.is_mask.clear();
+    ws.is_mask.resize(cnt, 0);
+    let hrr_err = &mut ws.hrr_err;
+    let norm_loudness = &mut ws.norm_loudness;
+    let real_scale = &mut ws.real_scale;
+    let is_mask = &mut ws.is_mask;
 
     prepare_decisions(
         e_l,
@@ -491,16 +570,16 @@ pub(crate) fn intensity_stereo(
         cnt,
         per,
         max,
-        &mut hrr_err,
-        &mut is_mask,
-        &mut real_scale,
-        &mut norm_loudness,
+        hrr_err,
+        is_mask,
+        real_scale,
+        norm_loudness,
     );
     finalize_decisions(
-        &hrr_err,
-        &mut is_mask,
-        &real_scale,
-        &norm_loudness,
+        hrr_err,
+        is_mask,
+        real_scale,
+        norm_loudness,
         cnt,
         per,
         max,
@@ -691,12 +770,7 @@ pub(crate) fn intensity_stereo(
     // consumes the selected right-channel entries and clears the rest via
     // the normal zero-book path.
     let _ = (spread_l, e_ld_l);
-    IntensityResult {
-        is_book,
-        is_scale,
-        ms_mask,
-        ms_digest,
-    }
+    ms_digest
 }
 
 #[cfg(test)]

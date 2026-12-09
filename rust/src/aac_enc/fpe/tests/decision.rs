@@ -1524,10 +1524,10 @@ fn op1_materials() -> Vec<OpMaterial> {
 
 /// Slice one 1024-sample frame per channel with zero padding past the end
 /// of the material (matches the `fresh_frame` production-harness rule).
-fn op_frame_slice(pcm: &[Vec<i16>], frame: u32) -> Vec<Vec<i16>> {
+fn op_frame_slice(pcm: &[Vec<i16>], frame: u32) -> Vec<[i16; FRAME_LENGTH]> {
     pcm.iter()
         .map(|ch| {
-            let mut b = vec![0i16; FRAME_LENGTH];
+            let mut b = [0i16; FRAME_LENGTH];
             for (i, v) in b.iter_mut().enumerate() {
                 let t = frame as usize * FRAME_LENGTH + i;
                 if t < ch.len() {
@@ -1924,7 +1924,7 @@ fn op_step_frame(
     mat: &str,
     frame_no: u32,
     pair: &mut OpPair,
-    fresh: &[Vec<i16>],
+    fresh: &[[i16; FRAME_LENGTH]],
     st: &mut RunState,
 ) {
     let tag = format!("{op} {mat} f{frame_no}");
@@ -2810,7 +2810,7 @@ mod e2e3_bundle {
         mat: &str,
         frame_no: u32,
         pair: &mut OpPair,
-        fresh: &[Vec<i16>],
+        fresh: &[[i16; FRAME_LENGTH]],
         st: &mut RunState,
         out: &mut Vec<CollectedFrame>,
     ) {

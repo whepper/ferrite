@@ -1662,15 +1662,15 @@ impl R21BHarness {
     }
 
     /// 1024 fresh samples per channel for `frame`, zero-padded past the end.
-    fn fresh_vecs(&self, frame: u32) -> Vec<Vec<i16>> {
+    fn fresh_vecs(&self, frame: u32) -> Vec<[i16; FRAME_LENGTH]> {
         (0..self.pcm.len())
             .map(|c| {
-                (0..FRAME_LENGTH)
-                    .map(|i| {
-                        let t = frame as usize * FRAME_LENGTH + i;
-                        *self.pcm[c].get(t).unwrap_or(&0)
-                    })
-                    .collect()
+                let mut b = [0i16; FRAME_LENGTH];
+                for (i, v) in b.iter_mut().enumerate() {
+                    let t = frame as usize * FRAME_LENGTH + i;
+                    *v = *self.pcm[c].get(t).unwrap_or(&0);
+                }
+                b
             })
             .collect()
     }
@@ -3371,12 +3371,14 @@ mod gate_tests {
         let pcm = testdata::fixture_samples("sine-stereo");
         let mut enc = StreamEncoder::new(48000, 2);
         for f in 0..4u32 {
-            let fresh: Vec<Vec<i16>> = pcm
+            let fresh: Vec<[i16; FRAME_LENGTH]> = pcm
                 .iter()
                 .map(|c| {
-                    (0..FRAME_LENGTH)
-                        .map(|i| *c.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0))
-                        .collect()
+                    let mut b = [0i16; FRAME_LENGTH];
+                    for (i, v) in b.iter_mut().enumerate() {
+                        *v = *c.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0);
+                    }
+                    b
                 })
                 .collect();
             let (bytes, snap) = enc.step_frame(f, &fresh);

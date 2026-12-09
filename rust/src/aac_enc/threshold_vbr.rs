@@ -256,8 +256,17 @@ pub struct S2ChannelInput<'a> {
 /// `FDKaacEnc_calcThreshExp` (`adj_thr.cpp:443-459`): loudness
 /// (`threshold^redExp`) as `CalcInvLdData(threshold >> 2)` per active
 /// band. Inactive bands read 0 (C scratch is unread there).
+#[cfg(test)]
 pub fn calc_thresh_exp(threshold_ld: &[i32], geo: &SfbGeometry<'_>) -> Vec<i32> {
     let mut out = vec![0i32; geo.sfb_cnt];
+    calc_thresh_exp_into(threshold_ld, geo, &mut out);
+    out
+}
+
+/// Step 3b in-place variant of [`calc_thresh_exp`].
+pub fn calc_thresh_exp_into(threshold_ld: &[i32], geo: &SfbGeometry<'_>, out: &mut Vec<i32>) {
+    out.clear();
+    out.resize(geo.sfb_cnt, 0i32);
     let mut grp = 0;
     while grp < geo.sfb_cnt {
         for sfb in 0..geo.max_sfb_per_group {
@@ -266,7 +275,6 @@ pub fn calc_thresh_exp(threshold_ld: &[i32], geo: &SfbGeometry<'_>) -> Vec<i32> 
         }
         grp += geo.sfb_per_group;
     }
-    out
 }
 
 /// `FDKaacEnc_adaptMinSnr` (`adj_thr.cpp:466-533`): lower the minSnr
@@ -346,6 +354,7 @@ pub struct StereoWork<'a> {
 /// Single-channel core of `initAvoidHoleFlag` (spread scaling +
 /// peak/valley + ahFlag init). The stereo MS section runs separately
 /// over both channels (see [`init_avoid_hole_flag_ms`]).
+#[cfg(test)]
 pub fn init_avoid_hole_flag_mono(
     energy_lin: &[i32],
     energy_ld: &[i32],
@@ -354,6 +363,22 @@ pub fn init_avoid_hole_flag_mono(
     geo: &SfbGeometry<'_>,
     ats: &AtsElement,
 ) -> Vec<u8> {
+    let mut ah = Vec::new();
+    init_avoid_hole_flag_mono_into(energy_lin, energy_ld, min_snr, spread, geo, ats, &mut ah);
+    ah
+}
+
+/// Step 3b in-place variant of [`init_avoid_hole_flag_mono`].
+#[allow(clippy::too_many_arguments)]
+pub fn init_avoid_hole_flag_mono_into(
+    energy_lin: &[i32],
+    energy_ld: &[i32],
+    min_snr: &mut [i32],
+    spread: &mut [i32],
+    geo: &SfbGeometry<'_>,
+    ats: &AtsElement,
+    ah_out: &mut Vec<u8>,
+) {
     // Spread desensitization: -3 dB (>>1) except short blocks (*0.63).
     let mut grp = 0;
     while grp < geo.sfb_cnt {
@@ -440,7 +465,9 @@ pub fn init_avoid_hole_flag_mono(
     }
     // Classify: holes only matter where spread hides energy AND minSnr
     // allows coding below the threshold.
-    let mut ah = vec![NO_AH; geo.sfb_cnt];
+    ah_out.clear();
+    ah_out.resize(geo.sfb_cnt, NO_AH);
+    let ah = &mut *ah_out;
     let mut grp = 0;
     while grp < geo.sfb_cnt {
         for sfb in 0..geo.max_sfb_per_group {
@@ -453,7 +480,6 @@ pub fn init_avoid_hole_flag_mono(
         }
         grp += geo.sfb_per_group;
     }
-    ah
 }
 
 /// Stereo MS section of `initAvoidHoleFlag` (`adj_thr.cpp:622-682`):
@@ -674,6 +700,7 @@ pub fn calc_chaos_measure(
 }
 
 /// Reduction values and post-curve chaos from [`reduce_thresholds_vbr`].
+#[derive(Debug, Default)]
 pub struct ReduceResult {
     /// One `redVal` for long blocks, one per group for short blocks.
     pub red_val: Vec<i32>,
@@ -733,6 +760,7 @@ pub fn reduce_thresholds_vbr(
 /// shared enFac add of `FDKaacEnc_AdjustThresholds` (`:2884-2899`).
 /// Consumes S1 outputs; returns reduced + re-weighted thresholds and
 /// the S2 working state for tests.
+#[derive(Debug, Default)]
 pub struct AdaptResult {
     /// Thresholds after VBR reduction AND enFac re-add (`THRV`).
     pub threshold_ld: Vec<Vec<i32>>,
@@ -750,44 +778,71 @@ pub struct AdaptResult {
     pub reduce: ReduceResult,
 }
 
+#[cfg(test)]
 pub fn adapt_thresholds_vbr(
     channels: &[S2ChannelInput<'_>],
     ms_mask: Option<&[i32]>,
     ats: &mut AtsElement,
 ) -> AdaptResult {
+    let mut out = AdaptResult::default();
+    adapt_thresholds_vbr_into(channels, ms_mask, ats, &mut out);
+    out
+}
+
+/// Step 3b in-place variant of [`adapt_thresholds_vbr`]: refills `out`'s
+/// lanes (capacity-reused). Identical arithmetic and order.
+pub fn adapt_thresholds_vbr_into(
+    channels: &[S2ChannelInput<'_>],
+    ms_mask: Option<&[i32]>,
+    ats: &mut AtsElement,
+    out: &mut AdaptResult,
+) {
     let nch = channels.len();
     debug_assert!(nch == 1 || nch == 2);
     if nch == 2 {
         debug_assert!(ms_mask.is_some());
     }
     // thrExp from the weighted thresholds.
-    let thr_exp: Vec<Vec<i32>> = channels
-        .iter()
-        .map(|ch| calc_thresh_exp(ch.threshold_ld, &ch.geo))
-        .collect();
-    // adaptMinSnr (per channel, in-place on owned copies).
-    let mut min_snr: Vec<Vec<i32>> = channels.iter().map(|ch| ch.min_snr_ld.to_vec()).collect();
+    out.thr_exp.resize_with(nch, Vec::new);
+    out.thr_exp.truncate(nch);
     for (i, ch) in channels.iter().enumerate() {
-        adapt_min_snr(ch.energy_lin, ch.energy_ld, &mut min_snr[i], &ch.geo, ats);
+        calc_thresh_exp_into(ch.threshold_ld, &ch.geo, &mut out.thr_exp[i]);
+    }
+    // adaptMinSnr (per channel, in-place on owned copies).
+    out.min_snr_ld.resize_with(nch, Vec::new);
+    out.min_snr_ld.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.min_snr_ld[i].clear();
+        out.min_snr_ld[i].extend_from_slice(ch.min_snr_ld);
+    }
+    for (i, ch) in channels.iter().enumerate() {
+        adapt_min_snr(ch.energy_lin, ch.energy_ld, &mut out.min_snr_ld[i], &ch.geo, ats);
     }
     // Avoid-hole init: mono cores, then the stereo MS section.
-    let mut spread: Vec<Vec<i32>> = channels.iter().map(|ch| ch.spread.to_vec()).collect();
-    let mut ah_flag: Vec<Vec<u8>> = Vec::with_capacity(nch);
+    out.spread.resize_with(nch, Vec::new);
+    out.spread.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.spread[i].clear();
+        out.spread[i].extend_from_slice(ch.spread);
+    }
+    out.ah_flag.resize_with(nch, Vec::new);
+    out.ah_flag.truncate(nch);
     for (i, ch) in channels.iter().enumerate() {
         #[cfg(test)]
         ah_probe::set_channel(i);
-        ah_flag.push(init_avoid_hole_flag_mono(
+        init_avoid_hole_flag_mono_into(
             ch.energy_lin,
             ch.energy_ld,
-            &mut min_snr[i],
-            &mut spread[i],
+            &mut out.min_snr_ld[i],
+            &mut out.spread[i],
             &ch.geo,
             ats,
-        ));
+            &mut out.ah_flag[i],
+        );
     }
     if nch == 2 {
-        let (first, rest) = min_snr.split_at_mut(1);
-        let (spread_first, spread_rest) = spread.split_at_mut(1);
+        let (first, rest) = out.min_snr_ld.split_at_mut(1);
+        let (spread_first, spread_rest) = out.spread.split_at_mut(1);
         let c0 = &channels[0];
         let c1 = &channels[1];
         let mut work = StereoWork {
@@ -812,8 +867,12 @@ pub fn adapt_thresholds_vbr(
         init_avoid_hole_flag_ms(&mut work);
     }
     // VBR reduction (evolves ats.chaos_measure_old).
-    let mut thresholds: Vec<Vec<i32>> =
-        channels.iter().map(|ch| ch.threshold_ld.to_vec()).collect();
+    out.threshold_ld.resize_with(nch, Vec::new);
+    out.threshold_ld.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.threshold_ld[i].clear();
+        out.threshold_ld[i].extend_from_slice(ch.threshold_ld);
+    }
     let geos: Vec<SfbGeometry<'_>> = channels
         .iter()
         .map(|ch| SfbGeometry {
@@ -832,13 +891,14 @@ pub fn adapt_thresholds_vbr(
     let evecs: Vec<&[i32]> = channels.iter().map(|ch| ch.energy_lin).collect();
     let lvecs: Vec<&[i32]> = channels.iter().map(|ch| ch.energy_ld).collect();
     let fvecs: Vec<&[i32]> = channels.iter().map(|ch| ch.form_factor_ld).collect();
-    let mut trefs: Vec<&mut [i32]> = thresholds.iter_mut().map(|v| v.as_mut_slice()).collect();
-    let mut arefs: Vec<Vec<u8>> = ah_flag.into_iter().collect();
-    let reduce = reduce_thresholds_vbr(
+    let mut trefs: Vec<&mut [i32]> =
+        out.threshold_ld.iter_mut().map(|v| v.as_mut_slice()).collect();
+    let mut arefs: Vec<Vec<u8>> = std::mem::take(&mut out.ah_flag);
+    out.reduce = reduce_thresholds_vbr(
         &wvecs,
         &mut trefs,
-        &thr_exp,
-        &min_snr,
+        &out.thr_exp,
+        &out.min_snr_ld,
         &evecs,
         &lvecs,
         &fvecs,
@@ -848,7 +908,13 @@ pub fn adapt_thresholds_vbr(
         &mut arefs,
         ats,
     );
-    let threshold_pre_enfac = thresholds.clone();
+    out.ah_flag = arefs;
+    out.threshold_pre_enfac.resize_with(nch, Vec::new);
+    out.threshold_pre_enfac.truncate(nch);
+    for i in 0..nch {
+        out.threshold_pre_enfac[i].clear();
+        out.threshold_pre_enfac[i].extend_from_slice(&out.threshold_ld[i]);
+    }
     // Shared enFac add (AdjustThresholds tail): threshold += enFac over
     // the active bands.
     for (i, ch) in channels.iter().enumerate() {
@@ -856,19 +922,10 @@ pub fn adapt_thresholds_vbr(
         while grp < ch.geo.sfb_cnt {
             for sfb in 0..ch.geo.max_sfb_per_group {
                 let s = grp + sfb;
-                thresholds[i][s] = thresholds[i][s].wrapping_add(ch.enfac_ld[s]);
+                out.threshold_ld[i][s] = out.threshold_ld[i][s].wrapping_add(ch.enfac_ld[s]);
             }
             grp += ch.geo.sfb_per_group;
         }
-    }
-    AdaptResult {
-        threshold_ld: thresholds,
-        threshold_pre_enfac,
-        thr_exp,
-        min_snr_ld: min_snr,
-        spread,
-        ah_flag: arefs,
-        reduce,
     }
 }
 

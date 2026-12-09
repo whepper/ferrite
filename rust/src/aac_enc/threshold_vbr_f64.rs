@@ -156,8 +156,21 @@ fn zero() -> f64 {
 }
 
 /// `calcThreshExp` in the float lane (R3 site 1).
+#[cfg(test)]
 pub fn calc_thresh_exp_f64(threshold_ld: &[f64], geo: &SfbGeometry<'_>) -> Vec<f64> {
     let mut out = vec![0.0f64; geo.sfb_cnt];
+    calc_thresh_exp_f64_into(threshold_ld, geo, &mut out);
+    out
+}
+
+/// Step 3b in-place variant of [`calc_thresh_exp_f64`].
+pub fn calc_thresh_exp_f64_into(
+    threshold_ld: &[f64],
+    geo: &SfbGeometry<'_>,
+    out: &mut Vec<f64>,
+) {
+    out.clear();
+    out.resize(geo.sfb_cnt, 0.0f64);
     let mut grp = 0;
     while grp < geo.sfb_cnt {
         for sfb in 0..geo.max_sfb_per_group {
@@ -166,7 +179,6 @@ pub fn calc_thresh_exp_f64(threshold_ld: &[f64], geo: &SfbGeometry<'_>) -> Vec<f
         }
         grp += geo.sfb_per_group;
     }
-    out
 }
 
 /// `adaptMinSnr` in the float lane.
@@ -212,6 +224,7 @@ pub fn adapt_min_snr_f64(
 }
 
 /// Avoid-hole mono core in the float lane.
+#[cfg(test)]
 pub fn init_avoid_hole_flag_mono_f64(
     energy_lin: &[f64],
     energy_ld: &[f64],
@@ -220,6 +233,22 @@ pub fn init_avoid_hole_flag_mono_f64(
     geo: &SfbGeometry<'_>,
     ats: &AtsElement,
 ) -> Vec<u8> {
+    let mut ah = Vec::new();
+    init_avoid_hole_flag_mono_f64_into(energy_lin, energy_ld, min_snr, spread, geo, ats, &mut ah);
+    ah
+}
+
+/// Step 3b in-place variant of [`init_avoid_hole_flag_mono_f64`].
+#[allow(clippy::too_many_arguments)]
+pub fn init_avoid_hole_flag_mono_f64_into(
+    energy_lin: &[f64],
+    energy_ld: &[f64],
+    min_snr: &mut [f64],
+    spread: &mut [f64],
+    geo: &SfbGeometry<'_>,
+    ats: &AtsElement,
+    ah_out: &mut Vec<u8>,
+) {
     let mut grp = 0;
     while grp < geo.sfb_cnt {
         for sfb in 0..geo.max_sfb_per_group {
@@ -304,7 +333,9 @@ pub fn init_avoid_hole_flag_mono_f64(
             grp += geo.sfb_per_group;
         }
     }
-    let mut ah = vec![NO_AH; geo.sfb_cnt];
+    ah_out.clear();
+    ah_out.resize(geo.sfb_cnt, NO_AH);
+    let ah = &mut *ah_out;
     let mut grp = 0;
     while grp < geo.sfb_cnt {
         for sfb in 0..geo.max_sfb_per_group {
@@ -317,7 +348,6 @@ pub fn init_avoid_hole_flag_mono_f64(
         }
         grp += geo.sfb_per_group;
     }
-    ah
 }
 
 /// One channel's float working set for the stereo MS section.
@@ -447,6 +477,7 @@ pub fn calc_chaos_measure_f64(
 }
 
 /// Reduction values and post-curve chaos from [`reduce_thresholds_vbr_f64`].
+#[derive(Debug, Default)]
 pub struct ReduceResultF64 {
     pub red_val: Vec<f64>,
     pub chaos_measure: f64,
@@ -608,6 +639,7 @@ pub struct S2ChannelInputF64<'a> {
 }
 
 /// Full S2 orchestration in the float lane.
+#[derive(Debug, Default)]
 pub struct AdaptResultF64 {
     pub threshold_ld: Vec<Vec<f64>>,
     pub threshold_pre_enfac: Vec<Vec<f64>>,
@@ -618,37 +650,65 @@ pub struct AdaptResultF64 {
     pub reduce: ReduceResultF64,
 }
 
+#[cfg(test)]
 pub fn adapt_thresholds_vbr_f64(
     channels: &[S2ChannelInputF64<'_>],
     ms_mask: Option<&[i32]>,
     ats: &mut AtsElement,
 ) -> AdaptResultF64 {
+    let mut out = AdaptResultF64::default();
+    adapt_thresholds_vbr_f64_into(channels, ms_mask, ats, &mut out);
+    out
+}
+
+/// Step 3b in-place variant of [`adapt_thresholds_vbr_f64`]: refills `out`'s
+/// lanes (capacity-reused). Identical arithmetic and order. The small
+/// ref-view Vecs (`geos`/`wvecs`/…) still allocate per call (residual).
+pub fn adapt_thresholds_vbr_f64_into(
+    channels: &[S2ChannelInputF64<'_>],
+    ms_mask: Option<&[i32]>,
+    ats: &mut AtsElement,
+    out: &mut AdaptResultF64,
+) {
     let nch = channels.len();
-    let thr_exp: Vec<Vec<f64>> = channels
-        .iter()
-        .map(|ch| calc_thresh_exp_f64(ch.threshold_ld, &ch.geo))
-        .collect();
-    let mut min_snr: Vec<Vec<f64>> = channels.iter().map(|ch| ch.min_snr_ld.to_vec()).collect();
+    out.thr_exp.resize_with(nch, Vec::new);
+    out.thr_exp.truncate(nch);
     for (i, ch) in channels.iter().enumerate() {
-        adapt_min_snr_f64(ch.energy_lin, ch.energy_ld, &mut min_snr[i], &ch.geo, ats);
+        calc_thresh_exp_f64_into(ch.threshold_ld, &ch.geo, &mut out.thr_exp[i]);
     }
-    let mut spread: Vec<Vec<f64>> = channels.iter().map(|ch| ch.spread.to_vec()).collect();
-    let mut ah_flag: Vec<Vec<u8>> = Vec::with_capacity(nch);
+    out.min_snr_ld.resize_with(nch, Vec::new);
+    out.min_snr_ld.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.min_snr_ld[i].clear();
+        out.min_snr_ld[i].extend_from_slice(ch.min_snr_ld);
+    }
+    for (i, ch) in channels.iter().enumerate() {
+        adapt_min_snr_f64(ch.energy_lin, ch.energy_ld, &mut out.min_snr_ld[i], &ch.geo, ats);
+    }
+    out.spread.resize_with(nch, Vec::new);
+    out.spread.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.spread[i].clear();
+        out.spread[i].extend_from_slice(ch.spread);
+    }
+    out.ah_flag.resize_with(nch, Vec::new);
+    out.ah_flag.truncate(nch);
     for (i, ch) in channels.iter().enumerate() {
         #[cfg(test)]
         ah_probe::set_channel(i);
-        ah_flag.push(init_avoid_hole_flag_mono_f64(
+        init_avoid_hole_flag_mono_f64_into(
             ch.energy_lin,
             ch.energy_ld,
-            &mut min_snr[i],
-            &mut spread[i],
+            &mut out.min_snr_ld[i],
+            &mut out.spread[i],
             &ch.geo,
             ats,
-        ));
+            &mut out.ah_flag[i],
+        );
     }
     if nch == 2 {
-        let (first, rest) = min_snr.split_at_mut(1);
-        let (spread_first, spread_rest) = spread.split_at_mut(1);
+        let (first, rest) = out.min_snr_ld.split_at_mut(1);
+        let (spread_first, spread_rest) = out.spread.split_at_mut(1);
         let (c0, c1) = (&channels[0], &channels[1]);
         let mut work = StereoWorkF64 {
             energy_lin_m: c0.energy_lin,
@@ -671,8 +731,12 @@ pub fn adapt_thresholds_vbr_f64(
         };
         init_avoid_hole_flag_ms_f64(&mut work);
     }
-    let mut thresholds: Vec<Vec<f64>> =
-        channels.iter().map(|ch| ch.threshold_ld.to_vec()).collect();
+    out.threshold_ld.resize_with(nch, Vec::new);
+    out.threshold_ld.truncate(nch);
+    for (i, ch) in channels.iter().enumerate() {
+        out.threshold_ld[i].clear();
+        out.threshold_ld[i].extend_from_slice(ch.threshold_ld);
+    }
     let geos: Vec<SfbGeometry<'_>> = channels
         .iter()
         .map(|ch| SfbGeometry {
@@ -690,40 +754,37 @@ pub fn adapt_thresholds_vbr_f64(
     let evecs: Vec<&[f64]> = channels.iter().map(|ch| ch.energy_lin).collect();
     let lvecs: Vec<&[f64]> = channels.iter().map(|ch| ch.energy_ld).collect();
     let fvecs: Vec<&[f64]> = channels.iter().map(|ch| ch.form_factor_ld).collect();
-    let mut trefs: Vec<&mut [f64]> = thresholds.iter_mut().map(|v| v.as_mut_slice()).collect();
-    let reduce = reduce_thresholds_vbr_f64(
+    let mut trefs: Vec<&mut [f64]> =
+        out.threshold_ld.iter_mut().map(|v| v.as_mut_slice()).collect();
+    out.reduce = reduce_thresholds_vbr_f64(
         &wvecs,
         &mut trefs,
-        &thr_exp,
-        &min_snr,
+        &out.thr_exp,
+        &out.min_snr_ld,
         &evecs,
         &lvecs,
         &fvecs,
         &geos,
         &seqs_short,
         seq0_short,
-        &mut ah_flag,
+        &mut out.ah_flag,
         ats,
     );
-    let threshold_pre_enfac = thresholds.clone();
+    out.threshold_pre_enfac.resize_with(nch, Vec::new);
+    out.threshold_pre_enfac.truncate(nch);
+    for i in 0..nch {
+        out.threshold_pre_enfac[i].clear();
+        out.threshold_pre_enfac[i].extend_from_slice(&out.threshold_ld[i]);
+    }
     for (i, ch) in channels.iter().enumerate() {
         let mut grp = 0;
         while grp < ch.geo.sfb_cnt {
             for sfb in 0..ch.geo.max_sfb_per_group {
                 let s = grp + sfb;
-                thresholds[i][s] += ch.enfac_ld[s];
+                out.threshold_ld[i][s] += ch.enfac_ld[s];
             }
             grp += ch.geo.sfb_per_group;
         }
-    }
-    AdaptResultF64 {
-        threshold_ld: thresholds,
-        threshold_pre_enfac,
-        thr_exp,
-        min_snr_ld: min_snr,
-        spread,
-        ah_flag,
-        reduce,
     }
 }
 

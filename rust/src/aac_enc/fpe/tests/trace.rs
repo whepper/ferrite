@@ -2168,31 +2168,23 @@ pub(super) fn run_f20_f22_f26_replay() -> Vec<PeReplayRow> {
     };
     assert!(allow_is, "48k stereo Vbr5 must allow IS");
 
-    let fresh = |frame: u32| -> Vec<Vec<i16>> {
+    let fresh = |frame: u32| -> Vec<[i16; FRAME_LENGTH]> {
         (0..channels)
             .map(|c| {
-                (0..FRAME_LENGTH)
-                    .map(|i| {
-                        let t = frame as usize * FRAME_LENGTH + i;
-                        *pcm[c].get(t).unwrap_or(&0)
-                    })
-                    .collect()
+                let mut b = [0i16; FRAME_LENGTH];
+                for (i, v) in b.iter_mut().enumerate() {
+                    let t = frame as usize * FRAME_LENGTH + i;
+                    *v = *pcm[c].get(t).unwrap_or(&0);
+                }
+                b
             })
             .collect()
     };
     let mut rows = Vec::new();
     for frame in 0..=1u32 {
         let f = fresh(frame);
-        let f1024: Vec<[i16; 1024]> = f
-            .iter()
-            .map(|v| {
-                let mut b = [0i16; 1024];
-                b.copy_from_slice(&v[..1024]);
-                b
-            })
-            .collect();
-        let q_fe_out = q_fe.frontend(frame, &f1024).expect("q frontend");
-        let f_fe_out = f_fe.frontend(frame, &f1024).expect("f frontend");
+        let q_fe_out = q_fe.frontend(frame, &f).expect("q frontend");
+        let f_fe_out = f_fe.frontend(frame, &f).expect("f frontend");
         let (_, q_snap) = q_full.step_frame(frame, &f);
         let (_, f_snap) = f_full.step_frame(frame, &f);
         if frame != 1 {
@@ -2342,15 +2334,15 @@ mod tests {
         let mut enc = StreamEncoder::with_mode(sr, pcm.len(), VbrMode::Vbr5);
         let mut last = None;
         for f in 0..=frame {
-            let fresh: Vec<Vec<i16>> = pcm
+            let fresh: Vec<[i16; FRAME_LENGTH]> = pcm
                 .iter()
                 .map(|ch| {
-                    (0..FRAME_LENGTH)
-                        .map(|i| {
-                            let t = f as usize * FRAME_LENGTH + i;
-                            *ch.get(t).unwrap_or(&0)
-                        })
-                        .collect()
+                    let mut b = [0i16; FRAME_LENGTH];
+                    for (i, v) in b.iter_mut().enumerate() {
+                        let t = f as usize * FRAME_LENGTH + i;
+                        *v = *ch.get(t).unwrap_or(&0);
+                    }
+                    b
                 })
                 .collect();
             let (bytes, snap) = enc.step_frame(f, &fresh);
@@ -3057,12 +3049,14 @@ mod tests {
         let mut a = StreamEncoder::with_mode(sr, pcm.len(), VbrMode::Vbr5);
         let mut b = StreamEncoder::with_mode(sr, pcm.len(), VbrMode::Vbr5);
         for f in 0..8u32 {
-            let fresh: Vec<Vec<i16>> = pcm
+            let fresh: Vec<[i16; FRAME_LENGTH]> = pcm
                 .iter()
                 .map(|ch| {
-                    (0..FRAME_LENGTH)
-                        .map(|i| *ch.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0))
-                        .collect()
+                    let mut b = [0i16; FRAME_LENGTH];
+                    for (i, v) in b.iter_mut().enumerate() {
+                        *v = *ch.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0);
+                    }
+                    b
                 })
                 .collect();
             let (ba, sa) = a.step_frame(f, &fresh);
@@ -3096,12 +3090,14 @@ mod tests {
         }
         // One more lockstep frame proves histories still agree.
         let f = 8u32;
-        let fresh: Vec<Vec<i16>> = pcm
+        let fresh: Vec<[i16; FRAME_LENGTH]> = pcm
             .iter()
             .map(|ch| {
-                (0..FRAME_LENGTH)
-                    .map(|i| *ch.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0))
-                    .collect()
+                let mut b = [0i16; FRAME_LENGTH];
+                for (i, v) in b.iter_mut().enumerate() {
+                    *v = *ch.get(f as usize * FRAME_LENGTH + i).unwrap_or(&0);
+                }
+                b
             })
             .collect();
         let (ba, _) = a.step_frame(f, &fresh);
@@ -3178,12 +3174,14 @@ mod tests {
         let mut counts: std::collections::BTreeMap<String, u32> = Default::default();
         let mut first: std::collections::BTreeMap<String, String> = Default::default();
         for fr in 0..frames {
-            let fresh: Vec<Vec<i16>> = pcm
+            let fresh: Vec<[i16; FRAME_LENGTH]> = pcm
                 .iter()
                 .map(|c| {
-                    (0..FRAME_LENGTH)
-                        .map(|i| *c.get(fr as usize * FRAME_LENGTH + i).unwrap_or(&0))
-                        .collect()
+                    let mut b = [0i16; FRAME_LENGTH];
+                    for (i, v) in b.iter_mut().enumerate() {
+                        *v = *c.get(fr as usize * FRAME_LENGTH + i).unwrap_or(&0);
+                    }
+                    b
                 })
                 .collect();
             let (qb, qs) = q.step_frame(fr, &fresh);

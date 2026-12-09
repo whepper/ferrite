@@ -372,8 +372,7 @@ fn encode(
 }
 
 fn push_frame(inner: &mut StreamEncoder, index: &mut u32, out: &mut Stream, frame: &PcmFrame) {
-    let fresh: Vec<Vec<i16>> = frame.channels().iter().map(|b| b.to_vec()).collect();
-    let (bytes, snap) = inner.step_frame(*index, &fresh);
+    let (bytes, snap) = inner.step_frame(*index, frame.channels());
     *index += 1;
     let bytes = bytes.expect("every frame must complete");
     assert!(

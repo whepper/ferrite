@@ -311,6 +311,15 @@ impl BitWriter {
         }
     }
 
+    /// Step 3b: reset for reuse (identical state to [`BitWriter::new`]:
+    /// zero-filled buffer of `capacity_bytes`, zero bits written). Capacity
+    /// is retained across calls; only the first growth allocates.
+    pub fn reset(&mut self, capacity_bytes: usize) {
+        self.buf.clear();
+        self.buf.resize(capacity_bytes, 0u8);
+        self.bits = 0;
+    }
+
     /// `FDKwriteBits(hBs, value, numberOfBits)` (`FDK_bitstream.h:342`):
     /// the value's low `nbits` go out high-bit-first. Zero lengths are a
     /// no-op like C (`BitsInCache + 0 < CACHE_BITS` arm).

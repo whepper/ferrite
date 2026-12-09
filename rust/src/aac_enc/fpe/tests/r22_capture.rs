@@ -1055,10 +1055,10 @@ pub(super) fn diff_captures(q: &R22Capture, f: &R22Capture, prefix: &str) -> R22
 // Harness helpers
 // ---------------------------------------------------------------------------
 
-fn fresh_frame(pcm: &[Vec<i16>], frame: u32) -> Vec<Vec<i16>> {
+fn fresh_frame(pcm: &[Vec<i16>], frame: u32) -> Vec<[i16; FRAME_LENGTH]> {
     pcm.iter()
         .map(|ch| {
-            let mut b = vec![0i16; FRAME_LENGTH];
+            let mut b = [0i16; FRAME_LENGTH];
             for (i, v) in b.iter_mut().enumerate() {
                 let t = frame as usize * FRAME_LENGTH + i;
                 if t < ch.len() {

@@ -405,8 +405,8 @@ impl Encoder {
     fn emit_frames(&mut self, frames: &[PcmFrame]) -> Result<Vec<AdtsFrame>, EncodeError> {
         let mut out = Vec::with_capacity(frames.len());
         for fr in frames {
-            let fresh: Vec<Vec<i16>> = fr.channels().iter().map(|b| b.to_vec()).collect();
-            let (bytes, snap) = self.inner.step_frame(self.frame_index, &fresh);
+            // Step 3b: borrow the PCM channels directly (no `to_vec` copies).
+            let (bytes, snap) = self.inner.step_frame(self.frame_index, fr.channels());
             let idx = self.frame_index;
             self.frame_index += 1;
             // Test-only failure injection: `step_frame` has already run, so
