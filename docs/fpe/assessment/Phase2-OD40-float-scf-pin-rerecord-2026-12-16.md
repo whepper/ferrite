@@ -170,3 +170,119 @@ validity.
 - **Does not:** accept P2.5b as a milestone, close ADR-0005's Stage-2 work, or change any
   authorization. Q31, TNS, M/S, short-block grouping and the perceptual defaults are untouched, and
   `intensity_stereo` stays Q31 per OD-39 ruling 1.
+
+---
+
+## 7. ViSQOL MOS-LQO annex: `v0.6.0` vs post-P2.5b `main`
+
+**Status:** **EVIDENCE — REPORT-ONLY. NOT ACCEPTANCE, NOT A GATE, NO AUTHORIZATION CHANGED.**
+**Measured:** 2026-12-09 (host clock; macOS 27.0.1, arm64, Docker 29.8.2 via OrbStack).
+**Supersession note:** §5 records that "ViSQOL MOS-LQO is not available in this environment and no
+SNR or other surrogate is substituted". That statement described the state at the time of writing and
+is **retained verbatim above**; this section supplies the perceptual measurement it recorded as
+missing. No earlier claim in this record is rewritten, and §4's pin re-records are unaffected.
+
+### 7.1 Arms
+
+| arm | commit | `aac-convert` binary SHA-256 |
+|---|---|---|
+| `v0.6.0` | tag `v0.6.0` (`9720c5a`) → `b0ebe83` | `6696c00e5b9a587d6e56964638573f251dd40955621ee8db0b3a35c7ea25ffd8` |
+| `main` (post-P2.5b) | `586c02d` (PR [#111](https://github.com/whepper/ferrite/pull/111)) | `89ffb50b0b6fd964db682fde4f7b8a633e0a61dc2e3a8beb7fe844c950b94d78` |
+
+Both arms were built with `cargo build --release -p aac-convert` and invoked as
+`--format adts --vbr 6 --engine fpe`. The lane identity is taken from `aac-convert`'s own summary
+line, not assumed: both report **`FPE+tonality=1+ath@96`**, 471 ADTS frames per item. Fixtures were
+converted WAV → 16-bit FLAC and **verified bit-exact back to the fixture PCM (4/4)** before encoding,
+so the reference scored against is exactly the in-repo fixture.
+
+### 7.2 Metric provenance — this is not the Phase-3 build
+
+**ViSQOL binary differs from the Phase-3 matrix build, and this is disclosed rather than glossed.**
+
+| | Phase-3 matrix ([evidence](../evidence/Phase3-perceptual-visqol-matrix-2026-12-08.md)) | this annex |
+|---|---|---|
+| source | `google/visqol` @ `aeb3559` (Bazel, built from source) | `jonashaag/visqol:v3` (only tag published by that repository) |
+| image digest | — | `sha256:693652aa4c919538ecfdd2759a813493e34f01216d20c4b6dcae2104f40658d1` |
+| binary path | `/tmp/visqol/bazel-bin/visqol` | `/visqol/visqol` |
+| binary SHA-256 | `f778e9e043b3ddd0b7cee63ef395aedab7ebde013bcd0dedcf1be7ed9c3fdacf` | `568b4d8f26a74ad2d971e2d4d83bf752955b3958c6fe3c3e4bbf2537a89b3198` |
+| conformance version | 333 | **300** |
+| SVR model SHA-256 | — | `1e8246ed33bf36dc5c859351f7110f2cd31f98661989715c0fcf974ec48d3e2e` |
+| decode | FDK reference `aac-dec` @ `026568c` | **`ffmpeg 9.0.2`** (Apple clang 21.0.0) |
+
+The binary was resolved as `docker.io/jonashaag/visqol:v3` (amd64, run under emulation); the
+repository publishes no `latest` tag. Both arms were scored by this one binary, so the **ΔMOS-LQO
+comparison is internally consistent**; the **absolute conformance-300 scores are not cross-comparable
+to the Phase-3 matrix's conformance-333 cells** and must not be substituted into it.
+
+### 7.3 Alignment: measured, not assumed
+
+Decoded streams are `471 × 1024 = 482 304` frames against `480 000` reference frames, so an excess
+of **2 304** samples is present. (`aac-dec` leaves 1 744; `ffmpeg` performs no priming trim. The
+content lag is the same.) The constant **1 600-sample** codec delay was applied per the Phase-3
+protocol, and the result was checked rather than presumed:
+
+| check | result |
+|---|---|
+| global waveform NCC over ±8192 | **lag = 1 600 on 8/8** streams (NCC 0.999587–0.999920) |
+| residual search ±4096 on the first 2 s after trimming | **argmax = 0 on 8/8** — not off by one sample |
+| full batch re-run | **byte-identical** `results.csv` |
+
+### 7.4 Results
+
+MOS-LQO on the ViSQOL 0–4.7321 scale, audio mode + SVR. Gate is **ΔMOS-LQO ≥ −0.01** with
+Δ = `main` − `v0.6.0`, i.e. regression of post-P2.5b `main` against the shipped release.
+
+| fixture | `v0.6.0` | `main` | ΔMOS-LQO | gate ≥ −0.01 | bytes v0.6.0 / main | Δ bytes |
+|---|---:|---:|---:|:--:|---:|---:|
+| `m7-music` | 4.715755 | 4.715776 | **+0.00002077** | PASS | 236 939 / 236 950 | +11 |
+| `m7-speech-clean` | 4.718595 | 4.718569 | **−0.00002623** | PASS | 98 072 / 98 038 | −34 |
+| `m7-speech-pauses` | 4.720756 | 4.720719 | **−0.00003692** | PASS | 100 250 / 100 217 | −33 |
+| `eroica` | 4.683940 | 4.683981 | **+0.00004155** | PASS | 211 920 / 211 923 | +3 |
+| **corpus** | | | | **4/4 PASS** | 647 181 / 647 128 | **−53 (−0.0082 %)** |
+
+Bitrate (bytes × 8 / 10 s): 189.551/189.560, 78.458/78.430, 80.200/80.174 and 169.536/169.538 kbps.
+**Worst cell is −0.000037, i.e. ~270× inside the −0.01 threshold.** As in the Phase-3 matrix, the
+defensible reading of movement this small is "no perceptually resolvable difference" — not
+improvement and not regression. Four items, no listening test, no confidence intervals.
+
+**Sanity check on the scale:** an identical pair (`m7-music` reference against itself) scores
+**4.73210125**, reproducing the Phase-3 documented ceiling **4.7321**. The scale therefore anchors
+correctly at the top even though the binary's conformance version differs; it does not follow that
+intermediate conformance-300 values are interchangeable with conformance-333 values.
+
+### 7.5 Reproducible command
+
+Run per fixture and per arm; `$NAME` is the fixture stem, `$ARM` is `v060` or `main`.
+
+```bash
+# 1. lossless intermediate, verified bit-exact to the fixture PCM before encoding
+ffmpeg -y -v error -i "$FIXTURE.wav" -c:a flac "$NAME.flac"
+aac-convert --format adts --vbr 6 --engine fpe "$NAME.flac" "$NAME.$ARM.adts"
+
+# 2. decode (ffmpeg performs no priming trim: 482304 frames vs 480000 reference)
+ffmpeg -y -v error -i "$NAME.$ARM.adts" -f s16le -acodec pcm_s16le "$NAME.$ARM.dec.raw"
+
+# 3. apply the constant 1600-sample delay, truncate to 480000, assert residual lag 0 over ±4096
+ffmpeg -y -v error -f s16le -ar 48000 -ac 2 \
+  -i "$NAME.$ARM.aligned.raw" -acodec pcm_s16le "$NAME.$ARM.deg.wav"
+
+# 4. score (batch.csv header: reference,degraded; one row per pair, paths inside the mount)
+docker run --rm --platform linux/amd64 \
+  -v "$PWD/aligned:/work" --user "$(id -u):$(id -g)" -w /visqol \
+  jonashaag/visqol:v3 \
+  --batch_input_csv /work/batch.csv \
+  --results_csv /work/results.csv \
+  --similarity_to_quality_model /visqol/model/libsvm_nu_svr_model.txt
+```
+
+The batch CSV is `reference,degraded`; `results.csv` returns `reference,degraded,moslqo`. An
+identical-pair row (`reference == degraded`) should be included in any re-run to re-confirm the
+4.7321 ceiling.
+
+### 7.6 What this annex does and does not do
+
+- **Does:** supplies the perceptual measurement §5 recorded as unavailable, for the exact pair the
+  0.6.0 release decision turns on, with its alignment, determinism and binary provenance disclosed.
+- **Does not:** accept P2.5b, close ADR-0005's Stage-2 work, change any governed pin, or change any
+  authorization. Four fixtures at one VBR is not a perceptual validation of the encoder, and the
+  conformance-version difference above is a real limitation on comparability, not a formality.
