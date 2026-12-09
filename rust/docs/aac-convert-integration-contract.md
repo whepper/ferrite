@@ -40,7 +40,7 @@ not resample, downmix, normalize, dither, or apply gain.
 | Container | Native FLAC |
 | Sample rates | 44,100 Hz or 48,000 Hz |
 | Channels | mono or stereo |
-| Bit depth | 16-bit, or 24-bit reduced to 16-bit |
+| Bit depth | 16-bit, or 24-bit integer / 32-bit integer / 32-bit float reduced to 16-bit |
 | Integrity | FLAC MD5 verified when present and nonzero |
 | Traversal | One file, or recursive directory batch |
 
@@ -52,28 +52,33 @@ claim verification when no checksum exists.
 The supported input contract is **`i16` PCM**. This is a deliberate boundary,
 not an oversight.
 
-- 24-bit FLAC is accepted by `aac-convert` and reduced to the top 16 bits by
-  arithmetic right shift (`>> 8`). This is truncation toward negative
-  infinity, not rounding and not dithering. The result is always within the
-  `i16` range, including negative full scale.
+- 24-bit integer, 32-bit integer, and 32-bit float input is accepted by
+  `aac-convert` and reduced to 16-bit PCM before encoding. The default
+  reduction adds deterministic triangular-PDF dither (2 LSB peak-to-peak from
+  a fixed per-track seed) and rounds to the 16-bit grid; `--dither none`
+  selects the pre-dither policy, which truncates toward negative infinity by
+  arithmetic right shift (`>> 8` for 24-bit input). Both results are always
+  within the `i16` range, including negative full scale.
+- Float sources are clamped to `[-1.0, 1.0]` before scaling, and NaN/±Inf
+  samples become silence, so out-of-range floats never wrap.
 - The reduction happens before the encoder sees the samples. Ferrite’s
   internal MDCT, quantization, and rate control are unchanged and continue to
   operate on the existing `i16`-derived Q31 spectrum.
-- A per-file warning discloses the reduction. The warning is emitted for ADTS
-  and M4A, and is not suppressed by `--no-tags`.
-- Applications that need a different 24→16 policy (rounding, dithering,
-  noise shaping, or an explicit 24-bit pipeline) must implement it before
-  calling the encoder. They must not assume `aac-convert` applies dithering.
+- A per-file warning discloses the reduction and names the active policy. The
+  warning is emitted for ADTS and M4A, and is not suppressed by `--no-tags`.
+- Applications that need a different wide→16 policy (another dither
+  distribution, noise shaping, or an explicit 24-bit pipeline) must implement
+  it before calling the encoder. They must not assume `aac-convert` applies
+  their policy; only `tpdf` and `none` are implemented.
 
-### Why not add `i32`/`f32` input now
+### Encoder-side `i32`/`f32` input
 
-A wider input path would require a new public API, clipping/scaling rules,
-dithering policy, feeder changes, new regression vectors, and revalidation of
-the production byte-identity pins. No current integration requirement
-demonstrates that this expansion is needed: the reference consumer already
-owns the decode-and-convert step, and the encoder’s validated matrix is
-16-bit. A future 24-bit/float API should be designed and validated separately;
-it must not silently change the existing `i16` contract.
+The converter admits wider input, but the **encoder** contract is unchanged: it
+still takes `i16` PCM, and its validated matrix is 16-bit. The converter owns
+the decode, clamping, and dither policy, so the encoder's internal MDCT,
+quantization, rate control, and byte-identity pins are untouched. A future
+encoder-side wide-PCM API should be designed and validated separately; it must
+not silently change the existing `i16` contract.
 
 ## 4. Metadata preservation policy
 
@@ -167,7 +172,9 @@ gapless metadata; consumers must trim using the known encoder delay.
 ## 8. Current limitations
 
 - 44.1/48 kHz, mono/stereo only; no resampling or downmixing.
-- `i16` PCM only; 24-bit input is truncated before encoding, with no dither.
+- `i16` PCM into the encoder; 24-bit and 32-bit input is reduced to 16-bit
+  beforehand with deterministic TPDF dither by default (`--dither none`
+  truncates).
 - Core tags only; multi-values are first-value, identifiers are not mapped.
 - One cover image only; JPEG/PNG only for embedding (WebP external-only); 16 MiB limit.
 - Bounded parallel batch conversion; no intra-file or frame-level

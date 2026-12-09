@@ -6,13 +6,15 @@ use std::thread;
 
 use aac_convert::{
     convert_file, convert_file_m4a_experiment, convert_file_with_format,
-    convert_file_with_format_and_tags, AudioProperties, ConvertError, GaplessExperiment,
-    OutputFormat,
+    convert_file_with_format_and_tags,
+    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither, AudioProperties,
+    ConvertError, CoverArtMode, DitherMode, GaplessExperiment, OutputFormat, PerceptualOptions,
 };
 use common::{
     fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_itunsmpb, mp4_mdhd,
     mp4_mvhd, mp4_sample_sizes, mp4_stts, parse_adts, parse_mp4, temp_output_files, TempDir,
 };
+use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
 fn assert_supported_summary(
     input: &str,
@@ -92,8 +94,8 @@ fn accepts_24_bit_input_with_truncation_warning() {
     assert_eq!(
         diagnostics.warnings,
         [
-            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
-             before AAC encoding; low-order source precision is discarded"
+            "24-bit → 16-bit (TPDF dither) before AAC encoding; low-order source precision is \
+             replaced by deterministic dither noise"
         ]
     );
     assert!(output.is_file());
@@ -118,8 +120,8 @@ fn accepts_24_bit_m4a_with_warning_and_gapless() {
     // only loudness warnings for the short fixture.
     assert_eq!(
         diagnostics.warnings[0],
-        "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
-         before AAC encoding; low-order source precision is discarded"
+        "24-bit → 16-bit (TPDF dither) before AAC encoding; low-order source precision is \
+         replaced by deterministic dither noise"
     );
     assert!(
         !diagnostics.warnings.iter().any(|w| w.contains("missing")),
@@ -131,6 +133,309 @@ fn accepts_24_bit_m4a_with_warning_and_gapless() {
     let root = parse_mp4(&bytes);
     assert_eq!(&bytes[8..12], b"M4A ");
     assert_eq!(mp4_mdhd(&bytes, root.require("mdhd")), (48_000, 3 * 1024));
+    assert!(temp_output_files(directory.path()).is_empty());
+}
+
+/// Convert one input to ADTS with an explicit 16-bit reduction policy, using
+/// the deepest public entry point (the CLI's own call).
+fn convert_adts_with_dither(input: &std::path::Path, output: &std::path::Path, dither: DitherMode) {
+    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+        input,
+        output,
+        OutputFormat::Adts,
+        true,
+        CoverArtMode::Embedded,
+        VbrMode::Vbr6,
+        PsyEngineKind::default(),
+        PerceptualOptions::default(),
+        dither,
+    )
+    .unwrap();
+}
+
+fn dither_notice(width: &str, dither: DitherMode) -> String {
+    match dither {
+        DitherMode::Tpdf => format!(
+            "{width} \u{2192} 16-bit (TPDF dither) before AAC encoding; low-order source \
+             precision is replaced by deterministic dither noise"
+        ),
+        DitherMode::None => format!(
+            "{width} \u{2192} 16-bit (truncation, no dither) before AAC encoding; low-order \
+             source precision is discarded"
+        ),
+    }
+}
+
+#[test]
+fn accepts_32_bit_int_and_float_wav_with_depth_specific_notice() {
+    // PR #117 rejected both 32-bit fixtures; they now convert, and the notice
+    // names the source width so integer and float input are distinguishable.
+    for (name, width) in [
+        ("int32-stereo-48k.wav", "32-bit integer"),
+        ("float-stereo-48k.wav", "32-bit float"),
+    ] {
+        for format in [OutputFormat::Adts, OutputFormat::M4a] {
+            let directory = TempDir::new("accept-32bit");
+            let output = directory.join("out");
+            let (summary, diagnostics) =
+                convert_file_with_format_and_tags(&fixture(name), &output, format, true).unwrap();
+            assert_eq!(
+                summary.properties,
+                AudioProperties {
+                    sample_rate: 48_000,
+                    channels: 2,
+                    bits_per_sample: 32,
+                },
+                "{name}"
+            );
+            assert_eq!(summary.encoded_frames, 14, "{name}");
+            assert_eq!(
+                diagnostics.warnings[0],
+                dither_notice(width, DitherMode::Tpdf),
+                "{name} {format}"
+            );
+            assert!(output.is_file(), "{name} {format}");
+            assert!(temp_output_files(directory.path()).is_empty(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn wide_input_conversion_is_bit_identical_across_runs() {
+    // Determinism is a contract, not an accident of scheduling: the fixed
+    // per-track dither seed makes a repeated conversion byte-identical for
+    // every container and every >16-bit source width.
+    for name in [
+        "stereo-48k-24.flac",
+        "int32-stereo-48k.wav",
+        "float-stereo-48k.wav",
+    ] {
+        for format in [OutputFormat::Adts, OutputFormat::M4a] {
+            let directory = TempDir::new("deterministic-wide");
+            let first = directory.join("first");
+            let second = directory.join("second");
+            convert_file_with_format(&fixture(name), &first, format).unwrap();
+            convert_file_with_format(&fixture(name), &second, format).unwrap();
+            assert_eq!(
+                fs::read(&first).unwrap(),
+                fs::read(&second).unwrap(),
+                "{name} {format}: repeated conversions must be byte-identical"
+            );
+        }
+    }
+}
+
+#[test]
+fn dither_none_restores_truncation_and_16_bit_output_is_unchanged() {
+    let directory = TempDir::new("dither-modes");
+    let reference = directory.join("reference.aac");
+    convert_file(&fixture("stereo-48k-16.flac"), &reference).unwrap();
+    let reference_bytes = fs::read(&reference).unwrap();
+
+    // The 32-bit fixtures carry the exact PCM of stereo-48k-16.flac, so the
+    // legacy truncating reduction reproduces the 16-bit encode exactly, and
+    // TPDF dithering moves off that grid.
+    for (index, name) in ["int32-stereo-48k.wav", "float-stereo-48k.wav"]
+        .into_iter()
+        .enumerate()
+    {
+        let truncated = directory.join(&format!("truncated-{index}.aac"));
+        let dithered = directory.join(&format!("dithered-{index}.aac"));
+        convert_adts_with_dither(&fixture(name), &truncated, DitherMode::None);
+        convert_adts_with_dither(&fixture(name), &dithered, DitherMode::Tpdf);
+        assert_eq!(
+            fs::read(&truncated).unwrap(),
+            reference_bytes,
+            "{name}: --dither none must reproduce the 16-bit source encode"
+        );
+        assert_ne!(
+            fs::read(&dithered).unwrap(),
+            reference_bytes,
+            "{name}: TPDF dither must change the reduction"
+        );
+    }
+
+    // 16-bit input is never dithered, so both policies agree exactly.
+    let sixteen = directory.join("sixteen.aac");
+    convert_adts_with_dither(&fixture("stereo-48k-16.flac"), &sixteen, DitherMode::None);
+    assert_eq!(
+        fs::read(&sixteen).unwrap(),
+        reference_bytes,
+        "16-bit output must not depend on --dither"
+    );
+
+    // The notice follows the active policy.
+    let (_, diagnostics) = convert_file_with_format_and_tags(
+        &fixture("stereo-48k-24.flac"),
+        &directory.join("notice.aac"),
+        OutputFormat::Adts,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics.warnings,
+        [dither_notice("24-bit", DitherMode::Tpdf)]
+    );
+    let (_, diagnostics, _) = {
+        let output = directory.join("notice-none.aac");
+        convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+            &fixture("stereo-48k-24.flac"),
+            &output,
+            OutputFormat::Adts,
+            true,
+            CoverArtMode::Embedded,
+            VbrMode::Vbr6,
+            PsyEngineKind::default(),
+            PerceptualOptions::default(),
+            DitherMode::None,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        diagnostics.warnings,
+        [dither_notice("24-bit", DitherMode::None)]
+    );
+}
+
+/// Build a minimal AIFF-C file (`FORM/AIFC`) carrying `frames` stereo 48 kHz
+/// frames of the same ramp, as 32-bit integer (`in32`) or 32-bit float
+/// (`fl32`) samples. Both encodings describe identical PCM at 16-bit values, so
+/// their reductions must agree exactly.
+fn aifc_32_bit(frames: u32, float: bool) -> Vec<u8> {
+    let samples: Vec<i32> = (0..frames as i32 * 2)
+        .map(|index| ((index * 37) % 2000) - 1000)
+        .collect();
+    let mut payload = Vec::new();
+    for sample in &samples {
+        if float {
+            let value = f32::from(*sample as i16) / 32_768.0;
+            payload.extend_from_slice(&value.to_bits().to_be_bytes());
+        } else {
+            payload.extend_from_slice(&(sample << 16).to_be_bytes());
+        }
+    }
+
+    let compression = if float { *b"fl32" } else { *b"in32" };
+    let compression_name = if float {
+        *b"\x04fl32\x00"
+    } else {
+        *b"\x04in32\x00"
+    };
+    let mut comm = Vec::new();
+    comm.extend_from_slice(&2u16.to_be_bytes());
+    comm.extend_from_slice(&frames.to_be_bytes());
+    comm.extend_from_slice(&32u16.to_be_bytes());
+    comm.extend_from_slice(&[0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0]);
+    comm.extend_from_slice(&compression);
+    comm.extend_from_slice(&compression_name);
+
+    let mut ssnd = vec![0u8; 8];
+    ssnd.extend_from_slice(&payload);
+
+    let mut body = Vec::new();
+    body.extend_from_slice(b"AIFC");
+    body.extend_from_slice(b"FVER");
+    body.extend_from_slice(&4u32.to_be_bytes());
+    body.extend_from_slice(&0xa280_5140u32.to_be_bytes());
+    body.extend_from_slice(b"COMM");
+    body.extend_from_slice(&(comm.len() as u32).to_be_bytes());
+    body.extend_from_slice(&comm);
+    body.extend_from_slice(b"SSND");
+    body.extend_from_slice(&(ssnd.len() as u32).to_be_bytes());
+    body.extend_from_slice(&ssnd);
+
+    let mut file = Vec::new();
+    file.extend_from_slice(b"FORM");
+    file.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    file.extend_from_slice(&body);
+    file
+}
+
+#[test]
+fn accepts_32_bit_int_and_float_aiff() {
+    // WAV and AIFF must both admit 32-bit integer and 32-bit float PCM; the
+    // two AIFF encodings carry the same PCM, so with dithering off their
+    // encodes are byte-identical.
+    let directory = TempDir::new("aiff-32bit");
+    let mut outputs = Vec::new();
+    for (name, float, width) in [
+        ("int32.aiff", false, "32-bit integer"),
+        ("float.aiff", true, "32-bit float"),
+    ] {
+        let input = directory.join(name);
+        fs::write(&input, aifc_32_bit(1_000, float)).unwrap();
+        let output = directory.join(&format!("{name}.aac"));
+        let (summary, diagnostics) = {
+            let (summary, diagnostics, _) =
+                convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+                    &input,
+                    &output,
+                    OutputFormat::Adts,
+                    true,
+                    CoverArtMode::Embedded,
+                    VbrMode::Vbr6,
+                    PsyEngineKind::default(),
+                    PerceptualOptions::default(),
+                    DitherMode::None,
+                )
+                .unwrap();
+            (summary, diagnostics)
+        };
+        assert_eq!(
+            summary.properties,
+            AudioProperties {
+                sample_rate: 48_000,
+                channels: 2,
+                bits_per_sample: 32,
+            },
+            "{name}"
+        );
+        assert_eq!(
+            diagnostics.warnings,
+            [dither_notice(width, DitherMode::None)],
+            "{name}"
+        );
+        outputs.push(fs::read(&output).unwrap());
+    }
+    assert_eq!(
+        outputs[0], outputs[1],
+        "32-bit integer and 32-bit float AIFF carrying the same PCM must encode identically"
+    );
+}
+
+#[test]
+fn rejects_8_bit_wav_with_unsupported_bit_depth() {
+    // A canonical 8-bit unsigned PCM WAV (stereo 48 kHz). 8-bit input must be
+    // refused at the bit-depth gate: it is neither admitted nor silently
+    // reinterpreted as a supported width.
+    let data_len = 200u32;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&48_000u32.to_le_bytes());
+    bytes.extend_from_slice(&96_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&8u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for index in 0..data_len {
+        bytes.push(128 + (index % 8) as u8);
+    }
+
+    let directory = TempDir::new("reject-8bit");
+    let input = directory.join("input.wav");
+    fs::write(&input, &bytes).unwrap();
+    let output = directory.join("out.aac");
+    let err = convert_file(&input, &output).unwrap_err();
+    assert!(
+        matches!(err, ConvertError::UnsupportedBitDepth(8)),
+        "{err:?}"
+    );
+    assert!(!output.exists());
     assert!(temp_output_files(directory.path()).is_empty());
 }
 

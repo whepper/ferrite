@@ -9,9 +9,9 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{
-    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual,
+    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither,
     encoder_identification_labelled, engine_label, CoverArtAction, CoverArtMode, CoverArtReport,
-    OutputFormat, PerceptualOptions,
+    DitherMode, OutputFormat, PerceptualOptions,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -26,12 +26,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
-                   [--no-perceptual]
+                   [--no-perceptual] [--dither tpdf|none]
                    [--cover-art embedded|external|both] [--no-tags]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
-                   [--no-perceptual]
+                   [--no-perceptual] [--dither tpdf|none]
                    [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
@@ -39,9 +39,11 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
 
 Convert FLAC, WAV, AIFF, or ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or
 stereo) to AAC-LC using the native Ferrite Rust AAC-LC encoder (VBR-6
-default, derived from FDK AAC). 16-bit input is used as-is; 24-bit input is
-truncated to 16-bit PCM before encoding (one warning per file); other bit
-depths (including 32-bit integer and floating point) are rejected. MP4
+default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
+32-bit integer, and 32-bit float input is reduced to 16-bit PCM before
+encoding (one warning per file) with deterministic TPDF dither by default;
+--dither none restores plain truncation. Other bit depths (8-bit, 64-bit
+float) are rejected. MP4
 files are accepted only when their audio track is ALAC — an AAC `.m4a`
 input is rejected.
 
@@ -86,6 +88,16 @@ named in the M4A (c)too tag and in this tool's summary and batch header lines,
 e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
 decoder-backed quality validation yet; --no-perceptual restores the historical
 baseline output.
+
+16-bit reduction (sources wider than 16 bits):
+  --dither tpdf   Triangular-PDF dither (default): reproducible noise of 2 LSB
+                  peak-to-peak, decorrelating the quantization error from the
+                  signal. The generator uses a fixed per-track seed, so
+                  converting the same file twice is byte-identical.
+  --dither none   Plain truncation to the 16-bit grid, with no dither. Kept for
+                  debugging and parity with pre-dither releases.
+16-bit input is never dithered, so --dither has no effect on it; loudness
+measurement always uses the undithered reduction.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -210,6 +222,16 @@ fn parse_engine(value: &OsStr) -> Result<PsyEngineKind, CliError> {
     }
 }
 
+/// Parse `--dither tpdf|none`: the 16-bit reduction policy for sources wider
+/// than 16 bits.
+fn parse_dither(value: &OsStr) -> Result<DitherMode, CliError> {
+    value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--dither requires tpdf or none".into()))?
+        .parse::<DitherMode>()
+        .map_err(CliError::Usage)
+}
+
 fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
     let text = value
         .to_str()
@@ -276,6 +298,7 @@ struct Cli {
     skip_existing: bool,
     no_tags: bool,
     cover_art: CoverArtMode,
+    dither: DitherMode,
     jobs: Option<usize>,
     verbose: bool,
     quiet: bool,
@@ -297,6 +320,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut skip_existing = false;
     let mut no_tags = false;
     let mut cover_art = CoverArtMode::Embedded;
+    let mut dither = DitherMode::default();
     let mut vbr_mode = VbrMode::Vbr6;
     let mut engine = PsyEngineKind::default();
     // The perceptual models are *engine-aware* defaults: FPE runs both models,
@@ -384,6 +408,20 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                 }
                 Some(value) if value.starts_with("--cover-art=") => {
                     cover_art = parse_cover_art(OsStr::new(&value["--cover-art=".len()..]))?;
+                    index += 1;
+                    continue;
+                }
+                Some("--dither") => {
+                    index += 1;
+                    let value = arguments
+                        .get(index)
+                        .ok_or_else(|| CliError::Usage("--dither requires tpdf or none".into()))?;
+                    dither = parse_dither(value)?;
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--dither=") => {
+                    dither = parse_dither(OsStr::new(&value["--dither=".len()..]))?;
                     index += 1;
                     continue;
                 }
@@ -582,6 +620,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         skip_existing,
         no_tags,
         cover_art,
+        dither,
         jobs,
         verbose,
         quiet,
@@ -692,7 +731,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         .explicit_format
         .unwrap_or_else(|| OutputFormat::from_output_path(&cli.output));
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+        convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
             &cli.input,
             &cli.output,
             format,
@@ -701,6 +740,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
             cli.vbr_mode,
             cli.engine,
             cli.perceptual,
+            cli.dither,
         )
         .map_err(|error| CliError::Conversion {
             input: cli.input.clone(),
@@ -810,6 +850,7 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         vbr_mode: cli.vbr_mode,
         engine: cli.engine,
         perceptual: cli.perceptual,
+        dither: cli.dither,
     };
 
     let start = std::time::Instant::now();

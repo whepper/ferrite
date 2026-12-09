@@ -2,10 +2,11 @@
 //!
 //! This crate is deliberately a thin application around the existing
 //! `ferrite_aac::aac_enc` encoder. It accepts one FLAC, WAV, AIFF, or ALAC file
-//! (16-bit, or 24-bit reduced to 16-bit with a warning) at 44.1 kHz or
-//! 48 kHz, mono or stereo, and writes either an ADTS stream or an audio-only
-//! M4A container. Metadata is mapped from FLAC Vorbis comments, WAV RIFF
-//! `INFO`, or AIFF native chunks into the same M4A atom set.
+//! (16-bit, 24-bit, 32-bit integer, or 32-bit float, with wider depths reduced
+//! to 16-bit under a per-file warning) at 44.1 kHz or 48 kHz, mono or stereo,
+//! and writes either an ADTS stream or an audio-only M4A container. Metadata is
+//! mapped from FLAC Vorbis comments, WAV RIFF `INFO`, or AIFF native chunks
+//! into the same M4A atom set.
 //!
 //! M4A is the intended user-facing output; ADTS remains available as an
 //! engineering/test format. M4A uses `shiguredo_mp4`'s streaming muxer with
@@ -19,9 +20,11 @@
 //! no tags or cover art. No edit list is written and the duration fields keep
 //! the encoded-stream timeline; see the README.
 //!
-//! The encoder's `i16` PCM interface is unchanged; 24-bit input is reduced
-//! to 16-bit PCM by truncation in the decode path, with a per-file warning
-//! disclosing the discarded low-order precision (see the README).
+//! The encoder's `i16` PCM interface is unchanged; input wider than 16 bits is
+//! reduced to 16-bit PCM in the decode path with a per-file warning disclosing
+//! the reduction. The default reduction adds deterministic TPDF dither so the
+//! quantization error is decorrelated from the signal; [`DitherMode::None`]
+//! restores the pre-dither truncation (see the README).
 //!
 //! Directory batch conversion is available under [`batch`]: recursive
 //! discovery, deterministic planning, and bounded-concurrency execution
@@ -36,6 +39,7 @@ mod adts;
 mod artwork;
 mod audio;
 pub mod batch;
+mod dither;
 mod gapless;
 pub(crate) mod loudness;
 mod m4a;
@@ -44,6 +48,7 @@ mod output;
 mod parallel;
 pub mod progress;
 
+pub use dither::DitherMode;
 pub use meta::{encoder_identification, encoder_identification_labelled, engine_label};
 
 use std::error::Error as StdError;
@@ -329,8 +334,9 @@ pub struct TagDiagnostics {
     /// Distinct unmapped Vorbis keys seen, lowercased and sorted.
     pub unmapped: Vec<String>,
     /// Per-file warnings for invalid or unsupported values, lossy numeric
-    /// reductions, and invalid/unsupported artwork; plus the 24-bit
-    /// precision-reduction notice when the source exceeds 16 bits.
+    /// reductions, and invalid/unsupported artwork; plus the precision notice
+    /// naming the source width and dither policy when the source exceeds 16
+    /// bits.
     pub warnings: Vec<String>,
 }
 
@@ -357,7 +363,8 @@ pub enum ConvertError {
     UnsupportedSampleRate(u32),
     /// The channel count is outside this milestone's supported set.
     UnsupportedChannels(u32),
-    /// The bit depth is not supported by the current `i16` encoder interface.
+    /// The bit depth is outside the supported set (16, 24, and 32 bits; 32-bit
+    /// input may be integer or IEEE float).
     UnsupportedBitDepth(u32),
     /// Decoding or source-integrity verification failed.
     DecodeFailed,
@@ -435,7 +442,8 @@ impl fmt::Display for ConvertError {
             ),
             Self::UnsupportedBitDepth(bits) => write!(
                 f,
-                "unsupported bit depth {bits}; only 16-bit and 24-bit input is supported"
+                "unsupported bit depth {bits}; only 16-bit, 24-bit, and 32-bit (integer or \
+                 float) input is supported"
             ),
             Self::DecodeFailed => write!(
                 f,
@@ -521,12 +529,12 @@ impl AudioProperties {
         if !matches!(self.channels, 1 | 2) {
             return Err(ConvertError::UnsupportedChannels(self.channels));
         }
-        // The public encoder interface is `i16`. 24-bit input is accepted
-        // through the existing decode path, which truncates left-justified
-        // samples to their top 16 bits (see `AudioSource::next_pcm`); a
-        // per-file warning discloses the precision reduction at conversion
-        // time. Anything else is rejected rather than silently truncated.
-        if !matches!(self.bits_per_sample, 16 | 24) {
+        // The public encoder interface is `i16`. Sources wider than 16 bits
+        // (24-bit integer, 32-bit integer, 32-bit float) are reduced by the
+        // decode path under `DitherMode`, and a per-file warning discloses the
+        // reduction at conversion time. Anything else — 8-bit, 64-bit float,
+        // and other exotic widths — is rejected rather than silently reduced.
+        if !matches!(self.bits_per_sample, 16 | 24 | 32) {
             return Err(ConvertError::UnsupportedBitDepth(self.bits_per_sample));
         }
         Ok(())
@@ -538,8 +546,8 @@ impl AudioProperties {
 /// This keeps the original M7.3 behavior. Use
 /// [`convert_file_with_format`] to select M4A.
 ///
-/// Per-file warnings (tag issues, the 24-bit precision notice, cover-art
-/// outcomes) are not returned by this function; use
+/// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
+/// are not returned by this function; use
 /// [`convert_file_with_format_and_tags`] to inspect them. Only the precision
 /// notice can arise here, as ADTS output never carries tags or cover art.
 ///
@@ -574,8 +582,8 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
 /// Use [`convert_file_with_format_and_tags`] to omit user metadata or to
 /// inspect per-file tag diagnostics.
 ///
-/// Per-file warnings (tag issues, the 24-bit precision notice, cover-art
-/// outcomes) are not returned by this function; use
+/// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
+/// are not returned by this function; use
 /// [`convert_file_with_format_and_tags`] to inspect them.
 pub fn convert_file_with_format(
     input: &Path,
@@ -607,6 +615,7 @@ pub fn convert_file_with_format_vbr(
         vbr_mode,
         PsyEngineKind::default(),
         PerceptualOptions::default(),
+        DitherMode::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -670,6 +679,7 @@ pub fn convert_file_with_format_and_tags_vbr(
         vbr_mode,
         PsyEngineKind::default(),
         PerceptualOptions::default(),
+        DitherMode::default(),
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -782,6 +792,41 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+        input,
+        output,
+        format,
+        write_tags,
+        cover_art,
+        vbr_mode,
+        engine,
+        perceptual,
+        DitherMode::default(),
+    )
+}
+
+/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile,
+/// psychoacoustic engine, FPE perceptual options, and 16-bit reduction policy.
+///
+/// Behaves like [`convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual`],
+/// except `dither` selects how sources wider than 16 bits (24-bit integer,
+/// 32-bit integer, 32-bit float) are reduced to the encoder's `i16` interface:
+/// [`DitherMode::Tpdf`] (the default, deterministic per track) or
+/// [`DitherMode::None`] (the pre-dither truncation, kept for debugging and
+/// legacy parity). 16-bit input is never dithered, so it stays byte-identical
+/// under either mode.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+    input: &Path,
+    output: &Path,
+    format: OutputFormat,
+    write_tags: bool,
+    cover_art: CoverArtMode,
+    vbr_mode: VbrMode,
+    engine: PsyEngineKind,
+    perceptual: PerceptualOptions,
+    dither: DitherMode,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
     let interesting = matches!(format, OutputFormat::M4a) && write_tags;
     let extract = interesting && cover_art.extracts();
     let embed = interesting && cover_art.embeds();
@@ -879,6 +924,7 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
         vbr_mode,
         engine,
         perceptual,
+        dither,
     )?;
     let mut reports = Vec::new();
     if let Some((file_name, bytes)) = external {
@@ -909,6 +955,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     vbr_mode: VbrMode,
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
+    dither: DitherMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
     if matches!(format, OutputFormat::M4a) && write_tags {
         debug_assert!(
@@ -928,6 +975,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         vbr_mode,
         engine,
         perceptual,
+        dither,
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -975,6 +1023,7 @@ pub fn convert_file_m4a_experiment(
         VbrMode::Vbr6,
         PsyEngineKind::default(),
         PerceptualOptions::default(),
+        DitherMode::default(),
     )
     .map(|(summary, _, _)| summary)
 }
@@ -992,6 +1041,7 @@ fn convert_inner(
     vbr_mode: VbrMode,
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
+    dither: DitherMode,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
     // Guard before any path resolution or file creation, so a rejected request
     // cannot leave a temporary or published output behind.
@@ -999,7 +1049,7 @@ fn convert_inner(
         return Err(ConvertError::PerceptualModelsRequireFpe);
     }
     let paths = output::resolve_paths(input, output)?;
-    let mut source = audio::AudioSource::open(&paths.input)?;
+    let mut source = audio::AudioSource::open_with_dither(&paths.input, dither)?;
     let properties = source.properties();
     properties.validate()?;
 
@@ -1142,18 +1192,17 @@ fn convert_inner(
             .warnings
             .extend(precomputed.warnings.iter().cloned());
     }
-    // 24-bit sources reach the encoder as 16-bit PCM via the decode path's
-    // truncation. One notice per converted file, up front, in single-file
-    // and batch runs alike (`convert_inner` runs once per file, never per
-    // PCM chunk); dry runs never reach here. This is not a tag warning, so
-    // `--no-tags` does not suppress it, and ADTS output carries it too.
-    if properties.bits_per_sample == 24 {
-        diagnostics.warnings.insert(
-            0,
-            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no \
-             dithering) before AAC encoding; low-order source precision is discarded"
-                .to_string(),
-        );
+    // Sources wider than 16 bits reach the encoder as reduced 16-bit PCM via
+    // the decode path. One notice per converted file, up front, naming the
+    // source width and the reduction policy actually applied. It is emitted in
+    // single-file and batch runs alike (`convert_inner` runs once per file,
+    // never per PCM chunk); dry runs never reach here. This is not a tag
+    // warning, so `--no-tags` does not suppress it, and ADTS output carries it
+    // too.
+    if properties.bits_per_sample > 16 {
+        diagnostics
+            .warnings
+            .insert(0, dither::precision_notice(source.depth_label(), dither));
     }
     let output_bytes = sink.finish(gapless, &tag_ilst)?;
     sink.publish(&paths.output)?;
@@ -1616,8 +1665,8 @@ mod tests {
     }
 
     #[test]
-    fn validate_accepts_only_16_and_24_bit() {
-        for bits in [16u32, 24] {
+    fn validate_accepts_only_16_24_and_32_bit() {
+        for bits in [16u32, 24, 32] {
             AudioProperties {
                 sample_rate: 48_000,
                 channels: 2,
@@ -1626,9 +1675,10 @@ mod tests {
             .validate()
             .unwrap();
         }
-        // Focused rejection coverage without binary fixtures: 8/12/20/32-bit
-        // FLAC reaches the same gate and must keep failing closed.
-        for bits in [8u32, 12, 20, 32] {
+        // Focused rejection coverage without binary fixtures: 8/12/20-bit
+        // integer, 64-bit float, and other exotic depths reach the same gate
+        // and must keep failing closed.
+        for bits in [8u32, 12, 20, 64] {
             match (AudioProperties {
                 sample_rate: 48_000,
                 channels: 2,

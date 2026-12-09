@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use ebur128::{Channel, EbuR128, Mode};
 
 use crate::audio::AudioSource;
+use crate::dither::DitherMode;
 use crate::gapless::boxed;
 use crate::progress::LoudnessOutcome;
 use crate::ConvertError;
@@ -76,7 +77,10 @@ struct TrackMeasurement {
 /// analyzer. `AudioSource::open` already enforces the 44.1/48 kHz mono/stereo
 /// gate; anything else is unanalyzable here (conversion reports it genuinely).
 fn open_track(path: &Path) -> Option<(AudioSource, EbuR128)> {
-    let source = AudioSource::open(path).ok()?;
+    // Analysis measures the source, so the pre-dither (truncating) reduction is
+    // used: loudness atoms must not depend on `--dither`, which is an output
+    // quantization policy.
+    let source = AudioSource::open_with_dither(path, DitherMode::None).ok()?;
     let properties = source.properties();
     let channels = map_channels(properties.channels)?;
     let mut track = EbuR128::new(

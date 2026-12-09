@@ -2,8 +2,9 @@
 
 `aac-convert` is a separate application crate around the existing `ferrite-aac` encoder.
 It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
-24-bit input is accepted with a per-file precision warning (reduced to 16-bit
-PCM before encoding):
+16-bit input is used as-is, and 24-bit integer, 32-bit integer, and 32-bit float
+input is reduced to 16-bit PCM with deterministic TPDF dither under a per-file
+warning:
 
 - **M4A** — audio-only MP4 container, the intended user-facing output.
 - **ADTS** — engineering/test output, retained for encoder validation.
@@ -33,15 +34,22 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
   decoded.
 - 44.1 kHz or 48 kHz.
 - Mono or stereo.
-- 16-bit integer samples, or 24-bit integer samples (reduced to 16-bit PCM
-  with a warning; see below).
+- 16-bit integer samples (used as-is), or 24-bit integer, 32-bit integer, or
+  32-bit IEEE float samples (reduced to 16-bit PCM with a warning; see below).
 
-24-bit input is accepted with an explicit per-file warning: the decoder
-reduces each sample to its top 16 bits (truncation, no rounding or dithering)
-before AAC encoding, so a maximum error of one 16-bit LSB per sample applies
-and low-order source precision is discarded. Sample rates, channel counts,
-and bit depths outside the supported sets — including 32-bit integer and
-floating-point WAV/AIFF — are rejected; there is no resampling or downmixing.
+Sources wider than 16 bits are accepted with an explicit per-file warning and
+reduced to the encoder's `i16` interface before AAC encoding. The default
+reduction adds deterministic triangular-PDF (TPDF) dither, so the quantization
+error is decorrelated from the signal instead of correlated with it; `--dither
+none` restores the pre-dither truncation. The reduction is described under
+[16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input). Sample rates,
+channel counts, and other bit depths — 8-bit integer, 64-bit float, and
+exotic widths — are rejected with `UnsupportedBitDepth`; there is no
+resampling or downmixing.
+
+Out-of-range float samples are clamped to full scale (`[-1.0, 1.0]`), and
+non-finite values (NaN, ±Inf) resolve to silence (`0.0`), so a malformed
+float stream can never wrap into a full-scale artefact.
 
 Integrity verification uses the FLAC StreamInfo MD5 when one is present. A
 present-but-mismatched checksum fails the conversion without publishing output.
@@ -80,6 +88,10 @@ cargo run -p aac-convert -- --cover-art both input.flac output.m4a
 cargo run -p aac-convert -- --ath-lref 80 input.flac ath-80.m4a
 cargo run -p aac-convert -- --tonality 0.5 input.flac softer.m4a
 cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
+
+# 32-bit float or 24-bit input: TPDF dither by default, or legacy truncation
+cargo run -p aac-convert -- --dither tpdf input-float.wav out.m4a
+cargo run -p aac-convert -- --dither none input-24bit.flac legacy.aac
 ```
 
 `--format` accepts `m4a` or `adts`. Without it, `.m4a` and `.mp4` select M4A;
@@ -103,6 +115,37 @@ Both engines are production-supported and the flag also accepts `--engine=fpe`.
 Invalid values fail with exit 2. See
 [default engine](../docs/default-engine.md) for the promotion record and the
 deferred listening-test limitation.
+
+### 16-bit reduction of 24-bit and 32-bit input
+
+The encoder's public PCM interface is `i16`, so input wider than 16 bits is
+reduced before encoding. `--dither` selects the reduction policy (both values
+also accept the `--dither=<value>` form); 16-bit input is never dithered, so
+the flag has no effect on it.
+
+| Flag | Effect |
+|---|---|
+| `--dither tpdf` | Triangular-PDF dither (the default). The noise is the difference of two uniform `[-0.5, 0.5)` draws per sample: a triangular distribution over `(-1, 1)` 16-bit LSB, zero mean, variance `1/6` LSB², flat spectrum (no noise shaping). The reduced sample is rounded to the 16-bit grid after the noise is added. |
+| `--dither none` | Plain truncation to the 16-bit grid (arithmetic floor), with no dither. This is the pre-dither reduction of earlier releases, kept for debugging and legacy parity. |
+
+Determinism is a contract, not a side effect:
+
+- The generator is a self-contained `splitmix64` (no new dependency) seeded
+  with a fixed per-track constant, so converting the same file twice produces
+  byte-identical ADTS or M4A output.
+- The seed does not depend on the input path, so the output bytes do not depend
+  on where the file lives or on batch worker order.
+- The generator advances once per sample in stream order, never per packet, so
+  the same audio yields the same PCM regardless of container (FLAC, WAV, AIFF,
+  or ALAC) or decoder block size.
+- `--dither none` reproduces the previous truncation exactly: the 32-bit
+  fixtures carry the same PCM as `stereo-48k-16.flac`, and converting them with
+  `--dither none` gives byte-identical output to the 16-bit source.
+
+Both policies emit one per-file notice naming the source width and the policy
+actually used, for ADTS and M4A alike, and `--no-tags` does not suppress it.
+Loudness analysis always uses the undithered reduction, so `--dither` never
+changes `iTunNORM` or ReplayGain values.
 
 ### Perceptual models (FPE only; on by default for FPE, off for Q31)
 
@@ -533,7 +576,7 @@ format's native metadata, with format-specific limits:
   FLAC pictures, and external album artwork discovery applies unchanged.
   (ALAC bit depth is read from the ALAC magic cookie, which Symphonia's
   isomp4 reader does not surface in codec parameters, so the 24-bit
-  truncation warning fires correctly for 24-bit ALAC.)
+  precision notice fires correctly for 24-bit ALAC.)
 
 `--no-tags` omits user metadata from M4A output (gapless `iTunSMPB` signalling
 and the `©too` encoder identification stay); it is accepted for ADTS output as
@@ -560,7 +603,7 @@ candidates are skipped with a per-file `warning:` line and never fail an
 otherwise valid conversion; oversized or invalid candidates fall through to
 the next eligible picture. Absent artwork is silent. Cover outcomes use the
 same warning mechanism as text tags, ordered after text-tag warnings (and
-after the 24-bit precision notice, if present).
+after the precision notice, if present).
 
 ### Existing album artwork
 
@@ -650,9 +693,11 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   warning; an album with any unanalyzable member omits album-level atoms
   with an album-level warning, never a subset result presented as complete.
 - Loudness atoms are appended after text tags and cover art; loudness
-  warnings follow tag and cover warnings (after the 24-bit precision
-  notice, if present). `--no-tags`, ADTS, and dry-run skip analysis
-  entirely; analysis failures warn and the audio conversion still succeeds.
+  warnings follow tag and cover warnings (after the precision notice, if
+  present). `--no-tags`, ADTS, and dry-run skip analysis entirely; analysis
+  failures warn and the audio conversion still succeeds. Measurement always
+  uses the undithered (truncating) reduction, so loudness atoms do not depend
+  on `--dither`.
 
 ## Experimental edit list (opt-in research)
 
@@ -702,9 +747,11 @@ temporary file is removed and an existing destination is left untouched.
 
 Audio is decoded one FLAC packet at a time. Encoder pushes are capped at 8,000
 sample frames per channel; the intermediate interleaved packet buffer is
-separate and bounded by the decoder's FLAC block size, which may be larger. The
-M4A muxer stores only per-sample metadata, so neither the complete input nor
-the complete AAC output is buffered.
+separate and bounded by the decoder's FLAC block size, which may be larger.
+Sources wider than 16 bits stage one packet of normalized `f64` samples in the
+same bound before the dithered 16-bit reduction. The M4A muxer stores only
+per-sample metadata, so neither the complete input nor the complete AAC output
+is buffered.
 
 ## Tests
 
@@ -723,7 +770,12 @@ progress output (interactive and redirected), verbose ignored-entry reasons,
 and parallel directory batch conversion (worker limits, concurrent preparation
 and encoding, progress accounting under concurrent completion, byte-identical
 sequential/parallel output, traversal, mapping, preflight, dry-run, exit
-codes, and cleanup). Ignored independent-decoder tests for ADTS and M4A
+codes, and cleanup). The 16-bit reduction is covered by unit tests for the
+TPDF distribution (bounded support, zero mean, `1/6` LSB² variance), the
+truncation parity of `--dither none`, float clamping and NaN handling, and
+32-bit integer/float acceptance, plus integration tests for bit-identical
+repeat conversions of 24-bit and 32-bit input and for `--dither none` versus
+`--dither tpdf`. Ignored independent-decoder tests for ADTS and M4A
 (including an ffprobe/ffmpeg tag, cover-art SHA-256, and gapless
 decoded-sample-count round-trip against `tagged-full-48k-16.flac`) can be
 run when `ffmpeg` is available; CI runs them in the

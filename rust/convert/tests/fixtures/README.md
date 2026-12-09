@@ -45,8 +45,8 @@ The files are intentionally tiny:
 | `mono-441k-16.wav` / `mono-441k-16.aiff` | Exact PCM of `mono-441k-16.flac` as 16-bit WAV / AIFF |
 | `stereo-48k-24.wav` / `stereo-48k-24.aiff` | Exact PCM of `stereo-48k-24.flac` as 24-bit WAV / AIFF: truncation-equivalence inputs |
 | `mono-441k-24.wav` / `mono-441k-24.aiff` | Exact PCM of `mono-441k-24.flac` as 24-bit WAV / AIFF |
-| `float-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit float WAV: must be rejected with `UnsupportedBitDepth` |
-| `int32-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit integer WAV: must be rejected with `UnsupportedBitDepth` |
+| `float-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit float WAV: accepted, converts with a `32-bit float` precision notice, and `--dither none` reproduces the 16-bit payload exactly |
+| `int32-stereo-48k.wav` | `stereo-48k-16.flac` audio as 32-bit integer WAV (WAVE_FORMAT_EXTENSIBLE, PCM subformat): accepted, converts with a `32-bit integer` precision notice, and `--dither none` reproduces the 16-bit payload exactly |
 | `tagged-wav-48k-16.wav` | Same audio as `stereo-48k-16.flac` plus RIFF `LIST`/`INFO` tags (INAM/IART/IPRD/IPRT/ICRD/IGNR/ICMT from ffmpeg, IMUS inserted offline, ISFT encoder): WAV tag-path input |
 | `tagged-aiff-48k-16.aiff` | Same audio as `stereo-48k-16.flac` plus AIFF NAME (ffmpeg) and AUTH/ANNO/(c) chunks inserted offline: AIFF tag-path input |
 | `stereo-48k-16.m4a` / `stereo-48k-24.m4a` / `mono-441k-16.m4a` | Exact PCM of the FLAC twins as ALAC-in-M4A (ffmpeg `-c:a alac`): payload-equivalence and cookie bit-depth inputs |

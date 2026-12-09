@@ -107,7 +107,7 @@ use crate::parallel;
 use crate::progress::{ArtworkSource, LoudnessOutcome, ProgressEvent};
 use crate::{
     convert_file_with_format_tags_and_loudness, AudioProperties, ConvertError, CoverArtMode,
-    OutputFormat, PerceptualOptions, ResolvedCover, TagDiagnostics,
+    DitherMode, OutputFormat, PerceptualOptions, ResolvedCover, TagDiagnostics,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -444,6 +444,9 @@ pub struct BatchOptions {
     /// FPE perceptual models (library default since OD-38; the CLI resolves the
     /// engine-aware pair explicitly rather than relying on this default).
     pub perceptual: PerceptualOptions,
+    /// Reduction policy for sources wider than 16 bits (24-bit integer,
+    /// 32-bit integer, 32-bit float). 16-bit input is never affected.
+    pub dither: DitherMode,
 }
 
 impl Default for BatchOptions {
@@ -457,6 +460,7 @@ impl Default for BatchOptions {
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
+            dither: DitherMode::default(),
         }
     }
 }
@@ -669,6 +673,7 @@ pub fn execute_plan_with_tags(
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
+            dither: DitherMode::default(),
         },
     )
     .map(|execution| execution.outcome)
@@ -1274,6 +1279,7 @@ fn execute_entry(
         options.vbr_mode,
         options.engine,
         options.perceptual,
+        options.dither,
     ) {
         Ok((summary, tags)) => BatchFileResult {
             relative_input: entry.relative_input.clone(),

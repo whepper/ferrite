@@ -467,7 +467,7 @@ fn cover_24bit_combined_reports_precision_first() {
     // (L3: short fixtures are unmeasurable, so loudness warns after cover
     // warnings). The fixture has a valid cover, so no cover warnings appear.
     assert!(
-        diagnostics.warnings[0].starts_with("24-bit input is truncated"),
+        diagnostics.warnings[0].starts_with("24-bit → 16-bit (TPDF dither)"),
         "{:?}",
         diagnostics.warnings
     );
@@ -512,8 +512,8 @@ fn cover_24bit_unsupported_reports_full_warning_order() {
     assert_eq!(
         diagnostics.warnings,
         [
-            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
-             before AAC encoding; low-order source precision is discarded",
+            "24-bit → 16-bit (TPDF dither) before AAC encoding; low-order source precision is \
+             replaced by deterministic dither noise",
             "unsupported cover image format: skipped",
             "loudness: no measurable signal: omitting loudness tags for this track",
             "loudness: album is incomplete (unanalyzable: cover-unsupported-48k-24.flac): \
