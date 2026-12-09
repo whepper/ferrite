@@ -100,3 +100,29 @@ Consequences for this ADR:
 - Implementation is **not** authorized by this ADR edit. It begins when the Phase 2 decision
   record's §5 architecture question (one float downstream path vs two) is answered, following the
   OD-4/OD-11/OD-12 precedent.
+
+## ADR-0005 Stage-2 closure status (P2.5b, 2026-12-16)
+
+**Status of this section: append-only status record. It rewrites nothing above and changes no
+decision, gate or authorization.**
+
+The [Stage-2 supersession](#adr-0005-stage-2-supersession-2026-12-08) closed the deferral and
+named the deletions. The Phase 2 numeric work is now implemented through P2.5a-4b (form factor,
+PE, S2 native `f64` on the FPE arm; `intensity_stereo` deliberately retained on Q31 under OD-39)
+and, on branch `feat/p2-5b-float-scf-closure`, through P2.5b, which moves the S4/SCF Ld lanes
+(`energy_ld`, `threshold_ld`, `form_factor_ld`) to native `f64` under the owner's R2(a) hybrid.
+
+Two consequences are recorded here because they bound what this ADR now describes:
+
+- **The retention decision continues to hold exactly as written.** `spectrum`, `scf`, the
+  quantizer's `calcSfbDist`, `quant_spec` and the `DistCache` remain Q31 on both arms; that is the
+  same boundary decision 1 of the Phase 2 record fixes, so S4 did not require a new ADR.
+- **P2.5b is NOT accepted.** Its declared acceptance band is breached by a wide margin (FPE corpus
+  −13.36 % against a `≤ +0.5 %` bound), so no closure claim is made for the Stage-2 work as a
+  whole. The measured evidence, the withheld pin re-records and the remaining question (whether
+  S4's count-valued and accumulated-sum Ld sites need the same C-table hybrid OD-39 chose for
+  `prepareSfbPe`) are recorded in [STATUS.md](../STATUS.md), not here.
+
+This section therefore records *progress*, not *completion*: the representation lane is retired
+where the Phase 2 record scheduled it, and the FPE bitstream is still awaiting the owner decision
+that would re-record its pins.

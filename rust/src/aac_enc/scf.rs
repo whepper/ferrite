@@ -194,6 +194,7 @@ amm-info@iis.fraunhofer.de
 //!   bit-exactly and panic loudly on the table index instead of
 //!   OOB-reading; the envelope test proves absence on committed outputs.
 
+use super::ld_float::{inv_ld_f, ld_f_of_q31, q31_of_ld_f};
 use super::pe::bit_count_scf_delta;
 use super::q31::{calc_inv_ld_data, calc_ld_data, fmult};
 use super::quant::{calc_sfb_dist, calc_sfb_quant_energy_and_dist, quantize_sfb_lines_into};
@@ -610,6 +611,180 @@ const F_08: i32 = 1717986944;
 const D_1122: i32 = 5572475;
 const D_07079: i32 = 16722942;
 
+/// Scalar of the three S4 Ld lanes (`energy_ld`, `threshold_ld`,
+/// `form_factor_ld`) and of everything S4 derives from them.
+///
+/// The Q31 reference lane is `i32`: the raw integer, whose real value is
+/// `v / 2^31`. The FPE lane is `f64` holding that real value directly. Every
+/// method is the lane transcription of one C law, so `i32` reproduces the
+/// existing integer arithmetic exactly (identity `from_q31`/`to_q31`, wrapping
+/// shifts, `fMult`, the `q31` Ld tables) while `f64` states the same law
+/// without the Q31 imaging the Phase 2 boundary removes.
+///
+/// This trait covers the Ld lanes only. The quantizer primitives (`calcSfbDist`,
+/// `DistCache`, `quant`/`quantSpecTmp`, `scf`/`minScf`/`gmin`/`gmax`) stay Q31
+/// `i32` on both lanes: ADR-0005 decision 1 leaves the quantizer on its Q31
+/// spectrum + `mdctScale` contract, so R2(a) converts the lanes that feed the
+/// search, not the search's own quantizer.
+pub(crate) trait ScfLd: Copy + PartialOrd + Default {
+    fn from_q31(v: i32) -> Self;
+    fn to_q31(self) -> i32;
+    fn add(self, o: Self) -> Self;
+    fn sub(self, o: Self) -> Self;
+    /// `>> k`. On the Q31 lane this is the wrapping arithmetic shift; on the
+    /// FPE lane the same law on the real value. It is a plain divide here: the
+    /// lane is the real number, so truncation belongs to `to_q31`, not to this
+    /// step (flooring at lane scale would annihilate every representation
+    /// shift, e.g. the `fract >> 22` that extracts the initial scalefactor).
+    fn shr(self, k: u32) -> Self;
+    /// `fMult` against a Q31 literal.
+    fn mul_const(self, c: i32) -> Self;
+    /// `fMult` of two lanes.
+    fn mul(self, o: Self) -> Self;
+    /// `CalcLdData(x)`, `x` a Q31 fraction.
+    fn ld_of_q31(x: i32) -> Self;
+    /// `CalcInvLdData(self) >> k`.
+    fn inv_ld_shr(self, k: u32) -> Self;
+    /// `CalcInvLdData(self) >> 1`, read back as the plain `CalcSfbRelevantLines`
+    /// line count the reference stores (`sf_estim.cpp:215`).
+    fn to_plain_count(self) -> i32;
+    fn unset() -> Self;
+    fn is_unset(self) -> bool;
+    /// The `c1Const > INT_MIN - tmpLd` guard of `minSfMaxQuant`
+    /// (`sf_estim.cpp:1142-1148`). It exists only to stop `c1Const + tmpLd`
+    /// overflowing the Q31 integer, so it is not a numeric law: the FPE lane
+    /// has no overflow and always takes the arithmetic branch.
+    fn floor_guard(self) -> bool;
+    fn minv(self, o: Self) -> Self;
+    fn maxv(self, o: Self) -> Self;
+}
+
+impl ScfLd for i32 {
+    #[inline]
+    fn from_q31(v: i32) -> Self {
+        v
+    }
+    #[inline]
+    fn to_q31(self) -> i32 {
+        self
+    }
+    #[inline]
+    fn add(self, o: Self) -> Self {
+        self.wrapping_add(o)
+    }
+    #[inline]
+    fn sub(self, o: Self) -> Self {
+        self.wrapping_sub(o)
+    }
+    #[inline]
+    fn shr(self, k: u32) -> Self {
+        self.wrapping_shr(k)
+    }
+    #[inline]
+    fn mul_const(self, c: i32) -> Self {
+        fmult(c, self)
+    }
+    #[inline]
+    fn mul(self, o: Self) -> Self {
+        fmult(self, o)
+    }
+    #[inline]
+    fn ld_of_q31(x: i32) -> Self {
+        calc_ld_data(x)
+    }
+    #[inline]
+    fn inv_ld_shr(self, k: u32) -> Self {
+        calc_inv_ld_data(self).wrapping_shr(k)
+    }
+    #[inline]
+    fn to_plain_count(self) -> i32 {
+        self
+    }
+    #[inline]
+    fn unset() -> Self {
+        NO_SCF
+    }
+    #[inline]
+    fn is_unset(self) -> bool {
+        self == NO_SCF
+    }
+    #[inline]
+    fn floor_guard(self) -> bool {
+        C1_CONST > i32::MIN.wrapping_sub(self)
+    }
+    #[inline]
+    fn minv(self, o: Self) -> Self {
+        self.min(o)
+    }
+    #[inline]
+    fn maxv(self, o: Self) -> Self {
+        self.max(o)
+    }
+}
+
+impl ScfLd for f64 {
+    #[inline]
+    fn from_q31(v: i32) -> Self {
+        v as f64 / 2_147_483_648.0
+    }
+    #[inline]
+    fn to_q31(self) -> i32 {
+        q31_of_ld_f(self)
+    }
+    #[inline]
+    fn add(self, o: Self) -> Self {
+        self + o
+    }
+    #[inline]
+    fn sub(self, o: Self) -> Self {
+        self - o
+    }
+    #[inline]
+    fn shr(self, k: u32) -> Self {
+        self / (k as f64).exp2()
+    }
+    #[inline]
+    fn mul_const(self, c: i32) -> Self {
+        self * Self::from_q31(c)
+    }
+    #[inline]
+    fn mul(self, o: Self) -> Self {
+        self * o
+    }
+    #[inline]
+    fn ld_of_q31(x: i32) -> Self {
+        ld_f_of_q31(x)
+    }
+    #[inline]
+    fn inv_ld_shr(self, k: u32) -> Self {
+        inv_ld_f(self) / (k as f64).exp2()
+    }
+    #[inline]
+    fn to_plain_count(self) -> i32 {
+        (self * 2_147_483_648.0) as i32
+    }
+    #[inline]
+    fn unset() -> Self {
+        f64::NEG_INFINITY
+    }
+    #[inline]
+    fn is_unset(self) -> bool {
+        self == f64::NEG_INFINITY
+    }
+    #[inline]
+    fn floor_guard(self) -> bool {
+        true
+    }
+    #[inline]
+    fn minv(self, o: Self) -> Self {
+        self.min(o)
+    }
+    #[inline]
+    fn maxv(self, o: Self) -> Self {
+        self.max(o)
+    }
+}
+
 /// S4 channel geometry.
 pub struct ScfGeometry<'a> {
     pub offsets: &'a [i32],
@@ -621,11 +796,11 @@ pub struct ScfGeometry<'a> {
 /// S4 channel inputs. Spectrum is mutated in place (dead-band zeroing).
 /// Thresholds are POST-VBR S2 vectors; energies unweighted Ld vectors;
 /// form factors S1 vectors.
-pub struct ScfChannelInput<'a> {
+pub struct ScfChannelInput<'a, L = i32> {
     pub spectrum: &'a mut [i32],
-    pub energy_ld: &'a [i32],
-    pub threshold_ld: &'a [i32],
-    pub form_factor_ld: &'a [i32],
+    pub energy_ld: &'a [L],
+    pub threshold_ld: &'a [L],
+    pub form_factor_ld: &'a [L],
     pub geo: ScfGeometry<'a>,
 }
 
@@ -641,10 +816,10 @@ pub struct ScfChannelOutput {
 /// `calcSfbRelevantLines` (`sf_estim.cpp:183-224`). Writes into the
 /// caller-owned `out` (M5.19: resized and zero-filled to the exact
 /// former `vec![0i32; cnt]` initial state before the conditional writes).
-pub fn calc_sfb_relevant_lines(
-    form_factor_ld: &[i32],
-    energy_ld: &[i32],
-    threshold_ld: &[i32],
+pub fn calc_sfb_relevant_lines<L: ScfLd>(
+    form_factor_ld: &[L],
+    energy_ld: &[L],
+    threshold_ld: &[L],
     offsets: &[i32],
     cnt: usize,
     per: usize,
@@ -659,10 +834,10 @@ pub fn calc_sfb_relevant_lines(
             let s = offs + sfb;
             if energy_ld[s] > threshold_ld[s] {
                 let width = offsets[offs + sfb + 1] - offsets[offs + sfb];
-                let width_ld = calc_ld_data(width.wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32));
-                let mut accu = energy_ld[s].wrapping_sub(width_ld).wrapping_sub(AS_PE_FAC);
-                accu = form_factor_ld[s].wrapping_sub(accu >> 2);
-                out[s] = calc_inv_ld_data(accu) >> 1;
+                let width_ld = L::ld_of_q31(width.wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32));
+                let mut accu = energy_ld[s].sub(width_ld).sub(L::from_q31(AS_PE_FAC));
+                accu = form_factor_ld[s].sub(accu.shr(2));
+                out[s] = accu.inv_ld_shr(1).to_plain_count();
             }
         }
         offs += per;
@@ -677,16 +852,15 @@ fn count_single_scf_bits(scf: i32, left: i32, right: i32) -> i32 {
 }
 
 /// `calcSingleSpecPe` (`:250-268`).
-fn calc_single_spec_pe(scf: i32, const_pe_part: i32, n_lines: i32) -> i32 {
+fn calc_single_spec_pe<L: ScfLd>(scf: i32, const_pe_part: L, n_lines: i32) -> L {
     let scf_fract = scf.wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32);
-    let ld_ratio = const_pe_part.wrapping_sub(fmult(F_0375, scf_fract));
-    if ld_ratio >= PE_C1 {
-        fmult(F_07, fmult(n_lines, ld_ratio))
+    let ld_ratio = const_pe_part.sub(L::from_q31(scf_fract).mul_const(F_0375));
+    let n = L::from_q31(n_lines);
+    if ld_ratio >= L::from_q31(PE_C1) {
+        n.mul(ld_ratio).mul_const(F_07)
     } else {
-        fmult(
-            F_07,
-            fmult(n_lines, PE_C2.wrapping_add(fmult(PE_C3, ld_ratio))),
-        )
+        n.mul(L::from_q31(PE_C2).add(ld_ratio.mul_const(PE_C3)))
+            .mul_const(F_07)
     }
 }
 
@@ -749,50 +923,51 @@ fn count_scf_bits_diff(
 
 /// Lazy `sfbConstPePart` fill shared by `calcSpecPeDiff` and single
 /// assimilation (`:338-343`, `:544-548`).
-fn const_pe_fill(energy_ld: i32, form_factor_ld: i32) -> i32 {
-    ((energy_ld
-        .wrapping_sub(form_factor_ld)
-        .wrapping_sub(F_009375))
-        >> 1)
-        .wrapping_add(F_0021522)
+fn const_pe_fill<L: ScfLd>(energy_ld: L, form_factor_ld: L) -> L {
+    energy_ld
+        .sub(form_factor_ld)
+        .sub(L::from_q31(F_009375))
+        .shr(1)
+        .add(L::from_q31(F_0021522))
 }
 
 /// `calcSpecPeDiff` (`:320-369`). `const_pe_part` is lazily filled.
 #[allow(clippy::too_many_arguments)]
-fn calc_spec_pe_diff(
-    psy_energy_ld: &[i32],
+fn calc_spec_pe_diff<L: ScfLd>(
+    psy_energy_ld: &[L],
     scf_old: &[i32],
     scf_new: &[i32],
-    const_pe_part: &mut [i32],
-    form_factor_ld: &[i32],
+    const_pe_part: &mut [L],
+    form_factor_ld: &[L],
     n_relevant: &[i32],
     start: usize,
     stop: usize,
-) -> i32 {
-    let mut diff = 0i32;
+) -> L {
+    let mut diff = L::from_q31(0);
     for sfb in start..stop {
         if scf_old[sfb] != NO_SCF {
-            if const_pe_part[sfb] == NO_SCF {
+            if const_pe_part[sfb].is_unset() {
                 const_pe_part[sfb] = const_pe_fill(psy_energy_ld[sfb], form_factor_ld[sfb]);
             }
-            let fract_old = scf_old[sfb].wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32);
-            let ld_old = const_pe_part[sfb].wrapping_sub(fmult(F_0375, fract_old));
-            let fract_new = scf_new[sfb].wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32);
-            let ld_new = const_pe_part[sfb].wrapping_sub(fmult(F_0375, fract_new));
-            let p_old = if ld_old >= PE_C1 {
+            let fract_old = L::from_q31(scf_old[sfb].wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32));
+            let ld_old = const_pe_part[sfb].sub(fract_old.mul_const(F_0375));
+            let fract_new = L::from_q31(scf_new[sfb].wrapping_shl((32 - 1 - AS_PE_SHIFT) as u32));
+            let ld_new = const_pe_part[sfb].sub(fract_new.mul_const(F_0375));
+            let p_old = if ld_old >= L::from_q31(PE_C1) {
                 ld_old
             } else {
-                PE_C2.wrapping_add(fmult(PE_C3, ld_old))
+                L::from_q31(PE_C2).add(ld_old.mul_const(PE_C3))
             };
-            let p_new = if ld_new >= PE_C1 {
+            let p_new = if ld_new >= L::from_q31(PE_C1) {
                 ld_new
             } else {
-                PE_C2.wrapping_add(fmult(PE_C3, ld_new))
+                L::from_q31(PE_C2).add(ld_new.mul_const(PE_C3))
             };
-            diff = diff.wrapping_add(fmult(
-                F_07,
-                fmult(n_relevant[sfb], p_new.wrapping_sub(p_old)),
-            ));
+            diff = diff.add(
+                L::from_q31(n_relevant[sfb])
+                    .mul(p_new.sub(p_old))
+                    .mul_const(F_07),
+            );
         }
     }
     diff
@@ -801,31 +976,31 @@ fn calc_spec_pe_diff(
 /// `improveScf` (`:378-452`). Band slices; updates `quant`, `dist`,
 /// `min_scf_calc`; returns the best scf.
 #[allow(clippy::too_many_arguments)]
-fn improve_scf(
+fn improve_scf<L: ScfLd>(
     offset: usize,
     spec: &[i32],
     quant: &mut [i16],
     tmp: &mut [i16],
-    thresh: i32,
+    thresh: L,
     scf: i32,
     min_scf: i32,
-    dist: &mut i32,
+    dist: &mut L,
     min_scf_calc: &mut i32,
     dz: bool,
     cache: &mut DistCache,
 ) -> i32 {
+    let audible = thresh.sub(L::from_q31(DIST_FACTOR));
     let key = dist_key(offset, dz);
     let mut here = calc_sfb_dist(spec, scf, dz, quant);
     cache.put(key, scf, here);
     *min_scf_calc = scf;
     let mut best = scf;
-    if here > thresh.wrapping_sub(DIST_FACTOR) {
+    if L::from_q31(here) > audible {
         let estimated = scf;
         let mut best_dist = here;
-        // Coarser: single `scf+1` trial while still audible.
         let mut cnt = 0;
         let mut cur = scf;
-        while here > thresh.wrapping_sub(DIST_FACTOR) && cnt < UPCOUNT_LIMIT {
+        while L::from_q31(here) > audible && cnt < UPCOUNT_LIMIT {
             cnt += 1;
             cur += 1;
             here = calc_sfb_dist(spec, cur, dz, tmp);
@@ -836,11 +1011,10 @@ fn improve_scf(
                 quant.copy_from_slice(&tmp[..quant.len()]);
             }
         }
-        // Finer: single `scf-1` trial while still audible and above floor.
         let mut cnt2 = 0;
         let mut cur2 = estimated;
         here = best_dist;
-        while here > thresh.wrapping_sub(DIST_FACTOR) && cnt2 < 1 && cur2 > min_scf {
+        while L::from_q31(here) > audible && cnt2 < 1 && cur2 > min_scf {
             cnt2 += 1;
             cur2 -= 1;
             here = calc_sfb_dist(spec, cur2, dz, tmp);
@@ -852,21 +1026,22 @@ fn improve_scf(
             }
             *min_scf_calc = cur2;
         }
-        *dist = best_dist;
+        *dist = L::from_q31(best_dist);
     } else {
         let mut best_dist = here;
-        let allowed = here.wrapping_sub(DIST_FACTOR).min(thresh);
-        // Single coarser trial (`UPCOUNT_LIMIT == 1`).
+        let allowed = L::from_q31(here)
+            .sub(L::from_q31(DIST_FACTOR))
+            .minv(thresh);
         let cur = best + 1;
         here = calc_sfb_dist(spec, cur, dz, tmp);
         cache.put(key, cur, here);
-        if here < allowed {
+        if L::from_q31(here) < allowed {
             *min_scf_calc = best + 1;
             best = cur;
             best_dist = here;
             quant.copy_from_slice(&tmp[..quant.len()]);
         }
-        *dist = best_dist;
+        *dist = L::from_q31(best_dist);
     }
     best
 }
@@ -876,33 +1051,33 @@ fn improve_scf(
 /// initialized to `i32::MAX` exactly like the former per-call
 /// `vec![i32::MAX; cnt]` allocations.
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn assimilate_single_scf(
+fn assimilate_single_scf<L: ScfLd>(
     offsets: &[i32],
     cnt: usize,
     spectrum: &[i32],
-    energy_ld: &[i32],
-    form_factor_ld: &[i32],
+    energy_ld: &[L],
+    form_factor_ld: &[L],
     n_relevant: &[i32],
     quant: &mut [i16],
     tmp: &mut [i16],
     dz: bool,
     scf: &mut [i32],
     min_scf: &[i32],
-    dist: &mut [i32],
-    const_pe_part: &mut [i32],
+    dist: &mut [L],
+    const_pe_part: &mut [L],
     min_scf_calc: &mut [i32],
     prev_last: &mut [i32],
     prev_next: &mut [i32],
-    last_delta: &mut [i32],
+    last_delta: &mut [L],
     cache: &mut DistCache,
 ) {
     prev_last[..cnt].fill(i32::MAX);
     prev_next[..cnt].fill(i32::MAX);
-    last_delta[..cnt].fill(i32::MAX);
+    last_delta[..cnt].fill(L::from_q31(i32::MAX));
     let mut sfb_last: i32 = -1;
     let mut sfb_act: i32 = -1;
     let mut sfb_next: i32 = -1;
-    let mut delta_pe: i32 = 0;
+    let mut delta_pe = L::from_q31(0);
     loop {
         sfb_next += 1;
         while sfb_next >= 0 && (sfb_next as usize) < cnt && scf[sfb_next as usize] == NO_SCF {
@@ -948,11 +1123,11 @@ fn assimilate_single_scf(
             let a = sfb_act as usize;
             let width = (offsets[a + 1] - offsets[a]) as usize;
             let offs = offsets[a] as usize;
-            if const_pe_part[a] == NO_SCF {
+            if const_pe_part[a].is_unset() {
                 const_pe_part[a] = const_pe_fill(energy_ld[a], form_factor_ld[a]);
             }
             let pe_old = calc_single_spec_pe(act_v, const_pe_part[a], n_relevant[a])
-                .wrapping_add(count_single_scf_bits(act_v, last_v, next_v));
+                .add(L::from_q31(count_single_scf_bits(act_v, last_v, next_v)));
             let mut delta_new = delta_pe;
             let mut update_min = true;
             // `do { scfAct--; ... } while (scfAct > scfMin)`.
@@ -965,9 +1140,9 @@ fn assimilate_single_scf(
                     let l = if first_edge { cur } else { last_v };
                     let n = if last_edge { cur } else { next_v };
                     let pe_new = calc_single_spec_pe(cur, const_pe_part[a], n_relevant[a])
-                        .wrapping_add(count_single_scf_bits(cur, l, n));
-                    let tmp_delta = delta_pe.wrapping_add(pe_new).wrapping_sub(pe_old);
-                    if tmp_delta < PE_GATE {
+                        .add(L::from_q31(count_single_scf_bits(cur, l, n)));
+                    let tmp_delta = delta_pe.add(pe_new).sub(pe_old);
+                    if tmp_delta < L::from_q31(PE_GATE) {
                         // M5.17: trial quantized lines go directly into the
                         // channel scratch band slice (C: `quantSpecTmp +
                         // sfbOffs`, `sf_estim.cpp:575-587`). The zero fill
@@ -992,13 +1167,13 @@ fn assimilate_single_scf(
                                 dist
                             }
                         };
-                        if dnew < dist[a] {
+                        if L::from_q31(dnew) < dist[a] {
                             // A hit left `t` zeroed instead of re-quantizing.
                             if cached.is_some() {
                                 quantize_sfb_lines_into(band, cur, dz, t);
                             }
                             scf[a] = cur;
-                            dist[a] = dnew;
+                            dist[a] = L::from_q31(dnew);
                             quant[offs..offs + width].copy_from_slice(t);
                             delta_new = tmp_delta;
                             success = true;
@@ -1040,22 +1215,22 @@ fn assimilate_single_scf(
 
 /// `assimilateMultipleScf` (`:629-752`). `delta_pe` carries across levels.
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn assimilate_multiple_scf(
+fn assimilate_multiple_scf<L: ScfLd>(
     offsets: &[i32],
     cnt: usize,
     spectrum: &[i32],
-    energy_ld: &[i32],
-    threshold_ld: &[i32],
-    form_factor_ld: &[i32],
+    energy_ld: &[L],
+    threshold_ld: &[L],
+    form_factor_ld: &[L],
     n_relevant: &[i32],
     quant: &mut [i16],
     tmp: &mut [i16],
     dz: bool,
     scf: &mut [i32],
     min_scf: &[i32],
-    dist: &mut [i32],
-    const_pe_part: &mut [i32],
-    delta_pe: &mut i32,
+    dist: &mut [L],
+    const_pe_part: &mut [L],
+    delta_pe: &mut L,
     cache: &mut DistCache,
 ) {
     let mut gmin = i32::MAX;
@@ -1117,16 +1292,18 @@ fn assimilate_multiple_scf(
                     start,
                     stop,
                 );
-                let delta_new = (*delta_pe).wrapping_add(d_scf).wrapping_add(d_spec);
-                if delta_new < PE_GATE {
-                    let mut old_sum = 0i32;
-                    let mut new_sum = 0i32;
-                    let mut new_d = [0i32; 60];
+                let delta_new = (*delta_pe)
+                    .add(L::from_q31(d_scf))
+                    .add(d_spec);
+                if delta_new < L::from_q31(PE_GATE) {
+                    let mut old_sum = L::from_q31(0);
+                    let mut new_sum = L::from_q31(0);
+                    let mut new_d = [L::from_q31(0); 60];
                     let mut hit = [false; 60];
                     let mut broke = false;
                     for b in start..stop {
                         if scf_tmp[b] != NO_SCF {
-                            old_sum = old_sum.wrapping_add(calc_inv_ld_data(dist[b]) >> DIST_SHIFT);
+                            old_sum = old_sum.add(dist[b].inv_ld_shr(DIST_SHIFT));
                             let w = (offsets[b + 1] - offsets[b]) as usize;
                             let o = offsets[b] as usize;
                             // M5.17: trial writes directly into the channel
@@ -1151,13 +1328,13 @@ fn assimilate_multiple_scf(
                                 }
                             };
                             hit[b] = cached.is_some();
-                            new_d[b] = dn;
-                            if dn > threshold_ld[b] {
-                                new_sum = old_sum.wrapping_shl(1);
+                            new_d[b] = L::from_q31(dn);
+                            if L::from_q31(dn) > threshold_ld[b] {
+                                new_sum = old_sum.add(old_sum);
                                 broke = true;
                                 break;
                             }
-                            new_sum = new_sum.wrapping_add(calc_inv_ld_data(dn) >> DIST_SHIFT);
+                            new_sum = new_sum.add(L::from_q31(dn).inv_ld_shr(DIST_SHIFT));
                         }
                     }
                     if !broke && new_sum < old_sum {
@@ -1198,22 +1375,22 @@ fn assimilate_multiple_scf(
 
 /// `assimilateMultipleScf2` (`:758-1044`). `delta_pe` carries across regions.
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
-fn assimilate_multiple_scf2(
+fn assimilate_multiple_scf2<L: ScfLd>(
     offsets: &[i32],
     cnt: usize,
     spectrum: &[i32],
-    threshold_ld: &[i32],
-    energy_ld: &[i32],
-    form_factor_ld: &[i32],
+    threshold_ld: &[L],
+    energy_ld: &[L],
+    form_factor_ld: &[L],
     n_relevant: &[i32],
     quant: &mut [i16],
     tmp: &mut [i16],
     dz: bool,
     scf: &mut [i32],
     min_scf: &[i32],
-    dist: &mut [i32],
-    const_pe_part: &mut [i32],
-    delta_pe: &mut i32,
+    dist: &mut [L],
+    const_pe_part: &mut [L],
+    delta_pe: &mut L,
     cache: &mut DistCache,
 ) {
     let mut gmin = i32::MAX;
@@ -1270,26 +1447,27 @@ fn assimilate_multiple_scf2(
                 #[cfg(test)]
                 let step1_scf_start = scf[start];
                 if hi > scf[start] {
-                    let mut dmax = [0i32; 60];
+                    let mut dmax = [L::from_q31(0); 60];
                     #[cfg(test)]
                     let mut step1_dmax_terms = [(0i32, 0i32, 0i32, 0i32); 60];
                     for b in start..stop {
                         if scf[b] != NO_SCF {
-                            let mut m = fmult(THIRD, threshold_ld[b])
-                                .wrapping_add(fmult(THIRD, dist[b]))
-                                .wrapping_add(fmult(THIRD, dist[b]));
-                            m = m.max(energy_ld[b].wrapping_sub(E_1EM3));
-                            m = m.min(threshold_ld[b]);
+                            let mut m = threshold_ld[b]
+                                .mul_const(THIRD)
+                                .add(dist[b].mul_const(THIRD))
+                                .add(dist[b].mul_const(THIRD));
+                            m = m.maxv(energy_ld[b].sub(L::from_q31(E_1EM3)));
+                            m = m.minv(threshold_ld[b]);
                             dmax[b] = m;
                             #[cfg(test)]
                             {
-                                let threshold_term = fmult(THIRD, threshold_ld[b]);
-                                let dist_term = fmult(THIRD, dist[b]);
+                                let threshold_term = threshold_ld[b].mul_const(THIRD).to_q31();
+                                let dist_term = dist[b].mul_const(THIRD).to_q31();
                                 step1_dmax_terms[b] = (
                                     threshold_term,
                                     dist_term.wrapping_add(dist_term),
-                                    energy_ld[b].wrapping_sub(E_1EM3),
-                                    dist[b],
+                                    energy_ld[b].sub(L::from_q31(E_1EM3)).to_q31(),
+                                    dist[b].to_q31(),
                                 );
                             }
                         }
@@ -1321,12 +1499,12 @@ fn assimilate_multiple_scf2(
                             start,
                             stop,
                         );
-                        let delta_new = (*delta_pe).wrapping_add(d_scf).wrapping_add(d_spec);
+                        let delta_new = (*delta_pe).add(L::from_q31(d_scf)).add(d_spec);
                         #[cfg(test)]
-                        let step1_delta_before = *delta_pe;
-                        if delta_new < 0 {
+                        let step1_delta_before = (*delta_pe).to_q31();
+                        if delta_new < L::from_q31(0) {
                             let mut ok = true;
-                            let mut new_d = [0i32; 60];
+                            let mut new_d = [L::from_q31(0); 60];
                             let mut hit = [false; 60];
                             #[cfg(test)]
                             let mut step1_bands = Vec::new();
@@ -1355,29 +1533,29 @@ fn assimilate_multiple_scf2(
                                         }
                                     };
                                     hit[b] = cached.is_some();
-                                    new_d[b] = dn;
+                                    new_d[b] = L::from_q31(dn);
                                     #[cfg(test)]
                                     {
-                                        let reject = dn > dmax[b];
-                                        let terminal = reject && dn == energy_ld[b];
+                                        let reject = L::from_q31(dn) > dmax[b];
+                                        let terminal = reject && L::from_q31(dn) == energy_ld[b];
                                         step1_bands.push(step3_probe::Step1BandEval {
                                             band: b,
-                                            dmax: dmax[b],
+                                            dmax: dmax[b].to_q31(),
                                             dmax_threshold_term: step1_dmax_terms[b].0,
                                             dmax_dist_terms: step1_dmax_terms[b].1,
                                             dmax_dist_base: step1_dmax_terms[b].3,
                                             dmax_energy_floor: step1_dmax_terms[b].2,
-                                            threshold_ld: threshold_ld[b],
-                                            energy_ld: energy_ld[b],
-                                            dist_before: dist[b],
+                                            threshold_ld: threshold_ld[b].to_q31(),
+                                            energy_ld: energy_ld[b].to_q31(),
+                                            dist_before: dist[b].to_q31(),
                                             dn,
                                             reject,
                                             terminal,
                                         });
                                     }
-                                    if dn > dmax[b] {
+                                    if L::from_q31(dn) > dmax[b] {
                                         ok = false;
-                                        if dn == energy_ld[b] {
+                                        if L::from_q31(dn) == energy_ld[b] {
                                             check = false;
                                         }
                                         break;
@@ -1397,13 +1575,13 @@ fn assimilate_multiple_scf2(
                                     scf_start: step1_scf_start,
                                     nw,
                                     d_scf,
-                                    d_spec,
-                                    delta_new,
+                                    d_spec: d_spec.to_q31(),
+                                    delta_new: delta_new.to_q31(),
                                     pe_pass: true,
                                     bands: step1_bands,
                                     accepted: false,
                                     delta_pe_before: step1_delta_before,
-                                    delta_pe_after: *delta_pe,
+                                    delta_pe_after: (*delta_pe).to_q31(),
                                 });
                                 break;
                             }
@@ -1444,13 +1622,13 @@ fn assimilate_multiple_scf2(
                                 scf_start: step1_scf_start,
                                 nw,
                                 d_scf,
-                                d_spec,
-                                delta_new,
+                                d_spec: d_spec.to_q31(),
+                                delta_new: delta_new.to_q31(),
                                 pe_pass: true,
                                 bands: step1_bands,
                                 accepted: ok,
                                 delta_pe_before: step1_delta_before,
-                                delta_pe_after: *delta_pe,
+                                delta_pe_after: (*delta_pe).to_q31(),
                             });
                         } else {
                             #[cfg(test)]
@@ -1465,13 +1643,13 @@ fn assimilate_multiple_scf2(
                                 scf_start: step1_scf_start,
                                 nw,
                                 d_scf,
-                                d_spec,
-                                delta_new,
+                                d_spec: d_spec.to_q31(),
+                                delta_new: delta_new.to_q31(),
                                 pe_pass: false,
                                 bands: Vec::new(),
                                 accepted: false,
                                 delta_pe_before: step1_delta_before,
-                                delta_pe_after: *delta_pe,
+                                delta_pe_after: (*delta_pe).to_q31(),
                             });
                         }
                     }
@@ -1495,7 +1673,7 @@ fn assimilate_multiple_scf2(
                 let step2_spread_margin =
                     MAX_SCF_DELTA.wrapping_sub(smax.wrapping_sub(smin));
                 #[cfg(test)]
-                let step2_delta_before = *delta_pe;
+                let step2_delta_before = (*delta_pe).to_q31();
                 #[cfg(test)]
                 let mut step2_attempted = false;
                 if act == scf[start] && lo < act && smax.wrapping_sub(smin) <= MAX_SCF_DELTA {
@@ -1522,8 +1700,8 @@ fn assimilate_multiple_scf2(
                                 band: b,
                                 min_scf: min_scf[b],
                                 violation: nw < min_scf[b],
-                                threshold_ld: threshold_ld[b],
-                                dist_before: dist[b],
+                                threshold_ld: threshold_ld[b].to_q31(),
+                                dist_before: dist[b].to_q31(),
                                 dn: 0,
                                 threshold_reject: false,
                                 old_contrib: 0,
@@ -1532,7 +1710,7 @@ fn assimilate_multiple_scf2(
                             });
                         }
                     }
-                    let mut delta_new = 0i32;
+                    let mut delta_new = L::from_q31(0);
                     #[cfg(test)]
                     let mut step2_d_scf = 0i32;
                     #[cfg(test)]
@@ -1552,9 +1730,9 @@ fn assimilate_multiple_scf2(
                         #[cfg(test)]
                         {
                             step2_d_scf = d_scf;
-                            step2_d_spec = d_spec;
+                            step2_d_spec = d_spec.to_q31();
                         }
-                        delta_new = (*delta_pe).wrapping_add(d_scf).wrapping_add(d_spec);
+                        delta_new = (*delta_pe).add(L::from_q31(d_scf)).add(d_spec);
                     }
                     #[cfg(test)]
                     let mut step2_sum_limit = 0i32;
@@ -1564,18 +1742,18 @@ fn assimilate_multiple_scf2(
                     let mut step2_old_sum = 0i32;
                     #[cfg(test)]
                     let mut step2_new_sum = 0i32;
-                    if !viol && delta_new < 0 {
-                        let mut old_sum = 0i32;
-                        let mut new_sum = 0i32;
-                        let mut new_d = [0i32; 60];
+                    if !viol && delta_new < L::from_q31(0) {
+                        let mut old_sum = L::from_q31(0);
+                        let mut new_sum = L::from_q31(0);
+                        let mut new_d = [L::from_q31(0); 60];
                         let mut hit = [false; 60];
                         let mut broke = false;
                         #[cfg(test)]
                         let mut step2_band_cursor = 0usize;
                         for b in start..stop {
                             if trial[b] != NO_SCF {
-                                let old_c = calc_inv_ld_data(dist[b]) >> DIST_SHIFT;
-                                old_sum = old_sum.wrapping_add(old_c);
+                                let old_c = dist[b].inv_ld_shr(DIST_SHIFT);
+                                old_sum = old_sum.add(old_c);
                                 let w = (offsets[b + 1] - offsets[b]) as usize;
                                 let o = offsets[b] as usize;
                                 // M5.17: trial writes directly into the
@@ -1599,39 +1777,39 @@ fn assimilate_multiple_scf2(
                                     }
                                 };
                                 hit[b] = cached.is_some();
-                                new_d[b] = dn;
-                                let threshold_reject = dn > threshold_ld[b];
+                                new_d[b] = L::from_q31(dn);
+                                let threshold_reject = L::from_q31(dn) > threshold_ld[b];
                                 #[cfg(test)]
                                 {
                                     let band_eval = &mut step2_bands[step2_band_cursor];
                                     debug_assert_eq!(band_eval.band, b);
                                     band_eval.dn = dn;
                                     band_eval.threshold_reject = threshold_reject;
-                                    band_eval.old_contrib = old_c;
+                                    band_eval.old_contrib = old_c.to_q31();
                                     band_eval.new_contrib = if threshold_reject {
                                         0
                                     } else {
-                                        calc_inv_ld_data(dn) >> DIST_SHIFT
+                                        L::from_q31(dn).inv_ld_shr(DIST_SHIFT).to_q31()
                                     };
                                     band_eval.evaluated = true;
                                     step2_band_cursor += 1;
                                 }
                                 if threshold_reject {
-                                    new_sum = old_sum.wrapping_shl(1);
+                                    new_sum = old_sum.add(old_sum);
                                     broke = true;
                                     break;
                                 }
-                                new_sum = new_sum.wrapping_add(calc_inv_ld_data(dn) >> DIST_SHIFT);
+                                new_sum = new_sum.add(L::from_q31(dn).inv_ld_shr(DIST_SHIFT));
                             }
                         }
                         #[cfg(test)]
                         {
-                            step2_sum_limit = fmult(F_08, old_sum);
-                            step2_sum_accept = new_sum < step2_sum_limit;
-                            step2_old_sum = old_sum;
-                            step2_new_sum = new_sum;
+                            step2_sum_limit = old_sum.mul_const(F_08).to_q31();
+                            step2_sum_accept = new_sum < old_sum.mul_const(F_08);
+                            step2_old_sum = old_sum.to_q31();
+                            step2_new_sum = new_sum.to_q31();
                         }
-                        if !broke && new_sum < fmult(F_08, old_sum) {
+                        if !broke && new_sum < old_sum.mul_const(F_08) {
                             *delta_pe = delta_new;
                             for b in start..stop {
                                 if scf[b] != NO_SCF {
@@ -1672,16 +1850,16 @@ fn assimilate_multiple_scf2(
                         min_scf_violation: viol,
                         d_scf: step2_d_scf,
                         d_spec: step2_d_spec,
-                        delta_new: if viol { None } else { Some(delta_new) },
-                        pe_pass: !viol && delta_new < 0,
+                        delta_new: if viol { None } else { Some(delta_new.to_q31()) },
+                        pe_pass: !viol && delta_new < L::from_q31(0),
                         bands: step2_bands,
                         old_sum: step2_old_sum,
                         new_sum: step2_new_sum,
                         sum_limit: step2_sum_limit,
                         sum_accept: step2_sum_accept,
-                        accepted: !viol && delta_new < 0 && step2_sum_accept,
+                        accepted: !viol && delta_new < L::from_q31(0) && step2_sum_accept,
                         delta_pe_before: step2_delta_before,
-                        delta_pe_after: *delta_pe,
+                        delta_pe_after: (*delta_pe).to_q31(),
                     });
                     let _ = p;
                 }
@@ -1711,7 +1889,7 @@ fn assimilate_multiple_scf2(
                         sum_accept: false,
                         accepted: false,
                         delta_pe_before: step2_delta_before,
-                        delta_pe_after: *delta_pe,
+                        delta_pe_after: (*delta_pe).to_q31(),
                     });
                 }
                 // -- Step 3: up to three `-1` bit-saves without requant.
@@ -1726,7 +1904,7 @@ fn assimilate_multiple_scf2(
                 #[cfg(test)]
                 let step3_entry_scf = scf[..cnt].to_vec();
                 #[cfg(test)]
-                let step3_entry_dist = dist[..cnt].to_vec();
+                let step3_entry_dist: Vec<i32> = dist[..cnt].iter().map(|v| v.to_q31()).collect();
                 #[cfg(test)]
                 let (step3_entry_quant_region, step3_quant_base) = {
                     let qb = offsets[start] as usize;
@@ -1734,7 +1912,7 @@ fn assimilate_multiple_scf2(
                     (quant[qb..qe].to_vec(), qb)
                 };
                 #[cfg(test)]
-                let step3_region_delta_before = *delta_pe;
+                let step3_region_delta_before = (*delta_pe).to_q31();
                 if smax3.wrapping_sub(smin3) <= MAX_SCF_DELTA - 3 {
                     #[cfg(test)]
                     {
@@ -1768,15 +1946,15 @@ fn assimilate_multiple_scf2(
                             }
                         }
                         let d_scf = count_scf_bits_diff(scf, &trial, cnt, start, stop);
-                        let delta_new = (*delta_pe).wrapping_add(d_scf);
+                        let delta_new = (*delta_pe).add(L::from_q31(d_scf));
                         #[cfg(test)]
-                        let step3_iter_delta_before = *delta_pe;
+                        let step3_iter_delta_before = (*delta_pe).to_q31();
                         #[cfg(test)]
                         let step3_trial_after = trial[..cnt].to_vec();
-                        if delta_new <= 0 {
-                            let mut old_sum = 0i32;
-                            let mut new_sum = 0i32;
-                            let mut new_d = [0i32; 60];
+                        if delta_new <= L::from_q31(0) {
+                            let mut old_sum = L::from_q31(0);
+                            let mut new_sum = L::from_q31(0);
+                            let mut new_d = [L::from_q31(0); 60];
                             let mut ok = true;
                             #[cfg(test)]
                             let mut step3_band_evals: Vec<
@@ -1791,24 +1969,23 @@ fn assimilate_multiple_scf2(
                                         &quant[o..o + w],
                                         nw,
                                     );
-                                    new_d[b] = dn;
-                                    old_sum = old_sum
-                                        .wrapping_add(calc_inv_ld_data(dist[b]) >> DIST_SHIFT);
-                                    new_sum =
-                                        new_sum.wrapping_add(calc_inv_ld_data(dn) >> DIST_SHIFT);
+                                    new_d[b] = L::from_q31(dn);
+                                    old_sum = old_sum.add(dist[b].inv_ld_shr(DIST_SHIFT));
+                                    new_sum = new_sum.add(L::from_q31(dn).inv_ld_shr(DIST_SHIFT));
                                     #[cfg(test)]
                                     {
-                                        let dist_limit = dist[b].wrapping_add(D_1122);
-                                        let energy_limit = energy_ld[b].wrapping_sub(D_07079);
-                                        let old_c = calc_inv_ld_data(dist[b]) >> DIST_SHIFT;
-                                        let new_c = calc_inv_ld_data(dn) >> DIST_SHIFT;
+                                        let dist_limit = dist[b].to_q31().wrapping_add(D_1122);
+                                        let energy_limit =
+                                            energy_ld[b].to_q31().wrapping_sub(D_07079);
+                                        let old_c = dist[b].inv_ld_shr(DIST_SHIFT).to_q31();
+                                        let new_c = L::from_q31(dn).inv_ld_shr(DIST_SHIFT).to_q31();
                                         step3_band_evals.push(step3_probe::BandEval {
                                             band: b,
                                             nw,
                                             en_q,
                                             dn,
-                                            dist_prev: dist[b],
-                                            energy_ld: energy_ld[b],
+                                            dist_prev: dist[b].to_q31(),
+                                            energy_ld: energy_ld[b].to_q31(),
                                             dist_limit,
                                             dist_margin: dist_limit as i64 - dn as i64,
                                             energy_limit,
@@ -1817,12 +1994,13 @@ fn assimilate_multiple_scf2(
                                             energy_reject: en_q < energy_limit,
                                             old_contrib: old_c,
                                             new_contrib: new_c,
-                                            old_sum_after: old_sum,
-                                            new_sum_after: new_sum,
+                                            old_sum_after: old_sum.to_q31(),
+                                            new_sum_after: new_sum.to_q31(),
                                         });
                                     }
-                                    if dn > dist[b].wrapping_add(D_1122)
-                                        || en_q < energy_ld[b].wrapping_sub(D_07079)
+                                    if L::from_q31(dn) > dist[b].add(L::from_q31(D_1122))
+                                        || L::from_q31(en_q)
+                                            < energy_ld[b].sub(L::from_q31(D_07079))
                                     {
                                         ok = false;
                                         break;
@@ -1846,17 +2024,17 @@ fn assimilate_multiple_scf2(
                                     nw,
                                     trial_after: step3_trial_after,
                                     d_scf,
-                                    delta_new,
-                                    pe_margin: -(delta_new as i64),
+                                    delta_new: delta_new.to_q31(),
+                                    pe_margin: -(delta_new.to_q31() as i64),
                                     pe_pass: true,
                                     bands: step3_band_evals,
                                     ok,
-                                    old_sum,
-                                    new_sum,
+                                    old_sum: old_sum.to_q31(),
+                                    new_sum: new_sum.to_q31(),
                                     sum_accept,
                                     accepted: ok && sum_accept,
                                     delta_pe_before: step3_iter_delta_before,
-                                    delta_pe_after: *delta_pe,
+                                    delta_pe_after: (*delta_pe).to_q31(),
                                 });
                             }
                         } else {
@@ -1867,8 +2045,8 @@ fn assimilate_multiple_scf2(
                                     nw,
                                     trial_after: step3_trial_after,
                                     d_scf,
-                                    delta_new,
-                                    pe_margin: -(delta_new as i64),
+                                    delta_new: delta_new.to_q31(),
+                                    pe_margin: -(delta_new.to_q31() as i64),
                                     pe_pass: false,
                                     bands: Vec::new(),
                                     ok: true,
@@ -1885,9 +2063,9 @@ fn assimilate_multiple_scf2(
                     #[cfg(test)]
                     {
                         step3_probe::finish_region(
-                            *delta_pe,
+                            (*delta_pe).to_q31(),
                             scf[..cnt].to_vec(),
-                            dist[..cnt].to_vec(),
+                            dist[..cnt].iter().map(|v| v.to_q31()).collect(),
                         );
                     }
                     // R1b: step 3 moves `scf` without re-quantizing, so the
@@ -2085,19 +2263,19 @@ fn dist_key(offset: usize, dz: bool) -> u32 {
 /// reset, so no information crosses calls and per-channel isolation is
 /// preserved. Plain owned buffers: no unsafe, no globals, no caches.
 #[derive(Default)]
-pub struct ScfWorkspace {
+pub struct ScfWorkspace<L = i32> {
     offsets: Vec<i32>,
-    energy_ld: Vec<i32>,
-    threshold_ld: Vec<i32>,
-    form_factor: Vec<i32>,
+    energy_ld: Vec<L>,
+    threshold_ld: Vec<L>,
+    form_factor: Vec<L>,
     tmp: Vec<i16>,
     min_scf_calc: Vec<i32>,
     min_max_quant: Vec<i32>,
-    const_pe: Vec<i32>,
+    const_pe: Vec<L>,
     n_rel: Vec<i32>,
     prev_last: Vec<i32>,
     prev_next: Vec<i32>,
-    last_delta: Vec<i32>,
+    last_delta: Vec<L>,
     dist_cache: DistCache,
 }
 
@@ -2107,7 +2285,9 @@ pub struct ScfWorkspace {
 /// Convenience form that allocates a fresh [`ScfWorkspace`] per call;
 /// hot-path callers should use [`estimate_scale_factors_channel_reuse`].
 #[cfg(test)]
-pub fn estimate_scale_factors_channel(input: &mut ScfChannelInput<'_>) -> ScfChannelOutput {
+pub fn estimate_scale_factors_channel<L: ScfLd>(
+    input: &mut ScfChannelInput<'_, L>,
+) -> ScfChannelOutput {
     let mut ws = ScfWorkspace::default();
     estimate_channel_with_inv_ws(input, 2, &mut ws)
 }
@@ -2116,9 +2296,9 @@ pub fn estimate_scale_factors_channel(input: &mut ScfChannelInput<'_>) -> ScfCha
 /// (M5.19): identical arithmetic and initialization semantics; the
 /// workspace only removes the per-call heap allocations. The returned
 /// output vectors are still freshly owned by the caller.
-pub fn estimate_scale_factors_channel_reuse(
-    input: &mut ScfChannelInput<'_>,
-    ws: &mut ScfWorkspace,
+pub fn estimate_scale_factors_channel_reuse<L: ScfLd>(
+    input: &mut ScfChannelInput<'_, L>,
+    ws: &mut ScfWorkspace<L>,
 ) -> ScfChannelOutput {
     estimate_channel_with_inv_ws(input, 2, ws)
 }
@@ -2127,18 +2307,18 @@ pub fn estimate_scale_factors_channel_reuse(
 /// same code path: `0` stops after the initial formula (+ clamp/inversion),
 /// `1` adds `improveScf` + single assimilation, `2` is the full afterburner.
 /// Production callers use [`estimate_scale_factors_channel_reuse`] (`inv = 2`).
-pub(crate) fn estimate_channel_with_inv(
-    input: &mut ScfChannelInput<'_>,
+pub(crate) fn estimate_channel_with_inv<L: ScfLd>(
+    input: &mut ScfChannelInput<'_, L>,
     inv_quant: i32,
 ) -> ScfChannelOutput {
     let mut ws = ScfWorkspace::default();
     estimate_channel_with_inv_ws(input, inv_quant, &mut ws)
 }
 
-fn estimate_channel_with_inv_ws(
-    input: &mut ScfChannelInput<'_>,
+fn estimate_channel_with_inv_ws<L: ScfLd>(
+    input: &mut ScfChannelInput<'_, L>,
     inv_quant: i32,
-    ws: &mut ScfWorkspace,
+    ws: &mut ScfWorkspace<L>,
 ) -> ScfChannelOutput {
     assert!((0..=2).contains(&inv_quant), "invQuant envelope");
     assert_eq!(input.spectrum.len(), 1024);
@@ -2175,7 +2355,7 @@ fn estimate_channel_with_inv_ws(
     ws.tmp.fill(0);
     let tmp = &mut ws.tmp[..];
     let mut scf = vec![NO_SCF; cnt];
-    let mut dist = vec![0i32; cnt];
+    let mut dist = vec![L::from_q31(0); cnt];
     ws.min_scf_calc.resize(cnt, NO_SCF);
     ws.min_scf_calc.fill(NO_SCF);
     ws.min_max_quant.resize(cnt, NO_SCF);
@@ -2191,12 +2371,12 @@ fn estimate_channel_with_inv_ws(
             let en = energy_ld[s];
             dist[s] = en;
             if en > th {
-                let energy_part = form_factor[s].wrapping_add(F_009375);
-                let thresh_part = THRESH_CONST.wrapping_add(th);
-                let mut fract = thresh_part.wrapping_sub(energy_part);
-                fract = fmult(CONV_CONST, fract);
-                fract = fract.wrapping_add(fmult(F_08585, fract >> 3));
-                let mut s_int = fract >> 22;
+                let energy_part = form_factor[s].add(L::from_q31(F_009375));
+                let thresh_part = L::from_q31(THRESH_CONST).add(th);
+                let mut fract = thresh_part.sub(energy_part);
+                fract = fract.mul_const(CONV_CONST);
+                fract = fract.add(fract.shr(3).mul_const(F_08585));
+                let mut s_int = fract.shr(22).to_q31();
                 // maxSpec over the band.
                 let start = offsets[offs + sfb] as usize;
                 let end = offsets[offs + sfb + 1] as usize;
@@ -2207,9 +2387,9 @@ fn estimate_channel_with_inv_ws(
                         peak = a;
                     }
                 }
-                let tmp_ld = calc_ld_data(peak);
-                let floor = if C1_CONST > i32::MIN.wrapping_sub(tmp_ld) {
-                    (C1_CONST.wrapping_add(tmp_ld) >> 23) + 1
+                let tmp_ld = L::ld_of_q31(peak);
+                let floor = if tmp_ld.floor_guard() {
+                    L::from_q31(C1_CONST).add(tmp_ld).shr(23).to_q31() + 1
                 } else {
                     (i32::MIN >> 23) + 1
                 };
@@ -2220,7 +2400,7 @@ fn estimate_channel_with_inv_ws(
                     // per-band `q`/`t` temps + copy-back). `improve_scf`
                     // fully overwrites both slices via `calc_sfb_dist`, so
                     // no temporary is needed and results are identical.
-                    let mut d = 0i32;
+                    let mut d = L::from_q31(0);
                     let mut m = 0i32;
                     let best = improve_scf(
                         start,
@@ -2246,8 +2426,8 @@ fn estimate_channel_with_inv_ws(
         offs += per;
     }
     // Afterburner (`invQuant > 0` gates single, `> 1` gates multiple).
-    ws.const_pe.resize(cnt, NO_SCF);
-    ws.const_pe.fill(NO_SCF);
+    ws.const_pe.resize(cnt, L::unset());
+    ws.const_pe.fill(L::unset());
     let const_pe = &mut ws.const_pe[..];
     let n_rel = if inv_quant > 0 {
         calc_sfb_relevant_lines(
@@ -2272,7 +2452,7 @@ fn estimate_channel_with_inv_ws(
         // `[..cnt]` at entry, so prior contents never leak across calls.
         ws.prev_last.resize(cnt, i32::MAX);
         ws.prev_next.resize(cnt, i32::MAX);
-        ws.last_delta.resize(cnt, i32::MAX);
+        ws.last_delta.resize(cnt, L::from_q31(i32::MAX));
         assimilate_single_scf(
             offsets,
             cnt,
@@ -2295,7 +2475,7 @@ fn estimate_channel_with_inv_ws(
         );
     }
     if inv_quant > 1 {
-        let mut delta2 = 0i32;
+        let mut delta2 = L::from_q31(0);
         assimilate_multiple_scf(
             offsets,
             cnt,
@@ -2314,7 +2494,7 @@ fn estimate_channel_with_inv_ws(
             &mut delta2,
             &mut ws.dist_cache,
         );
-        let mut delta3 = 0i32;
+        let mut delta3 = L::from_q31(0);
         assimilate_multiple_scf2(
             offsets,
             cnt,
@@ -2368,7 +2548,7 @@ fn estimate_channel_with_inv_ws(
                     // exactly (incl. `MAX_QUANT` early-out tails).
                     let q = &mut tmp[start..end];
                     q.fill(0);
-                    dist[s] = calc_sfb_dist(&spec[start..end], scf[s], false, q);
+                    dist[s] = L::from_q31(calc_sfb_dist(&spec[start..end], scf[s], false, q));
                     quant[start..end].copy_from_slice(q);
                 }
             }

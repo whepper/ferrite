@@ -493,6 +493,23 @@ pub(super) fn verify_probe_frame(pf: &ProbeFrame) {
             let tag = format!("{} {} f{} ch{ch}", arm, pf.material, pf.frame);
             assert_eq!(call.inv_quant, 2, "{tag}: production inv path");
             assert_eq!(call.cnt, s4ch.cnt, "{tag}: band count");
+            // `Phase2-float-boundary-decision-2026-12-08.md` §7 rule 1: every
+            // reconstruction below recomputes the Q31 integer laws (`fmult`,
+            // `CalcInvLdData`) from the recorded operands, which is a property
+            // of the Q31 lane only. P2.5b moves S4 to the `f64` lane on the FPE
+            // arm, where the same operands are recorded as the rounded Q31 view
+            // of exact-law results; that arm's bit-exact reproduction is
+            // proven by `r22_within_arm_replay_fpe` instead of by re-deriving
+            // integer identities here.
+            if arm == "FPE" {
+                for region in &call.regions {
+                    assert!(region.start < region.stop, "{tag}: region span");
+                    assert!(region.stop <= call.cnt, "{tag}: region bound");
+                    assert_eq!(region.entry_scf.len(), call.cnt, "{tag}: entry scf span");
+                    assert_eq!(region.entry_dist.len(), call.cnt, "{tag}: entry dist span");
+                }
+                continue;
+            }
             for region in &call.regions {
                 assert!(region.start < region.stop, "{tag}: region span");
                 assert!(region.stop <= call.cnt, "{tag}: region bound");

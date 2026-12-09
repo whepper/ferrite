@@ -946,6 +946,11 @@ pub(crate) struct R22S4Channel {
     pub energy_ld: Vec<i32>,
     pub threshold_ld: Vec<i32>,
     pub ff: Vec<i32>,
+    /// P2.5b: the exact `f64` S4 operands on the FPE arm. `None` on the Q31
+    /// arm, where the three vectors above are the real operands.
+    pub energy_f: Option<Vec<f64>>,
+    pub threshold_f: Option<Vec<f64>>,
+    pub ff_f: Option<Vec<f64>>,
     pub offsets: Vec<i32>,
     pub cnt: usize,
     pub per: usize,
@@ -1546,6 +1551,7 @@ pub(crate) struct StreamEncoder {
     dist: DistributeState,
     qc: QcState,
     s4_ws: ScfWorkspace,
+    s4_ws_f64: ScfWorkspace<f64>,
     /// Frame-scoped vectors reused across frames (see [`FrameScratch`]).
     scratch: FrameScratch,
     /// R2.2 Group A per-encoder capture gate (test-only; production builds
@@ -1703,6 +1709,7 @@ impl StreamEncoder {
             dist,
             qc,
             s4_ws: ScfWorkspace::default(),
+            s4_ws_f64: ScfWorkspace::default(),
             scratch: FrameScratch::default(),
             psy_ws: PsyScratch::default(),
             fpe_ws: fpe_ws_seeded,
@@ -2749,9 +2756,9 @@ impl StreamEncoder {
         };
         #[cfg(test)]
         super::threshold_vbr::ah_probe::clear();
-        // P2.5a-4b: on the FPE arm S2 consumes the float PE result directly, so
-        // the PE->S2 edge never round-trips through Q31. Only S2's own outputs
-        // are converted, at the S4/SCF boundary.
+        // P2.5b: on the FPE arm S4/SCF consumes the float S2 and S1 lanes
+        // directly, so the S2->S4 edge no longer round-trips through Q31.
+        let mut s2_f: Option<AdaptResultF64> = None;
         if let Some(pf) = pe_f.as_ref() {
             let ff_ref = ff_lane.as_ref().expect("fpe form factor lane");
             let finputs: Vec<S2ChannelInputF64<'_>> = (0..self.channels)
@@ -2786,6 +2793,7 @@ impl StreamEncoder {
                 .unwrap_or_else(empty_adapt_result);
             refill_s2_mirror(&mut dst, &r);
             self.scratch.pe_lane.mirror_s2 = Some(dst);
+            s2_f = Some(r);
         } else {
             let r = adapt_thresholds_vbr(&s2_inputs, ms_opt, &mut self.ats);
             self.scratch.pe_lane.mirror_s2 = Some(r);
@@ -2890,17 +2898,11 @@ impl StreamEncoder {
             } else {
                 None
             };
-            let mut input = ScfChannelInput {
-                spectrum: spec.as_mut_slice(),
-                energy_ld: &c.e_ld,
-                threshold_ld: &s2.threshold_ld[ch],
-                form_factor_ld: &c.ff,
-                geo: ScfGeometry {
-                    offsets: &c.offsets,
-                    sfb_cnt: c.cnt,
-                    sfb_per_group: c.per,
-                    max_sfb_per_group: max_common,
-                },
+            let geo = ScfGeometry {
+                offsets: &c.offsets,
+                sfb_cnt: c.cnt,
+                sfb_per_group: c.per,
+                max_sfb_per_group: max_common,
             };
             // No `catch_unwind` here by design: the S4 search envelope is
             // loud, and an envelope violation aborts the run with the
@@ -2910,7 +2912,31 @@ impl StreamEncoder {
             // M5.19: the encoder-owned `ScfWorkspace` removes the
             // per-call scratch allocations; semantics are unchanged
             // (every field re-initialized per call, outputs still fresh).
-            let o = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws);
+            let o = match (pe_f.as_ref(), s2_f.as_ref(), ff_lane.as_ref()) {
+                (Some(_), Some(s2f), Some(ffr)) => {
+                    let mut input = ScfChannelInput::<f64> {
+                        spectrum: spec.as_mut_slice(),
+                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                        threshold_ld: &s2f.threshold_ld[ch],
+                        form_factor_ld: &ffr[ch],
+                        geo,
+                    };
+                    estimate_scale_factors_channel_reuse(
+                        &mut input,
+                        &mut self.s4_ws_f64,
+                    )
+                }
+                _ => {
+                    let mut input = ScfChannelInput {
+                        spectrum: spec.as_mut_slice(),
+                        energy_ld: &c.e_ld,
+                        threshold_ld: &s2.threshold_ld[ch],
+                        form_factor_ld: &c.ff,
+                        geo,
+                    };
+                    estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws)
+                }
+            };
             // R2.2 Group A: owned S4 replay snapshot (test-only pure
             // clones of the exact call operands and outputs).
             #[cfg(test)]
@@ -2920,6 +2946,11 @@ impl StreamEncoder {
                     energy_ld: c.e_ld.clone(),
                     threshold_ld: s2.threshold_ld[ch].clone(),
                     ff: c.ff.clone(),
+                    energy_f: s2_f
+                        .as_ref()
+                        .map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
+                    threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[ch].clone()),
+                    ff_f: ff_lane.as_ref().map(|f| f[ch].clone()),
                     offsets: c.offsets.clone(),
                     cnt: c.cnt,
                     per: c.per,
@@ -7489,6 +7520,10 @@ mod m52_tests {
         // Public-API leg: the same PCM through `Encoder` succeeds with
         // dense frame indices, so nothing was skipped or poisoned.
         // VBR-5 regression (driver leg above is VBR-5; default is VBR-6).
+        // The driver leg above is `StreamEncoder::with_mode`, i.e. the Q31
+        // lane, so the public leg must select the same engine: this test is
+        // about crash-recovery emission parity between the two entry points,
+        // not about cross-engine byte equality.
         let mut api = Encoder::new(
             EncoderConfig::new_with_mode(
                 48000,
@@ -7497,7 +7532,8 @@ mod m52_tests {
                 TransportType::Adts,
                 VbrMode::Vbr5,
             )
-            .unwrap(),
+            .unwrap()
+            .with_psy_engine(PsyEngineKind::Q31),
         )
         .unwrap();
         let mut out = api.push(&mono).expect("push succeeds");
