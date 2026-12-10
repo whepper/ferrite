@@ -20,6 +20,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
 use crate::dither::{DitherMode, WideTo16};
+use crate::resample::ResampleMode;
 use crate::{AudioProperties, ConvertError};
 
 /// Probe hint for a supported input extension, or `None` to let Symphonia
@@ -154,13 +155,16 @@ pub(crate) fn is_alac_codec(codec: AudioCodecId) -> bool {
 }
 
 /// A validated FLAC, WAV, AIFF, or ALAC-in-M4A stream and its decoder, producing
-/// interleaved `i16` PCM under the converter's fixed input envelope
-/// (44.1/48 kHz, mono/stereo, 16- or 24-bit integer, 32-bit integer, or
-/// 32-bit float; see `AudioProperties::validate`).
+/// interleaved `i16` PCM under the converter's input envelope (44.1/48 kHz —
+/// plus every rate the selected [`ResampleMode`] could convert — mono/stereo,
+/// 16- or 24-bit integer, 32-bit integer, or 32-bit float; see
+/// `AudioProperties::validate`).
 ///
 /// 16-bit input is handed to the caller unchanged. Wider sources are decoded
 /// as normalized `f64`, clamped, and reduced to the `i16` encoder interface
-/// with the selected [`DitherMode`] (TPDF dither by default).
+/// with the selected [`DitherMode`] (TPDF dither by default). A resampling
+/// conversion uses [`AudioSource::next_pcm_wide`] instead, so the source rate
+/// is never quantized to 16 bits before the rate conversion.
 pub(crate) struct AudioSource {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
@@ -176,9 +180,18 @@ pub(crate) struct AudioSource {
 }
 
 impl AudioSource {
-    /// Open a source with an explicit reduction policy for sources wider than
-    /// 16 bits. 16-bit sources are unaffected by `dither`.
-    pub(crate) fn open_with_dither(path: &Path, dither: DitherMode) -> Result<Self, ConvertError> {
+    /// Open a source, admitting the sample rates the selected resampling
+    /// policy can convert.
+    ///
+    /// A 44.1/48 kHz source is always admitted. Any other rate is admitted only
+    /// when `resample` converts it, so `--resample off` (the historical
+    /// behavior) keeps failing with [`ConvertError::UnsupportedSampleRate`]
+    /// before any decode work happens.
+    pub(crate) fn open(
+        path: &Path,
+        dither: DitherMode,
+        resample: ResampleMode,
+    ) -> Result<Self, ConvertError> {
         let file =
             File::open(path).map_err(|err| ConvertError::InputOpen(path.to_path_buf(), err))?;
         let metadata = file
@@ -235,7 +248,7 @@ impl AudioSource {
                 channels,
                 bits_per_sample,
             };
-            properties.validate()?;
+            properties.validate(resample)?;
 
             let mut options = AudioDecoderOptions::default();
             options.verify = true;
@@ -320,6 +333,38 @@ impl AudioSource {
         }
     }
 
+    /// Decode the next audio packet into interleaved normalized `f64` PCM.
+    ///
+    /// Returns `false` at end of stream. Used only when a resampling conversion
+    /// is active: the rate conversion runs on the decoder's full-precision
+    /// representation, so no intermediate 16-bit quantization happens at the
+    /// source rate. The destination vector is replaced with exactly the samples
+    /// from one decoded packet.
+    pub(crate) fn next_pcm_wide(&mut self, wide: &mut Vec<f64>) -> Result<bool, ConvertError> {
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => return Ok(false),
+                Err(_) => return Err(ConvertError::DecodeFailed),
+            };
+            if packet.track_id != self.track_id {
+                continue;
+            }
+
+            let decoded = self
+                .decoder
+                .decode(&packet)
+                .map_err(|_| ConvertError::DecodeFailed)?;
+            if decoded.spec().rate() != self.properties.sample_rate
+                || decoded.spec().channels().count() != self.properties.channels as usize
+            {
+                return Err(ConvertError::DecodeFailed);
+            }
+            decoded.copy_to_vec_interleaved::<f64>(wide);
+            return Ok(true);
+        }
+    }
+
     /// Run the decoder's end-of-stream verification.
     ///
     /// FLAC carries an MD5 of the unencoded PCM. A present-but-mismatched
@@ -346,11 +391,11 @@ mod tests {
     }
 
     fn open(name: &str) -> AudioSource {
-        AudioSource::open_with_dither(&fixture(name), DitherMode::default()).unwrap()
+        AudioSource::open(&fixture(name), DitherMode::default(), ResampleMode::Off).unwrap()
     }
 
     fn open_undithered(name: &str) -> AudioSource {
-        AudioSource::open_with_dither(&fixture(name), DitherMode::None).unwrap()
+        AudioSource::open(&fixture(name), DitherMode::None, ResampleMode::Off).unwrap()
     }
 
     #[test]
@@ -470,9 +515,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_sample_rate() {
-        let err = match AudioSource::open_with_dither(
+        let err = match AudioSource::open(
             &fixture("mono-32k-16.flac"),
             DitherMode::default(),
+            ResampleMode::Off,
         ) {
             Ok(_) => panic!("32 kHz input was accepted"),
             Err(err) => err,
@@ -696,9 +742,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_channel_count() {
-        let err = match AudioSource::open_with_dither(
+        let err = match AudioSource::open(
             &fixture("three-channel-48k-16.flac"),
             DitherMode::default(),
+            ResampleMode::Off,
         ) {
             Ok(_) => panic!("three-channel input was accepted"),
             Err(err) => err,

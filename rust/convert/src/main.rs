@@ -9,9 +9,9 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{
-    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither,
-    encoder_identification_labelled, engine_label, CoverArtAction, CoverArtMode, CoverArtReport,
-    DitherMode, OutputFormat, PerceptualOptions,
+    convert_file_with_options, encoder_identification_labelled, engine_label, ConvertOptions,
+    CoverArtAction, CoverArtMode, CoverArtReport, DitherMode, OutputFormat, PerceptualOptions,
+    ResampleMode,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -27,11 +27,13 @@ const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
+                   [--resample off|auto|44100|48000]
                    [--cover-art embedded|external|both] [--no-tags]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
+                   [--resample off|auto|44100|48000]
                    [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
@@ -43,7 +45,8 @@ default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
 32-bit integer, and 32-bit float input is reduced to 16-bit PCM before
 encoding (one warning per file) with deterministic TPDF dither by default;
 --dither none restores plain truncation. Other bit depths (8-bit, 64-bit
-float) are rejected. MP4
+float) are rejected. Higher sample rates (88.2, 96, 176.4, 192 kHz, ...) are
+rejected unless --resample asks for them to be converted. MP4
 files are accepted only when their audio track is ALAC — an AAC `.m4a`
 input is rejected.
 
@@ -98,6 +101,20 @@ baseline output.
                   debugging and parity with pre-dither releases.
 16-bit input is never dithered, so --dither has no effect on it; loudness
 measurement always uses the undithered reduction.
+
+Hi-Res resampling (optional; off by default):
+  --resample off      Reject anything outside 44.1/48 kHz (default, unchanged)
+  --resample auto     Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to
+                      44.1 kHz and every other rate (96, 192 kHz, ...) to 48 kHz
+  --resample 44100    Convert any source not already at 44.1 kHz to 44.1 kHz
+  --resample 48000    Convert any source not already at 48 kHz to 48 kHz
+Resampling runs a streaming windowed-sinc converter on the decoded samples at
+full source precision, then reduces to 16-bit under the --dither policy at the
+target rate. The encoder, the M4A timescale, and the gapless iTunSMPB frame
+count all use the target rate and the exact resampled frame count. One notice
+per converted file names both rates, e.g. 96000 Hz -> 48000 Hz (resampled).
+A file already at the target rate is never resampled, so its output stays
+byte-identical; loudness is measured on the source stream at its own rate.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -232,6 +249,15 @@ fn parse_dither(value: &OsStr) -> Result<DitherMode, CliError> {
         .map_err(CliError::Usage)
 }
 
+/// Parse `--resample off|auto|48000|44100`: the Hi-Res resampling policy.
+fn parse_resample(value: &OsStr) -> Result<ResampleMode, CliError> {
+    value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--resample requires off, auto, 44100, or 48000".into()))?
+        .parse::<ResampleMode>()
+        .map_err(CliError::Usage)
+}
+
 fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
     let text = value
         .to_str()
@@ -299,6 +325,7 @@ struct Cli {
     no_tags: bool,
     cover_art: CoverArtMode,
     dither: DitherMode,
+    resample: ResampleMode,
     jobs: Option<usize>,
     verbose: bool,
     quiet: bool,
@@ -321,6 +348,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut no_tags = false;
     let mut cover_art = CoverArtMode::Embedded;
     let mut dither = DitherMode::default();
+    let mut resample = ResampleMode::default();
     let mut vbr_mode = VbrMode::Vbr6;
     let mut engine = PsyEngineKind::default();
     // The perceptual models are *engine-aware* defaults: FPE runs both models,
@@ -422,6 +450,20 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                 }
                 Some(value) if value.starts_with("--dither=") => {
                     dither = parse_dither(OsStr::new(&value["--dither=".len()..]))?;
+                    index += 1;
+                    continue;
+                }
+                Some("--resample") => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or_else(|| {
+                        CliError::Usage("--resample requires off, auto, 44100, or 48000".into())
+                    })?;
+                    resample = parse_resample(value)?;
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--resample=") => {
+                    resample = parse_resample(OsStr::new(&value["--resample=".len()..]))?;
                     index += 1;
                     continue;
                 }
@@ -621,6 +663,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         no_tags,
         cover_art,
         dither,
+        resample,
         jobs,
         verbose,
         quiet,
@@ -730,21 +773,22 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     let format = cli
         .explicit_format
         .unwrap_or_else(|| OutputFormat::from_output_path(&cli.output));
+    let options = ConvertOptions {
+        format,
+        write_tags: !cli.no_tags,
+        cover_art: cli.cover_art,
+        vbr_mode: cli.vbr_mode,
+        engine: cli.engine,
+        perceptual: cli.perceptual,
+        dither: cli.dither,
+        resample: cli.resample,
+    };
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
-            &cli.input,
-            &cli.output,
-            format,
-            !cli.no_tags,
-            cli.cover_art,
-            cli.vbr_mode,
-            cli.engine,
-            cli.perceptual,
-            cli.dither,
-        )
-        .map_err(|error| CliError::Conversion {
-            input: cli.input.clone(),
-            error,
+        convert_file_with_options(&cli.input, &cli.output, &options).map_err(|error| {
+            CliError::Conversion {
+                input: cli.input.clone(),
+                error,
+            }
         })?;
     for warning in &diagnostics.warnings {
         eprintln!("warning: {}: {warning}", cli.input.display());
@@ -851,6 +895,7 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         engine: cli.engine,
         perceptual: cli.perceptual,
         dither: cli.dither,
+        resample: cli.resample,
     };
 
     let start = std::time::Instant::now();
@@ -908,15 +953,22 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
             engine_label(cli.engine),
             cli.perceptual.identification_suffix()
         );
+        // The resampling policy is named only when it can change output: with
+        // the default `off` the header keeps its historical shape.
+        let resample = if cli.resample == ResampleMode::Off {
+            String::new()
+        } else {
+            format!(", resample {}", cli.resample)
+        };
         if cli.dry_run {
             println!(
-                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}, dry-run, {workers}",
+                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}{resample}, dry-run, {workers}",
                 plan.entries.len(),
                 cli.vbr_mode,
             );
         } else {
             println!(
-                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}, {workers}",
+                "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}{resample}, {workers}",
                 plan.entries.len(),
                 cli.vbr_mode,
             );

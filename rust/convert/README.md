@@ -1,7 +1,8 @@
 # aac-convert — FLAC, WAV, AIFF, or ALAC to AAC (M4A or ADTS), single file or directory batch
 
 `aac-convert` is a separate application crate around the existing `ferrite-aac` encoder.
-It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or stereo) to AAC-LC;
+It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or stereo;
+higher sample rates on request, see [Hi-Res resampling](#hi-res-resampling---resample)) to AAC-LC;
 16-bit input is used as-is, and 24-bit integer, 32-bit integer, and 32-bit float
 input is reduced to 16-bit PCM with deterministic TPDF dither under a per-file
 warning:
@@ -32,7 +33,8 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
   files (batch mode). MP4 files are admitted only when their audio track
   is ALAC; an AAC `.m4a` input is rejected (`UnsupportedInput`), never
   decoded.
-- 44.1 kHz or 48 kHz.
+- 44.1 kHz or 48 kHz, or a higher rate (88.2, 96, 176.4, 192 kHz, ...) when
+  `--resample` is set (see [Hi-Res resampling](#hi-res-resampling---resample)).
 - Mono or stereo.
 - 16-bit integer samples (used as-is), or 24-bit integer, 32-bit integer, or
   32-bit IEEE float samples (reduced to 16-bit PCM with a warning; see below).
@@ -44,8 +46,10 @@ error is decorrelated from the signal instead of correlated with it; `--dither
 none` restores the pre-dither truncation. The reduction is described under
 [16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input). Sample rates,
 channel counts, and other bit depths — 8-bit integer, 64-bit float, and
-exotic widths — are rejected with `UnsupportedBitDepth`; there is no
-resampling or downmixing.
+exotic widths — are rejected with `UnsupportedBitDepth`. Downmixing is out of
+scope. Sample-rate conversion is opt-in and off by default: without
+`--resample`, any rate other than 44.1/48 kHz is rejected with
+`UnsupportedSampleRate`.
 
 Out-of-range float samples are clamped to full scale (`[-1.0, 1.0]`), and
 non-finite values (NaN, ±Inf) resolve to silence (`0.0`), so a malformed
@@ -92,6 +96,11 @@ cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
 # 32-bit float or 24-bit input: TPDF dither by default, or legacy truncation
 cargo run -p aac-convert -- --dither tpdf input-float.wav out.m4a
 cargo run -p aac-convert -- --dither none input-24bit.flac legacy.aac
+
+# Hi-Res input: resampling is opt-in (off by default)
+cargo run -p aac-convert -- --resample auto input-96k.wav out.m4a
+cargo run -p aac-convert -- --resample 44100 input-88k2.flac out-44k.m4a
+cargo run -p aac-convert -- --resample=48000 input-44k.flac out-48k.m4a
 ```
 
 `--format` accepts `m4a` or `adts`. Without it, `.m4a` and `.mp4` select M4A;
@@ -146,6 +155,59 @@ Both policies emit one per-file notice naming the source width and the policy
 actually used, for ADTS and M4A alike, and `--no-tags` does not suppress it.
 Loudness analysis always uses the undithered reduction, so `--dither` never
 changes `iTunNORM` or ReplayGain values.
+
+### Hi-Res resampling (`--resample`)
+
+`--resample` is the opt-in sample-rate policy for sources above the encoder's
+44.1/48 kHz envelope (both the separate and the `--resample=<value>` forms are
+accepted):
+
+| Value | Effect |
+|---|---|
+| `off` | Default. Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
+| `auto` | Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate (96, 192 kHz, …) to 48 kHz. |
+| `48000` | Resample anything not already at 48 kHz to 48 kHz. |
+| `44100` | Resample anything not already at 44.1 kHz to 44.1 kHz. |
+
+Any other value (including `96000`) fails with exit 2; the encoder writes only
+44.1 or 48 kHz.
+
+The converter is a streaming windowed-sinc resampler (`rubato`, MIT: 256-tap
+Blackman-Harris window, 0.95 relative cutoff, linear interpolation between 256
+oversampled sinc points). Fixed properties, not implementation details:
+
+- **Zero-touch invariant.** Nothing is resampled when the source is already at
+  the target rate — under `off`, and under `auto`/`48000` on a 44.1/48 kHz
+  source. Those conversions run exactly the pre-resampling pipeline and stay
+  byte-identical (`tests/resample.rs` pins SHA-256 goldens recorded from the
+  pre-resampling converter).
+- **Exact length.** The resampled stream is exactly
+  `round(source_frames × target_rate / source_rate)` frames: the last
+  resampler chunk is held back while streaming, the filter history is drained
+  with silence at end of stream, and the emitted count is clamped to the exact
+  length. No end-of-track audio is truncated, and the encoder delay plus the
+  `iTunSMPB` `source_frames` field and the M4A `mdhd` timescale all describe
+  the **target** rate and the resampled frame count.
+- **Full source precision.** Resampled input is decoded as normalized `f64`
+  straight from the source samples — never quantized to 16 bits at the source
+  rate — and is reduced to the encoder's `i16` interface **once**, at the
+  target rate, under the `--dither` policy. `--dither none` truncates there
+  instead of dithering.
+- **Time-aligned and deterministic.** The sinc resampler's start index
+  compensates the filter delay, so no leading frames are dropped (an impulse at
+  source frame *p* lands at output frame *p × ratio*); the same input always
+  produces the same bytes, independent of decode block boundaries, file path,
+  or batch worker order.
+- **Per-file notice.** A resampled conversion emits one notice naming both
+  rates, e.g. `96000 Hz → 48000 Hz (resampled)`, ahead of the precision notice
+  for wide sources. `--no-tags` does not suppress it. Batch runs add
+  `resample <value>` to the header line (batch mode only, and only when the
+  policy is not `off`).
+
+Loudness analysis runs on the **source** stream at its own rate
+(`ebur128` accepts 88.2/96/176.4/192 kHz and derives its K-weighting filters
+per rate), so ReplayGain/`iTunNORM` values do not depend on the resampling
+target. Only Hi-Res members of a mixed batch are resampled.
 
 ### Perceptual models (FPE only; on by default for FPE, off for Q31)
 
@@ -232,6 +294,11 @@ file input is a usage error. Worker count never changes result lines, summary
 order, metadata, or output bytes; only completion order and wall-clock time
 change. See `docs/aac-convert-m9.2-parallel-batch-design.md`.
 
+`--resample` applies to single-file and batch runs alike, per file: a mixed
+batch resamples only the members that are not already at the target rate, and
+the batch header names the policy when it is not `off` (see
+[Hi-Res resampling](#hi-res-resampling---resample)).
+
 `--help`, `--version`, and `--` are supported. `--help` prints the
 application name and version in its header. `--version` prints
 `aac-convert <version>` to stderr, and normal execution prints the same
@@ -262,6 +329,9 @@ cargo run -p aac-convert -- --dry-run album/ /tmp/out/
 
 # Use eight workers (default: available logical CPUs; 1 is sequential)
 cargo run -p aac-convert -- --jobs 8 album/ /tmp/out/
+
+# Convert a mixed 44.1/48 kHz and Hi-Res tree, resampling only the Hi-Res files
+cargo run -p aac-convert -- --resample auto album/ /tmp/out/
 
 # Rerun a completed or partial batch, skipping finished files
 cargo run -p aac-convert -- --skip-existing album/ /tmp/out/
@@ -693,8 +763,8 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   warning; an album with any unanalyzable member omits album-level atoms
   with an album-level warning, never a subset result presented as complete.
 - Loudness atoms are appended after text tags and cover art; loudness
-  warnings follow tag and cover warnings (after the precision notice, if
-  present). `--no-tags`, ADTS, and dry-run skip analysis entirely; analysis
+  warnings follow tag and cover warnings (after the resample notice and the
+  precision notice, if present). `--no-tags`, ADTS, and dry-run skip analysis entirely; analysis
   failures warn and the audio conversion still succeeds. Measurement always
   uses the undithered (truncating) reduction, so loudness atoms do not depend
   on `--dither`.
@@ -714,6 +784,10 @@ enable it by default and do not present it as gapless playback.
 
 ## Dependencies
 
+- [`rubato`](https://github.com/HEnquist/rubato) 0.16.2 with default features
+  disabled (the FFT path is not compiled, so no `realfft`/`rustfft` enters the
+  graph): MIT, pure Rust, streaming windowed-sinc resampling for `--resample`.
+  Deterministic for a fixed rate pair and sample stream.
 - [Symphonia](https://github.com/pdeljanov/Symphonia) 0.6.1 with only the
   `flac`, `wav`, `aiff`, `pcm`, `alac`, and `isomp4` features (pulling in
   `symphonia-format-riff`, `symphonia-codec-pcm`,
@@ -775,7 +849,15 @@ TPDF distribution (bounded support, zero mean, `1/6` LSB² variance), the
 truncation parity of `--dither none`, float clamping and NaN handling, and
 32-bit integer/float acceptance, plus integration tests for bit-identical
 repeat conversions of 24-bit and 32-bit input and for `--dither none` versus
-`--dither tpdf`. Ignored independent-decoder tests for ADTS and M4A
+`--dither tpdf`. `--resample` is covered by unit tests for the mode mapping,
+the exact resampled frame count, tone-frequency preservation, impulse
+alignment, tail retention, channel separation, non-finite input clamping, and
+chunk-independent determinism, plus integration tests for `off` rejection,
+`auto` and fixed-rate conversion of 96/88.2 kHz fixtures to ADTS and M4A
+(timescale, `stts`, `iTunSMPB`, and ADTS sample-rate/decode configuration),
+mixed-rate batch behaviour, and a zero-touch SHA-256 golden comparison against
+the pre-resampling converter for 44.1/48 kHz sources under both `off` and
+`auto`. Ignored independent-decoder tests for ADTS and M4A
 (including an ffprobe/ffmpeg tag, cover-art SHA-256, and gapless
 decoded-sample-count round-trip against `tagged-full-48k-16.flac`) can be
 run when `ffmpeg` is available; CI runs them in the
@@ -796,8 +878,10 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
   are not mapped. Loudness tagging (ReplayGain 2.0 and
   `iTunNORM`) is implemented and shipped for M4A (see Loudness). Still out
   of scope: preserving the original multi-entry Vorbis structure, multi-image
-  galleries, resampling, downmixing, and intra-file or frame-level
-  parallelism (only independent files are processed concurrently).
+  galleries, downmixing, and intra-file or frame-level parallelism (only
+  independent files are processed concurrently). Sample-rate conversion is
+  limited to the opt-in `--resample` targets above; there is no rate change to
+  anything other than 44.1/48 kHz.
 - No edit list on the default path and no universal gapless-playback claim.
   Default M4A carries `iTunSMPB` signalling, exact on the verified FFmpeg and
   CoreAudio decode paths; VLC and GUI players are unverified or approximate

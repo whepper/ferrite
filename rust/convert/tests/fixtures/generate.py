@@ -70,6 +70,21 @@ def sine_frames(rate: int, seconds: float, freq: float, peak: int):
         yield (sample, sample)
 
 
+def hires_frames(rate: int, frames: int, left: float, right: float, peak: int = 4194304):
+    """24-bit stereo Hi-Res sine pair (peak defaults to 0.5 of 24-bit full scale)."""
+    for i in range(frames):
+        yield (
+            int(peak * math.sin(2.0 * math.pi * left * i / rate)),
+            int(peak * math.sin(2.0 * math.pi * right * i / rate)),
+        )
+
+
+def hires_mono_frames(rate: int, frames: int, freq: float, peak: int = 4194304):
+    """24-bit mono Hi-Res sine."""
+    for i in range(frames):
+        yield (int(peak * math.sin(2.0 * math.pi * freq * i / rate)),)
+
+
 def main() -> None:
     write_wav(
         "stereo-48k-16.wav",
@@ -193,6 +208,33 @@ def main() -> None:
         ((int(4096 * math.sin(2.0 * math.pi * 440.0 * i / 44100)),) for i in range(44100 * 5)),
     )
     wav_to_flac(HERE / "loud-mono-441k-16.wav", HERE / "loud-mono-441k-16.flac")
+
+    # Hi-Res resampling fixtures (v0.9.0 PR 3): 24-bit synthetic tones above the
+    # encoder's 44.1/48 kHz envelope. The stereo pair carries different left and
+    # right tones so channel handling stays observable after rate conversion.
+    # WAV only: no encoder is needed, so they are reproducible with the Python
+    # standard library alone.
+    write_wav(
+        "hires-stereo-96k-24.wav",
+        96000,
+        2,
+        24,
+        hires_frames(96000, 12000, 440.0, 880.0),
+    )
+    write_wav(
+        "hires-stereo-882k-24.wav",
+        88200,
+        2,
+        24,
+        hires_frames(88200, 8820, 440.0, 880.0),
+    )
+    write_wav(
+        "hires-mono-882k-24.wav",
+        88200,
+        1,
+        24,
+        hires_mono_frames(88200, 8820, 440.0),
+    )
 
 
 if __name__ == "__main__":

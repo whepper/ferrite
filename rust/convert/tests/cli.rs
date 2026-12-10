@@ -154,6 +154,61 @@ fn missing_and_invalid_dither_values_are_usage_errors() {
 }
 
 #[test]
+fn missing_and_invalid_resample_values_are_usage_errors() {
+    let result = Command::new(binary()).arg("--resample").output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--resample requires"));
+
+    let directory = TempDir::new("cli-bad-resample");
+    let output = directory.join("out.aac");
+    for value in ["96000", "AUTO", "auto ", ""] {
+        let result = Command::new(binary())
+            .arg(format!("--resample={value}"))
+            .arg(fixture("stereo-48k-16.flac"))
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{value:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("invalid resample mode"),
+            "{value:?}: {stderr}"
+        );
+        assert!(!output.exists(), "{value:?}");
+    }
+}
+
+#[test]
+fn resample_flag_accepts_both_forms_and_reaches_the_conversion() {
+    let directory = TempDir::new("cli-resample-forms");
+    let hires = fixture("hires-stereo-96k-24.wav");
+    for (index, flag) in [
+        vec!["--resample", "auto"],
+        vec!["--resample=auto"],
+        vec!["--resample", "48000"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = directory.join(&format!("out-{index}.aac"));
+        let mut command = Command::new(binary());
+        command
+            .args(&flag)
+            .arg("--format")
+            .arg("adts")
+            .arg(&hires)
+            .arg(&output);
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{flag:?}: {result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("96000 Hz \u{2192} 48000 Hz (resampled)"),
+            "{flag:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn version_reports_package_version_on_stderr() {
     for flag in ["--version", "-V"] {
         let output = Command::new(binary()).arg(flag).output().unwrap();
