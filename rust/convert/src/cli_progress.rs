@@ -206,6 +206,7 @@ impl ProgressDisplay {
                     .unwrap_or_default(),
                 aac_convert::progress::ArtworkSource::Embedded => ", extracted".to_string(),
                 aac_convert::progress::ArtworkSource::None => String::new(),
+                _ => String::new(),
             };
             self.plain_line(&format!(
                 "  Artwork discovery    {completed}/{total}  {}%{detail}",
@@ -231,6 +232,7 @@ impl ProgressDisplay {
                 "  (no measurable signal)".to_string()
             }
             aac_convert::progress::LoudnessOutcome::Failed => "  (analysis failed)".to_string(),
+            _ => String::new(),
         };
         if self.interactive {
             let eta = eta(completed, total, self.loudness_started);

@@ -14,8 +14,7 @@ use std::process::Command;
 
 use aac_convert::batch::{execute_plan_with_tags, plan_batch, BatchFileOutcome};
 use aac_convert::{
-    convert_file, convert_file_with_format, convert_file_with_format_and_tags,
-    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual, CoverArtMode, OutputFormat,
+    convert_file, convert_file_with_options, ConvertOptions, CoverArtMode, OutputFormat,
     PerceptualOptions,
 };
 use common::{
@@ -99,12 +98,16 @@ fn ilst_types(bytes: &[u8]) -> Vec<[u8; 4]> {
 fn core_tags_round_trip_stereo() {
     let directory = TempDir::new("meta-core");
     let output = directory.join("tagged.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     assert_eq!(diagnostics.mapped, 10);
@@ -180,11 +183,15 @@ fn core_tags_round_trip_stereo() {
     // Gapless signalling identical to the untagged conversion of same audio.
     let plain_dir = TempDir::new("meta-core-plain");
     let plain_out = plain_dir.join("plain.m4a");
-    convert_file_with_format(
+    convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &plain_out,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
     let plain = fs::read(&plain_out).unwrap();
     assert_eq!(
@@ -195,11 +202,15 @@ fn core_tags_round_trip_stereo() {
     // AAC payloads identical to the ADTS access units for the same audio.
     let adts_dir = TempDir::new("meta-core-adts");
     let adts_out = adts_dir.join("tagged.aac");
-    convert_file_with_format(
+    convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &adts_out,
-        OutputFormat::Adts,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
     let adts = fs::read(&adts_out).unwrap();
     let mut expected_payload = Vec::new();
@@ -218,12 +229,16 @@ fn core_tags_round_trip_stereo() {
 fn core_tags_round_trip_mono_441() {
     let directory = TempDir::new("meta-mono");
     let output = directory.join("mono.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-core-441k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 5);
     assert_eq!(diagnostics.mapped, 5);
@@ -242,12 +257,16 @@ fn core_tags_round_trip_mono_441() {
 fn wav_riff_info_tags_round_trip() {
     let directory = TempDir::new("meta-wav");
     let output = directory.join("tagged.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-wav-48k-16.wav"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     // INAM/IART/IPRD/IPRT/ICRD/IGNR/IMUS/ICMT map into the G0 set; the
@@ -276,12 +295,16 @@ fn wav_riff_info_tags_round_trip() {
 fn aiff_native_chunk_tags_round_trip() {
     let directory = TempDir::new("meta-aiff");
     let output = directory.join("tagged.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-aiff-48k-16.aiff"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     // NAME→title and ANNO→comment enter the G0 set; AUTH (author) and
@@ -308,12 +331,16 @@ fn aiff_native_chunk_tags_round_trip() {
 fn alac_m4a_tags_and_cover_round_trip() {
     let directory = TempDir::new("meta-alac");
     let output = directory.join("tagged.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-alac-48k-16.m4a"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     // All ten G0 tags from the MP4 `ilst`; the source `©too` encoder
@@ -351,12 +378,16 @@ fn alac_m4a_tags_and_cover_round_trip() {
     assert_eq!(cover_type, 13, "JPEG covr data type");
     let flac_dir = TempDir::new("meta-alac-flac-cover");
     let flac_out = flac_dir.join("cover.m4a");
-    convert_file_with_format_and_tags(
+    convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &flac_out,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     let flac_bytes = fs::read(&flac_out).unwrap();
     let flac_root = parse_mp4(&flac_bytes);
@@ -370,12 +401,16 @@ fn alac_m4a_tags_and_cover_round_trip() {
 fn edge_year_fallback_tracktotal_and_unmapped() {
     let directory = TempDir::new("meta-edge");
     let output = directory.join("edge.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-edge-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
 
     // title trimmed, artist values joined in source order, year used, totals
@@ -433,12 +468,16 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
 fn multi_value_tags_are_preserved_in_single_text_atoms() {
     let directory = TempDir::new("meta-multi-value");
     let output = directory.join("multi.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-multivalue-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
 
     assert_eq!(diagnostics.mapped, 10);
@@ -512,12 +551,16 @@ fn multi_value_tags_are_preserved_in_single_text_atoms() {
 fn invalid_numbers_skip_atom_with_warning() {
     let directory = TempDir::new("meta-invalid");
     let output = directory.join("invalid.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-invalid-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     assert_eq!(diagnostics.mapped, 3);
@@ -560,12 +603,16 @@ fn invalid_numbers_skip_atom_with_warning() {
 fn unicode_tags_round_trip_trimmed() {
     let directory = TempDir::new("meta-unicode");
     let output = directory.join("unicode.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-unicode-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 2);
     assert!(
@@ -599,12 +646,16 @@ fn unicode_tags_round_trip_trimmed() {
 fn untagged_input_writes_gapless_and_encoder_only() {
     let directory = TempDir::new("meta-untagged");
     let output = directory.join("plain.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 0);
     // Committed fixtures carry only an `encoder` comment (written by ffmpeg
@@ -635,12 +686,16 @@ fn source_encoder_tag_cannot_overwrite_encoder_identification() {
     // the generated `©too` atom.
     let directory = TempDir::new("meta-source-encoder");
     let output = directory.join("out.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.unmapped, vec!["encoder"]);
 
@@ -667,12 +722,16 @@ fn source_encoder_tag_cannot_overwrite_encoder_identification() {
 fn no_tags_flag_omits_atoms_but_counts_unmapped() {
     let directory = TempDir::new("meta-notags");
     let output = directory.join("notags.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        false,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 0);
     // Tagged-core has no unmapped keys; diagnostics still report zero mapped
@@ -700,12 +759,16 @@ fn no_tags_flag_omits_atoms_but_counts_unmapped() {
 
     // Unmapped counting continues under the flag (edge fixture has 5).
     let edge_out = directory.join("edge-notags.m4a");
-    let (_, edge) = convert_file_with_format_and_tags(
+    let (_, edge) = convert_file_with_options(
         &fixture("tagged-edge-48k-16.flac"),
         &edge_out,
-        OutputFormat::M4a,
-        false,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(edge.mapped, 0);
     assert_eq!(edge.unmapped.len(), 5);
@@ -718,12 +781,16 @@ fn adts_never_carries_tags() {
     let directory = TempDir::new("meta-adts");
     let tagged = directory.join("tagged.aac");
     let plain = directory.join("plain.aac");
-    let (tagged_summary, tagged_diagnostics) = convert_file_with_format_and_tags(
+    let (tagged_summary, tagged_diagnostics) = convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &tagged,
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     convert_file(&fixture("stereo-48k-16.flac"), &plain).unwrap();
 
@@ -746,21 +813,30 @@ fn adts_never_carries_tags() {
 }
 
 #[test]
-fn tag_error_has_stable_category_and_message() {
+fn tag_error_has_stable_message() {
     // The Metadata variant is only reachable when tag reading itself fails
-    // (decode succeeds first); assert the taxonomy wiring directly. An
-    // undecodable input still fails earlier with `UnsupportedInput`, never with
-    // a metadata error.
+    // (decode succeeds first); the batch category taxonomy for it is covered
+    // by the library's internal unit tests (`category_for` is crate-private
+    // since 1.0). An undecodable input still fails earlier with
+    // `UnsupportedInput`, never with a metadata error.
     let err = aac_convert::ConvertError::Metadata("could not read tags");
-    assert_eq!(aac_convert::batch::category_for(&err), "Metadata");
     assert!(err.to_string().contains("could not read tags"), "{err}");
 
     let directory = TempDir::new("meta-notflac");
     let input = directory.join("input.flac");
     fs::write(&input, b"not a flac stream").unwrap();
     let output = directory.join("out.m4a");
-    let err =
-        convert_file_with_format_and_tags(&input, &output, OutputFormat::M4a, true).unwrap_err();
+    let err = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap_err();
     assert!(
         matches!(err, aac_convert::ConvertError::UnsupportedInput(_)),
         "{err:?}"
@@ -867,15 +943,18 @@ fn cli_no_tags_adts_is_a_noop() {
     );
     // Same bytes as the untagged ADTS conversion: tags never touch ADTS.
     let reference = workspace.join("ref.aac");
-    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+    convert_file_with_options(
         &untagged,
         &reference,
-        OutputFormat::Adts,
-        false,
-        CoverArtMode::Embedded,
-        VbrMode::Vbr6,
-        PsyEngineKind::Fpe,
-        perceptual_off(),
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: false,
+            cover_art: CoverArtMode::Embedded,
+            vbr_mode: VbrMode::Vbr6,
+            engine: PsyEngineKind::Fpe,
+            perceptual: perceptual_off(),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1154,11 +1233,15 @@ fn ffprobe_reads_core_tags() {
     }
     let directory = TempDir::new("meta-ffprobe");
     let output = directory.join("tagged.m4a");
-    convert_file_with_format(
+    convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
 
     let probe = Command::new("ffprobe")
@@ -1220,15 +1303,18 @@ fn encoder_identification_names_the_lane_actually_used() {
     for (index, (case, engine, perceptual, label)) in cases.iter().enumerate() {
         let directory = TempDir::new(&format!("meta-engine-{index}"));
         let output = directory.join("out.m4a");
-        convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+        convert_file_with_options(
             &fixture("stereo-48k-16.flac"),
             &output,
-            OutputFormat::M4a,
-            true,
-            CoverArtMode::Embedded,
-            VbrMode::Vbr6,
-            *engine,
-            *perceptual,
+            &ConvertOptions {
+                format: OutputFormat::M4a,
+                write_tags: true,
+                cover_art: CoverArtMode::Embedded,
+                vbr_mode: VbrMode::Vbr6,
+                engine: *engine,
+                perceptual: *perceptual,
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -1290,15 +1376,18 @@ fn encoder_identification_records_the_active_perceptual_models() {
     for (index, (perceptual, want_suffix)) in cases.iter().enumerate() {
         let directory = TempDir::new(&format!("meta-perceptual-{index}"));
         let output = directory.join("out.m4a");
-        convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+        convert_file_with_options(
             &fixture("stereo-48k-16.flac"),
             &output,
-            OutputFormat::M4a,
-            true,
-            CoverArtMode::Embedded,
-            VbrMode::Vbr6,
-            PsyEngineKind::Fpe,
-            *perceptual,
+            &ConvertOptions {
+                format: OutputFormat::M4a,
+                write_tags: true,
+                cover_art: CoverArtMode::Embedded,
+                vbr_mode: VbrMode::Vbr6,
+                engine: PsyEngineKind::Fpe,
+                perceptual: *perceptual,
+                ..Default::default()
+            },
         )
         .unwrap();
 

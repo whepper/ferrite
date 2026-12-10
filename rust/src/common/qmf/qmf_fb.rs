@@ -202,7 +202,7 @@ impl QmfFilterBank {
     ///
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_ANALYSIS_SUBBANDS * (2 * QMF_NO_POLY);
@@ -291,7 +291,7 @@ impl QmfFilterBank {
     /// - `gain`: Gain value of qmf filter output
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_SYNTHESIS_SUBBANDS * (2 * QMF_NO_POLY);
@@ -343,7 +343,7 @@ impl QmfFilterBank {
     /// - `qmf_mode`: Enum to enable init for synthesis mode (or) analysis mode
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_ANALYSIS_SUBBANDS * (2 * QMF_NO_POLY);
@@ -584,7 +584,7 @@ impl QmfFilterBank {
     /// - `time_in`: Input samples in time domain
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_ANALYSIS_SUBBANDS * (2 * QMF_NO_POLY);
@@ -658,7 +658,7 @@ impl QmfFilterBank {
     /// - `time_in`: Input samples in time domain
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_ANALYSIS_SUBBANDS * (2 * QMF_NO_POLY);
@@ -1018,7 +1018,7 @@ impl QmfFilterBank {
     /// - `time_out`: Output samples in time domain
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_SYNTHESIS_SUBBANDS * (2 * QMF_NO_POLY - 1);
@@ -1092,7 +1092,7 @@ impl QmfFilterBank {
     /// - `time_out`: Output samples in time domain
     ///
     /// # Examples
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::qmf::*;
     ///
     /// let len_filter_states = QMF_MAX_SYNTHESIS_SUBBANDS * (2 * QMF_NO_POLY - 1);

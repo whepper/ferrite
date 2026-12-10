@@ -95,14 +95,24 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! Native Rust AAC-LC encoder (VBR-5, afterburner-on).
+//! Native Rust AAC-LC encoder (VBR-1 through VBR-6, afterburner-on,
+//! default VBR-6).
+//!
+//! Supported public surface: [`aac_enc::config`], [`aac_enc::channel_map`]
+//! and [`aac_enc::encoder`]. The encoder is VBR-only (no CBR/ABR modes),
+//! has no Cargo features in 1.x (default and `--no-default-features`
+//! builds are identical), and its library target builds for
+//! `wasm32-unknown-unknown`; the `aac-convert` application crate is not a
+//! wasm target.
 
+#![warn(missing_docs)]
 #![expect(clippy::approx_constant)]
 #![expect(clippy::excessive_precision)]
 
 pub mod aac_enc;
-// Implementation detail: shared DSP/transport primitives used by `aac_enc`
-// (and by the in-tree doctests). Hidden from the rendered public API;
-// the supported surface is `aac_enc::{config, channel_map, encoder}`.
-#[doc(hidden)]
-pub mod common;
+// Implementation detail: shared DSP/transport primitives used by `aac_enc`.
+// Not part of the supported public API. The ported primitive tree keeps a
+// few tables/helpers that only test/reference code exercises, hence the
+// scoped dead-code allowance for this module tree only.
+#[allow(dead_code)]
+pub(crate) mod common;

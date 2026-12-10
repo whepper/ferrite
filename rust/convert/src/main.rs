@@ -9,9 +9,8 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{
-    convert_file_with_options, encoder_identification_labelled, engine_label, ConvertOptions,
-    CoverArtAction, CoverArtMode, CoverArtReport, DitherMode, OutputFormat, PerceptualOptions,
-    ResampleMode,
+    convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, CoverArtReport,
+    DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -22,6 +21,29 @@ const APP_NAME: &str = "aac-convert";
 /// package metadata. The library crate builds the `©too` encoder value from
 /// the same variable.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Mirror of the library's internal encoder-identification formatting
+/// (crate-private since 1.0). The binary and the M4A `©too` atom must report
+/// the same version and lane, so keep this in sync with `meta` in the
+/// library crate; the metadata and CLI tests pin both strings.
+fn encoder_identification_labelled(engine: PsyEngineKind, suffix: &str) -> String {
+    format!(
+        "Ferrite {} ({}{})",
+        env!("CARGO_PKG_VERSION"),
+        engine_label(engine),
+        suffix
+    )
+}
+
+/// Short display label for the psychoacoustic lane (see
+/// [`encoder_identification_labelled`]).
+fn engine_label(engine: PsyEngineKind) -> &'static str {
+    match engine {
+        PsyEngineKind::Fpe => "FPE",
+        PsyEngineKind::Q31 => "Q31",
+        _ => "unknown",
+    }
+}
 
 const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
@@ -625,6 +647,9 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let (mut resolved_tonality, mut resolved_ath) = match engine {
         PsyEngineKind::Fpe => (1.0, true),
         PsyEngineKind::Q31 => (0.0, false),
+        // A future engine lane defaults to perceptual-off until the CLI
+        // grows explicit defaults for it.
+        _ => (0.0, false),
     };
     if no_perceptual {
         resolved_tonality = 0.0;
@@ -875,6 +900,8 @@ fn print_cover_report(report: &CoverArtReport, quiet: bool, verbose: bool) {
                 path.display()
             );
         }
+        // Future cover-art actions render nothing until the CLI learns them.
+        _ => {}
     }
 }
 
@@ -1070,6 +1097,9 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
                     println!("fail {}: {category}", result.relative_input.display());
                 }
             }
+            // Future batch outcomes render nothing until the CLI summary
+            // learns them; the summary tallies still count them.
+            _ => {}
         }
     }
 

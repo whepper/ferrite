@@ -661,10 +661,10 @@ fn internal_drive_matches_the_public_encoder_at_48k() {
     let mut enc = Encoder::new(cfg).expect("encoder");
     let mut bytes = Vec::new();
     for frame in enc.push(short).expect("push") {
-        bytes.extend_from_slice(&frame.bytes);
+        bytes.extend_from_slice(&frame.bytes());
     }
     for frame in enc.flush().expect("flush") {
-        bytes.extend_from_slice(&frame.bytes);
+        bytes.extend_from_slice(&frame.bytes());
     }
 
     assert_eq!(

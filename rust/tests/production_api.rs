@@ -18,8 +18,8 @@ fn adts_frame_length(bytes: &[u8]) -> usize {
 }
 
 fn assert_adts(frame: &AdtsFrame, expected_index: u32, sample_rate: u32, channels: usize) {
-    assert_eq!(frame.frame_index, expected_index);
-    let bytes = &frame.bytes;
+    assert_eq!(frame.frame_index(), expected_index);
+    let bytes = &frame.bytes();
 
     assert!(
         bytes.len() > ADTS_HEADER_BYTES,
@@ -113,7 +113,7 @@ fn encode_all(config: EncoderConfig, total_frames: usize, chunk_frames: usize) -
 fn flatten(frames: &[AdtsFrame]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for frame in frames {
-        bytes.extend_from_slice(&frame.bytes);
+        bytes.extend_from_slice(&frame.bytes());
     }
     bytes
 }
@@ -270,11 +270,11 @@ fn long_stream_completes_with_the_expected_frame_count() {
 
     assert_eq!(frames.len(), expected_frames);
     assert_eq!(
-        frames.last().unwrap().frame_index as usize,
+        frames.last().unwrap().frame_index() as usize,
         expected_frames - 1,
         "frame indices must be contiguous and end at the final frame"
     );
     for frame in &frames {
-        assert_eq!(adts_frame_length(&frame.bytes), frame.bytes.len());
+        assert_eq!(adts_frame_length(&frame.bytes()), frame.bytes().len());
     }
 }

@@ -280,12 +280,12 @@ fn encode_once(fixture: &Fixture, vbr: VbrMode, engine: PsyEngineKind, skip_pins
     for chunk in fixture.pcm.chunks(chunk) {
         for frame in enc.push(chunk).expect("Encoder::push") {
             frames += 1;
-            out.extend_from_slice(&frame.bytes);
+            out.extend_from_slice(frame.bytes());
         }
     }
     for frame in enc.flush().expect("Encoder::flush") {
         frames += 1;
-        out.extend_from_slice(&frame.bytes);
+        out.extend_from_slice(frame.bytes());
     }
     let encode_ns = t1.elapsed().as_nanos();
     let alloc_calls = ALLOC_CALLS.load(Ordering::Relaxed);

@@ -124,6 +124,7 @@ pub const ADTS_PROFILE_AAC_LC: u8 = 1;
 
 /// ADTS framing failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AdtsError {
     /// Sample rate has no 4-bit ADTS index on the encoder path.
     UnsupportedSampleRate(u32),

@@ -2,7 +2,9 @@
 name = "aac-convert"
 version = "0.9.0"
 edition = "2021"
-# MSRV
+# MSRV policy: `rust-version` tracks the current stable toolchain and is
+# the exact version CI tests; it may rise on minor releases and is not a
+# long-term minimum-version guarantee.
 rust-version = "1.99.1"
 license = "MIT OR Apache-2.0"
 description = "FLAC, WAV, AIFF, and ALAC (M4A) to AAC (ADTS or M4A) converter for the native Ferrite Rust AAC encoder"
@@ -11,6 +13,9 @@ repository = "https://github.com/whepper/ferrite"
 documentation = "https://docs.rs/aac-convert"
 keywords = ["aac", "audio", "converter", "flac", "cli"]
 categories = ["multimedia::audio", "command-line-utilities"]
+
+[package.metadata.docs.rs]
+toolchain = "stable"
 
 # Published-crate contents: the converter source, its READMEs, license
 # texts, and notices.

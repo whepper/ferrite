@@ -261,12 +261,18 @@ pub const TNS_MAX_ORDER: usize = 12;
 /// unbounded buffer) is an explicit error here; valid inputs are unaffected
 /// (proven by the exact-byte corpus tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FrameError {
     /// Unsupported element type (only SCE/CPE/LFE; C returns
     /// `AAC_ENC_INVALID_ELEMENTINFO_TYPE` for the rest).
     UnsupportedElement(u32),
     /// Channel count does not match the element type.
-    ChannelCountMismatch { el: u32, channels: usize },
+    ChannelCountMismatch {
+        /// Element type the channel count was checked against.
+        el: u32,
+        /// Actual channel count in the frame input.
+        channels: usize,
+    },
     /// More than one element per frame (multi-element is out of scope).
     MultiElementUnsupported(usize),
     /// Unsupported AOT / syntax flags / epConfig / minCnt.
@@ -286,7 +292,12 @@ pub enum FrameError {
     /// MS digest outside NONE/SOME/ALL.
     BadMsDigest(i32),
     /// MS mask too short for the written trip count.
-    MsMaskTooShort { need: usize, have: usize },
+    MsMaskTooShort {
+        /// MS-mask entries the written trip count requires.
+        need: usize,
+        /// MS-mask entries available.
+        have: usize,
+    },
     /// TNS order above the C assert (`> 12`).
     TnsOrderOutOfRange(usize),
     /// TNS length does not fit its field (6 long / 4 short).
@@ -300,16 +311,41 @@ pub enum FrameError {
     /// Underlying S7 encode failure (bad book/width/value/delta/overflow).
     BitEnc(BitEncError),
     /// `WRITE_SEC_ERROR`: emitted section bits differ from `side_info_bits`.
-    SectionMismatch { emitted: u32, counted: i32 },
+    SectionMismatch {
+        /// Section bits actually emitted.
+        emitted: u32,
+        /// Section bits counted by the static pass.
+        counted: i32,
+    },
     /// `WRITE_SCAL_ERROR`: emitted scf bits differ from
     /// `scalefacBits + noiseNrgBits`.
-    ScaleMismatch { emitted: u32, counted: i32 },
+    ScaleMismatch {
+        /// Scalefactor bits actually emitted.
+        emitted: u32,
+        /// Scalefactor plus noise-energy bits counted by the static pass.
+        counted: i32,
+    },
     /// `WRITE_SPEC_ERROR`: emitted spectral bits differ from `huffmanBits`.
-    SpectralMismatch { emitted: u32, counted: i32 },
+    SpectralMismatch {
+        /// Spectral bits actually emitted.
+        emitted: u32,
+        /// Spectral bits counted as Huffman bits by the static pass.
+        counted: i32,
+    },
     /// Static scaffolding emitted a different count than S1's NULL count.
-    StaticMismatch { emitted: u32, counted: i32 },
+    StaticMismatch {
+        /// Static scaffolding bits actually emitted.
+        emitted: u32,
+        /// Static bits counted by the S1 pass.
+        counted: i32,
+    },
     /// Fill payload emitted a different count than S6's sized fill.
-    FillMismatch { emitted: u32, counted: i32 },
+    FillMismatch {
+        /// Fill-element bits actually emitted.
+        emitted: u32,
+        /// Fill bits counted by the S6 sizing pass.
+        counted: i32,
+    },
     /// Raw block is not byte-aligned before ADTS framing.
     UnalignedRawBlock(usize),
     /// Total/frame-length or bounds check failed.
@@ -317,7 +353,12 @@ pub enum FrameError {
     /// ADTS header failure (rate/sample/channel/oversize).
     Adts(adts::AdtsError),
     /// Bit-buffer overflow (C has no bounds check).
-    BufferOverflow { need: usize, free: usize },
+    BufferOverflow {
+        /// Bits the write needed.
+        need: usize,
+        /// Bits remaining in the buffer.
+        free: usize,
+    },
 }
 
 impl fmt::Display for FrameError {

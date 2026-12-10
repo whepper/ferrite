@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use aac_convert::batch::{execute_plan_with_options, plan_batch, BatchOptions};
 use aac_convert::{
-    convert_file_with_format_tags_and_cover_art, CoverArtAction, CoverArtMode, OutputFormat,
+    convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, OutputFormat,
 };
 use common::{fixture, mp4_ilst_cover, parse_mp4, TempDir};
 
@@ -441,12 +441,15 @@ fn single_file_conversion_reuses_sibling_artwork() {
     let output = workspace.join("out/track.m4a");
     fs::create_dir_all(output.parent().unwrap()).unwrap();
 
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &input,
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::Both,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::Both,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(reports.len(), 1, "{reports:?}");
@@ -476,12 +479,15 @@ fn single_file_external_mode_reuses_webp_album_artwork() {
     let output = workspace.join("out/track.m4a");
     fs::create_dir_all(output.parent().unwrap()).unwrap();
 
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &input,
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(reports.len(), 1, "{reports:?}");
@@ -510,12 +516,15 @@ fn single_file_external_webp_suppresses_ignored_embedded_artwork() {
     let output = workspace.join("out/track.m4a");
     fs::create_dir_all(output.parent().unwrap()).unwrap();
 
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &input,
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(reports.len(), 1, "{reports:?}");

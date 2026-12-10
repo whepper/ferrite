@@ -12,12 +12,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use aac_convert::batch::{
-    default_jobs, execute_plan, execute_plan_with_options_and_progress, plan_batch, BatchError,
-    BatchEvent, BatchFileOutcome, BatchOptions, BatchPlan, NON_ALAC_MP4_REASON,
-    NON_RECURSIVE_REASON, NON_REGULAR_FILE_REASON, SYMLINKED_DIR_REASON,
-    UNSUPPORTED_EXTENSION_REASON,
+    default_jobs, execute_plan, execute_plan_with_options_and_events, plan_batch, BatchError,
+    BatchFileOutcome, BatchOptions, BatchPlan,
 };
-use aac_convert::OutputFormat;
+use aac_convert::progress::ProgressEvent;
+use aac_convert::{ConvertOptions, OutputFormat};
 use common::{fixture, mp4_itunsmpb, mp4_mdhd, parse_adts, parse_mp4, TempDir};
 
 fn binary() -> &'static str {
@@ -97,15 +96,16 @@ fn flat_directory_converts_flac_and_ignores_the_rest() {
     assert_eq!(plan.ignored.len(), 2);
 
     let outcome = execute_plan(&plan, OutputFormat::M4a, false, false).unwrap();
+    let summary = &outcome.summary;
     assert_eq!(
-        outcome.summary,
-        aac_convert::batch::BatchSummary {
-            converted: 2,
-            failed: 0,
-            existing: 0,
-            ignored: 2,
-            skipped: 0,
-        }
+        (
+            summary.converted,
+            summary.failed,
+            summary.existing,
+            summary.ignored,
+            summary.skipped
+        ),
+        (2, 0, 0, 2, 0)
     );
     assert!(output.join("a.m4a").is_file());
     assert!(output.join("b.m4a").is_file());
@@ -173,7 +173,7 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
     let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
     assert_eq!(plan.entries.len(), 3);
     let mut events = Vec::new();
-    let execution = execute_plan_with_options_and_progress(
+    let execution = execute_plan_with_options_and_events(
         &plan,
         OutputFormat::M4a,
         &BatchOptions {
@@ -187,27 +187,26 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
     )
     .unwrap();
 
-    let kinds: Vec<&str> = events
+    // The execution opens with plan/preparation events, then the per-file
+    // sequence follows plan order (jobs == 1).
+    assert!(
+        matches!(events.first(), Some(ProgressEvent::BatchStarted { .. })),
+        "first event: {events:?}"
+    );
+    let file_kinds: Vec<&str> = events
         .iter()
-        .map(|event| match event {
-            BatchEvent::Preparing { .. } => "preparing",
-            BatchEvent::Started(_) => "started",
-            BatchEvent::Converted { .. } => "converted",
-            BatchEvent::Skipped(_) => "skipped",
-            BatchEvent::Failed { .. } => "failed",
-            BatchEvent::Planned(_) => "planned",
+        .filter_map(|event| match event {
+            ProgressEvent::FileStarted(_) => Some("started"),
+            ProgressEvent::FileConverted { .. } => Some("converted"),
+            ProgressEvent::FileSkipped(_) => Some("skipped"),
+            ProgressEvent::FileFailed { .. } => Some("failed"),
+            ProgressEvent::FilePlanned(_) => Some("planned"),
+            _ => None,
         })
         .collect();
     assert_eq!(
-        kinds,
-        [
-            "preparing",
-            "started",
-            "converted",
-            "started",
-            "failed",
-            "skipped"
-        ],
+        file_kinds,
+        ["started", "converted", "started", "failed", "skipped"],
         "{events:?}"
     );
 
@@ -215,12 +214,12 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
         .iter()
         .filter_map(|event| {
             let item = match event {
-                BatchEvent::Preparing { .. } => return None,
-                BatchEvent::Started(item)
-                | BatchEvent::Skipped(item)
-                | BatchEvent::Planned(item)
-                | BatchEvent::Converted { item, .. }
-                | BatchEvent::Failed { item, .. } => item,
+                ProgressEvent::FileStarted(item)
+                | ProgressEvent::FileSkipped(item)
+                | ProgressEvent::FilePlanned(item)
+                | ProgressEvent::FileConverted { item, .. }
+                | ProgressEvent::FileFailed { item, .. } => item,
+                _ => return None,
             };
             assert_eq!(item.total, 3);
             Some(item.relative_input.clone())
@@ -242,14 +241,14 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
             .iter()
             .filter(|event| {
                 let item = match event {
-                    BatchEvent::Preparing { .. } => return false,
-                    BatchEvent::Started(item)
-                    | BatchEvent::Skipped(item)
-                    | BatchEvent::Planned(item)
-                    | BatchEvent::Converted { item, .. }
-                    | BatchEvent::Failed { item, .. } => item,
+                    ProgressEvent::FileStarted(item)
+                    | ProgressEvent::FileSkipped(item)
+                    | ProgressEvent::FilePlanned(item)
+                    | ProgressEvent::FileConverted { item, .. }
+                    | ProgressEvent::FileFailed { item, .. } => item,
+                    _ => return false,
                 };
-                item.index == index && !matches!(event, BatchEvent::Started(_))
+                item.index == index && !matches!(event, ProgressEvent::FileStarted(_))
             })
             .count();
         assert_eq!(terminal, 1, "item {index} terminal count: {events:?}");
@@ -272,7 +271,7 @@ fn dry_run_progress_never_emits_started_or_encodes() {
 
     let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
     let mut events = Vec::new();
-    let execution = execute_plan_with_options_and_progress(
+    let execution = execute_plan_with_options_and_events(
         &plan,
         OutputFormat::M4a,
         &BatchOptions {
@@ -284,22 +283,23 @@ fn dry_run_progress_never_emits_started_or_encodes() {
     .unwrap();
 
     assert!(
-        events
-            .iter()
-            .all(|event| !matches!(event, BatchEvent::Started(_) | BatchEvent::Preparing { .. })),
+        events.iter().all(|event| !matches!(
+            event,
+            ProgressEvent::FileStarted(_) | ProgressEvent::PreparationStarted { .. }
+        )),
         "dry runs must not pretend to encode or analyze: {events:?}"
     );
     assert_eq!(
         events
             .iter()
-            .filter(|event| matches!(event, BatchEvent::Planned(_)))
+            .filter(|event| matches!(event, ProgressEvent::FilePlanned(_)))
             .count(),
         1
     );
     assert_eq!(
         events
             .iter()
-            .filter(|event| matches!(event, BatchEvent::Failed { .. }))
+            .filter(|event| matches!(event, ProgressEvent::FileFailed { .. }))
             .count(),
         1
     );
@@ -319,7 +319,7 @@ fn empty_plan_emits_no_events_and_zero_summary() {
         discovery_failures: Vec::new(),
     };
     let mut events = Vec::new();
-    let execution = execute_plan_with_options_and_progress(
+    let execution = execute_plan_with_options_and_events(
         &plan,
         OutputFormat::M4a,
         &BatchOptions {
@@ -329,17 +329,29 @@ fn empty_plan_emits_no_events_and_zero_summary() {
         |event| events.push(event),
     )
     .unwrap();
-    assert!(events.is_empty(), "{events:?}");
+    // No work items: no per-file events (plan-level events may still fire).
+    assert!(
+        events.iter().all(|event| !matches!(
+            event,
+            ProgressEvent::FileStarted(_)
+                | ProgressEvent::FileConverted { .. }
+                | ProgressEvent::FileSkipped(_)
+                | ProgressEvent::FileFailed { .. }
+                | ProgressEvent::FilePlanned(_)
+        )),
+        "{events:?}"
+    );
     assert!(execution.outcome.results.is_empty());
+    let summary = &execution.outcome.summary;
     assert_eq!(
-        execution.outcome.summary,
-        aac_convert::batch::BatchSummary {
-            converted: 0,
-            failed: 0,
-            existing: 0,
-            ignored: 0,
-            skipped: 0,
-        }
+        (
+            summary.converted,
+            summary.failed,
+            summary.existing,
+            summary.ignored,
+            summary.skipped
+        ),
+        (0, 0, 0, 0, 0)
     );
     assert!(execution.cover_art.is_empty());
     assert!(!workspace.join("out").exists());
@@ -452,9 +464,9 @@ fn ignored_entries_report_planner_reasons() {
     let output = workspace.join("out");
     let top_only = plan_batch(&input, &output, OutputFormat::M4a, false).unwrap();
     for (path, reason) in [
-        ("note.txt", UNSUPPORTED_EXTENSION_REASON),
-        ("extensionless", UNSUPPORTED_EXTENSION_REASON),
-        ("sub/nested.flac", NON_RECURSIVE_REASON),
+        ("note.txt", "unsupported extension"),
+        ("extensionless", "unsupported extension"),
+        ("sub/nested.flac", "excluded by --no-recursive"),
     ] {
         assert!(
             top_only
@@ -470,8 +482,8 @@ fn ignored_entries_report_planner_reasons() {
     let recursive = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
     assert_eq!(recursive.entries.len(), 2);
     for (path, reason) in [
-        ("note.txt", UNSUPPORTED_EXTENSION_REASON),
-        ("extensionless", UNSUPPORTED_EXTENSION_REASON),
+        ("note.txt", "unsupported extension"),
+        ("extensionless", "unsupported extension"),
     ] {
         assert!(
             recursive
@@ -504,7 +516,7 @@ fn non_regular_entries_report_their_reason() {
         plan.ignored
             .iter()
             .any(|ignored| ignored.relative == *Path::new("pipe")
-                && ignored.reason == Some(NON_REGULAR_FILE_REASON)),
+                && ignored.reason == Some("not a regular file")),
         "{:?}",
         plan.ignored
     );
@@ -720,8 +732,14 @@ fn alac_batch_output_inside_input_tree_is_never_rediscovered() {
     assert_eq!(
         ignored,
         vec![
-            ("out/alac.m4a".to_string(), Some(NON_ALAC_MP4_REASON)),
-            ("out/song.m4a".to_string(), Some(NON_ALAC_MP4_REASON)),
+            (
+                "out/alac.m4a".to_string(),
+                Some("non-ALAC MP4, not converted")
+            ),
+            (
+                "out/song.m4a".to_string(),
+                Some("non-ALAC MP4, not converted")
+            ),
         ]
     );
     let outcome2 = execute_plan(&plan2, OutputFormat::M4a, false, true).unwrap();
@@ -1017,11 +1035,15 @@ fn batch_output_is_byte_identical_to_single_file_output() {
     // Direct byte comparison against fresh single-file conversions proves
     // pipeline identity (same chunking, same publication).
     let fresh = TempDir::new("batch-identity-fresh");
-    aac_convert::convert_file_with_format(
+    aac_convert::convert_file_with_options(
         &input.join("x.flac"),
         &fresh.join("x.m4a"),
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
     assert_eq!(
         fs::read(batch_out.join("x.m4a")).unwrap(),
@@ -1032,11 +1054,15 @@ fn batch_output_is_byte_identical_to_single_file_output() {
     let batch_adts_out = workspace.join("batch-adts");
     let plan = plan_batch(&input, &batch_adts_out, OutputFormat::Adts, true).unwrap();
     execute_plan(&plan, OutputFormat::Adts, false, false).unwrap();
-    aac_convert::convert_file_with_format(
+    aac_convert::convert_file_with_options(
         &input.join("y.flac"),
         &fresh_adts.join("y.aac"),
-        OutputFormat::Adts,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
     assert_eq!(
         fs::read(batch_adts_out.join("y.aac")).unwrap(),
@@ -1124,7 +1150,7 @@ fn symlinked_directories_are_not_descended_but_files_are() {
         plan.ignored
             .iter()
             .any(|i| i.relative == *Path::new("linked-dir")
-                && i.reason == Some(SYMLINKED_DIR_REASON)),
+                && i.reason == Some("symlinked dir, not followed")),
         "symlinked dirs are ignored with a reason, never descended: {:?}",
         plan.ignored
     );
@@ -2406,7 +2432,7 @@ fn concurrent_progress_accounts_for_every_item_exactly_once() {
     assert_eq!(total, 5);
 
     let mut events = Vec::new();
-    let execution = execute_plan_with_options_and_progress(
+    let execution = execute_plan_with_options_and_events(
         &plan,
         OutputFormat::M4a,
         &BatchOptions {
@@ -2421,27 +2447,31 @@ fn concurrent_progress_accounts_for_every_item_exactly_once() {
     assert!(
         matches!(
             events.first(),
-            Some(BatchEvent::Preparing {
-                total: reported, ..
-            }) if *reported == total
+            Some(ProgressEvent::BatchStarted { files, .. }) if *files == total
         ),
         "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, ProgressEvent::PreparationStarted { .. })),
+        "preparation pre-pass must be announced: {events:?}"
     );
 
     let mut starts = Vec::new();
     let mut terminals = std::collections::BTreeMap::new();
     for event in &events {
         let (index, kind) = match event {
-            BatchEvent::Preparing { .. } => continue,
-            BatchEvent::Started(item) => {
+            ProgressEvent::FileStarted(item) => {
                 assert_eq!(item.total, total);
                 starts.push(item.index);
                 continue;
             }
-            BatchEvent::Converted { item, .. } => (item.index, "converted"),
-            BatchEvent::Skipped(item) => (item.index, "skipped"),
-            BatchEvent::Failed { item, .. } => (item.index, "failed"),
-            BatchEvent::Planned(item) => (item.index, "planned"),
+            ProgressEvent::FileConverted { item, .. } => (item.index, "converted"),
+            ProgressEvent::FileSkipped(item) => (item.index, "skipped"),
+            ProgressEvent::FileFailed { item, .. } => (item.index, "failed"),
+            ProgressEvent::FilePlanned(item) => (item.index, "planned"),
+            _ => continue,
         };
         assert_eq!(item_total(event), total);
         assert!(
@@ -2463,16 +2493,18 @@ fn concurrent_progress_accounts_for_every_item_exactly_once() {
     for index in &starts {
         let start = events
             .iter()
-            .position(|event| matches!(event, BatchEvent::Started(item) if item.index == *index))
+            .position(
+                |event| matches!(event, ProgressEvent::FileStarted(item) if item.index == *index),
+            )
             .unwrap();
         let terminal = events
             .iter()
             .position(|event| match event {
-                BatchEvent::Converted { item, .. }
-                | BatchEvent::Skipped(item)
-                | BatchEvent::Planned(item)
-                | BatchEvent::Failed { item, .. } => item.index == *index,
-                BatchEvent::Preparing { .. } | BatchEvent::Started(_) => false,
+                ProgressEvent::FileConverted { item, .. }
+                | ProgressEvent::FileSkipped(item)
+                | ProgressEvent::FilePlanned(item)
+                | ProgressEvent::FileFailed { item, .. } => item.index == *index,
+                _ => false,
             })
             .unwrap();
         assert!(
@@ -2504,14 +2536,16 @@ fn concurrent_progress_accounts_for_every_item_exactly_once() {
     assert_no_temp_files_anywhere(&output);
 }
 
-fn item_total(event: &BatchEvent) -> usize {
+fn item_total(event: &ProgressEvent) -> usize {
     match event {
-        BatchEvent::Preparing { total, .. } => *total,
-        BatchEvent::Started(item)
-        | BatchEvent::Skipped(item)
-        | BatchEvent::Planned(item)
-        | BatchEvent::Converted { item, .. }
-        | BatchEvent::Failed { item, .. } => item.total,
+        ProgressEvent::FileStarted(item)
+        | ProgressEvent::FileSkipped(item)
+        | ProgressEvent::FilePlanned(item)
+        | ProgressEvent::FileConverted { item, .. }
+        | ProgressEvent::FileFailed { item, .. } => item.total,
+        ProgressEvent::BatchStarted { files, .. }
+        | ProgressEvent::PreparationStarted { files, .. } => *files,
+        _ => 0,
     }
 }
 

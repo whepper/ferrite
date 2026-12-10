@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aac_convert::convert_file;
+use aac_convert::{convert_file, ConvertOptions};
 use common::{fixture, TempDir};
 
 #[test]
@@ -79,11 +79,15 @@ fn independent_decoder_accepts_the_m4a_output() {
         ("mono-441k-16.flac", "mono.m4a", 44_100, 1, 5),
     ] {
         let output = directory.join(name);
-        aac_convert::convert_file_with_format(
+        aac_convert::convert_file_with_options(
             &fixture(input),
             &output,
-            aac_convert::OutputFormat::M4a,
+            &ConvertOptions {
+                format: aac_convert::OutputFormat::M4a,
+                ..Default::default()
+            },
         )
+        .map(|(summary, _, _)| summary)
         .unwrap();
 
         let probe = Command::new("ffprobe")
@@ -291,9 +295,16 @@ fn independent_m4a_tag_and_cover_round_trip() {
     let directory = TempDir::new("ffmpeg-m4a-tags");
     let input = fixture("tagged-full-48k-16.flac");
     let output = directory.join("tagged-full.m4a");
-    let summary =
-        aac_convert::convert_file_with_format(&input, &output, aac_convert::OutputFormat::M4a)
-            .unwrap();
+    let summary = aac_convert::convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: aac_convert::OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     assert_eq!(summary.properties.sample_rate, 48_000);
     assert_eq!(summary.properties.channels, 2);

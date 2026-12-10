@@ -124,7 +124,7 @@ impl Default for Mode {
 ///
 /// # Examples
 ///
-/// ```
+/// ```ignore
 /// use ferrite_aac::common::bitstream::{Bitstream, Mode};
 ///
 /// let mut bitstream_writer = Bitstream::new(8, Mode::Writer);

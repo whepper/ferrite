@@ -803,16 +803,8 @@ pub(crate) fn encoder_identification_atom(
     )
 }
 
-/// The single encoder identity string: `Ferrite <version> (<engine>)`.
-///
-/// Shared by the M4A `©too` atom and the tool's summary output so both always
-/// report the same crate version and the lane actually used.
-pub fn encoder_identification(engine: PsyEngineKind) -> String {
-    encoder_identification_labelled(engine, "")
-}
-
-/// [`encoder_identification`] with an explicit suffix for the active opt-in
-/// perceptual models (empty when none is active).
+/// The encoder identity string with an explicit suffix for the active
+/// opt-in perceptual models (empty when none is active).
 pub fn encoder_identification_labelled(engine: PsyEngineKind, suffix: &str) -> String {
     format!(
         "Ferrite {} ({}{})",
@@ -827,6 +819,9 @@ pub fn engine_label(engine: PsyEngineKind) -> &'static str {
     match engine {
         PsyEngineKind::Fpe => "FPE",
         PsyEngineKind::Q31 => "Q31",
+        // `PsyEngineKind` is `#[non_exhaustive]`; a future engine must not
+        // silently inherit an existing lane's label.
+        _ => "unknown",
     }
 }
 

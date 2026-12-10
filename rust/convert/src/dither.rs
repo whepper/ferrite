@@ -36,6 +36,7 @@ const SEED: u64 = 0x4665_7272_6974_6532;
 /// 16-bit input is never dithered; the mode only affects 24-bit integer,
 /// 32-bit integer, and 32-bit float sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum DitherMode {
     /// Triangular-PDF dither (2 LSB peak-to-peak), deterministic per track.
     #[default]

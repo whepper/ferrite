@@ -71,12 +71,12 @@ fn main() {
             segments.push((si, seg.len() / 2));
             for chunk in seg.chunks(16_000) {
                 for frame in enc.push(chunk).expect("push") {
-                    bytes.extend_from_slice(&frame.bytes);
+                    bytes.extend_from_slice(&frame.bytes());
                 }
             }
         }
         for frame in enc.flush().expect("flush") {
-            bytes.extend_from_slice(&frame.bytes);
+            bytes.extend_from_slice(&frame.bytes());
         }
         let path = out_dir.join(format!("spectral-{n}-{rate}.aac"));
         std::fs::write(&path, &bytes).expect("write");

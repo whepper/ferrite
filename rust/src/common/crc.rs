@@ -220,7 +220,7 @@ impl CrcInfo {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::crc::CrcInfo;
     ///
     /// let mut crc_info = CrcInfo::new();
@@ -270,7 +270,7 @@ impl CrcInfo {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::crc::CrcInfo;
     ///
     /// let mut crc_info = CrcInfo::new();
@@ -307,7 +307,7 @@ impl CrcInfo {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::bitstream::{Bitstream, Mode};
     /// use ferrite_aac::common::crc::CrcInfo;
     ///
@@ -344,7 +344,7 @@ impl CrcInfo {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::bitstream::{Bitstream, Mode};
     /// use ferrite_aac::common::crc::CrcInfo;
     ///
@@ -571,7 +571,7 @@ impl CrcInfo {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::crc::CrcInfo;
     ///
     /// let mut crc_info = CrcInfo::new();

@@ -171,17 +171,21 @@ fn interleave(chans: &[Vec<i16>]) -> Vec<i16> {
 
 /// Shipped-rule encode with a given ATH state, plus the aggregate ATH floor
 /// tally, as the reference every candidate arm is compared against.
-fn arm_pcm(mode: VbrMode, ath: bool, pcm: &[i16], capture: bool) -> (Stream, Vec<ath_probe::Group>) {
+fn arm_pcm(
+    mode: VbrMode,
+    ath: bool,
+    pcm: &[i16],
+    capture: bool,
+) -> (Stream, Vec<ath_probe::Group>) {
     ms_probe::reset();
     ath_probe::take_floor();
     ath_probe::start();
-    let cfg =
-        EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
-            .expect("config")
-            .with_tonality_strength(1.0)
-            .with_ath(ath)
-            .with_ath_level_reference(96.0)
-            .with_ath_max_db_re_fs(-40.0);
+    let cfg = EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
+        .expect("config")
+        .with_tonality_strength(1.0)
+        .with_ath(ath)
+        .with_ath_level_reference(96.0)
+        .with_ath_max_db_re_fs(-40.0);
     let s = encode_cfg(cfg, pcm, capture);
     let groups = ath_probe::stop();
     (s, groups)
@@ -197,18 +201,12 @@ fn arm_policy(
     ms_probe::set(policy);
     ath_probe::take_floor();
     ath_probe::start();
-    let cfg = EncoderConfig::new_with_mode(
-        48_000,
-        2,
-        FRAME_LENGTH,
-        TransportType::Adts,
-        mode,
-    )
-    .expect("config")
-    .with_tonality_strength(1.0)
-    .with_ath(true)
-    .with_ath_level_reference(96.0)
-    .with_ath_max_db_re_fs(-40.0);
+    let cfg = EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
+        .expect("config")
+        .with_tonality_strength(1.0)
+        .with_ath(true)
+        .with_ath_level_reference(96.0)
+        .with_ath_max_db_re_fs(-40.0);
     let s = encode_cfg(cfg, pcm, false);
     let groups = ath_probe::stop();
     ms_probe::reset();
@@ -256,7 +254,10 @@ fn report_cell(label: &str, pcm: &[i16]) {
             .map(|(_, g)| g.active)
             .unwrap_or(0);
         let floored_windows = groups.iter().map(|g| g.binds).sum::<u64>();
-        let window_total = groups.iter().map(|g| g.windows * g.active as u64).sum::<u64>();
+        let window_total = groups
+            .iter()
+            .map(|g| g.windows * g.active as u64)
+            .sum::<u64>();
 
         println!(
             "MSM\tcontent={label}\tvbr={mode_num}\tarm=ath_off\tbytes={}\tframes={}\tkbps={:.1}\tmask={}\tms_none={}\tms_some={}\tms_all={}\td_bytes_vs_ath_off={:.2}\td_mask_vs_ath_off={:.2}",
@@ -368,8 +369,8 @@ fn attribute(label: &str, mode_num: u32, arm: &str, on: &Stream) {
             let excess_lr = (cap.eld_l[b] - cap.tld_l[b]).max(0) as i64
                 + (cap.eld_r[b] - cap.tld_r[b]).max(0) as i64;
             let min_tld = cap.tld_l[b].min(cap.tld_r[b]);
-            let excess_ms = (cap.em_ld[b] - min_tld).max(0) as i64
-                + (cap.es_ld[b] - min_tld).max(0) as i64;
+            let excess_ms =
+                (cap.em_ld[b] - min_tld).max(0) as i64 + (cap.es_ld[b] - min_tld).max(0) as i64;
             let in_window = excess_ms == 0 && excess_lr > 0;
             let mut pnlr = (cap.tld_l[b] >> 1) - (cap.eld_l[b].max(cap.tld_l[b]) >> 1);
             pnlr += cap.tld_r[b] >> 1;
@@ -479,10 +480,9 @@ fn attribute(label: &str, mode_num: u32, arm: &str, on: &Stream) {
 /// captured operands with the engine's own integer expressions.
 fn margins(cap: &MsDecisionCapture, b: usize) -> (i64, i64, bool, bool) {
     let min_tld = cap.tld_l[b].min(cap.tld_r[b]);
-    let excess_lr = (cap.eld_l[b] - cap.tld_l[b]).max(0) as i64
-        + (cap.eld_r[b] - cap.tld_r[b]).max(0) as i64;
-    let excess_ms = (cap.em_ld[b] - min_tld).max(0) as i64
-        + (cap.es_ld[b] - min_tld).max(0) as i64;
+    let excess_lr =
+        (cap.eld_l[b] - cap.tld_l[b]).max(0) as i64 + (cap.eld_r[b] - cap.tld_r[b]).max(0) as i64;
+    let excess_ms = (cap.em_ld[b] - min_tld).max(0) as i64 + (cap.es_ld[b] - min_tld).max(0) as i64;
     let mut pnlr = (cap.tld_l[b] >> 1) - (cap.eld_l[b].max(cap.tld_l[b]) >> 1);
     pnlr += cap.tld_r[b] >> 1;
     pnlr -= cap.eld_r[b].max(cap.tld_r[b]) >> 1;
@@ -663,16 +663,14 @@ fn compare_frames(label: &str, mode_num: u32, on: &Stream, off: &Stream) {
     );
 }
 
-
 /// Bytes of one candidate arm, with the policy restored afterwards.
 fn arm_policy_stream(mode: VbrMode, policy: ms_probe::Policy, pcm: &[i16]) -> Vec<u8> {
-    let cfg =
-        EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
-            .expect("config")
-            .with_tonality_strength(1.0)
-            .with_ath(true)
-            .with_ath_level_reference(96.0)
-            .with_ath_max_db_re_fs(-40.0);
+    let cfg = EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
+        .expect("config")
+        .with_tonality_strength(1.0)
+        .with_ath(true)
+        .with_ath_level_reference(96.0)
+        .with_ath_max_db_re_fs(-40.0);
     let mut feeder = PcmFeeder::new(cfg);
     let mut inner = StreamEncoder::with_config(cfg);
     let mut out = Vec::new();
@@ -692,7 +690,6 @@ fn arm_policy_stream(mode: VbrMode, policy: ms_probe::Policy, pcm: &[i16]) -> Ve
     let _ = policy;
     out
 }
-
 
 /// Decoder-backed validity for the shipped and candidate arms.
 ///
@@ -804,10 +801,10 @@ fn shipped_policy_matches_the_public_encoder() {
         let mut enc = crate::aac_enc::encoder::Encoder::new(cfg).expect("encoder");
         let mut bytes = Vec::new();
         for frame in enc.push(short).expect("push") {
-            bytes.extend_from_slice(&frame.bytes);
+            bytes.extend_from_slice(&frame.bytes());
         }
         for frame in enc.flush().expect("flush") {
-            bytes.extend_from_slice(&frame.bytes);
+            bytes.extend_from_slice(&frame.bytes());
         }
         bytes
     };
@@ -868,6 +865,11 @@ fn candidate_policies_are_inert_with_the_ath_off() {
         ms_probe::set(policy);
         let cand = encode_cfg(cfg, short, false).bytes;
         ms_probe::reset();
-        assert_eq!(cand, base, "{} must be inert with the ATH off", arm_name(policy));
+        assert_eq!(
+            cand,
+            base,
+            "{} must be inert with the ATH off",
+            arm_name(policy)
+        );
     }
 }

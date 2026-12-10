@@ -5,21 +5,19 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use aac_convert::{
-    convert_file, convert_file_m4a_experiment, convert_file_with_format,
-    convert_file_with_format_and_tags,
-    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither, AudioProperties,
-    ConvertError, CoverArtMode, DitherMode, GaplessExperiment, OutputFormat, PerceptualOptions,
+    convert_file, convert_file_with_options, ConvertError, ConvertOptions, CoverArtMode,
+    DitherMode, OutputFormat, PerceptualOptions,
 };
 use common::{
-    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_itunsmpb, mp4_mdhd,
-    mp4_mvhd, mp4_sample_sizes, mp4_stts, parse_adts, parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_itunsmpb, mp4_mdhd,
+    mp4_sample_sizes, mp4_stts, parse_adts, parse_mp4, temp_output_files, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
 fn assert_supported_summary(
     input: &str,
     output_name: &str,
-    properties: AudioProperties,
+    properties: (u32, u32, u32),
     sample_rate_index: u8,
     channel_configuration: u8,
     expected_frames: u64,
@@ -27,7 +25,14 @@ fn assert_supported_summary(
     let directory = TempDir::new("supported");
     let output = directory.join(output_name);
     let summary = convert_file(&fixture(input), &output).unwrap();
-    assert_eq!(summary.properties, properties);
+    assert_eq!(
+        (
+            summary.properties.sample_rate,
+            summary.properties.channels,
+            summary.properties.bits_per_sample
+        ),
+        properties
+    );
     assert_eq!(summary.encoded_frames, expected_frames);
 
     let bytes = fs::read(&output).unwrap();
@@ -49,11 +54,7 @@ fn converts_supported_stereo_48k_fixture() {
     assert_supported_summary(
         "stereo-48k-16.flac",
         "stereo.aac",
-        AudioProperties {
-            sample_rate: 48_000,
-            channels: 2,
-            bits_per_sample: 16,
-        },
+        (48_000, 2, 16),
         3,
         2,
         14,
@@ -62,30 +63,23 @@ fn converts_supported_stereo_48k_fixture() {
 
 #[test]
 fn converts_supported_mono_441k_fixture() {
-    assert_supported_summary(
-        "mono-441k-16.flac",
-        "mono.aac",
-        AudioProperties {
-            sample_rate: 44_100,
-            channels: 1,
-            bits_per_sample: 16,
-        },
-        4,
-        1,
-        5,
-    );
+    assert_supported_summary("mono-441k-16.flac", "mono.aac", (44_100, 1, 16), 4, 1, 5);
 }
 
 #[test]
 fn accepts_24_bit_input_with_truncation_warning() {
     let directory = TempDir::new("accept-24");
     let output = directory.join("out.aac");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("stereo-48k-24.flac"),
         &output,
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.properties.bits_per_sample, 24);
     assert_eq!(summary.encoded_frames, 3);
@@ -106,12 +100,16 @@ fn accepts_24_bit_input_with_truncation_warning() {
 fn accepts_24_bit_m4a_with_warning_and_gapless() {
     let directory = TempDir::new("accept-24-m4a");
     let output = directory.join("out.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("stereo-48k-24.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.properties.bits_per_sample, 24);
     assert_eq!(summary.encoded_frames, 3);
@@ -139,16 +137,19 @@ fn accepts_24_bit_m4a_with_warning_and_gapless() {
 /// Convert one input to ADTS with an explicit 16-bit reduction policy, using
 /// the deepest public entry point (the CLI's own call).
 fn convert_adts_with_dither(input: &std::path::Path, output: &std::path::Path, dither: DitherMode) {
-    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+    convert_file_with_options(
         input,
         output,
-        OutputFormat::Adts,
-        true,
-        CoverArtMode::Embedded,
-        VbrMode::Vbr6,
-        PsyEngineKind::default(),
-        PerceptualOptions::default(),
-        dither,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            cover_art: CoverArtMode::Embedded,
+            vbr_mode: VbrMode::Vbr6,
+            engine: PsyEngineKind::default(),
+            perceptual: PerceptualOptions::default(),
+            dither: dither,
+            ..Default::default()
+        },
     )
     .unwrap();
 }
@@ -163,6 +164,7 @@ fn dither_notice(width: &str, dither: DitherMode) -> String {
             "{width} \u{2192} 16-bit (truncation, no dither) before AAC encoding; low-order \
              source precision is discarded"
         ),
+        _ => unreachable!("test helper only covers the two current modes"),
     }
 }
 
@@ -177,15 +179,24 @@ fn accepts_32_bit_int_and_float_wav_with_depth_specific_notice() {
         for format in [OutputFormat::Adts, OutputFormat::M4a] {
             let directory = TempDir::new("accept-32bit");
             let output = directory.join("out");
-            let (summary, diagnostics) =
-                convert_file_with_format_and_tags(&fixture(name), &output, format, true).unwrap();
-            assert_eq!(
-                summary.properties,
-                AudioProperties {
-                    sample_rate: 48_000,
-                    channels: 2,
-                    bits_per_sample: 32,
+            let (summary, diagnostics) = convert_file_with_options(
+                &fixture(name),
+                &output,
+                &ConvertOptions {
+                    format: format,
+                    write_tags: true,
+                    ..Default::default()
                 },
+            )
+            .map(|(summary, diagnostics, _)| (summary, diagnostics))
+            .unwrap();
+            assert_eq!(
+                (
+                    summary.properties.sample_rate,
+                    summary.properties.channels,
+                    summary.properties.bits_per_sample
+                ),
+                (48_000, 2, 32),
                 "{name}"
             );
             assert_eq!(summary.encoded_frames, 14, "{name}");
@@ -214,8 +225,26 @@ fn wide_input_conversion_is_bit_identical_across_runs() {
             let directory = TempDir::new("deterministic-wide");
             let first = directory.join("first");
             let second = directory.join("second");
-            convert_file_with_format(&fixture(name), &first, format).unwrap();
-            convert_file_with_format(&fixture(name), &second, format).unwrap();
+            convert_file_with_options(
+                &fixture(name),
+                &first,
+                &ConvertOptions {
+                    format: format,
+                    ..Default::default()
+                },
+            )
+            .map(|(summary, _, _)| summary)
+            .unwrap();
+            convert_file_with_options(
+                &fixture(name),
+                &second,
+                &ConvertOptions {
+                    format: format,
+                    ..Default::default()
+                },
+            )
+            .map(|(summary, _, _)| summary)
+            .unwrap();
             assert_eq!(
                 fs::read(&first).unwrap(),
                 fs::read(&second).unwrap(),
@@ -265,12 +294,16 @@ fn dither_none_restores_truncation_and_16_bit_output_is_unchanged() {
     );
 
     // The notice follows the active policy.
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("stereo-48k-24.flac"),
         &directory.join("notice.aac"),
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(
         diagnostics.warnings,
@@ -278,16 +311,19 @@ fn dither_none_restores_truncation_and_16_bit_output_is_unchanged() {
     );
     let (_, diagnostics, _) = {
         let output = directory.join("notice-none.aac");
-        convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
+        convert_file_with_options(
             &fixture("stereo-48k-24.flac"),
             &output,
-            OutputFormat::Adts,
-            true,
-            CoverArtMode::Embedded,
-            VbrMode::Vbr6,
-            PsyEngineKind::default(),
-            PerceptualOptions::default(),
-            DitherMode::None,
+            &ConvertOptions {
+                format: OutputFormat::Adts,
+                write_tags: true,
+                cover_art: CoverArtMode::Embedded,
+                vbr_mode: VbrMode::Vbr6,
+                engine: PsyEngineKind::default(),
+                perceptual: PerceptualOptions::default(),
+                dither: DitherMode::None,
+                ..Default::default()
+            },
         )
         .unwrap()
     };
@@ -366,28 +402,30 @@ fn accepts_32_bit_int_and_float_aiff() {
         fs::write(&input, aifc_32_bit(1_000, float)).unwrap();
         let output = directory.join(&format!("{name}.aac"));
         let (summary, diagnostics) = {
-            let (summary, diagnostics, _) =
-                convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
-                    &input,
-                    &output,
-                    OutputFormat::Adts,
-                    true,
-                    CoverArtMode::Embedded,
-                    VbrMode::Vbr6,
-                    PsyEngineKind::default(),
-                    PerceptualOptions::default(),
-                    DitherMode::None,
-                )
-                .unwrap();
+            let (summary, diagnostics, _) = convert_file_with_options(
+                &input,
+                &output,
+                &ConvertOptions {
+                    format: OutputFormat::Adts,
+                    write_tags: true,
+                    cover_art: CoverArtMode::Embedded,
+                    vbr_mode: VbrMode::Vbr6,
+                    engine: PsyEngineKind::default(),
+                    perceptual: PerceptualOptions::default(),
+                    dither: DitherMode::None,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             (summary, diagnostics)
         };
         assert_eq!(
-            summary.properties,
-            AudioProperties {
-                sample_rate: 48_000,
-                channels: 2,
-                bits_per_sample: 32,
-            },
+            (
+                summary.properties.sample_rate,
+                summary.properties.channels,
+                summary.properties.bits_per_sample
+            ),
+            (48_000, 2, 32),
             "{name}"
         );
         assert_eq!(
@@ -640,7 +678,16 @@ fn rejects_aac_m4a_input_as_unsupported() {
     // instead of being decoded as if it were ALAC.
     let directory = TempDir::new("aac-input");
     let aac_m4a = directory.join("song.m4a");
-    convert_file_with_format(&fixture("stereo-48k-16.flac"), &aac_m4a, OutputFormat::M4a).unwrap();
+    convert_file_with_options(
+        &fixture("stereo-48k-16.flac"),
+        &aac_m4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
     let output = directory.join("out.aac");
     let err = convert_file(&aac_m4a, &output).unwrap_err();
     assert!(
@@ -671,15 +718,31 @@ fn alac_extension_input_converts_like_m4a() {
 fn assert_m4a_structure(
     input: &str,
     output_name: &str,
-    properties: AudioProperties,
+    properties: (u32, u32, u32),
     expected_frames: u64,
     expected_asc: [u8; 2],
     expected_smpb: &str,
 ) {
     let directory = TempDir::new("m4a-supported");
     let output = directory.join(output_name);
-    let summary = convert_file_with_format(&fixture(input), &output, OutputFormat::M4a).unwrap();
-    assert_eq!(summary.properties, properties);
+    let summary = convert_file_with_options(
+        &fixture(input),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
+    assert_eq!(
+        (
+            summary.properties.sample_rate,
+            summary.properties.channels,
+            summary.properties.bits_per_sample
+        ),
+        properties
+    );
     assert_eq!(summary.encoded_frames, expected_frames);
 
     let bytes = fs::read(&output).unwrap();
@@ -689,7 +752,7 @@ fn assert_m4a_structure(
     let moov = root.require("moov");
 
     let (timescale, duration) = mp4_mdhd(&bytes, moov.require("mdhd"));
-    assert_eq!(timescale, properties.sample_rate);
+    assert_eq!(timescale, properties.0);
     assert_eq!(duration, expected_frames * 1024);
 
     assert_eq!(
@@ -722,9 +785,9 @@ fn assert_m4a_structure(
     let channels = u16::from_be_bytes(entry[16..18].try_into().unwrap());
     let sample_size = u16::from_be_bytes(entry[18..20].try_into().unwrap());
     let sample_rate = u32::from_be_bytes(entry[24..28].try_into().unwrap()) >> 16;
-    assert_eq!(u32::from(channels), properties.channels);
+    assert_eq!(u32::from(channels), properties.1);
     assert_eq!(sample_size, 16);
-    assert_eq!(sample_rate, properties.sample_rate);
+    assert_eq!(sample_rate, properties.0);
 
     let asc = mp4_audio_specific_config(&bytes, moov.require("esds"));
     assert_eq!(asc, expected_asc);
@@ -760,11 +823,7 @@ fn converts_supported_stereo_48k_fixture_to_m4a() {
     assert_m4a_structure(
         "stereo-48k-16.flac",
         "stereo.m4a",
-        AudioProperties {
-            sample_rate: 48_000,
-            channels: 2,
-            bits_per_sample: 16,
-        },
+        (48_000, 2, 16),
         14,
         [0x11, 0x90],
         " 00000000 00000640 000002E0 0000000000002EE0 \
@@ -779,11 +838,7 @@ fn converts_supported_mono_441k_fixture_to_m4a() {
     assert_m4a_structure(
         "mono-441k-16.flac",
         "mono.m4a",
-        AudioProperties {
-            sample_rate: 44_100,
-            channels: 1,
-            bits_per_sample: 16,
-        },
+        (44_100, 1, 16),
         5,
         [0x12, 0x08],
         " 00000000 00000640 00000208 0000000000000BB8 \
@@ -799,11 +854,15 @@ fn m4a_payload_matches_adts_access_units() {
     let m4a_output = directory.join("output.m4a");
 
     convert_file(&fixture("stereo-48k-16.flac"), &adts_output).unwrap();
-    convert_file_with_format(
+    convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &m4a_output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
 
     let adts_bytes = fs::read(&adts_output).unwrap();
@@ -828,11 +887,15 @@ fn m4a_payload_matches_adts_access_units() {
 fn m4a_rejects_truncated_input_without_publishing() {
     let directory = TempDir::new("m4a-truncated");
     let output = directory.join("out.m4a");
-    let err = convert_file_with_format(
+    let err = convert_file_with_options(
         &fixture("truncated-stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap_err();
     assert!(matches!(err, ConvertError::DecodeFailed));
     assert!(!output.exists());
@@ -843,11 +906,15 @@ fn m4a_rejects_truncated_input_without_publishing() {
 fn m4a_rejects_md5_mismatch_without_publishing() {
     let directory = TempDir::new("m4a-md5-mismatch");
     let output = directory.join("out.m4a");
-    let err = convert_file_with_format(
+    let err = convert_file_with_options(
         &fixture("md5-mismatch-stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap_err();
     assert!(matches!(err, ConvertError::DecodeFailed));
     assert!(!output.exists());
@@ -858,11 +925,15 @@ fn m4a_rejects_md5_mismatch_without_publishing() {
 fn m4a_accepts_absent_md5() {
     let directory = TempDir::new("m4a-no-md5");
     let output = directory.join("out.m4a");
-    let summary = convert_file_with_format(
+    let summary = convert_file_with_options(
         &fixture("no-md5-stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     parse_mp4(&fs::read(&output).unwrap());
@@ -874,8 +945,16 @@ fn m4a_rejects_existing_output_without_touching_it() {
     let directory = TempDir::new("m4a-existing");
     let output = directory.join("out.m4a");
     fs::write(&output, b"existing").unwrap();
-    let err = convert_file_with_format(&fixture("stereo-48k-16.flac"), &output, OutputFormat::M4a)
-        .unwrap_err();
+    let err = convert_file_with_options(
+        &fixture("stereo-48k-16.flac"),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap_err();
     assert!(matches!(err, ConvertError::OutputExists(_)));
     assert_eq!(fs::read(&output).unwrap(), b"existing");
     assert!(temp_output_files(directory.path()).is_empty());
@@ -893,7 +972,15 @@ fn concurrent_m4a_publication_never_replaces_the_winner() {
         let barrier = Arc::clone(&barrier);
         handles.push(thread::spawn(move || {
             barrier.wait();
-            convert_file_with_format(&input, &output, OutputFormat::M4a)
+            convert_file_with_options(
+                &input,
+                &output,
+                &ConvertOptions {
+                    format: OutputFormat::M4a,
+                    ..Default::default()
+                },
+            )
+            .map(|(summary, _, _)| summary)
         }));
     }
     barrier.wait();
@@ -919,10 +1006,6 @@ fn concurrent_m4a_publication_never_replaces_the_winner() {
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
-fn with_edit_list() -> GaplessExperiment {
-    GaplessExperiment { edit_list: true }
-}
-
 /// Default M4A output carries `iTunSMPB` gapless signalling with the
 /// Apple-style brand and no edit list, whatever the fixture.
 #[test]
@@ -945,7 +1028,16 @@ fn m4a_default_output_carries_smpb_without_edit_list() {
     ] {
         let directory = TempDir::new("m4a-default-gapless");
         let output = directory.join(output_name);
-        convert_file_with_format(&fixture(input), &output, OutputFormat::M4a).unwrap();
+        convert_file_with_options(
+            &fixture(input),
+            &output,
+            &ConvertOptions {
+                format: OutputFormat::M4a,
+                ..Default::default()
+            },
+        )
+        .map(|(summary, _, _)| summary)
+        .unwrap();
         let bytes = fs::read(&output).unwrap();
         let root = parse_mp4(&bytes);
         let moov = root.require("moov");
@@ -957,131 +1049,4 @@ fn m4a_default_output_carries_smpb_without_edit_list() {
         assert_eq!(mp4_itunsmpb(&bytes, &root), expected_smpb);
         assert!(temp_output_files(directory.path()).is_empty());
     }
-}
-
-/// Experimental edit list for the 12,000-frame stereo fixture, added on top
-/// of the default `iTunSMPB` signalling: `S = 12000`, `N = 14`, `D = 1600`,
-/// `P = 736`.
-#[test]
-fn m4a_experiment_combined_matches_accounting() {
-    let directory = TempDir::new("m4a-experiment-combined");
-    let output = directory.join("stereo.m4a");
-    let summary =
-        convert_file_m4a_experiment(&fixture("stereo-48k-16.flac"), &output, with_edit_list())
-            .unwrap();
-    assert_eq!(summary.encoded_frames, 14);
-
-    let bytes = fs::read(&output).unwrap();
-    assert_eq!(summary.output_bytes, bytes.len() as u64);
-    let root = parse_mp4(&bytes);
-    let moov = root.require("moov");
-
-    // `iTunSMPB` output carries the Apple-style brand CoreAudio requires.
-    assert_eq!(&bytes[8..12], b"M4A ");
-    assert_eq!(
-        &bytes[16..28],
-        b"M4A mp42isom",
-        "compatible brands mirror the Apple reference file"
-    );
-
-    // The movie timescale equals the media timescale for this single-track
-    // file, so the edit durations below are source-frame counts directly.
-    assert_eq!(mp4_mvhd(&bytes, moov.require("mvhd")), (48_000, 14_336));
-    // Sample tables and media duration are untouched by the signalling.
-    assert_eq!(mp4_mdhd(&bytes, moov.require("mdhd")), (48_000, 14_336));
-    assert_eq!(mp4_stts(&bytes, moov.require("stts")), vec![(14, 1024)]);
-    let sizes = mp4_sample_sizes(&bytes, moov.require("stsz"));
-    assert_eq!(sizes.len(), 14);
-
-    assert_eq!(
-        mp4_elst(&bytes, moov.require("elst")),
-        vec![(12_000, 1600, 0x0001_0000)],
-        "single edit trimming D priming samples with duration S at rate 1.0"
-    );
-    assert_eq!(
-        mp4_itunsmpb(&bytes, &root),
-        " 00000000 00000640 000002E0 0000000000002EE0 \
-         00000000 00000000 00000000 00000000 \
-         00000000 00000000 00000000 00000000",
-        "iTunSMPB must carry (D, P, S) = (1600, 736, 12000)"
-    );
-
-    // The AAC payloads are byte-identical to the default ADTS path.
-    let adts_output = directory.join("reference.aac");
-    convert_file(&fixture("stereo-48k-16.flac"), &adts_output).unwrap();
-    let adts_bytes = fs::read(&adts_output).unwrap();
-    let mut expected_payload = Vec::new();
-    for frame in parse_adts(&adts_bytes).iter() {
-        expected_payload.extend_from_slice(&adts_bytes[frame.start + 7..frame.end]);
-    }
-    let mdat = root.require("mdat");
-    assert_eq!(
-        &bytes[mdat.payload_start()..mdat.end],
-        expected_payload.as_slice(),
-        "signalling must not alter the AAC access units"
-    );
-    let payload_bytes: u64 = sizes.iter().map(|size| u64::from(*size)).sum();
-    assert_eq!(payload_bytes, (mdat.end - mdat.payload_start()) as u64);
-
-    assert!(temp_output_files(directory.path()).is_empty());
-}
-
-/// Experimental edit list for the 3,000-frame mono fixture (`P = 520`),
-/// added on top of the default `iTunSMPB` signalling.
-#[test]
-fn m4a_experiment_edit_list_adds_elst_to_default_signalling() {
-    let directory = TempDir::new("m4a-experiment-elst");
-    let output = directory.join("mono.m4a");
-    let summary =
-        convert_file_m4a_experiment(&fixture("mono-441k-16.flac"), &output, with_edit_list())
-            .unwrap();
-    assert_eq!(summary.encoded_frames, 5);
-
-    let bytes = fs::read(&output).unwrap();
-    let root = parse_mp4(&bytes);
-    let moov = root.require("moov");
-    assert_eq!(mp4_mvhd(&bytes, moov.require("mvhd")), (44_100, 5_120));
-    assert_eq!(
-        mp4_elst(&bytes, moov.require("elst")),
-        vec![(3000, 1600, 0x0001_0000)]
-    );
-    // The default signalling is still present underneath the experiment.
-    assert_eq!(&bytes[8..12], b"M4A ");
-    assert_eq!(
-        mp4_itunsmpb(&bytes, &root),
-        " 00000000 00000640 00000208 0000000000000BB8 \
-         00000000 00000000 00000000 00000000 \
-         00000000 00000000 00000000 00000000"
-    );
-    assert!(temp_output_files(directory.path()).is_empty());
-}
-
-#[test]
-fn m4a_experiment_rejects_existing_output_without_touching_it() {
-    let directory = TempDir::new("m4a-experiment-existing");
-    let output = directory.join("out.m4a");
-    fs::write(&output, b"existing").unwrap();
-    let err = convert_file_m4a_experiment(
-        &fixture("stereo-48k-16.flac"),
-        &output,
-        GaplessExperiment { edit_list: false },
-    )
-    .unwrap_err();
-    assert!(matches!(err, ConvertError::OutputExists(_)));
-    assert_eq!(fs::read(&output).unwrap(), b"existing");
-    assert!(temp_output_files(directory.path()).is_empty());
-}
-#[test]
-fn m4a_experiment_rejects_truncated_input_without_publishing() {
-    let directory = TempDir::new("m4a-experiment-truncated");
-    let output = directory.join("out.m4a");
-    let err = convert_file_m4a_experiment(
-        &fixture("truncated-stereo-48k-16.flac"),
-        &output,
-        with_edit_list(),
-    )
-    .unwrap_err();
-    assert!(matches!(err, ConvertError::DecodeFailed));
-    assert!(!output.exists());
-    assert!(temp_output_files(directory.path()).is_empty());
 }

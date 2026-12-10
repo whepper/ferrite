@@ -890,7 +890,7 @@ dit_fft!(512, 512);
 /// - `data`: Input/Output data buffer.
 ///
 /// # Examples
-/// ```
+/// ```ignore
 /// use ferrite_aac::common::fft;
 /// use num_complex::Complex;
 ///

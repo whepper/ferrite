@@ -16,10 +16,12 @@
 //! M4A muxer's `parse_top_boxes` runs on pipeline-produced output, not
 //! on user input, and is out of this input contract's reach.
 
-use std::path::{Path, PathBuf};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 
-use aac_convert::{convert_file, convert_file_with_format, ConvertError, OutputFormat};
+use aac_convert::{
+    convert_file, convert_file_with_options, ConvertError, ConvertOptions, OutputFormat,
+};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -64,7 +66,14 @@ fn error_kind(e: &ConvertError) -> String {
     name
 }
 
-fn run_item(dir: &Path, id: &'static str, family: &'static str, mutation: &'static str, bytes: &[u8], findings: &mut Vec<Outcome>) {
+fn run_item(
+    dir: &Path,
+    id: &'static str,
+    family: &'static str,
+    mutation: &'static str,
+    bytes: &[u8],
+    findings: &mut Vec<Outcome>,
+) {
     let input = write_item(dir, id, bytes);
     let output = dir.join(format!("{id}.out"));
     let res = catch_unwind(AssertUnwindSafe(|| convert_file(&input, &output)));
@@ -75,16 +84,31 @@ fn run_item(dir: &Path, id: &'static str, family: &'static str, mutation: &'stat
                 .map(|s| (*s).to_string())
                 .or_else(|| p.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "panic (non-string payload)".to_string());
-            findings.push(Outcome { id, family, mutation, result: Err(format!("PANIC: {msg}")) });
+            findings.push(Outcome {
+                id,
+                family,
+                mutation,
+                result: Err(format!("PANIC: {msg}")),
+            });
         }
         Ok(Ok(summary)) => {
-            findings.push(Outcome { id, family, mutation, result: Err(format!(
-                "SILENT SUCCESS: {} frames -> {:?}",
-                summary.encoded_frames, output
-            )) });
+            findings.push(Outcome {
+                id,
+                family,
+                mutation,
+                result: Err(format!(
+                    "SILENT SUCCESS: {} frames -> {:?}",
+                    summary.encoded_frames, output
+                )),
+            });
         }
         Ok(Err(e)) => {
-            findings.push(Outcome { id, family, mutation, result: Ok(error_kind(&e)) });
+            findings.push(Outcome {
+                id,
+                family,
+                mutation,
+                result: Ok(error_kind(&e)),
+            });
         }
     }
 }
@@ -140,9 +164,7 @@ fn valid_flac() -> Vec<u8> {
 fn valid_adts() -> Vec<u8> {
     // A valid ADTS stream produced by the Ferrite encoder (the OD-32
     // request's ADTS family source).
-    use ferrite_aac::aac_enc::config::{
-        EncoderConfig, PsyEngineKind, TransportType,
-    };
+    use ferrite_aac::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType};
     use ferrite_aac::aac_enc::encoder::Encoder;
     let cfg = EncoderConfig::new(48_000, 1, 1024, TransportType::Adts)
         .expect("cfg")
@@ -150,10 +172,10 @@ fn valid_adts() -> Vec<u8> {
     let mut enc = Encoder::new(cfg).expect("encoder");
     let mut adts = Vec::new();
     for f in enc.push(&vec![0i16; 4096]).expect("push") {
-        adts.extend_from_slice(&f.bytes);
+        adts.extend_from_slice(f.bytes());
     }
     for f in enc.flush().expect("flush") {
-        adts.extend_from_slice(&f.bytes);
+        adts.extend_from_slice(f.bytes());
     }
     assert!(adts.len() > 2 * 7, "encoder produced an ADTS stream");
     adts
@@ -162,7 +184,16 @@ fn valid_adts() -> Vec<u8> {
 fn valid_m4a(dir: &Path) -> Vec<u8> {
     let src = fixture("loud-clip-48k-16.flac");
     let out = dir.join("valid.m4a");
-    convert_file_with_format(&src, &out, OutputFormat::M4a).expect("produce a valid M4A");
+    convert_file_with_options(
+        &src,
+        &out,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .expect("produce a valid M4A");
     std::fs::read(&out).expect("read produced m4a")
 }
 
@@ -173,12 +204,22 @@ fn mp4_box_boundaries(bytes: &[u8]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut off = 0usize;
     while off + 8 <= bytes.len() {
-        let size32 = u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
+        let size32 =
+            u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+                as usize;
         let (size, hlen) = if size32 == 1 {
-            if off + 16 > bytes.len() { break; }
+            if off + 16 > bytes.len() {
+                break;
+            }
             let large = u64::from_be_bytes([
-                bytes[off + 8], bytes[off + 9], bytes[off + 10], bytes[off + 11],
-                bytes[off + 12], bytes[off + 13], bytes[off + 14], bytes[off + 15],
+                bytes[off + 8],
+                bytes[off + 9],
+                bytes[off + 10],
+                bytes[off + 11],
+                bytes[off + 12],
+                bytes[off + 13],
+                bytes[off + 14],
+                bytes[off + 15],
             ]);
             (large as usize, 16)
         } else {
@@ -209,11 +250,46 @@ fn od32_malformed_container_corpus() {
     run_item(&dir, "flac-empty", fam, "zero bytes", &[], &mut rows);
     let mut b = flac.clone();
     b[..4].copy_from_slice(b"XXXX");
-    run_item(&dir, "flac-magic-bad", fam, "magic corrupted", &b, &mut rows);
-    run_item(&dir, "flac-trunc-3", fam, "truncated inside the magic", &flac[..3], &mut rows);
-    run_item(&dir, "flac-trunc-12", fam, "truncated mid metadata header", &flac[..12], &mut rows);
-    run_item(&dir, "flac-trunc-48", fam, "truncated inside STREAMINFO", &flac[..48], &mut rows);
-    run_item(&dir, "flac-trunc-60pct", fam, "truncated mid audio stream", &flac[..flac.len() * 3 / 5], &mut rows);
+    run_item(
+        &dir,
+        "flac-magic-bad",
+        fam,
+        "magic corrupted",
+        &b,
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "flac-trunc-3",
+        fam,
+        "truncated inside the magic",
+        &flac[..3],
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "flac-trunc-12",
+        fam,
+        "truncated mid metadata header",
+        &flac[..12],
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "flac-trunc-48",
+        fam,
+        "truncated inside STREAMINFO",
+        &flac[..48],
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "flac-trunc-60pct",
+        fam,
+        "truncated mid audio stream",
+        &flac[..flac.len() * 3 / 5],
+        &mut rows,
+    );
     // Metadata block STREAMINFO length field (bytes 8..11 after magic +
     // block header byte) forced oversized.
     let mut b = flac.clone();
@@ -221,7 +297,14 @@ fn od32_malformed_container_corpus() {
     b[9] = 0xFF;
     b[10] = 0xFF;
     b[11] = 0xFF;
-    run_item(&dir, "flac-block-len-oversized", fam, "STREAMINFO block length oversized", &b, &mut rows);
+    run_item(
+        &dir,
+        "flac-block-len-oversized",
+        fam,
+        "STREAMINFO block length oversized",
+        &b,
+        &mut rows,
+    );
     // First audio-frame sync corrupted. The audio start is located by
     // walking the metadata blocks in the test (the earlier variant of
     // this item corrupted PADDING bytes — semantically meaningless, so
@@ -232,13 +315,27 @@ fn od32_malformed_container_corpus() {
     assert!(b.len() > audio_start + 4, "fixture has audio frames");
     b[audio_start] = 0x00;
     b[audio_start + 1] = 0x00;
-    run_item(&dir, "flac-frame-sync-bad", fam, "first frame sync corrupted", &b, &mut rows);
+    run_item(
+        &dir,
+        "flac-frame-sync-bad",
+        fam,
+        "first frame sync corrupted",
+        &b,
+        &mut rows,
+    );
     // A mid-stream frame sync corrupted (resync behaviour under damage).
     let mid = audio_start + (flac.len() - audio_start) / 2;
     let mut b = flac.clone();
     b[mid] = 0x00;
     b[mid + 1] = 0x00;
-    run_item(&dir, "flac-frame-sync-mid", fam, "mid-stream frame sync corrupted", &b, &mut rows);
+    run_item(
+        &dir,
+        "flac-frame-sync-mid",
+        fam,
+        "mid-stream frame sync corrupted",
+        &b,
+        &mut rows,
+    );
     // PADDING metadata block length field oversized (header at the last
     // metadata block; length field bytes +1..+3).
     let pad_hdr = flac_padding_header(&flac).expect("padding block");
@@ -246,51 +343,156 @@ fn od32_malformed_container_corpus() {
     b[pad_hdr + 1] = 0x7F;
     b[pad_hdr + 2] = 0xFF;
     b[pad_hdr + 3] = 0xFF;
-    run_item(&dir, "flac-padding-len-oversized", fam, "PADDING block length oversized", &b, &mut rows);
+    run_item(
+        &dir,
+        "flac-padding-len-oversized",
+        fam,
+        "PADDING block length oversized",
+        &b,
+        &mut rows,
+    );
     // Truncation followed by garbage tail (mis-synced stream data).
     let mut b = flac[..flac.len() / 2].to_vec();
     b.extend_from_slice(&[0xDEu8, 0xAD, 0xBE, 0xEF].repeat(16));
-    run_item(&dir, "flac-garbage-tail", fam, "mid-frame truncation + garbage tail", &b, &mut rows);
+    run_item(
+        &dir,
+        "flac-garbage-tail",
+        fam,
+        "mid-frame truncation + garbage tail",
+        &b,
+        &mut rows,
+    );
 
     // ---------------- ADTS family (input-rejection surface) -----------
     let fam = "ADTS";
-    run_item(&dir, "adts-as-input", fam, "valid ADTS offered as input (must be rejected as non-FLAC)", &adts, &mut rows);
+    run_item(
+        &dir,
+        "adts-as-input",
+        fam,
+        "valid ADTS offered as input (must be rejected as non-FLAC)",
+        &adts,
+        &mut rows,
+    );
     let mut b = adts.clone();
     b[0] = 0x00;
-    run_item(&dir, "adts-syncword-bad", fam, "syncword corrupted", &b, &mut rows);
-    run_item(&dir, "adts-trunc-header", fam, "truncated inside the first header", &adts[..5], &mut rows);
+    run_item(
+        &dir,
+        "adts-syncword-bad",
+        fam,
+        "syncword corrupted",
+        &b,
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "adts-trunc-header",
+        fam,
+        "truncated inside the first header",
+        &adts[..5],
+        &mut rows,
+    );
     let mut b = adts.clone();
     b[3] = 0x00;
     b[4] = 0x00;
     b[5] = 0x00;
-    run_item(&dir, "adts-frame-len-zero", fam, "aac_frame_length field zeroed", &b, &mut rows);
+    run_item(
+        &dir,
+        "adts-frame-len-zero",
+        fam,
+        "aac_frame_length field zeroed",
+        &b,
+        &mut rows,
+    );
     let mut b = adts.clone();
     b[4] = 0xFF;
-    run_item(&dir, "adts-frame-len-oversized", fam, "aac_frame_length oversized", &b, &mut rows);
-    run_item(&dir, "adts-trunc-mid-frame", fam, "truncated mid first frame", &adts[..7 + 10], &mut rows);
+    run_item(
+        &dir,
+        "adts-frame-len-oversized",
+        fam,
+        "aac_frame_length oversized",
+        &b,
+        &mut rows,
+    );
+    run_item(
+        &dir,
+        "adts-trunc-mid-frame",
+        fam,
+        "truncated mid first frame",
+        &adts[..7 + 10],
+        &mut rows,
+    );
 
     // ---------------- MP4/M4A family (input-rejection surface) -------
     let fam = "MP4";
-    run_item(&dir, "m4a-as-input", fam, "valid M4A offered as input (must be rejected as non-FLAC)", &m4a, &mut rows);
+    run_item(
+        &dir,
+        "m4a-as-input",
+        fam,
+        "valid M4A offered as input (must be rejected as non-FLAC)",
+        &m4a,
+        &mut rows,
+    );
     let mut b = m4a.clone();
     b[0] = 0x00;
     b[1] = 0x00;
     b[2] = 0x00;
     b[3] = 0x00;
-    run_item(&dir, "m4a-ftyp-size-zero", fam, "ftyp box size zero", &b, &mut rows);
+    run_item(
+        &dir,
+        "m4a-ftyp-size-zero",
+        fam,
+        "ftyp box size zero",
+        &b,
+        &mut rows,
+    );
     let mut b = m4a.clone();
     b[3] = 0x7F;
-    run_item(&dir, "m4a-ftyp-size-oversized", fam, "ftyp box size oversized", &b, &mut rows);
+    run_item(
+        &dir,
+        "m4a-ftyp-size-oversized",
+        fam,
+        "ftyp box size oversized",
+        &b,
+        &mut rows,
+    );
     let mut b = m4a.clone();
     b[3] = 0x01;
-    run_item(&dir, "m4a-size32-is-1", fam, "size32==1 large-size branch with no largesize", &b, &mut rows);
+    run_item(
+        &dir,
+        "m4a-size32-is-1",
+        fam,
+        "size32==1 large-size branch with no largesize",
+        &b,
+        &mut rows,
+    );
     if m4a_bounds.len() >= 2 {
-        run_item(&dir, "m4a-trunc-after-box1", fam, "truncated after the first top-level box", &m4a[..m4a_bounds[0]], &mut rows);
-        run_item(&dir, "m4a-trunc-after-box2", fam, "truncated after the second top-level box", &m4a[..m4a_bounds[1]], &mut rows);
+        run_item(
+            &dir,
+            "m4a-trunc-after-box1",
+            fam,
+            "truncated after the first top-level box",
+            &m4a[..m4a_bounds[0]],
+            &mut rows,
+        );
+        run_item(
+            &dir,
+            "m4a-trunc-after-box2",
+            fam,
+            "truncated after the second top-level box",
+            &m4a[..m4a_bounds[1]],
+            &mut rows,
+        );
     }
     let mut b = m4a[..m4a.len() / 2].to_vec();
     b.extend_from_slice(&[0xDEu8, 0xAD, 0xBE, 0xEF].repeat(16));
-    run_item(&dir, "m4a-garbage-tail", fam, "mid-box truncation + garbage tail", &b, &mut rows);
+    run_item(
+        &dir,
+        "m4a-garbage-tail",
+        fam,
+        "mid-box truncation + garbage tail",
+        &b,
+        &mut rows,
+    );
 
     // ---------------- Census -----------------------------------------
     for r in &rows {
@@ -298,9 +500,17 @@ fn od32_malformed_container_corpus() {
             Ok(k) => format!("Ok(ConvertError::{k})"),
             Err(f) => format!("FINDING {f}"),
         };
-        println!("OD32-CENSUS {}\t{}\t{}\t{}", r.family, r.id, r.mutation, kind);
+        println!(
+            "OD32-CENSUS {}\t{}\t{}\t{}",
+            r.family, r.id, r.mutation, kind
+        );
         if r.result.is_err() {
-            findings.push(Outcome { id: r.id, family: r.family, mutation: r.mutation, result: r.result.clone() });
+            findings.push(Outcome {
+                id: r.id,
+                family: r.family,
+                mutation: r.mutation,
+                result: r.result.clone(),
+            });
         }
     }
     println!(
