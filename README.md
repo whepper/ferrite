@@ -50,14 +50,14 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | Codec | AAC-LC |
 | Profiles | VBR-1 through VBR-6 (VBR-6 default) |
 | Psychoacoustic engine | FPE (floating-point, default) and Q31 (fixed-point, selectable numerical reference) |
-| Sample rates | 44.1 kHz and 48 kHz |
+| Sample rates | 44.1 kHz and 48 kHz (encoder); the converter additionally accepts Hi-Res input rates only with `--resample` |
 | Channels | Mono and stereo |
 | PCM input | 16-bit signed PCM |
-| FLAC input | 16-bit; 24-bit accepted with truncation to 16-bit and a warning |
+| Conversion input | FLAC, WAV, AIFF, or ALAC-in-M4A file or directory tree; 16-bit used as-is, 24-bit integer / 32-bit integer / 32-bit float reduced to 16-bit (deterministic TPDF dither by default; `--dither none` truncates) with a per-file warning |
 | Output transports | ADTS AAC and audio-only M4A |
-| Conversion input | FLAC file or directory tree |
+| Resampling | None in the encoder; the converter offers opt-in `--resample off\|auto\|44100\|48000` (default `off`) |
 
-Ferrite does not currently resample, downmix, or change channel layouts. Other sample rates, channel layouts, and input bit depths are rejected. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
+The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with the default `--resample off` — sample rates other than 44.1/48 kHz. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 is an additional Ferrite profile. See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
@@ -221,8 +221,8 @@ There is no official affiliation with or endorsement by Fraunhofer.
 The encoder and converter have a deliberately bounded initial scope:
 
 - AAC-LC only; no HE-AAC, HE-AAC v2, AAC-ELD, or other object types.
-- Mono/stereo at 44.1/48 kHz only; no resampling or downmixing.
-- 16-bit PCM at the encoder API; 24-bit FLAC conversion truncates to 16-bit.
+- Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter can resample Hi-Res input to 44.1/48 kHz only with `--resample auto|44100|48000` (default `off` rejects other rates).
+- 16-bit PCM at the encoder API; converter input wider than 16 bits (24-bit integer, 32-bit integer/float) is reduced to 16-bit, TPDF-dithered by default.
 - No metadata-only retagging mode.
 - No true-peak analysis.
 - SIMD quantization acceleration ships on ARM64 (NEON) and x86-64 (AVX2) with
