@@ -1761,6 +1761,16 @@ impl StreamEncoder {
     /// `peOffset` (50 for VBR-1 stereo, 0 otherwise, per `AdjThrInit`).
     /// PNS stays off (FDK effective VBR behaviour), afterburner stays on
     /// (`invQuant = 2`), TNS stays enabled.
+    ///
+    /// Ferrite VBR 1–4 FPE tuning: when the FPE engine is selected at
+    /// VBR-1..4, the engine-aware config accessors supply the tuned
+    /// bandwidth ladder and quality-factor ladder
+    /// (`VbrProfile::fpe_bandwidth_hz` / `fpe_qual_q31`); every other
+    /// derivation (nominal bitrates, `minSnr` snapshots keyed by
+    /// per-channel bitrate, `peOffset`) is unchanged. Q31 instances and
+    /// VBR-5/6 on either engine resolve to the upstream values above, so
+    /// their output bytes are unchanged by construction (pinned by
+    /// `vbr14_tuning_preserves_q31_and_vbr56_bytes`).
     pub(crate) fn with_config(cfg: EncoderConfig) -> Self {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels() as usize;
@@ -1772,6 +1782,10 @@ impl StreamEncoder {
         let is_mono = channels == 1;
         let ch_br = profile.channel_bitrate(is_mono);
         let total_br = cfg.nominal_bitrate();
+        // Engine-aware active bandwidth: the FPE engine at VBR-1..4 uses the
+        // Ferrite tuned ladder (see `VbrProfile::fpe_bandwidth_hz`); Q31 and
+        // VBR-5/6 resolve to the upstream profile value, so their table
+        // derivation below is unchanged.
         let bandwidth = cfg.effective_bandwidth_hz();
         let ((lcfg, _), (scfg, _)) = load_cfg_for_profile(sample_rate, profile, is_mono);
         let tables = PsyTables::for_rate(
@@ -1832,6 +1846,13 @@ impl StreamEncoder {
             cfg.ath_level_reference(),
             cfg.ath_max_db_re_fs(),
         );
+        let mut ats = AtsElement::for_vbr_mode(cfg.vbr_mode(), super::pe::vbr_pe_offset(ch_br));
+        // Engine-aware quality factor: `cfg.vbr_qual_q31()` resolves to the
+        // FPE tuned ladder at VBR-1..4 and to the upstream value everywhere
+        // else (Q31 any profile; FPE VBR-5/6), where it already equals the
+        // `for_vbr_mode` seed. This single assignment is the entire
+        // perceptual-curve half of the VBR 1–4 FPE tuning.
+        ats.vbr_qual_factor = cfg.vbr_qual_q31();
         Self {
             sample_rate,
             channels,
@@ -1849,7 +1870,7 @@ impl StreamEncoder {
             psy_engine,
             psy_ch,
             fpe_ch,
-            ats: AtsElement::for_vbr_mode(cfg.vbr_mode(), super::pe::vbr_pe_offset(ch_br)),
+            ats,
             dist,
             qc,
             s4_ws: ScfWorkspace::default(),

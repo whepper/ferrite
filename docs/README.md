@@ -204,11 +204,17 @@ decisions were reached, not as current normative guidance.
   measured MOS-LQO for the FPE and Q31 lanes over four 48 kHz stereo
   fixtures at every profile, with Opus encoded at the same measured
   bitrate; ViSQOL v3 audio mode, image digest and binary SHA-256 pinned,
-  alignment and determinism checked. FPE and Q31 are ≤0.011 MOS-LQO apart
-  on the four-fixture mean (worst single cell 0.017) while Q31 costs
-  1–36 % more bits; the nominal VBR bitrates are not delivered rates. Reproducible via
+  alignment and determinism checked. The nominal VBR bitrates are not
+  delivered rates. Reproducible via
   [`rust/tools/visqol-sweep.py`](../rust/tools/visqol-sweep.py). Evidence
   record on one host — not a listening test and not normative guidance.
+- [VBR 1–4 FPE perceptual tuning](../rust/docs/benchmarks/vbr14-tuning.md) —
+  diagnosis of the VBR-1/VBR-2 inversion and attack-frame failures at the
+  upstream bandwidths, the controlled bandwidth/quality-factor sweep, and
+  held-out validation behind the FPE-only VBR-1..4 tuning (bandwidth
+  18.25–19.0 kHz, qual 0.250→0.170; Q31 and VBR-5/6 byte-identical). The
+  tuned ladder is strictly monotonic and ahead of matched-rate Opus at
+  VBR-1..4 on the standard corpus at +2.9 % mean bitrate.
 
 ## Archive
 

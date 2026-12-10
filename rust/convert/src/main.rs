@@ -827,6 +827,13 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     } else {
         profile.stereo_total_bitrate()
     };
+    // Report the active bandwidth: FPE at VBR-1..4 uses the Ferrite tuned
+    // ladder; every other lane uses the profile table value.
+    let active_bandwidth = if cli.engine == PsyEngineKind::Fpe {
+        profile.fpe_bandwidth_hz()
+    } else {
+        profile.bandwidth_hz()
+    };
     println!(
         "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth, encoder {})",
         cli.input.display(),
@@ -836,7 +843,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         format,
         cli.vbr_mode,
         nominal,
-        profile.bandwidth_hz(),
+        active_bandwidth,
         encoder_identification_labelled(cli.engine, &cli.perceptual.identification_suffix())
     );
     Ok(())

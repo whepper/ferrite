@@ -431,6 +431,54 @@ impl VbrProfile {
         self.qual_q31
     }
 
+    /// FPE-only tuned bandwidth for this profile (Ferrite VBR 1–4 tuning;
+    /// see `rust/docs/benchmarks/vbr14-tuning.md`). VBR-1..4 use a raised,
+    /// strictly increasing bandwidth ladder (18 250 / 18 500 / 18 750 /
+    /// 19 000 Hz) in the FPE engine only; VBR-5/6 and the Q31 engine keep
+    /// the upstream table value ([`Self::bandwidth_hz`]). The tuned values
+    /// sit just above the 48 kHz short-block low-pass line (96) at which
+    /// the twelfth short SFB becomes active — the derivations that accompany
+    /// bandwidth (active bands, TNS stop band, `meanPe`) are what move.
+    pub fn fpe_bandwidth_hz(self) -> u32 {
+        match self.mode {
+            VbrMode::Vbr1 => 18_250,
+            VbrMode::Vbr2 => 18_500,
+            VbrMode::Vbr3 => 18_750,
+            VbrMode::Vbr4 => 19_000,
+            _ => self.bandwidth_hz,
+        }
+    }
+
+    /// FPE-only tuned VBR quality factor for this profile. VBR-1..4 use a
+    /// strictly decreasing ladder (0.250 / 0.225 / 0.200 / 0.170, coarser
+    /// than upstream at the low end) in the FPE engine only; VBR-5/6 keep
+    /// the upstream value. A larger factor lifts thresholds more (chaos
+    /// reduction) and therefore spends fewer bits; the ladder restores a
+    /// monotonic quality/rate ordering that the upstream non-monotonic
+    /// table (0.150 / 0.162 / 0.176 / 0.120) does not have at VBR-1/2.
+    pub fn fpe_qual_factor(self) -> f32 {
+        match self.mode {
+            VbrMode::Vbr1 => 0.250,
+            VbrMode::Vbr2 => 0.225,
+            VbrMode::Vbr3 => 0.200,
+            VbrMode::Vbr4 => 0.170,
+            _ => self.qual_factor,
+        }
+    }
+
+    /// FPE-only tuned VBR quality factor in Q31 form
+    /// (`round((f32)qual * 2^31)`, the `FL2FXCONST_DBL` rule; this rounding
+    /// reproduces every upstream table constant in [`Self::qual_q31`]).
+    pub fn fpe_qual_q31(self) -> i32 {
+        match self.mode {
+            VbrMode::Vbr1 => 0x2000_0000,
+            VbrMode::Vbr2 => 0x1ccc_ccc0,
+            VbrMode::Vbr3 => 0x1999_99a0,
+            VbrMode::Vbr4 => 0x15c2_8f60,
+            _ => self.qual_q31,
+        }
+    }
+
     /// Per-channel nominal bitrate for a mono (`true`) or stereo (`false`)
     /// configuration. Multichannel configurations use the stereo per-channel
     /// entry, matching `FDKaacEnc_GetVBRBitrate` (`aacenc.cpp:216-246`).
@@ -792,15 +840,26 @@ impl EncoderConfig {
             .channel_bitrate(self.channel_mode().is_mono())
     }
 
-    /// VBR quality factor for rate control (`qc_main.cpp:122-133`,
-    /// `tableVbrQualFactor` v3.0.0 rows).
+    /// Active VBR quality factor for rate control. For the Q31 engine and
+    /// for VBR-5/6 this is the upstream table value (`qc_main.cpp:122-133`,
+    /// `tableVbrQualFactor` v3.0.0 rows); for the FPE engine at VBR-1..4 it
+    /// is the Ferrite tuned ladder (see [`VbrProfile::fpe_qual_factor`]).
     pub fn vbr_qual_factor(self) -> f32 {
-        self.profile().qual_factor()
+        if self.psy_engine == PsyEngineKind::Fpe {
+            self.profile().fpe_qual_factor()
+        } else {
+            self.profile().qual_factor()
+        }
     }
 
-    /// VBR quality factor in Q31 (`FL2FXCONST_DBL` form).
+    /// Active VBR quality factor in Q31 (`FL2FXCONST_DBL` form); engine-aware
+    /// exactly as [`Self::vbr_qual_factor`].
     pub fn vbr_qual_q31(self) -> i32 {
-        self.profile().qual_q31()
+        if self.psy_engine == PsyEngineKind::Fpe {
+            self.profile().fpe_qual_q31()
+        } else {
+            self.profile().qual_q31()
+        }
     }
 
     /// Configured bandwidth in Hz (profile table value, before Nyquist clamp).
@@ -808,12 +867,20 @@ impl EncoderConfig {
         self.profile().bandwidth_hz()
     }
 
-    /// Effective bandwidth in Hz: profile bandwidth limited by the
+    /// Effective bandwidth in Hz: the active bandwidth limited by the
     /// sample-rate Nyquist limit (`min(bandwidth, sample_rate/2)`), mirroring
     /// `SfbConfig` / `DetermineBandWidth` (`bandwidth.cpp:357`).
-    /// At 44.1/48 kHz the clamp is inactive for all six profiles.
+    /// At 44.1/48 kHz the clamp is inactive for all six profiles. For the
+    /// FPE engine at VBR-1..4 the active bandwidth is the Ferrite tuned
+    /// ladder ([`VbrProfile::fpe_bandwidth_hz`]); otherwise it is the
+    /// upstream profile value ([`Self::configured_bandwidth_hz`]).
     pub fn effective_bandwidth_hz(self) -> u32 {
-        self.profile().bandwidth_hz().min(self.sample_rate / 2)
+        let active = if self.psy_engine == PsyEngineKind::Fpe {
+            self.profile().fpe_bandwidth_hz()
+        } else {
+            self.profile().bandwidth_hz()
+        };
+        active.min(self.sample_rate / 2)
     }
 
     /// Encoder delay in samples per channel: MDCT plus block-switching
@@ -1092,6 +1159,46 @@ mod tests {
     }
 
     #[test]
+    fn fpe_vbr14_tuning_ladders_are_monotonic_and_fpe_only() {
+        // Ferrite VBR 1–4 FPE tuning (`docs/benchmarks/vbr14-tuning.md`):
+        // bandwidth strictly increasing, quality factor strictly decreasing
+        // (coarser at low profiles), joining the untouched VBR-5/6 values.
+        let bw: Vec<u32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_bandwidth_hz()).collect();
+        assert_eq!(bw, vec![18_250, 18_500, 18_750, 19_000, 19_293, 20_000]);
+        let qual: Vec<f32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_qual_factor()).collect();
+        assert_eq!(qual, vec![0.250, 0.225, 0.200, 0.170, 0.070, 0.070]);
+        let qual_q31: Vec<i32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_qual_q31()).collect();
+        assert_eq!(
+            qual_q31,
+            vec![
+                0x2000_0000,
+                0x1ccc_ccc0,
+                0x1999_99a0,
+                0x15c2_8f60,
+                0x08f5_c290,
+                0x08f5_c290
+            ]
+        );
+        // The Q31/profile table is untouched: upstream values verbatim.
+        let upstream_bw: Vec<u32> =
+            VbrMode::ALL.iter().map(|m| m.profile().bandwidth_hz()).collect();
+        assert_eq!(upstream_bw, vec![13_000, 13_000, 15_750, 16_500, 19_293, 20_000]);
+        // FPE tuning must not alias the upstream values at VBR-1..4.
+        for mode in [VbrMode::Vbr1, VbrMode::Vbr2, VbrMode::Vbr3, VbrMode::Vbr4] {
+            let p = mode.profile();
+            assert_ne!(p.fpe_bandwidth_hz(), p.bandwidth_hz(), "{mode}");
+            assert_ne!(p.fpe_qual_q31(), p.qual_q31(), "{mode}");
+        }
+        // VBR-5/6 FPE values equal the upstream values (byte-identity seam).
+        for mode in [VbrMode::Vbr5, VbrMode::Vbr6] {
+            let p = mode.profile();
+            assert_eq!(p.fpe_bandwidth_hz(), p.bandwidth_hz(), "{mode}");
+            assert_eq!(p.fpe_qual_factor(), p.qual_factor(), "{mode}");
+            assert_eq!(p.fpe_qual_q31(), p.qual_q31(), "{mode}");
+        }
+    }
+
+    #[test]
     fn vbr_mode_numbers_and_parsing() {
         assert_eq!(VbrMode::Vbr1.number(), 1);
         assert_eq!(VbrMode::Vbr6.number(), 6);
@@ -1115,15 +1222,24 @@ mod tests {
     #[test]
     fn effective_bandwidth_respects_sample_rate() {
         // At 44.1/48 kHz the Nyquist clamp is inactive for all profiles.
+        // The default engine is FPE, whose VBR-1..4 bandwidth is the tuned
+        // ladder; Q31 (and VBR-5/6 on either engine) use the profile value.
         for mode in VbrMode::ALL {
             for rate in [44100, 48000] {
                 let cfg =
                     EncoderConfig::new_with_mode(rate, 2, FRAME_LENGTH, TransportType::Adts, mode)
                         .unwrap();
+                assert_eq!(cfg.psy_engine(), PsyEngineKind::Fpe, "{mode} at {rate}");
                 assert_eq!(
                     cfg.effective_bandwidth_hz(),
+                    mode.profile().fpe_bandwidth_hz(),
+                    "FPE {mode} at {rate}"
+                );
+                let q31 = cfg.with_psy_engine(PsyEngineKind::Q31);
+                assert_eq!(
+                    q31.effective_bandwidth_hz(),
                     mode.profile().bandwidth_hz(),
-                    "{mode} at {rate}"
+                    "Q31 {mode} at {rate}"
                 );
             }
         }
@@ -1146,8 +1262,14 @@ mod tests {
                     .unwrap();
             assert_eq!(cfg.vbr_mode(), mode);
             assert_eq!(cfg.profile().mode(), mode);
-            assert_eq!(cfg.vbr_qual_factor(), mode.profile().qual_factor());
-            assert_eq!(cfg.vbr_qual_q31(), mode.profile().qual_q31());
+            // Default engine is FPE: active qual is the tuned ladder at
+            // VBR-1..4 and the upstream value at VBR-5/6. The Q31 engine
+            // always resolves to the upstream profile value.
+            assert_eq!(cfg.vbr_qual_factor(), mode.profile().fpe_qual_factor());
+            assert_eq!(cfg.vbr_qual_q31(), mode.profile().fpe_qual_q31());
+            let q31 = cfg.with_psy_engine(PsyEngineKind::Q31);
+            assert_eq!(q31.vbr_qual_factor(), mode.profile().qual_factor());
+            assert_eq!(q31.vbr_qual_q31(), mode.profile().qual_q31());
             assert_eq!(
                 cfg.channel_bitrate(),
                 mode.profile().stereo_per_channel_bitrate()

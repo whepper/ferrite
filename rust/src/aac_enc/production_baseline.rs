@@ -21,7 +21,8 @@
 //! float encoder's least-significant decisions are not a portable
 //! cross-architecture bit-pattern guarantee.
 
-use super::config::{EncoderConfig, TransportType, VbrMode, FRAME_LENGTH};
+use super::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
+use super::encoder::Encoder;
 use super::pcm::PcmFeeder;
 use super::stream_driver::StreamEncoder;
 use super::testdata;
@@ -282,5 +283,70 @@ fn production_default_profile_vbr6_music_baseline_is_unchanged() {
             "music-stereo: exact VBR-6 hash not enforced on this target; \
              byte length and frame count pinned"
         );
+    }
+}
+
+/// VBR 1–4 FPE tuning invariant (`docs/benchmarks/vbr14-tuning.md`):
+/// the tuning is FPE-only at VBR-1..4, so
+/// - Q31 output at every profile is byte-identical to `origin/main`
+///   (pins below recorded from the untuned tree), and
+/// - FPE output at VBR-5/6 is byte-identical to `origin/main`,
+/// while FPE VBR-1..4 pins the tuned output. Any change to the Q31 lane,
+/// to VBR-5/6 on either engine, or to the tuned ladders fails here loudly.
+/// Byte lengths are pinned on every platform; exact hashes follow the
+/// corpus convention above (enforced on Apple Silicon macOS, reported
+/// elsewhere). External SHA-256 verification over all four 48 kHz stereo
+/// fixtures is recorded in the tuning report.
+#[test]
+fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
+    // (engine, mode, expected ADTS bytes, FNV-1a 64) for `music-stereo`.
+    let rows: &[(PsyEngineKind, VbrMode, usize, u64)] = &[
+        // Q31: untuned upstream pins at every profile.
+        (PsyEngineKind::Q31, VbrMode::Vbr1, 116_827, 0x1c6c_3c9f_8b8f_5f4b),
+        (PsyEngineKind::Q31, VbrMode::Vbr2, 112_588, 0x008c_3b58_31d6_a782),
+        (PsyEngineKind::Q31, VbrMode::Vbr3, 126_388, 0xc244_fdb6_a07d_7a0e),
+        (PsyEngineKind::Q31, VbrMode::Vbr4, 161_386, 0x58c7_9807_d205_941c),
+        (PsyEngineKind::Q31, VbrMode::Vbr5, 250_926, 0x151e_37b9_67d5_2678),
+        (PsyEngineKind::Q31, VbrMode::Vbr6, 256_763, 0xd6fc_9d2c_59cf_5c36),
+        // FPE VBR-5/6: untuned upstream pins.
+        (PsyEngineKind::Fpe, VbrMode::Vbr5, 235_064, 0x785c_4c52_5d8d_0bbb),
+        (PsyEngineKind::Fpe, VbrMode::Vbr6, 236_950, 0xb874_9af2_93a6_f33c),
+        // FPE VBR-1..4: tuned pins (bandwidth 18250/18500/18750/19000 Hz,
+        // qual 0.250/0.225/0.200/0.170).
+        (PsyEngineKind::Fpe, VbrMode::Vbr1, 123_441, 0x22a4_efb3_7336_4ce9),
+        (PsyEngineKind::Fpe, VbrMode::Vbr2, 132_681, 0xe028_d520_5023_b37c),
+        (PsyEngineKind::Fpe, VbrMode::Vbr3, 143_457, 0x0786_7d84_7d0e_7588),
+        (PsyEngineKind::Fpe, VbrMode::Vbr4, 159_280, 0xc61d_9746_a718_396d),
+    ];
+    let pcm = testdata::fixture_samples("music-stereo");
+    assert_eq!(pcm.len(), 2, "music-stereo: channel count");
+    let interleaved = interleave(&pcm);
+    for &(engine, mode, want_bytes, want_hash) in rows {
+        let cfg = EncoderConfig::new_with_mode(
+            48_000,
+            2,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            mode,
+        )
+        .expect("cfg")
+        .with_psy_engine(engine);
+        let mut enc = Encoder::new(cfg).expect("encoder");
+        let mut adts = Vec::with_capacity(want_bytes);
+        for frame in enc.push(&interleaved).expect("push") {
+            adts.extend_from_slice(frame.bytes());
+        }
+        for frame in enc.flush().expect("flush") {
+            adts.extend_from_slice(frame.bytes());
+        }
+        let tag = format!("{engine:?} {mode}");
+        assert_eq!(adts.len(), want_bytes, "{tag}: ADTS byte length");
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(fnv1a64(&adts), want_hash, "{tag}: ADTS hash");
+        } else {
+            eprintln!(
+                "{tag}: exact hash not enforced on this target; byte length pinned"
+            );
+        }
     }
 }
