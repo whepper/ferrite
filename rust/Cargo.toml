@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-aac"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2021"
 # MSRV policy: `rust-version` tracks the current stable toolchain and is
 # the exact version CI tests; it may rise on minor releases and is not a
