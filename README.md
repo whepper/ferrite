@@ -174,9 +174,9 @@ same measured rate for comparison.
 - **The nominal VBR bitrates are reference points, not delivered rates.** At VBR-1 the
   measured rate is 92 kbps on music and 51 kbps on speech; at VBR-5/6 the speech
   fixtures reach only 78–80 kbps against a 192 kbps nominal.
-- **FPE and Q31 are perceptually equivalent here** (≤0.011 MOS-LQO apart), while Q31
-  costs 1–36 % more bits — up to a third more on speech, where the FPE default saves the
-  most.
+- **FPE and Q31 are perceptually equivalent here** (≤0.011 MOS-LQO apart on the
+  four-fixture mean; worst single cell 0.017), while Q31 costs 1–36 % more bits — up to a
+  third more on speech, where the FPE default saves the most.
 - **Opus leads on music at low and mid rates** (up to +0.68 MOS-LQO at ~93 kbps) and
   converges at the top of the ladder; on speech the lanes are within ±0.09.
 

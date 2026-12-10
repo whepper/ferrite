@@ -290,14 +290,16 @@ maximum 3.45 %). Both share
 the 13.0 kHz bandwidth limit. Nothing in this data justifies preferring one over the
 other, and the difference between them is far below anything ViSQOL resolves.
 
-**F4 — FPE and Q31 differ by ≲0.011 MOS-LQO while Q31 costs 1.2 %–35.9 % more bits.** The
-mean MOS difference is +0.0046 … +0.0106 in Q31's favour; the rate premium is 1.2–2.2 %
-on the two music fixtures at VBR-1…VBR-4, 6.8–13.7 % at VBR-5/6 across fixtures, and
-**22.6–35.9 % on the two speech fixtures at every profile**. Read as a rate/quality trade,
-the FPE default buys back a fifth to a third of the bitrate on speech for a perceptual
-difference at or below the noise level of this metric. Q31 loses in three cells
-(`music` VBR-2 −0.0141, `eroica` VBR-1 −0.0015, `eroica` VBR-4 −0.0036), at the same
-magnitude as the cells where it wins.
+**F4 — FPE and Q31 differ by ≲0.011 MOS-LQO on the fixture mean while Q31 costs
+1.2 %–35.9 % more bits.** The mean MOS difference is +0.0046 … +0.0106 in Q31's favour,
+and the per-cell difference spans −0.0141 … +0.0165; the worst single cell, `music` VBR-1
+at +0.0165, is still within the resolution this metric demonstrated elsewhere in the
+project. The rate premium is 1.2–2.2 % on the two music fixtures at VBR-1…VBR-4,
+6.8–13.7 % at VBR-5/6 across fixtures, and **22.6–35.9 % on the two speech fixtures at
+every profile**. Read as a rate/quality trade, the FPE default buys back a fifth to a
+third of the bitrate on speech for a perceptual difference at or below the noise level of
+this metric. Q31 loses in three cells (`music` VBR-2 −0.0141, `eroica` VBR-1 −0.0015,
+`eroica` VBR-4 −0.0036), at the same magnitude as the cells where it wins.
 
 **F5 — At matched bitrate, Opus leads on music at low and mid rates and converges at the
 top.** The largest gap is `music` at ~93 kbps (**+0.68 MOS-LQO**, 4.3932 vs 3.7120) and

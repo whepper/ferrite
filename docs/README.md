@@ -205,8 +205,8 @@ decisions were reached, not as current normative guidance.
   fixtures at every profile, with Opus encoded at the same measured
   bitrate; ViSQOL v3 audio mode, image digest and binary SHA-256 pinned,
   alignment and determinism checked. FPE and Q31 are ≤0.011 MOS-LQO apart
-  while Q31 costs 1–36 % more bits; the nominal VBR bitrates are not
-  delivered rates. Reproducible via
+  on the four-fixture mean (worst single cell 0.017) while Q31 costs
+  1–36 % more bits; the nominal VBR bitrates are not delivered rates. Reproducible via
   [`rust/tools/visqol-sweep.py`](../rust/tools/visqol-sweep.py). Evidence
   record on one host — not a listening test and not normative guidance.
 
