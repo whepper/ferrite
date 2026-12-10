@@ -30,6 +30,7 @@ use crate::audio::AudioSource;
 use crate::dither::DitherMode;
 use crate::gapless::boxed;
 use crate::progress::LoudnessOutcome;
+use crate::resample::ResampleMode;
 use crate::ConvertError;
 
 /// Fixed v1 reference level (L0 D2, frozen).
@@ -74,13 +75,19 @@ struct TrackMeasurement {
 }
 
 /// Open a source for analysis: validated properties plus a fresh track
-/// analyzer. `AudioSource::open` already enforces the 44.1/48 kHz mono/stereo
-/// gate; anything else is unanalyzable here (conversion reports it genuinely).
-fn open_track(path: &Path) -> Option<(AudioSource, EbuR128)> {
+/// analyzer.
+///
+/// Analysis always measures the **source** rate, never the resampled stream:
+/// loudness and sample peak are rate-conversion-invariant measures, and
+/// `ebur128` derives its K-weighting filters per sample rate (it accepts any
+/// rate from 16 Hz to 2 822 400 Hz, so 88.2/96/176.4/192 kHz are all valid).
+/// The rate gate is therefore the same one the conversion uses, so a Hi-Res
+/// source is analyzable exactly when the request can convert it.
+fn open_track(path: &Path, resample: ResampleMode) -> Option<(AudioSource, EbuR128)> {
     // Analysis measures the source, so the pre-dither (truncating) reduction is
     // used: loudness atoms must not depend on `--dither`, which is an output
     // quantization policy.
-    let source = AudioSource::open_with_dither(path, DitherMode::None).ok()?;
+    let source = AudioSource::open(path, DitherMode::None, resample).ok()?;
     let properties = source.properties();
     let channels = map_channels(properties.channels)?;
     let mut track = EbuR128::new(
@@ -136,8 +143,8 @@ struct MemberResult {
 /// member whose rate/channel layout differs cannot join the aggregation: the
 /// album state is poisoned so no album value can be computed from the subset
 /// (D4), while the member keeps its own track measurement.
-fn measure_member(path: &Path, album: &mut AlbumState) -> MemberResult {
-    let (mut source, mut track) = match open_track(path) {
+fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -> MemberResult {
+    let (mut source, mut track) = match open_track(path, resample) {
         Some(opened) => opened,
         None => {
             return MemberResult {
@@ -401,8 +408,11 @@ fn track_atoms(
 /// member (empty atoms + warnings for unanalyzable ones). Album-level
 /// omission warnings are attached to every member of an incomplete album so
 /// the conversion pass emits them for each file concerned.
-pub(crate) fn analyze_album(members: &[(PathBuf, PathBuf)]) -> HashMap<PathBuf, FileLoudness> {
-    analyze_album_with_jobs(members, 1)
+pub(crate) fn analyze_album(
+    members: &[(PathBuf, PathBuf)],
+    resample: ResampleMode,
+) -> HashMap<PathBuf, FileLoudness> {
+    analyze_album_with_jobs(members, 1, resample)
 }
 
 /// Analyze a batch with bounded cross-album concurrency.
@@ -415,8 +425,9 @@ pub(crate) fn analyze_album(members: &[(PathBuf, PathBuf)]) -> HashMap<PathBuf, 
 pub(crate) fn analyze_album_with_jobs(
     members: &[(PathBuf, PathBuf)],
     jobs: usize,
+    resample: ResampleMode,
 ) -> HashMap<PathBuf, FileLoudness> {
-    analyze_album_with_jobs_and_progress(members, jobs, |_, _| {})
+    analyze_album_with_jobs_and_progress(members, jobs, resample, |_, _| {})
 }
 
 /// Analyze a batch with bounded cross-album concurrency and per-file progress.
@@ -429,6 +440,7 @@ pub(crate) fn analyze_album_with_jobs(
 pub(crate) fn analyze_album_with_jobs_and_progress<F>(
     members: &[(PathBuf, PathBuf)],
     jobs: usize,
+    resample: ResampleMode,
     mut on_file: F,
 ) -> HashMap<PathBuf, FileLoudness>
 where
@@ -450,7 +462,7 @@ where
         jobs,
         |album, sender| {
             let (_, indices) = &albums[album];
-            analyze_one_album(members, indices, sender)
+            analyze_one_album(members, indices, sender, resample)
         },
         |(relative, outcome)| on_file(&relative, outcome),
     );
@@ -464,11 +476,11 @@ where
 }
 
 /// Analyze a single source file as a degenerate one-member album.
-pub(crate) fn analyze_single(path: &Path) -> FileLoudness {
+pub(crate) fn analyze_single(path: &Path, resample: ResampleMode) -> FileLoudness {
     let relative = path
         .file_name()
         .map_or_else(|| PathBuf::from(path), PathBuf::from);
-    let map = analyze_album(&[(relative.clone(), path.to_path_buf())]);
+    let map = analyze_album(&[(relative.clone(), path.to_path_buf())], resample);
     map.get(&relative).cloned().unwrap_or_default()
 }
 
@@ -481,6 +493,7 @@ fn analyze_one_album(
     members: &[(PathBuf, PathBuf)],
     indices: &[usize],
     progress: &dyn Fn((PathBuf, LoudnessOutcome)),
+    resample: ResampleMode,
 ) -> Vec<(PathBuf, FileLoudness)> {
     // Stage 1: measure every member, feeding the shared album analyzer.
     // The analyzer is seeded from the first analyzable member; a later
@@ -495,7 +508,7 @@ fn analyze_one_album(
     let mut incomplete_members: Vec<PathBuf> = Vec::new();
     for &index in indices {
         let (relative, absolute) = &members[index];
-        let result = measure_member(absolute, &mut album);
+        let result = measure_member(absolute, &mut album, resample);
         // Progress observers are best-effort: a dropped receiver (cancelled
         // batch observer) must not stop analysis.
         progress((relative.clone(), result.outcome));

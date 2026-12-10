@@ -57,6 +57,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `shiguredo_mp4` | 2026.5.0 | `Apache-2.0` | `LICENSE` |
 | `ebur128` (direct; R128 loudness analysis) | 0.1.11 | `MIT` | `LICENSE` |
 | `rayon` (direct; batch worker pool only) | 1.12.0 | `MIT OR Apache-2.0` | `LICENSE-MIT`, `LICENSE-APACHE` |
+| `rubato` (direct; `--resample` streaming windowed-sinc resampler only; default features disabled, so the FFT path and `realfft`/`rustfft` are not built) | 0.16.2 | `MIT` | `LICENSE` |
 
 ## Transitive dependencies (linked)
 
@@ -77,6 +78,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `lazy_static` | 1.5.1 | `MIT OR Apache-2.0` |
 | `log` | 0.4.34 | `MIT OR Apache-2.0` |
 | `num-complex` | 0.4.6 | `MIT OR Apache-2.0` |
+| `num-integer` (via `rubato`) | 0.1.47 | `MIT OR Apache-2.0` |
 | `num-traits` | 0.2.19 | `MIT OR Apache-2.0` |
 | `paste` (proc-macro) | 1.0.15 | `MIT OR Apache-2.0` |
 | `rayon-core` (via `rayon`) | 1.13.0 | `MIT OR Apache-2.0` (texts: `LICENSE-MIT`, `LICENSE-APACHE`) |
@@ -101,8 +103,8 @@ confirm with legal review whether their texts must also ship.
    modification notices).
 2. Satisfy MPL-2.0 obligations for the statically linked Symphonia crates
    (notices, source availability for the covered files).
-3. Include Apache-2.0/MIT/BSD/Zlib attributions for `shiguredo_mp4` and the
-   transitive set.
+3. Include Apache-2.0/MIT/BSD/Zlib attributions for `shiguredo_mp4`, the MIT
+   text for `rubato` and `ebur128`, and the remaining transitive set.
 4. Resolve patent authorization for AAC encoding/decoding on the target
    platform (FDK grants none itself).
 5. Both crates are published to crates.io from the tag-triggered

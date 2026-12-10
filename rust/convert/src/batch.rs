@@ -107,7 +107,7 @@ use crate::parallel;
 use crate::progress::{ArtworkSource, LoudnessOutcome, ProgressEvent};
 use crate::{
     convert_file_with_format_tags_and_loudness, AudioProperties, ConvertError, CoverArtMode,
-    DitherMode, OutputFormat, PerceptualOptions, ResolvedCover, TagDiagnostics,
+    DitherMode, OutputFormat, PerceptualOptions, ResampleMode, ResolvedCover, TagDiagnostics,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -160,6 +160,7 @@ pub fn category_for(error: &ConvertError) -> &'static str {
         ConvertError::UnsupportedSampleRate(..) => "UnsupportedSampleRate",
         ConvertError::UnsupportedChannels(..) => "UnsupportedChannels",
         ConvertError::UnsupportedBitDepth(..) => "UnsupportedBitDepth",
+        ConvertError::ResampleFailed(..) => "ResampleFailed",
         ConvertError::DecodeFailed => "DecodeFailed",
         ConvertError::SamePath(..) => "SamePath",
         ConvertError::OutputExists(..) => "OutputExists",
@@ -447,6 +448,12 @@ pub struct BatchOptions {
     /// Reduction policy for sources wider than 16 bits (24-bit integer,
     /// 32-bit integer, 32-bit float). 16-bit input is never affected.
     pub dither: DitherMode,
+    /// Optional Hi-Res resampling for the whole batch. The default,
+    /// [`ResampleMode::Off`], rejects any input outside the 44.1/48 kHz
+    /// envelope; `Auto`/`Fixed` admit higher rates and convert them. The policy
+    /// is per file, so one batch may mix Hi-Res and 44.1/48 kHz inputs and only
+    /// the Hi-Res members are resampled.
+    pub resample: ResampleMode,
 }
 
 impl Default for BatchOptions {
@@ -461,6 +468,7 @@ impl Default for BatchOptions {
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
+            resample: ResampleMode::default(),
         }
     }
 }
@@ -674,6 +682,7 @@ pub fn execute_plan_with_tags(
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
+            resample: ResampleMode::default(),
         },
     )
     .map(|execution| execution.outcome)
@@ -891,8 +900,11 @@ where
             .map(|entry| (entry.relative_input.clone(), entry.input.clone()))
             .collect::<Vec<_>>();
         loudness_total = members.len();
-        let map =
-            loudness::analyze_album_with_jobs_and_progress(&members, jobs, |relative, outcome| {
+        let map = loudness::analyze_album_with_jobs_and_progress(
+            &members,
+            jobs,
+            options.resample,
+            |relative, outcome| {
                 loudness_completed += 1;
                 let skipped = known_skip.get(relative).copied().unwrap_or(false);
                 if skipped {
@@ -908,7 +920,8 @@ where
                     relative_input: relative.to_path_buf(),
                     outcome,
                 });
-            });
+            },
+        );
         Some(map)
     } else {
         None
@@ -1280,6 +1293,7 @@ fn execute_entry(
         options.engine,
         options.perceptual,
         options.dither,
+        options.resample,
     ) {
         Ok((summary, tags)) => BatchFileResult {
             relative_input: entry.relative_input.clone(),

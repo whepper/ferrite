@@ -51,6 +51,9 @@ The files are intentionally tiny:
 | `tagged-aiff-48k-16.aiff` | Same audio as `stereo-48k-16.flac` plus AIFF NAME (ffmpeg) and AUTH/ANNO/(c) chunks inserted offline: AIFF tag-path input |
 | `stereo-48k-16.m4a` / `stereo-48k-24.m4a` / `mono-441k-16.m4a` | Exact PCM of the FLAC twins as ALAC-in-M4A (ffmpeg `-c:a alac`): payload-equivalence and cookie bit-depth inputs |
 | `tagged-alac-48k-16.m4a` | Same audio as `stereo-48k-16.flac` encoded as ALAC with all ten `ilst` tags plus the front-cover JPEG picture from `tagged-cover-jpeg-48k-16.flac` as attached pic: ALAC tag/cover round-trip input |
+| `hires-stereo-96k-24.wav` | 96 kHz, 24-bit stereo, 12,000 frames, 440 Hz left / 880 Hz right at 0.5 full scale: `--resample off` rejection, `auto`/`48000` mapping to 48 kHz, and the exact 6,000-frame resampled count |
+| `hires-stereo-882k-24.wav` | 88.2 kHz, 24-bit stereo, 8,820 frames, the same tone pair: `auto` mapping to 44.1 kHz (4,410 resampled frames) and fixed-rate conversion to 48 kHz |
+| `hires-mono-882k-24.wav` | 88.2 kHz, 24-bit mono, 8,820 frames, 440 Hz: mono Hi-Res channel handling under `auto` and `44100` |
 
 Regenerate with:
 

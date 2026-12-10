@@ -47,9 +47,11 @@ pub(crate) mod meta;
 mod output;
 mod parallel;
 pub mod progress;
+mod resample;
 
 pub use dither::DitherMode;
 pub use meta::{encoder_identification, encoder_identification_labelled, engine_label};
+pub use resample::ResampleMode;
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -340,6 +342,51 @@ pub struct TagDiagnostics {
     pub warnings: Vec<String>,
 }
 
+/// Everything one conversion can be asked to do.
+///
+/// This is the option bundle behind `aac-convert`'s CLI: format, metadata and
+/// cover-art handling, VBR profile, psychoacoustic engine, FPE perceptual
+/// models, the 16-bit reduction policy, and the optional Hi-Res resampling
+/// policy. [`Default`] is the historical behavior in every field — including
+/// [`ResampleMode::Off`] for `resample` — so a default-constructed value
+/// reproduces the pre-resampling output exactly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConvertOptions {
+    /// Output container written.
+    pub format: OutputFormat,
+    /// Write user metadata atoms for M4A output (`--no-tags` sets `false`).
+    pub write_tags: bool,
+    /// Cover-art handling for M4A output with tags enabled.
+    pub cover_art: CoverArtMode,
+    /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    pub vbr_mode: VbrMode,
+    /// Psychoacoustic engine for encoding.
+    pub engine: PsyEngineKind,
+    /// FPE perceptual models (FPE-only; the library default since OD-38).
+    pub perceptual: PerceptualOptions,
+    /// Reduction policy for sources wider than 16 bits.
+    pub dither: DitherMode,
+    /// Optional Hi-Res resampling (`--resample`). The default,
+    /// [`ResampleMode::Off`], rejects anything but 44.1/48 kHz exactly as
+    /// before.
+    pub resample: ResampleMode,
+}
+
+impl Default for ConvertOptions {
+    fn default() -> Self {
+        Self {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            cover_art: CoverArtMode::Embedded,
+            vbr_mode: VbrMode::Vbr6,
+            engine: PsyEngineKind::default(),
+            perceptual: PerceptualOptions::default(),
+            dither: DitherMode::default(),
+            resample: ResampleMode::default(),
+        }
+    }
+}
+
 /// Failure of a single-file conversion.
 #[derive(Debug)]
 pub enum ConvertError {
@@ -366,6 +413,11 @@ pub enum ConvertError {
     /// The bit depth is outside the supported set (16, 24, and 32 bits; 32-bit
     /// input may be integer or IEEE float).
     UnsupportedBitDepth(u32),
+    /// The Hi-Res resampler could not be created or failed while streaming.
+    ///
+    /// Only reachable with [`ResampleMode::Auto`] or
+    /// [`ResampleMode::Fixed`]; `--resample off` never constructs a resampler.
+    ResampleFailed(&'static str),
     /// Decoding or source-integrity verification failed.
     DecodeFailed,
     /// The input and output paths resolve to the same file.
@@ -434,7 +486,8 @@ impl fmt::Display for ConvertError {
             }
             Self::UnsupportedSampleRate(rate) => write!(
                 f,
-                "unsupported sample rate {rate} Hz; supported rates are 44100 and 48000 Hz"
+                "unsupported sample rate {rate} Hz; supported rates are 44100 and 48000 Hz \
+                 (enable --resample to convert Hi-Res input)"
             ),
             Self::UnsupportedChannels(channels) => write!(
                 f,
@@ -448,6 +501,10 @@ impl fmt::Display for ConvertError {
             Self::DecodeFailed => write!(
                 f,
                 "could not decode the input; the file may be corrupt or use unsupported features"
+            ),
+            Self::ResampleFailed(reason) => write!(
+                f,
+                "Hi-Res resampling failed ({reason}); no output file was published"
             ),
             Self::SamePath(path) => {
                 write!(f, "input and output refer to the same file: {}", path.display())
@@ -522,8 +579,15 @@ impl StdError for ConvertError {
 }
 
 impl AudioProperties {
-    fn validate(self) -> Result<(), ConvertError> {
-        if !matches!(self.sample_rate, 44_100 | 48_000) {
+    /// Validate the input envelope under the selected resampling policy.
+    ///
+    /// 44.1 and 48 kHz are always accepted. Every other rate is accepted only
+    /// when `resample` can convert it, so [`ResampleMode::Off`] (the default)
+    /// keeps rejecting Hi-Res input with
+    /// [`ConvertError::UnsupportedSampleRate`], and a rate that is already the
+    /// chosen target stays on the untouched passthrough path.
+    fn validate(self, resample: ResampleMode) -> Result<(), ConvertError> {
+        if !resample.admits(self.sample_rate) {
             return Err(ConvertError::UnsupportedSampleRate(self.sample_rate));
         }
         if !matches!(self.channels, 1 | 2) {
@@ -616,6 +680,7 @@ pub fn convert_file_with_format_vbr(
         PsyEngineKind::default(),
         PerceptualOptions::default(),
         DitherMode::default(),
+        ResampleMode::Off,
     )
     .map(|(summary, _, _)| summary)
 }
@@ -663,7 +728,7 @@ pub fn convert_file_with_format_and_tags_vbr(
     vbr_mode: VbrMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
     let loudness = if matches!(format, OutputFormat::M4a) && write_tags {
-        Some(loudness::analyze_single(input))
+        Some(loudness::analyze_single(input, ResampleMode::Off))
     } else {
         None
     };
@@ -680,6 +745,7 @@ pub fn convert_file_with_format_and_tags_vbr(
         PsyEngineKind::default(),
         PerceptualOptions::default(),
         DitherMode::default(),
+        ResampleMode::Off,
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -827,6 +893,38 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
     perceptual: PerceptualOptions,
     dither: DitherMode,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_artwork(
+        input,
+        output,
+        format,
+        write_tags,
+        cover_art,
+        vbr_mode,
+        engine,
+        perceptual,
+        dither,
+        ResampleMode::Off,
+    )
+}
+
+/// Shared implementation of the cover-art-aware entry points.
+///
+/// `resample` is the only field the public wrappers above pin to
+/// [`ResampleMode::Off`]; [`convert_file_with_options`] passes the caller's
+/// policy through unchanged.
+#[allow(clippy::too_many_arguments)]
+fn convert_file_with_artwork(
+    input: &Path,
+    output: &Path,
+    format: OutputFormat,
+    write_tags: bool,
+    cover_art: CoverArtMode,
+    vbr_mode: VbrMode,
+    engine: PsyEngineKind,
+    perceptual: PerceptualOptions,
+    dither: DitherMode,
+    resample: ResampleMode,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
     let interesting = matches!(format, OutputFormat::M4a) && write_tags;
     let extract = interesting && cover_art.extracts();
     let embed = interesting && cover_art.embeds();
@@ -908,7 +1006,7 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
         });
     }
     let loudness = if interesting {
-        Some(loudness::analyze_single(input))
+        Some(loudness::analyze_single(input, resample))
     } else {
         None
     };
@@ -925,6 +1023,7 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
         engine,
         perceptual,
         dither,
+        resample,
     )?;
     let mut reports = Vec::new();
     if let Some((file_name, bytes)) = external {
@@ -933,6 +1032,41 @@ pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
         reports.push(publish_single_external_cover(output, &cover));
     }
     Ok((summary, diagnostics, reports))
+}
+
+/// Convert one FLAC, WAV, AIFF, or ALAC file with the full option bundle,
+/// including optional Hi-Res resampling.
+///
+/// Behaves like
+/// [`convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither`],
+/// except [`ConvertOptions::resample`] additionally allows Hi-Res input to be
+/// converted: [`ResampleMode::Auto`] keeps 44.1/48 kHz untouched and maps
+/// 88.2/176.4 kHz to 44.1 kHz and every other rate to 48 kHz, and
+/// [`ResampleMode::Fixed`] converts anything not already at the chosen rate.
+/// When the stream is resampled, the encoder, the M4A timescale, the `iTunSMPB`
+/// source-frame count, and [`ConversionSummary::properties`] all use the
+/// **target** rate and the exact resampled frame count. A per-file notice
+/// (`96000 Hz → 48000 Hz (resampled)`) is prepended to the tag diagnostics.
+///
+/// With [`ConvertOptions::resample`] at [`ResampleMode::Off`] (the default),
+/// nothing in this function differs from the path above.
+pub fn convert_file_with_options(
+    input: &Path,
+    output: &Path,
+    options: &ConvertOptions,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_artwork(
+        input,
+        output,
+        options.format,
+        options.write_tags,
+        options.cover_art,
+        options.vbr_mode,
+        options.engine,
+        options.perceptual,
+        options.dither,
+        options.resample,
+    )
 }
 
 /// Convert one FLAC, WAV, AIFF, or ALAC file with explicit metadata control plus precomputed
@@ -956,6 +1090,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
     dither: DitherMode,
+    resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
     if matches!(format, OutputFormat::M4a) && write_tags {
         debug_assert!(
@@ -976,6 +1111,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         engine,
         perceptual,
         dither,
+        resample,
     )
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
@@ -1010,7 +1146,7 @@ pub fn convert_file_m4a_experiment(
     output: &Path,
     experiment: GaplessExperiment,
 ) -> Result<ConversionSummary, ConvertError> {
-    let loudness = Some(loudness::analyze_single(input));
+    let loudness = Some(loudness::analyze_single(input, ResampleMode::Off));
     convert_inner(
         input,
         output,
@@ -1024,6 +1160,7 @@ pub fn convert_file_m4a_experiment(
         PsyEngineKind::default(),
         PerceptualOptions::default(),
         DitherMode::default(),
+        ResampleMode::Off,
     )
     .map(|(summary, _, _)| summary)
 }
@@ -1042,6 +1179,7 @@ fn convert_inner(
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
     dither: DitherMode,
+    resample: ResampleMode,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
     // Guard before any path resolution or file creation, so a rejected request
     // cannot leave a temporary or published output behind.
@@ -1049,9 +1187,22 @@ fn convert_inner(
         return Err(ConvertError::PerceptualModelsRequireFpe);
     }
     let paths = output::resolve_paths(input, output)?;
-    let mut source = audio::AudioSource::open_with_dither(&paths.input, dither)?;
-    let properties = source.properties();
-    properties.validate()?;
+    // `AudioSource::open` validates the source envelope against the same
+    // policy, so a Hi-Res source is admitted only when it can be converted and
+    // `--resample off` still fails with `UnsupportedSampleRate`.
+    let mut source = audio::AudioSource::open(&paths.input, dither, resample)?;
+    let source_properties = source.properties();
+    // The rate the encoder and the container see. `None` means the untouched
+    // passthrough path: no resampler is constructed and the properties are the
+    // source's own.
+    let resample_target = resample.target_rate(source_properties.sample_rate);
+    let properties = match resample_target {
+        Some(sample_rate) => AudioProperties {
+            sample_rate,
+            ..source_properties
+        },
+        None => source_properties,
+    };
 
     let config = EncoderConfig::new_with_mode(
         properties.sample_rate,
@@ -1067,32 +1218,72 @@ fn convert_inner(
     let mut sink = Sink::create(format, &paths.output, properties, config)?;
 
     let mut pcm = Vec::new();
+    let mut wide = Vec::new();
+    let mut resampled = Vec::new();
     let mut adts_buffer = AdtsBuffer::with_capacity(CHUNK_ADTS_BYTES, FRAMES_PER_CHUNK);
     let mut encoded_frames = 0u64;
     // Source frames are counted for M4A output (default and experimental
     // alike) so gapless accounting can be validated before publication. The
     // ADTS path keeps its exact behavior: one predictable branch, no new
-    // failure modes when ADTS is requested.
+    // failure modes when ADTS is requested. With resampling active the count is
+    // the resampled count, which is what the container's `iTunSMPB` must
+    // describe.
     let is_m4a = matches!(format, OutputFormat::M4a);
     let mut source_frames = 0u64;
+    let mut resampler = match resample_target {
+        Some(target) => Some(resample::StreamResampler::new(
+            source_properties.sample_rate,
+            target,
+            properties.channels,
+            dither,
+        )?),
+        None => None,
+    };
 
-    while source.next_pcm(&mut pcm)? {
-        if is_m4a {
-            let channels = u64::from(properties.channels);
-            if (pcm.len() as u64) % channels != 0 {
-                return Err(ConvertError::GaplessSignalling(
-                    "decoded PCM is not channel-aligned",
-                ));
+    loop {
+        // Resampled input is decoded as normalized `f64` so the conversion
+        // happens once, at full source precision, and the 16-bit reduction is
+        // applied afterwards at the target rate. The passthrough path keeps its
+        // historical `i16` decode untouched.
+        let block: &[i16] = match resampler.as_mut() {
+            Some(stream) => {
+                if !source.next_pcm_wide(&mut wide)? {
+                    break;
+                }
+                resampled.clear();
+                stream.push(&wide, &mut resampled)?;
+                &resampled
             }
-            source_frames = source_frames
-                .checked_add((pcm.len() as u64) / channels)
-                .ok_or(ConvertError::GaplessSignalling(
-                    "source-frame count overflowed",
-                ))?;
+            None => {
+                if !source.next_pcm(&mut pcm)? {
+                    break;
+                }
+                &pcm
+            }
+        };
+        if is_m4a {
+            count_source_frames(block, properties.channels, &mut source_frames)?;
         }
         encode_chunks(
             &mut encoder,
-            &pcm,
+            block,
+            properties,
+            &mut sink,
+            &mut adts_buffer,
+            &mut encoded_frames,
+        )?;
+    }
+    if let Some(stream) = resampler.as_mut() {
+        // Emitting the filter tail is not optional: without it the last
+        // source frames are still inside the resampler's history buffer.
+        resampled.clear();
+        stream.flush(&mut resampled)?;
+        if is_m4a {
+            count_source_frames(&resampled, properties.channels, &mut source_frames)?;
+        }
+        encode_chunks(
+            &mut encoder,
+            &resampled,
             properties,
             &mut sink,
             &mut adts_buffer,
@@ -1192,17 +1383,23 @@ fn convert_inner(
             .warnings
             .extend(precomputed.warnings.iter().cloned());
     }
-    // Sources wider than 16 bits reach the encoder as reduced 16-bit PCM via
-    // the decode path. One notice per converted file, up front, naming the
-    // source width and the reduction policy actually applied. It is emitted in
+    // Per-file notices, up front. Sources wider than 16 bits reach the encoder
+    // as reduced 16-bit PCM via the decode path, and a resampled source changes
+    // sample rate; both are named once per converted file. They are emitted in
     // single-file and batch runs alike (`convert_inner` runs once per file,
-    // never per PCM chunk); dry runs never reach here. This is not a tag
-    // warning, so `--no-tags` does not suppress it, and ADTS output carries it
-    // too.
+    // never per PCM chunk); dry runs never reach here. These are not tag
+    // warnings, so `--no-tags` does not suppress them, and ADTS output carries
+    // them too. The resample notice leads, because it names the change that
+    // affects the output timeline.
+    let mut notices = Vec::new();
+    if let Some(target) = resample_target {
+        notices.push(resample::notice(source_properties.sample_rate, target));
+    }
     if properties.bits_per_sample > 16 {
-        diagnostics
-            .warnings
-            .insert(0, dither::precision_notice(source.depth_label(), dither));
+        notices.push(dither::precision_notice(source.depth_label(), dither));
+    }
+    if !notices.is_empty() {
+        diagnostics.warnings.splice(0..0, notices);
     }
     let output_bytes = sink.finish(gapless, &tag_ilst)?;
     sink.publish(&paths.output)?;
@@ -1261,6 +1458,27 @@ pub(crate) fn publish_cover_file(destination: &Path, bytes: &[u8]) -> CoverArtAc
             message: format!("could not inspect cover destination: {err}"),
         },
     }
+}
+
+/// Add the frame count of one decoded (or resampled) block to the gapless
+/// accounting, rejecting a channel-unaligned block.
+fn count_source_frames(
+    block: &[i16],
+    channels: u32,
+    source_frames: &mut u64,
+) -> Result<(), ConvertError> {
+    let channels = u64::from(channels);
+    if (block.len() as u64) % channels != 0 {
+        return Err(ConvertError::GaplessSignalling(
+            "decoded PCM is not channel-aligned",
+        ));
+    }
+    *source_frames = source_frames
+        .checked_add((block.len() as u64) / channels)
+        .ok_or(ConvertError::GaplessSignalling(
+            "source-frame count overflowed",
+        ))?;
+    Ok(())
 }
 
 fn encode_chunks(
@@ -1672,7 +1890,7 @@ mod tests {
                 channels: 2,
                 bits_per_sample: bits,
             }
-            .validate()
+            .validate(ResampleMode::Off)
             .unwrap();
         }
         // Focused rejection coverage without binary fixtures: 8/12/20-bit
@@ -1684,7 +1902,7 @@ mod tests {
                 channels: 2,
                 bits_per_sample: bits,
             })
-            .validate()
+            .validate(ResampleMode::Off)
             {
                 Err(ConvertError::UnsupportedBitDepth(got)) => assert_eq!(got, bits),
                 other => panic!("bits={bits}: expected UnsupportedBitDepth, got {other:?}"),
