@@ -285,7 +285,8 @@ pub struct BatchPlanEntry {
 pub struct IgnoredEntry {
     /// Path relative to the canonical input root.
     pub relative: PathBuf,
-    /// Verbose-only reason (e.g. [`SYMLINKED_DIR_REASON`]), if any.
+    /// Verbose-only reason (for example, a symlinked directory that was
+    /// not followed), if any.
     pub reason: Option<&'static str>,
 }
 
@@ -345,7 +346,7 @@ pub enum BatchFileOutcome {
     Skipped,
     /// The file was not converted.
     Failed {
-        /// Stable category (see [`category_for`], `UnreadableEntry`,
+        /// Stable category (for example `UnreadableEntry` or
         /// `OutputDirCreate`).
         category: &'static str,
         /// User-facing detail for stderr.

@@ -111,9 +111,9 @@ amm-info@iis.fraunhofer.de
 //! when no profile is explicitly selected. VBR-5 remains available unchanged
 //! as the upstream-compatible baseline.
 //!
-//! CBR mode ([`EncoderConfig::new_cbr`]) arrived after the VBR-only 1.0.0
-//! freeze as a new variant of the `#[non_exhaustive]` [`BitrateMode`] type,
-//! so existing downstream matches on the mode type keep compiling and every
+//! CBR mode ([`EncoderConfig::new_cbr`]) is a variant of the
+//! `#[non_exhaustive]` [`BitrateMode`] type, so existing downstream
+//! matches on the mode type keep compiling and every
 //! VBR constructor/accessor keeps its original meaning: the mapped VBR
 //! profile a CBR configuration resolves to for psychoacoustic setup is
 //! exposed through [`EncoderConfig::vbr_mode`] /
@@ -565,9 +565,8 @@ pub(crate) fn validate_cbr_bitrate(bitrate_bps: u32, channels: u32) -> Result<()
 /// Encoder rate-control mode: a VBR profile or a CBR target bitrate.
 ///
 /// This is the authoritative mode selection on [`EncoderConfig`] (see
-/// [`EncoderConfig::bitrate_mode`]). It arrived after the VBR-only 1.0.0
-/// freeze as a new `#[non_exhaustive]` enum — exactly the extension point
-/// the freeze anticipated — so existing downstream matches keep compiling
+/// [`EncoderConfig::bitrate_mode`]). As a `#[non_exhaustive]` enum,
+/// existing downstream matches keep compiling when variants are added,
 /// and every VBR constructor keeps its original meaning.
 ///
 /// # CBR semantics

@@ -105,6 +105,86 @@ amm-info@iis.fraunhofer.de
 //! builds are identical), and its library target builds for
 //! `wasm32-unknown-unknown`; the `aac-convert` application crate is not a
 //! wasm target.
+//!
+//! ## Quickstart
+//!
+//! [`aac_enc::encoder::Encoder`] accepts interleaved `i16` PCM for the
+//! validated matrix (mono/stereo × 44.1/48 kHz × ADTS, 1024-sample frames).
+//! Feed PCM in channel-aligned chunks, then flush exactly once: the stream
+//! is complete only after a successful flush.
+//!
+//! ### Basic VBR encoding
+//!
+//! ```
+//! use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+//! use ferrite_aac::aac_enc::encoder::{AdtsBuffer, Encoder};
+//!
+//! // VBR-6 is the default profile.
+//! let cfg = EncoderConfig::new(48_000, 1, 1024, TransportType::Adts).unwrap();
+//! let mut encoder = Encoder::new(cfg).unwrap();
+//! let mut buf = AdtsBuffer::with_capacity(4096, 16);
+//!
+//! // Mono silence: 2048 samples are two complete 1024-sample frames.
+//! assert_eq!(encoder.push_into_buffer(&vec![0i16; 2048], &mut buf).unwrap(), 2);
+//! assert_eq!(buf.frame_count(), 2);
+//! assert_eq!(&buf.bytes()[..2], &[0xFF, 0xF1], "ADTS syncword");
+//!
+//! // End of stream: flush appends the padded tail and delay frames.
+//! assert!(encoder.flush_into_buffer(&mut buf).unwrap() > 0);
+//! assert!(encoder.is_finished());
+//! ```
+//!
+//! [`push_into_buffer`](aac_enc::encoder::Encoder::push_into_buffer) appends
+//! to an [`AdtsBuffer`](aac_enc::encoder::AdtsBuffer); the same call with
+//! separate caller-owned buffers is
+//! [`push_into`](aac_enc::encoder::Encoder::push_into). Call `buf.clear()`
+//! after draining a batch to reuse its capacity.
+//!
+//! ### CBR encoding
+//!
+//! ```
+//! use ferrite_aac::aac_enc::config::{BitrateMode, EncoderConfig, TransportType};
+//! use ferrite_aac::aac_enc::encoder::{AdtsBuffer, Encoder};
+//!
+//! // 128_000 bit/s is the total target for the whole (stereo) stream.
+//! let cfg =
+//!     EncoderConfig::new_cbr(48_000, 2, 1024, TransportType::Adts, 128_000).unwrap();
+//! assert_eq!(cfg.bitrate_mode(), BitrateMode::Cbr(128_000));
+//! let mut encoder = Encoder::new(cfg).unwrap();
+//! let mut buf = AdtsBuffer::new();
+//!
+//! // Interleaved stereo: 4096 i16 samples are 2048 sample frames.
+//! assert_eq!(encoder.push_into_buffer(&vec![0i16; 4096], &mut buf).unwrap(), 2);
+//! assert!(encoder.flush_into_buffer(&mut buf).unwrap() > 0);
+//! assert!(!buf.is_empty());
+//! ```
+//!
+//! [`EncoderConfig::new_cbr`](aac_enc::config::EncoderConfig::new_cbr)
+//! validates the target for the channel count; see
+//! [`BitrateMode`](aac_enc::config::BitrateMode) for the supported range
+//! and delivered-rate semantics.
+//!
+//! ### Flushing at end-of-stream
+//!
+//! The owned [`flush`](aac_enc::encoder::Encoder::flush) form returns
+//! [`AdtsFrame`](aac_enc::encoder::AdtsFrame)s directly:
+//!
+//! ```
+//! use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+//! use ferrite_aac::aac_enc::encoder::{EncodeError, Encoder};
+//!
+//! let cfg = EncoderConfig::new(48_000, 1, 1024, TransportType::Adts).unwrap();
+//! let mut encoder = Encoder::new(cfg).unwrap();
+//!
+//! // 976 samples stay buffered until flush; exactly one frame completes.
+//! assert_eq!(encoder.push(&vec![0i16; 2000]).unwrap().len(), 1);
+//!
+//! // Flush exactly once: it emits the padded partial frame plus delay frames.
+//! let tail = encoder.flush().unwrap();
+//! assert!(!tail.is_empty());
+//! assert!(encoder.is_finished());
+//! assert!(matches!(encoder.flush(), Err(EncodeError::AlreadyFinished)));
+//! ```
 
 #![warn(missing_docs)]
 #![expect(clippy::approx_constant)]

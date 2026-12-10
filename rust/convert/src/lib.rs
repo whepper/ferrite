@@ -40,6 +40,55 @@
 //! upgrade is a semver-visible change for downstream matches. This is
 //! deliberate: the typed muxer error (and its `source()` chain) is more
 //! useful than an opaque string, and the dependency is pinned.
+//!
+//! ## Examples
+//!
+//! Convert one file with the defaults (ADTS output, VBR-6) via
+//! [`convert_file`]:
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! let summary = aac_convert::convert_file(
+//!     Path::new("input.flac"),
+//!     Path::new("output.aac"),
+//! )
+//! .unwrap();
+//! assert!(summary.encoded_frames > 0);
+//! ```
+//!
+//! Use [`convert_file_with_options`] for M4A output or any other option.
+//! Start from [`ConvertOptions::default()`] and override only the fields
+//! you need; the field names below map to the CLI flags of the same name:
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! use aac_convert::{
+//!     convert_file_with_options, ConvertOptions, DitherMode, OutputFormat, ResampleMode,
+//! };
+//!
+//! let options = ConvertOptions {
+//!     format: OutputFormat::M4a,
+//!     resample: ResampleMode::Auto, // --resample auto
+//!     // --dither tpdf (the default), or DitherMode::None for --dither none
+//!     dither: DitherMode::Tpdf,
+//!     // --bitrate 128: CBR total bit/s, overrides vbr_mode
+//!     target_bitrate_bps: Some(128_000),
+//!     ..ConvertOptions::default()
+//! };
+//!
+//! let (summary, diagnostics, _cover_art) = convert_file_with_options(
+//!     Path::new("input.wav"),
+//!     Path::new("output.m4a"),
+//!     &options,
+//! )
+//! .unwrap();
+//! assert!(summary.output_bytes > 0);
+//! for warning in &diagnostics.warnings {
+//!     eprintln!("warning: {warning}");
+//! }
+//! ```
 
 #![warn(missing_docs)]
 
