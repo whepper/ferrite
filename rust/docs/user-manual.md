@@ -73,16 +73,16 @@ The manual uses `aac-convert` below to refer to that executable. Either run it b
 
 ## 2. What files can be converted?
 
-The input must be a native FLAC file or a directory containing FLAC files.
+The input must be a FLAC, WAV, AIFF, or ALAC-in-M4A file, or a directory containing such files.
 
 | Property | Supported input |
 |---|---|
-| Container | FLAC |
-| Sample rate | 44,100 Hz or 48,000 Hz |
+| Container | FLAC, WAV, AIFF, or ALAC in M4A (a non-ALAC MP4 audio track is not accepted) |
+| Sample rate | 44,100 Hz or 48,000 Hz by default; other rates only with `--resample auto|44100|48000` |
 | Channels | Mono or stereo |
 | Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
-Other sample rates, channel counts and bit depths are rejected. Ferrite does not resample, downmix or change channel layouts.
+Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. Sample rates other than 44.1/48 kHz are rejected with the default `--resample off`; `--resample auto`, `--resample 44100`, or `--resample 48000` converts Hi-Res input to the encoder's 44.1/48 kHz envelope instead (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
 
 ### Important: 24-bit and 32-bit input
 
@@ -611,7 +611,7 @@ A fatal setup error occurs before file conversion begins. A per-file failure in 
 
 ### “Unsupported sample rate” or “unsupported channel count”
 
-The converter accepts only 44.1 or 48 kHz, mono or stereo FLAC. It does not resample or downmix. Convert the source to a supported format with a separate audio tool before running Ferrite.
+By default the converter accepts only 44.1 or 48 kHz, mono or stereo input (FLAC, WAV, AIFF, or ALAC-in-M4A), and it never downmixes. For Hi-Res input, pass `--resample auto`, `--resample 44100`, or `--resample 48000` to convert it to 44.1/48 kHz instead of converting the source with a separate audio tool. Channel counts other than mono/stereo remain unsupported either way.
 
 ### “24-bit → 16-bit (TPDF dither)…”
 
@@ -651,10 +651,10 @@ Ferrite 0.9.0 is deliberately focused:
 
 - AAC-LC VBR-1 through VBR-6 (default VBR-6); no other object types or modes.
   See [VBR profiles](vbr-profiles.md).
-- FLAC input only; M4A or ADTS output only.
-- 44.1/48 kHz, mono/stereo.
-- 16-bit encoder input; 24-bit and 32-bit input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
-- No resampling or downmixing.
+- FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
+- 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
+- 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
+- No downmixing or channel-layout change. The encoder library does not resample; the converter's opt-in `--resample` (default `off`) is the only sample-rate conversion.
 - Single-atom core metadata (repeated text values joined with `; `), one JPEG/PNG cover image per output directory (embedded and/or external); no identifier mapping.
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.
 - Hard-link-capable output filesystem required.
