@@ -12,7 +12,7 @@ use std::path::Path;
 use aac_convert::batch::{
     execute_plan_with_options, execute_plan_with_tags, plan_batch, BatchOptions,
 };
-use aac_convert::{convert_file_with_format_and_tags, OutputFormat};
+use aac_convert::{convert_file_with_options, ConvertOptions, OutputFormat};
 
 mod common;
 use common::{fixture, mp4_ilst_children, parse_mp4, TempDir};
@@ -102,9 +102,17 @@ fn freeform_values(bytes: &[u8]) -> Vec<(String, String)> {
 fn convert_single(name: &str, write_tags: bool) -> (Vec<u8>, aac_convert::TagDiagnostics) {
     let directory = TempDir::new("loud-single");
     let output = directory.join("out.m4a");
-    let (_, diagnostics) =
-        convert_file_with_format_and_tags(&fixture(name), &output, OutputFormat::M4a, write_tags)
-            .unwrap();
+    let (_, diagnostics) = convert_file_with_options(
+        &fixture(name),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: write_tags,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
     (fs::read(&output).unwrap(), diagnostics)
 }
 
@@ -607,12 +615,16 @@ fn no_tags_adts_and_dry_run_skip_analysis() {
     // warnings at all.
     let directory = TempDir::new("loud-no-tags");
     let output = directory.join("out.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("loud-tone-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        false,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert!(
         diagnostics.warnings.is_empty(),
@@ -631,12 +643,16 @@ fn no_tags_adts_and_dry_run_skip_analysis() {
 
     // ADTS carries no tags regardless of the flag.
     let adts = directory.join("out.aac");
-    convert_file_with_format_and_tags(
+    convert_file_with_options(
         &fixture("loud-tone-48k-16.flac"),
         &adts,
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     let adts_bytes = fs::read(&adts).unwrap();
     assert!(!adts_bytes.windows(4).any(|w| w == b"ilst"));
@@ -662,12 +678,16 @@ fn genuine_decode_failures_keep_their_category() {
     // the conversion still fails with DecodeFailed and publishes nothing.
     let directory = TempDir::new("loud-fail");
     let output = directory.join("out.m4a");
-    let err = convert_file_with_format_and_tags(
+    let err = convert_file_with_options(
         &fixture("truncated-stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap_err();
     assert!(
         matches!(err, aac_convert::ConvertError::DecodeFailed),

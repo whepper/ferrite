@@ -46,19 +46,29 @@ use super::adts::{ADTS_HEADER_BYTES, ADTS_PROFILE_AAC_LC};
 /// One complete ADTS frame as emitted by the encoder.
 #[derive(Debug, Clone)]
 pub struct AdtsFrame {
-    /// 7-byte ADTS header plus raw-data block, byte-exact.
-    pub bytes: Vec<u8>,
-    /// 0-based position of this frame in the stream.
-    pub frame_index: u32,
+    bytes: Vec<u8>,
+    frame_index: u32,
 }
 
 impl AdtsFrame {
+    /// The complete frame bytes: 7-byte ADTS header plus raw-data block,
+    /// byte-exact.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// 0-based position of this frame in the stream.
+    pub fn frame_index(&self) -> u32 {
+        self.frame_index
+    }
+
     /// Borrow the raw AAC access-unit payload, excluding the 7-byte ADTS
     /// header.
     ///
     /// The returned slice starts at the first byte of the `raw_data_block`.
     /// It is a view into [`bytes`](Self::bytes); nothing is copied or
-    /// re-encoded. Because `bytes` is a public field, this accessor re-checks
+    /// re-encoded. Because the frame bytes are exposed to callers, this
+    /// accessor re-checks
     /// the framing invariant before returning: MPEG-4 ADTS, layer 0, no CRC,
     /// AAC-LC profile, a declared frame length equal to the buffer length, and
     /// exactly one raw data block. A mutated or truncated frame is rejected
@@ -75,7 +85,7 @@ impl AdtsFrame {
     /// let frames = encoder.push(&vec![0i16; 2048]).unwrap();
     /// let frame = &frames[0];
     /// let payload = frame.raw_payload().unwrap();
-    /// assert_eq!(payload, &frame.bytes[7..]);
+    /// assert_eq!(payload, &frame.bytes()[7..]);
     /// assert!(!payload.is_empty());
     /// ```
     pub fn raw_payload(&self) -> Result<&[u8], AdtsError> {
@@ -209,13 +219,17 @@ impl AdtsBuffer {
 /// Terminal failure of one encoding step. Every variant poisons the encoder;
 /// no variant permits continuation.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum EncodeError {
     /// Configuration outside the validated matrix (mono/stereo x
     /// 44.1/48 kHz x ADTS). Decided here so `ConfigError` keeps its
     /// truthful meaning for constructor-level validation.
     UnsupportedConfiguration {
+        /// Requested sample rate in Hz.
         sample_rate: u32,
+        /// Requested channel count.
         channels: u32,
+        /// Requested transport.
         transport: super::config::TransportType,
     },
     /// `EncoderConfig` construction failure.
@@ -223,15 +237,23 @@ pub enum EncodeError {
     /// Input length is not a multiple of the channel count. Rejected before
     /// buffering; the encoder is NOT poisoned and the call may be retried
     /// with aligned input. The only recoverable error.
-    UnalignedInput { len: usize, channels: u32 },
+    UnalignedInput {
+        /// Length of the rejected input slice.
+        len: usize,
+        /// Channel count the length was not a multiple of.
+        channels: u32,
+    },
     /// Push or flush after successful completion. No state change.
     AlreadyFinished,
     /// A frame failed to encode. Frames completed earlier in the same call
     /// are discarded (reported via `completed_before`); the encoder is
     /// poisoned and subsequent calls return [`EncodeError::Poisoned`].
     FrameFailed {
+        /// 0-based index of the frame that failed.
         frame_index: u32,
+        /// Frames completed earlier in the same call (discarded).
         completed_before: usize,
+        /// What went wrong in the failed frame.
         kind: EncodeFailure,
     },
     /// Any use after a terminal error. No output.
@@ -244,16 +266,23 @@ pub enum EncodeError {
 /// boundary, so they can never surface as their own types (M6.0 contract
 /// refinement, source-verified).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum EncodeFailure {
     /// Frame skipped with diagnostic notes (frontend mismatch, low-overlap
     /// shape, or an untyped write-path failure without a typed error).
-    SkippedFrame { notes: Vec<String> },
+    SkippedFrame {
+        /// Diagnostic notes recorded for the skipped frame.
+        notes: Vec<String>,
+    },
     /// Crash-marked frame (`crash != -1` in the frame snapshot) that
     /// produced no bytes, or bytes accompanied by diagnostic notes:
     /// nothing is emitted. A crash-recovered frame with bytes and no
     /// notes/errors emits (FDK parity); only the unrecovered or
     /// note-carrying combinations reach this variant.
-    CrashedFrame { notes: Vec<String> },
+    CrashedFrame {
+        /// Diagnostic notes recorded for the crash-marked frame.
+        notes: Vec<String>,
+    },
     /// Rate-control failure (`iterations` exhausted or bit-reservoir short).
     QcFailed(QcError),
     /// Bitstream write failure (element, static agreement, raw block, ADTS).
@@ -360,10 +389,10 @@ enum Lifecycle {
 /// let mut encoder = Encoder::new(cfg).unwrap();
 /// let mut stream = Vec::new();
 /// for frame in encoder.push(&vec![0i16; 48000]).unwrap() {
-///     stream.extend_from_slice(&frame.bytes);
+///     stream.extend_from_slice(frame.bytes());
 /// }
 /// for frame in encoder.flush().unwrap() {
-///     stream.extend_from_slice(&frame.bytes);
+///     stream.extend_from_slice(frame.bytes());
 /// }
 /// assert!(encoder.is_finished());
 /// assert_eq!(&stream[..2], &[0xFF, 0xF1], "ADTS syncword");

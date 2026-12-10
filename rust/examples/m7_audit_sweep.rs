@@ -196,15 +196,15 @@ fn encode_cell(cell: &Cell, pcm: &[i16], out_dir: Option<&Path>, tag: &str) -> S
     let mut frame_index = 0u32;
     for chunk in pcm.chunks(CHUNK * cell.channels as usize) {
         for frame in enc.push(chunk).expect("push") {
-            assert_eq!(frame.frame_index, frame_index, "frame index");
+            assert_eq!(frame.frame_index(), frame_index, "frame index");
             frame_index += 1;
-            bytes.extend_from_slice(&frame.bytes);
+            bytes.extend_from_slice(&frame.bytes());
         }
     }
     for frame in enc.flush().expect("flush") {
-        assert_eq!(frame.frame_index, frame_index, "flush frame index");
+        assert_eq!(frame.frame_index(), frame_index, "flush frame index");
         frame_index += 1;
-        bytes.extend_from_slice(&frame.bytes);
+        bytes.extend_from_slice(&frame.bytes());
     }
     assert!(enc.is_finished());
     // Validate every header; collect stats.

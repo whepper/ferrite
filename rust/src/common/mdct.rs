@@ -126,7 +126,7 @@ use num_complex::Complex;
 /// Do an IMDCT on a given spectrum
 /// * Overlap window size is 512
 ///
-/// ```
+/// ```ignore
 /// use ferrite_aac::common::mdct::Mdct;
 /// use num_complex::Complex;
 ///

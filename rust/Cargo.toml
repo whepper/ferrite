@@ -2,7 +2,9 @@
 name = "ferrite-aac"
 version = "0.9.0"
 edition = "2021"
-# MSRV
+# MSRV policy: `rust-version` tracks the current stable toolchain and is
+# the exact version CI tests; it may rise on minor releases and is not a
+# long-term minimum-version guarantee.
 rust-version = "1.99.1"
 license = "FDK-AAC"
 license-file = "LICENSE-FDK-AAC"
@@ -12,6 +14,9 @@ repository = "https://github.com/whepper/ferrite"
 documentation = "https://docs.rs/ferrite-aac"
 keywords = ["aac", "audio", "codec", "encoder", "fdk"]
 categories = ["multimedia::audio", "multimedia::encoding"]
+
+[package.metadata.docs.rs]
+toolchain = "stable"
 
 # Published-crate contents: the production library plus the materials needed
 # to build, use, and understand it. Development-only material (test corpus,

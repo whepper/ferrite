@@ -314,8 +314,11 @@ pub enum BitResMode {
 /// QC failure modes. `QuantError` ports `AAC_ENC_QUANT_ERROR`;
 /// `BitresTooLow` ports `AAC_ENC_BITRES_TOO_LOW`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum QcError {
+    /// Quantization/rate control could not satisfy the frame constraints.
     QuantError,
+    /// The bit reservoir is too small for the frame.
     BitresTooLow,
 }
 
@@ -2950,7 +2953,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
                 .expect("s6 frame converges");
@@ -2989,7 +2992,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             let out_fresh =
                 qc_main_frame(&mut qc_fresh, &mut dist_fresh, &fresh_input, MAX_ITERATIONS)
@@ -2999,7 +3002,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             let out_seeded = qc_main_frame(
                 &mut qc_seeded,
@@ -3222,7 +3225,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             qc_main_frame(&mut qc_fresh, &mut dist_fresh, &input, MAX_ITERATIONS)
         };
@@ -3242,7 +3245,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             qc_main_frame(&mut qc_seeded, &mut dist_seeded, &input, MAX_ITERATIONS)
         };
@@ -3288,7 +3291,7 @@ pub(crate) mod tests {
                 bit_res_tot: init.max,
                 bit_res_tot_max: init.max,
                 bc_scratch: Default::default(),
-            ..Default::default()
+                ..Default::default()
             };
             let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
                 .expect("chain frame converges");
@@ -3374,7 +3377,7 @@ pub(crate) mod tests {
             bit_res_tot: 2000,
             bit_res_tot_max: 2000,
             bc_scratch: Default::default(),
-        ..Default::default()
+            ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("tiny-budget frame converges");
@@ -3456,7 +3459,7 @@ pub(crate) mod tests {
             bit_res_tot: 1200,
             bit_res_tot_max: 1200,
             bc_scratch: Default::default(),
-        ..Default::default()
+            ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("starvation frame converges via crash");
@@ -3605,7 +3608,7 @@ pub(crate) mod tests {
             bit_res_tot: 400,
             bit_res_tot_max: 400,
             bc_scratch: Default::default(),
-        ..Default::default()
+            ..Default::default()
         };
         let out = qc_main_frame(&mut qc, &mut dist, &input, MAX_ITERATIONS)
             .expect("starvation frame converges via crash");
@@ -3899,7 +3902,7 @@ pub(crate) mod tests {
             bit_res_tot: bit_res,
             bit_res_tot_max: bit_res_max,
             bc_scratch: Default::default(),
-        ..Default::default()
+            ..Default::default()
         };
         probe::set_enabled(true);
         probe::clear();
@@ -4595,7 +4598,7 @@ pub(crate) mod tests {
                     bit_res_tot: init.max,
                     bit_res_tot_max: init.max,
                     bc_scratch: Default::default(),
-                ..Default::default()
+                    ..Default::default()
                 };
                 probe::set_enabled(enabled);
                 probe::clear();

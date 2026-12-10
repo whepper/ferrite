@@ -208,24 +208,45 @@ const BOOK_LAV: [i32; 11] = [0, 1, 1, 2, 2, 4, 4, 7, 7, 12, 12];
 /// or has no bounds check at all (bit buffer); every one of those is an
 /// explicit error here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BitEncError {
     /// `codeBook` has no spectral coding (leaf: anything outside 0..11,
     /// including PNS/IS which carry no spectral lines; traversal: anything
     /// outside 0..11/13/14/15).
     UnsupportedCodebook(i32),
     /// Spectral value past the book LAV (C would OOB-read the tables).
-    ValueOutOfRange { book: i32, value: i32 },
+    ValueOutOfRange {
+        /// Code book the value was coded with.
+        book: i32,
+        /// Spectral value that exceeded the book's LAV.
+        value: i32,
+    },
     /// `|delta| > 60` (C returns 1 / would OOB-read `huff_ltabscf`).
     ScalefactorDeltaOutOfRange(i32),
     /// Width is not a multiple of the book stride (4 for books 1..10, 2
     /// for book 11; C reads into the neighbouring band).
-    InvalidWidth { book: i32, width: usize },
+    InvalidWidth {
+        /// Code book the width was checked against.
+        book: i32,
+        /// Width that is not a multiple of the book stride.
+        width: usize,
+    },
     /// `write_bits` length above 32 (C `BitMask` has no such entry).
     InvalidLength(u8),
     /// Value does not fit in the written width (C silently masks).
-    ValueTooLarge { value: u32, bits: u8 },
+    ValueTooLarge {
+        /// Value that did not fit in the written width.
+        value: u32,
+        /// Written width in bits.
+        bits: u8,
+    },
     /// Writer capacity exceeded (C has no bounds check).
-    BufferOverflow { need_bits: usize, free_bits: usize },
+    BufferOverflow {
+        /// Bits the write needed.
+        need_bits: usize,
+        /// Bits remaining in the writer.
+        free_bits: usize,
+    },
     /// Section book does not fit the 4-bit field.
     SectionBookOutOfRange(i32),
     /// Negative section SFB count (C would emit a masked escape word).

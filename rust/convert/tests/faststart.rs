@@ -5,16 +5,14 @@
 //! access container metadata without downloading the entire file. Covers
 //! plain output, embedded artwork, large artwork (1 MiB sibling `cover.jpg`
 //! exercising the relocation path with a sizable `moov`), tagged output, and
-//! the experimental edit-list path. ADTS output must remain unchanged.
+//! ADTS output must remain unchanged.
 
 mod common;
 
 use std::fs;
 
 use aac_convert::{
-    convert_file, convert_file_m4a_experiment, convert_file_with_format,
-    convert_file_with_format_and_tags, convert_file_with_format_tags_and_cover_art, CoverArtMode,
-    GaplessExperiment, OutputFormat,
+    convert_file, convert_file_with_options, ConvertOptions, CoverArtMode, OutputFormat,
 };
 use common::{
     fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_ilst_cover, mp4_itunsmpb, mp4_mdhd,
@@ -59,9 +57,16 @@ fn assert_faststart(bytes: &[u8]) -> common::Mp4BoxInfo {
 fn plain_m4a_is_faststart_with_valid_structure() {
     let directory = TempDir::new("faststart-plain");
     let output = directory.join("plain.m4a");
-    let summary =
-        convert_file_with_format(&fixture("stereo-48k-16.flac"), &output, OutputFormat::M4a)
-            .unwrap();
+    let summary = convert_file_with_options(
+        &fixture("stereo-48k-16.flac"),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
     assert_eq!(summary.encoded_frames, 14);
 
     let bytes = fs::read(&output).unwrap();
@@ -104,11 +109,15 @@ fn mdat_payload_matches_adts_access_units() {
     let adts_output = directory.join("reference.aac");
     let m4a_output = directory.join("output.m4a");
     convert_file(&fixture("stereo-48k-16.flac"), &adts_output).unwrap();
-    convert_file_with_format(
+    convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &m4a_output,
-        OutputFormat::M4a,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            ..Default::default()
+        },
     )
+    .map(|(summary, _, _)| summary)
     .unwrap();
 
     let adts_bytes = fs::read(&adts_output).unwrap();
@@ -131,12 +140,16 @@ fn mdat_payload_matches_adts_access_units() {
 fn embedded_artwork_m4a_is_faststart() {
     let directory = TempDir::new("faststart-cover");
     let output = directory.join("cover.m4a");
-    let (summary, _) = convert_file_with_format_and_tags(
+    let (summary, _) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
 
@@ -168,12 +181,15 @@ fn large_sibling_artwork_m4a_is_faststart() {
     fs::write(input_dir.join("cover.jpg"), &cover).unwrap();
     let output = workspace.join("out.m4a");
 
-    let (summary, _, _) = convert_file_with_format_tags_and_cover_art(
+    let (summary, _, _) = convert_file_with_options(
         &input,
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::Embedded,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::Embedded,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
@@ -207,38 +223,22 @@ fn large_sibling_artwork_m4a_is_faststart() {
 fn tagged_m4a_is_faststart() {
     let directory = TempDir::new("faststart-tagged");
     let output = directory.join("tagged.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-core-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 10);
 
     let bytes = fs::read(&output).unwrap();
     let root = assert_faststart(&bytes);
     assert!(!mp4_itunsmpb(&bytes, &root).is_empty());
-    assert!(temp_output_files(directory.path()).is_empty());
-}
-
-#[test]
-fn experiment_edit_list_m4a_is_faststart() {
-    let directory = TempDir::new("faststart-experiment");
-    let output = directory.join("experiment.m4a");
-    convert_file_m4a_experiment(
-        &fixture("stereo-48k-16.flac"),
-        &output,
-        GaplessExperiment { edit_list: true },
-    )
-    .unwrap();
-
-    let bytes = fs::read(&output).unwrap();
-    let root = assert_faststart(&bytes);
-    assert!(
-        root.require("trak").find("edts").is_some(),
-        "experimental edit list must survive relocation"
-    );
     assert!(temp_output_files(directory.path()).is_empty());
 }
 

@@ -70,18 +70,18 @@ mod m6_tests {
                 .push(&interleaved)
                 .unwrap_or_else(|e| panic!("{stem}: API push failed: {e}"))
             {
-                assert_eq!(f.frame_index, idx, "{stem}: frame order");
+                assert_eq!(f.frame_index(), idx, "{stem}: frame order");
                 idx += 1;
-                api_bytes.extend_from_slice(&f.bytes);
+                api_bytes.extend_from_slice(&f.bytes());
             }
             assert!(!enc.is_finished(), "{stem}: push must not finish");
             for f in enc
                 .flush()
                 .unwrap_or_else(|e| panic!("{stem}: API flush failed: {e}"))
             {
-                assert_eq!(f.frame_index, idx, "{stem}: frame order");
+                assert_eq!(f.frame_index(), idx, "{stem}: frame order");
                 idx += 1;
-                api_bytes.extend_from_slice(&f.bytes);
+                api_bytes.extend_from_slice(&f.bytes());
             }
             assert!(enc.is_finished(), "{stem}: finished after flush");
             assert_eq!(idx as usize, rep.frames, "{stem}: frame count");

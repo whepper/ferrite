@@ -9,9 +9,7 @@
 //!
 //! The stream carries `iTunSMPB` gapless signalling with the Apple-style
 //! `M4A` brand; see the README for the measured timing behavior and the
-//! compatibility evidence. An experimental opt-in ([`M4aWriter::finish`]
-//! `edit_list` switch) can additionally append `edts`/`elst` without touching
-//! the AAC payloads; it makes no gapless playback claim.
+//! compatibility evidence. No edit list is written.
 //!
 //! Fast-start layout (`moov` before `mdat`) is produced by default via a
 //! guaranteed second pass that relocates a finalized non-fast-start file
@@ -124,8 +122,7 @@ impl M4aWriter {
     /// user metadata, and return the final file size.
     ///
     /// The encoded AAC samples are preserved untouched: only the `moov`
-    /// metadata is re-encoded, appending the `iTunSMPB` `udta` item (and an
-    /// `edts`/`elst` entry when the experimental `edit_list` switch is set)
+    /// metadata is re-encoded, appending the `iTunSMPB` `udta` item
     /// and rewriting the `ftyp` brand to the Apple-style `M4A` set CoreAudio
     /// requires. `extra_ilst` holds complete `ilst` child boxes (M4A text
     /// atoms, starting with the caller's encoder identification) appended
@@ -140,7 +137,6 @@ impl M4aWriter {
     pub(crate) fn finish(
         &mut self,
         accounting: &GaplessAccounting,
-        edit_list: bool,
         extra_ilst: &[Vec<u8>],
     ) -> Result<u64, ConvertError> {
         let finalized = self.muxer.finalize().map_err(ConvertError::Muxer)?;
@@ -178,19 +174,6 @@ impl M4aWriter {
         }
 
         let mut moov = finalized.moov_box().clone();
-        if edit_list {
-            let track = moov
-                .trak_boxes
-                .first_mut()
-                .ok_or(ConvertError::GaplessSignalling(
-                    "container has no audio track",
-                ))?;
-            track.edts_box = Some(
-                accounting
-                    .edit_list()
-                    .map_err(|err| ConvertError::GaplessSignalling(err.message()))?,
-            );
-        }
         moov.unknown_boxes.push(
             accounting
                 .udta_box_with_tags(extra_ilst)

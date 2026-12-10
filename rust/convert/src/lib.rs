@@ -35,6 +35,14 @@
 //! renderer-agnostic events in [`progress`]; terminal rendering stays in the
 //! CLI.
 
+//! A note on [`ConvertError`]: its `Muxer` variant exposes the pinned
+//! `shiguredo_mp4` muxer's error type directly, so a muxer dependency
+//! upgrade is a semver-visible change for downstream matches. This is
+//! deliberate: the typed muxer error (and its `source()` chain) is more
+//! useful than an opaque string, and the dependency is pinned.
+
+#![warn(missing_docs)]
+
 mod adts;
 mod artwork;
 mod audio;
@@ -50,7 +58,6 @@ pub mod progress;
 mod resample;
 
 pub use dither::DitherMode;
-pub use meta::{encoder_identification, encoder_identification_labelled, engine_label};
 pub use resample::ResampleMode;
 
 use std::error::Error as StdError;
@@ -71,7 +78,7 @@ use shiguredo_mp4::mux::MuxError;
 /// once) bounded, so conversion memory stays flat. Decoded FLAC packets are
 /// staged separately and are bounded by the decoder's FLAC block size, which
 /// may exceed this value; the whole file is never buffered.
-pub const CHUNK_FRAMES: usize = 8_000;
+pub(crate) const CHUNK_FRAMES: usize = 8_000;
 
 /// Upper bound on the ADTS frames one [`CHUNK_FRAMES`] push can complete:
 /// every `FRAME_LENGTH`-sample frame needs one drain slot, plus the partial
@@ -84,6 +91,7 @@ const CHUNK_ADTS_BYTES: usize = FRAMES_PER_CHUNK * 8191;
 
 /// Output container written by the converter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutputFormat {
     /// ADTS AAC stream (engineering/test output).
     Adts,
@@ -125,6 +133,7 @@ impl fmt::Display for OutputFormat {
 /// behavior. Extraction is available only for M4A output with user metadata
 /// enabled; ADTS and `--no-tags` conversions never process artwork.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CoverArtMode {
     /// Embed selected artwork in the M4A `covr` atom (default).
     #[default]
@@ -255,6 +264,7 @@ impl std::str::FromStr for CoverArtMode {
 
 /// What happened while publishing one external cover-art file.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CoverArtAction {
     /// The image was published atomically under a new name.
     Written,
@@ -272,6 +282,7 @@ pub enum CoverArtAction {
 
 /// One external cover-art outcome for an output directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CoverArtReport {
     /// Target directory (relative to the output root in batch mode, or the
     /// resolved output parent for a single-file conversion).
@@ -300,6 +311,7 @@ pub(crate) struct ResolvedCover {
 
 /// Properties of the supported input (FLAC, WAV, or AIFF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AudioProperties {
     /// Sample rate in Hz.
     pub sample_rate: u32,
@@ -311,6 +323,7 @@ pub struct AudioProperties {
 
 /// Result of a successful single-file conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ConversionSummary {
     /// Input properties used for encoding.
     pub properties: AudioProperties,
@@ -330,6 +343,7 @@ pub struct ConversionSummary {
 /// mapped atoms; `--no-tags` additionally suppresses warnings while unmapped
 /// keys are still counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TagDiagnostics {
     /// Number of M4A metadata atoms written (`0`–`10`).
     pub mapped: usize,
@@ -350,6 +364,11 @@ pub struct TagDiagnostics {
 /// policy. [`Default`] is the historical behavior in every field — including
 /// [`ResampleMode::Off`] for `resample` — so a default-constructed value
 /// reproduces the pre-resampling output exactly.
+///
+/// Construction policy (1.x): the fields are the supported construction
+/// surface. Construct with a struct literal ending in
+/// `..Default::default()` (or mutate a `Default` value); no field will be
+/// added in a minor release.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConvertOptions {
     /// Output container written.
@@ -389,16 +408,12 @@ impl Default for ConvertOptions {
 
 /// Failure of a single-file conversion.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ConvertError {
     /// The input could not be opened or inspected.
     InputOpen(PathBuf, io::Error),
     /// The input exists but is not a regular file.
     InputNotFile(PathBuf),
-    /// The input was not recognized as a readable FLAC stream.
-    ///
-    /// Retained for compatibility with existing downstream matches; new
-    /// probe/decoder failures are reported as [`UnsupportedInput`](Self::UnsupportedInput).
-    InputNotFlac(PathBuf),
     /// The input was not recognized as a readable FLAC, WAV, AIFF, or
     /// ALAC-in-M4A stream (including a non-ALAC MP4 audio track).
     UnsupportedInput(PathBuf),
@@ -446,6 +461,10 @@ pub enum ConvertError {
     /// The AAC decoder configuration could not be derived.
     AudioSpecificConfig(AdtsError),
     /// The MP4 muxer rejected a sample or could not finalize the container.
+    ///
+    /// This exposes the pinned muxer's error type
+    /// (`shiguredo_mp4::mux::MuxError`) directly and keeps it in the
+    /// `source()` chain; a muxer upgrade is therefore semver-visible.
     Muxer(MuxError),
     /// M4A user metadata could not be read or serialized.
     ///
@@ -469,9 +488,6 @@ impl fmt::Display for ConvertError {
             }
             Self::InputNotFile(path) => {
                 write!(f, "input is not a regular file: {}", path.display())
-            }
-            Self::InputNotFlac(path) => {
-                write!(f, "input is not a supported FLAC file: {}", path.display())
             }
             Self::UnsupportedInput(path) => {
                 write!(
@@ -608,12 +624,14 @@ impl AudioProperties {
 /// Convert one FLAC, WAV, AIFF, or ALAC file to one ADTS file.
 ///
 /// This keeps the original M7.3 behavior. Use
-/// [`convert_file_with_format`] to select M4A.
+/// [`convert_file_with_options`] to select M4A or any other option; its
+/// [`Default`] value for every field reproduces this function's conversion
+/// apart from the output format.
 ///
 /// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
-/// are not returned by this function; use
-/// [`convert_file_with_format_and_tags`] to inspect them. Only the precision
-/// notice can arise here, as ADTS output never carries tags or cover art.
+/// are not returned by this function; use [`convert_file_with_options`] to
+/// inspect them. Only the precision notice can arise here, as ADTS output
+/// never carries tags or cover art.
 ///
 /// The destination is written through a temporary file in its parent
 /// directory and published by an atomic hard link only after decoding, encoder
@@ -622,61 +640,15 @@ impl AudioProperties {
 /// replaced. Filesystems that do not support hard links fail the conversion;
 /// there is no check-then-rename fallback.
 pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, ConvertError> {
-    convert_file_with_format(input, output, OutputFormat::Adts)
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A, writing user metadata by default.
-///
-/// M4A writes an audio-only ISO BMFF file with one AAC-LC `mp4a` track. The
-/// encoder still runs in its existing ADTS mode; each frame's validated raw
-/// access-unit payload and the configuration's AudioSpecificConfig are passed
-/// to the muxer. M4A output carries `iTunSMPB` gapless signalling (encoder
-/// delay, tail padding, source-frame count) with the Apple-style `M4A` brand,
-/// so decoders that honor it present exactly the source audio; no edit list
-/// is written and the `mdhd`/`tkhd`/`mvhd` durations keep the full
-/// encoded-stream timeline (see the crate README for the evidence and the
-/// duration-display consequence). M4A additionally carries the G0-approved
-/// core Vorbis-comment text tags and the `©too` encoder identification
-/// (`Ferrite <version>`); ADTS carries no tags.
-///
-/// Output publication is identical for both formats: a same-directory
-/// temporary file is flushed, synced, and hard-linked to the destination,
-/// which fails atomically if the destination already exists.
-///
-/// Use [`convert_file_with_format_and_tags`] to omit user metadata or to
-/// inspect per-file tag diagnostics.
-///
-/// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
-/// are not returned by this function; use
-/// [`convert_file_with_format_and_tags`] to inspect them.
-pub fn convert_file_with_format(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-) -> Result<ConversionSummary, ConvertError> {
-    convert_file_with_format_vbr(input, output, format, VbrMode::Vbr6)
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A with an explicit VBR profile.
-///
-/// Behaves like [`convert_file_with_format`], except `vbr_mode` selects
-/// VBR-1 through VBR-6 (default [`VbrMode::Vbr6`] in the wrapper above).
-pub fn convert_file_with_format_vbr(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    vbr_mode: VbrMode,
-) -> Result<ConversionSummary, ConvertError> {
     convert_inner(
         input,
         output,
-        format,
-        None,
+        OutputFormat::Adts,
         true,
         true,
         None,
         None,
-        vbr_mode,
+        VbrMode::Vbr6,
         PsyEngineKind::default(),
         PerceptualOptions::default(),
         DitherMode::default(),
@@ -685,233 +657,8 @@ pub fn convert_file_with_format_vbr(
     .map(|(summary, _, _)| summary)
 }
 
-/// Convert one FLAC, WAV, AIFF, or ALAC file to ADTS or M4A with explicit metadata control.
-///
-/// Behaves like [`convert_file_with_format`], except `write_tags` selects
-/// whether M4A output carries user metadata atoms (`true`) or gapless
-/// signalling plus the `©too` encoder identification only (`false`, the
-/// `--no-tags` CLI behavior). The flag is a no-op for ADTS output, which
-/// never carries metadata. The returned [`TagDiagnostics`] report mapped
-/// atoms, unmapped keys, and warnings for the converted file; warnings never
-/// change the success outcome.
-///
-/// Single-file M4A conversions with tags run the loudness pre-pass for the
-/// degenerate one-member album before converting (no second publication).
-///
-/// This function performs embedded-only artwork selection. It does not look
-/// for conventional album image files beside the input; use
-/// [`convert_file_with_format_tags_and_cover_art`] for external album
-/// artwork discovery and reuse.
-pub fn convert_file_with_format_and_tags(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
-    convert_file_with_format_and_tags_vbr(input, output, format, write_tags, VbrMode::Vbr6)
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit metadata control and VBR profile.
-///
-/// Behaves like [`convert_file_with_format_and_tags`], except `vbr_mode`
-/// selects VBR-1 through VBR-6.
-///
-/// This function performs embedded-only artwork selection, like
-/// [`convert_file_with_format_and_tags`]; use
-/// [`convert_file_with_format_tags_and_cover_art`] for external album
-/// artwork discovery.
-pub fn convert_file_with_format_and_tags_vbr(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    vbr_mode: VbrMode,
-) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
-    let loudness = if matches!(format, OutputFormat::M4a) && write_tags {
-        Some(loudness::analyze_single(input, ResampleMode::Off))
-    } else {
-        None
-    };
-    convert_inner(
-        input,
-        output,
-        format,
-        None,
-        write_tags,
-        true,
-        None,
-        loudness.as_ref(),
-        vbr_mode,
-        PsyEngineKind::default(),
-        PerceptualOptions::default(),
-        DitherMode::default(),
-        ResampleMode::Off,
-    )
-    .map(|(summary, _, diagnostics)| (summary, diagnostics))
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit user-metadata and cover-art control.
-///
-/// Behaves like [`convert_file_with_format_and_tags`], except
-/// [`CoverArtMode`] selects whether selected artwork is embedded, written
-/// externally as `cover.jpg`/`cover.png`, or both. External publication uses
-/// the same atomic no-overwrite path as audio output; an existing cover file
-/// is left untouched. Artwork publication problems are returned as reports
-/// and never turn a successful audio conversion into an error.
-///
-/// Cover-art modes apply only to M4A output with tags enabled. ADTS output and
-/// `write_tags == false` (`--no-tags`) never embed or extract artwork.
-pub fn convert_file_with_format_tags_and_cover_art(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    cover_art: CoverArtMode,
-) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    convert_file_with_format_tags_and_cover_art_vbr(
-        input,
-        output,
-        format,
-        write_tags,
-        cover_art,
-        VbrMode::Vbr6,
-    )
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control and VBR profile.
-///
-/// Behaves like [`convert_file_with_format_tags_and_cover_art`], except
-/// `vbr_mode` selects VBR-1 through VBR-6. The psychoacoustic engine is
-/// [`PsyEngineKind::default`] (the FPE production default since the OD-12
-/// promotion); use
-/// [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`] to select
-/// the lane explicitly.
-pub fn convert_file_with_format_tags_and_cover_art_vbr(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    cover_art: CoverArtMode,
-    vbr_mode: VbrMode,
-) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    convert_file_with_format_tags_and_cover_art_vbr_and_engine(
-        input,
-        output,
-        format,
-        write_tags,
-        cover_art,
-        vbr_mode,
-        PsyEngineKind::default(),
-    )
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile, and
-/// psychoacoustic engine.
-///
-/// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr`], except
-/// `engine` selects the encoder lane explicitly: [`PsyEngineKind::Fpe`] (the
-/// production default) or [`PsyEngineKind::Q31`] (the numerical reference).
-/// The selected lane is recorded in the M4A `©too` encoder identification atom
-/// as `<crate version> (<engine>)` and reported by the CLI summary; ADTS has no
-/// metadata container, so ADTS output carries the identity only in the tool's
-/// own output.
-pub fn convert_file_with_format_tags_and_cover_art_vbr_and_engine(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    cover_art: CoverArtMode,
-    vbr_mode: VbrMode,
-    engine: PsyEngineKind,
-) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
-        input,
-        output,
-        format,
-        write_tags,
-        cover_art,
-        vbr_mode,
-        engine,
-        PerceptualOptions::default(),
-    )
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile,
-/// psychoacoustic engine, and FPE perceptual options.
-///
-/// Behaves like [`convert_file_with_format_tags_and_cover_art_vbr_and_engine`],
-/// except `perceptual` selects the Phase 3 models explicitly (ADR-0006). Both
-/// are FPE-only and part of the library default since OD-38:
-/// [`PerceptualOptions::default`] therefore reproduces the perceptual default of
-/// the call above, and the opt-out instance reproduces the pre-OD-38 FPE output
-/// exactly. The active models are appended to the `©too` encoder identification
-/// (`Ferrite <version> (<engine>+tonality=<s>+ath@<L>)`) so A/B material is
-/// self-describing.
-#[allow(clippy::too_many_arguments)]
-pub fn convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    cover_art: CoverArtMode,
-    vbr_mode: VbrMode,
-    engine: PsyEngineKind,
-    perceptual: PerceptualOptions,
-) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
-        input,
-        output,
-        format,
-        write_tags,
-        cover_art,
-        vbr_mode,
-        engine,
-        perceptual,
-        DitherMode::default(),
-    )
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file with explicit cover-art control, VBR profile,
-/// psychoacoustic engine, FPE perceptual options, and 16-bit reduction policy.
-///
-/// Behaves like [`convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual`],
-/// except `dither` selects how sources wider than 16 bits (24-bit integer,
-/// 32-bit integer, 32-bit float) are reduced to the encoder's `i16` interface:
-/// [`DitherMode::Tpdf`] (the default, deterministic per track) or
-/// [`DitherMode::None`] (the pre-dither truncation, kept for debugging and
-/// legacy parity). 16-bit input is never dithered, so it stays byte-identical
-/// under either mode.
-#[allow(clippy::too_many_arguments)]
-pub fn convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither(
-    input: &Path,
-    output: &Path,
-    format: OutputFormat,
-    write_tags: bool,
-    cover_art: CoverArtMode,
-    vbr_mode: VbrMode,
-    engine: PsyEngineKind,
-    perceptual: PerceptualOptions,
-    dither: DitherMode,
-) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    convert_file_with_artwork(
-        input,
-        output,
-        format,
-        write_tags,
-        cover_art,
-        vbr_mode,
-        engine,
-        perceptual,
-        dither,
-        ResampleMode::Off,
-    )
-}
-
-/// Shared implementation of the cover-art-aware entry points.
-///
-/// `resample` is the only field the public wrappers above pin to
-/// [`ResampleMode::Off`]; [`convert_file_with_options`] passes the caller's
-/// policy through unchanged.
+/// Shared implementation of the cover-art-aware entry points behind
+/// [`convert_file_with_options`].
 #[allow(clippy::too_many_arguments)]
 fn convert_file_with_artwork(
     input: &Path,
@@ -1014,7 +761,6 @@ fn convert_file_with_artwork(
         input,
         output,
         format,
-        None,
         write_tags,
         embed,
         conversion_cover,
@@ -1037,9 +783,9 @@ fn convert_file_with_artwork(
 /// Convert one FLAC, WAV, AIFF, or ALAC file with the full option bundle,
 /// including optional Hi-Res resampling.
 ///
-/// Behaves like
-/// [`convert_file_with_format_tags_cover_art_vbr_engine_perceptual_and_dither`],
-/// except [`ConvertOptions::resample`] additionally allows Hi-Res input to be
+/// This is the full single-file entry point: every option the converter
+/// supports is a [`ConvertOptions`] field. [`ConvertOptions::resample`]
+/// additionally allows Hi-Res input to be
 /// converted: [`ResampleMode::Auto`] keeps 44.1/48 kHz untouched and maps
 /// 88.2/176.4 kHz to 44.1 kHz and every other rate to 48 kHz, and
 /// [`ResampleMode::Fixed`] converts anything not already at the chosen rate.
@@ -1072,7 +818,8 @@ pub fn convert_file_with_options(
 /// Convert one FLAC, WAV, AIFF, or ALAC file with explicit metadata control plus precomputed
 /// loudness atoms (batch loudness pre-pass).
 ///
-/// Behaves like [`convert_file_with_format_and_tags`], except the loudness
+/// Batch-internal variant of the single-file conversion: like
+/// [`convert_file_with_options`], except the loudness
 /// atoms and warnings are supplied by the caller (album pre-pass) instead of
 /// being analyzed for a degenerate one-member album. `None` writes no
 /// loudness atoms; M4A conversions with tags and `None` behave exactly like
@@ -1102,7 +849,6 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         input,
         output,
         format,
-        None,
         write_tags,
         embed_cover,
         resolved_cover,
@@ -1116,61 +862,11 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     .map(|(summary, _, diagnostics)| (summary, diagnostics))
 }
 
-/// Experimental M4A signalling switch (M7.9 prototype, retained for research).
-///
-/// Default M4A output always carries `iTunSMPB` gapless signalling with the
-/// Apple-style brand; this switch only adds an experimental `edts`/`elst`
-/// entry on top. The edit list makes **no claim of gapless playback**: it is
-/// honored by FFmpeg (except for very short streams, which decode empty) and
-/// ignored by CoreAudio. See the crate README.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GaplessExperiment {
-    /// Write a single `edts`/`elst` entry trimming the encoder delay and the
-    /// tail padding (`media_time = D`, `edit_duration = S`) in addition to
-    /// the default `iTunSMPB` metadata.
-    pub edit_list: bool,
-}
-
-/// Convert one FLAC, WAV, AIFF, or ALAC file to M4A with an experimental edit list on top of the
-/// default `iTunSMPB` signalling.
-///
-/// Behaves like [`convert_file_with_format`] with [`OutputFormat::M4a`],
-/// except the output additionally carries one `edts`/`elst` entry. Extension
-/// dispatch, [`convert_file`], and [`convert_file_with_format`] semantics are
-/// unchanged.
-///
-/// Per-file warnings are not returned by this function; use
-/// [`convert_file_with_format_and_tags`] to inspect them.
-pub fn convert_file_m4a_experiment(
-    input: &Path,
-    output: &Path,
-    experiment: GaplessExperiment,
-) -> Result<ConversionSummary, ConvertError> {
-    let loudness = Some(loudness::analyze_single(input, ResampleMode::Off));
-    convert_inner(
-        input,
-        output,
-        OutputFormat::M4a,
-        Some(experiment),
-        true,
-        true,
-        None,
-        loudness.as_ref(),
-        VbrMode::Vbr6,
-        PsyEngineKind::default(),
-        PerceptualOptions::default(),
-        DitherMode::default(),
-        ResampleMode::Off,
-    )
-    .map(|(summary, _, _)| summary)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn convert_inner(
     input: &Path,
     output: &Path,
     format: OutputFormat,
-    experiment: Option<GaplessExperiment>,
     write_tags: bool,
     embed_cover: bool,
     resolved_cover: Option<ResolvedCover>,
@@ -1222,8 +918,8 @@ fn convert_inner(
     let mut resampled = Vec::new();
     let mut adts_buffer = AdtsBuffer::with_capacity(CHUNK_ADTS_BYTES, FRAMES_PER_CHUNK);
     let mut encoded_frames = 0u64;
-    // Source frames are counted for M4A output (default and experimental
-    // alike) so gapless accounting can be validated before publication. The
+    // Source frames are counted for M4A output so gapless accounting can be
+    // validated before publication. The
     // ADTS path keeps its exact behavior: one predictable branch, no new
     // failure modes when ADTS is requested. With resampling active the count is
     // the resampled count, which is what the container's `iTunSMPB` must
@@ -1297,18 +993,18 @@ fn convert_inner(
         .map_err(ConvertError::Encoder)?;
     sink.write_buffer(&adts_buffer, properties, &mut encoded_frames)?;
 
-    let gapless = match (is_m4a, experiment) {
-        (false, _) => None,
-        (true, experiment) => Some((
-            gapless::GaplessAccounting::compute(
-                source_frames,
-                encoded_frames,
-                FRAME_LENGTH as u64,
-                config.encoder_delay() as u64,
-            )
-            .map_err(|err| ConvertError::GaplessSignalling(err.message()))?,
-            experiment.map_or(false, |experiment| experiment.edit_list),
-        )),
+    let gapless = is_m4a.then(|| {
+        gapless::GaplessAccounting::compute(
+            source_frames,
+            encoded_frames,
+            FRAME_LENGTH as u64,
+            config.encoder_delay() as u64,
+        )
+        .map_err(|err| ConvertError::GaplessSignalling(err.message()))
+    });
+    let gapless = match gapless {
+        Some(result) => Some(result?),
+        None => None,
     };
     // User metadata is read after integrity verification so corrupt or
     // tagless inputs keep today's failure semantics, and tag errors can
@@ -1555,21 +1251,21 @@ impl Sink {
 
     /// Finalize the container and return its final size.
     ///
-    /// `gapless` carries validated accounting plus the experimental edit-list
-    /// switch for M4A output; `None` (ADTS) keeps the historical behavior.
-    /// `tag_ilst` holds complete `ilst` child boxes appended after the
-    /// `iTunSMPB` item; it is empty for ADTS, untagged, and `--no-tags`
-    /// conversions. M4A output without accounting is a broken internal
-    /// invariant and fails closed instead of writing unsignalled output.
+    /// `gapless` carries the validated accounting for M4A output; `None`
+    /// (ADTS) keeps the historical behavior. `tag_ilst` holds complete
+    /// `ilst` child boxes appended after the `iTunSMPB` item; it is empty
+    /// for ADTS, untagged, and `--no-tags` conversions. M4A output without
+    /// accounting is a broken internal invariant and fails closed instead
+    /// of writing unsignalled output.
     fn finish(
         &mut self,
-        gapless: Option<(gapless::GaplessAccounting, bool)>,
+        gapless: Option<gapless::GaplessAccounting>,
         tag_ilst: &[Vec<u8>],
     ) -> Result<u64, ConvertError> {
         match self {
             Self::Adts { written, .. } => Ok(*written),
             Self::M4a(writer) => match gapless {
-                Some((accounting, edit_list)) => writer.finish(&accounting, edit_list, tag_ilst),
+                Some(accounting) => writer.finish(&accounting, tag_ilst),
                 None => Err(ConvertError::GaplessSignalling(
                     "missing gapless accounting for M4A output",
                 )),
@@ -1647,11 +1343,10 @@ mod tests {
         // The suffix is a property of the settings, not of the engine: the CLI
         // refuses the Q31 combination before anything is encoded.
         assert_eq!(
-            encoder_identification_labelled(PsyEngineKind::Q31, ""),
-            encoder_identification(PsyEngineKind::Q31)
-        );
-        assert_eq!(
-            encoder_identification_labelled(PsyEngineKind::Fpe, &none.identification_suffix()),
+            meta::encoder_identification_labelled(
+                PsyEngineKind::Fpe,
+                &none.identification_suffix()
+            ),
             format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
         );
     }
@@ -1705,15 +1400,18 @@ mod tests {
         let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stereo-48k-16.flac");
 
         let run = |output: &Path, perceptual: PerceptualOptions| {
-            convert_file_with_format_tags_cover_art_vbr_engine_and_perceptual(
+            convert_file_with_options(
                 &input,
                 output,
-                OutputFormat::M4a,
-                true,
-                CoverArtMode::Embedded,
-                VbrMode::Vbr6,
-                PsyEngineKind::Q31,
-                perceptual,
+                &ConvertOptions {
+                    format: OutputFormat::M4a,
+                    write_tags: true,
+                    cover_art: CoverArtMode::Embedded,
+                    vbr_mode: VbrMode::Vbr6,
+                    engine: PsyEngineKind::Q31,
+                    perceptual,
+                    ..Default::default()
+                },
             )
         };
 
@@ -1792,14 +1490,14 @@ mod tests {
                     .push(pcm)
                     .unwrap()
                     .iter()
-                    .map(|frame| frame.bytes.clone()),
+                    .map(|frame| frame.bytes().to_vec()),
             );
             frames.extend(
                 encoder
                     .flush()
                     .unwrap()
                     .iter()
-                    .map(|frame| frame.bytes.clone()),
+                    .map(|frame| frame.bytes().to_vec()),
             );
         }
         frames

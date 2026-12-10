@@ -15,8 +15,7 @@ use aac_convert::batch::{
     execute_plan, execute_plan_with_options, plan_batch, BatchFileOutcome, BatchOptions,
 };
 use aac_convert::{
-    convert_file_with_format_and_tags, convert_file_with_format_tags_and_cover_art, CoverArtAction,
-    CoverArtMode, OutputFormat,
+    convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, OutputFormat,
 };
 use common::{
     fixture, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, parse_adts,
@@ -110,12 +109,16 @@ fn jpeg_cover_round_trip() {
 
     let directory = TempDir::new("cover-jpeg");
     let output = directory.join("cover.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
     // `mapped` stays a text-tag count: cover art is excluded by design.
@@ -158,12 +161,16 @@ fn jpeg_cover_round_trip() {
     // AAC payloads identical to the ADTS access units for the same audio.
     let adts_dir = TempDir::new("cover-jpeg-adts");
     let adts_out = adts_dir.join("cover.aac");
-    convert_file_with_format_and_tags(
+    convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &adts_out,
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     let adts = fs::read(&adts_out).unwrap();
     let mut expected_payload = Vec::new();
@@ -186,12 +193,16 @@ fn png_cover_round_trip() {
 
     let directory = TempDir::new("cover-png");
     let output = directory.join("cover.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-png-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 1);
 
@@ -211,12 +222,16 @@ fn unsupported_format_skipped_with_warning() {
 
     let directory = TempDir::new("cover-unsupported");
     let output = directory.join("cover.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-unsupported-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     // Audio converts fine; the GIF is skipped, then reported missing.
     assert_eq!(summary.encoded_frames, 14);
@@ -255,12 +270,16 @@ fn legacy_coverart_comment_falls_back_to_covr() {
 
     let directory = TempDir::new("cover-legacy");
     let output = directory.join("cover.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-legacy-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(diagnostics.mapped, 1);
     assert!(
@@ -287,12 +306,16 @@ fn front_cover_beats_earlier_back_cover() {
 
     let directory = TempDir::new("cover-multi");
     let output = directory.join("cover.m4a");
-    let (_, diagnostics) = convert_file_with_format_and_tags(
+    let (_, diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-multi-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert!(
         !diagnostics
@@ -362,12 +385,16 @@ fn adts_ignores_pictures_entirely() {
     let directory = TempDir::new("cover-adts");
     let tagged = directory.join("tagged.aac");
     let plain = directory.join("plain.aac");
-    let (_, tagged_diagnostics) = convert_file_with_format_and_tags(
+    let (_, tagged_diagnostics) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &tagged,
-        OutputFormat::Adts,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     aac_convert::convert_file(&fixture("stereo-48k-16.flac"), &plain).unwrap();
 
@@ -452,12 +479,16 @@ fn cover_24bit_combined_reports_precision_first() {
 
     let directory = TempDir::new("cover-24bit");
     let output = directory.join("cover.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("cover-jpeg-48k-24.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.properties.bits_per_sample, 24);
     assert_eq!(summary.encoded_frames, 3);
@@ -500,12 +531,16 @@ fn cover_24bit_unsupported_reports_full_warning_order() {
     // warnings (L3: short fixtures are unmeasurable, so loudness warns last).
     let directory = TempDir::new("cover-24bit-order");
     let output = directory.join("cover.m4a");
-    let (summary, diagnostics) = convert_file_with_format_and_tags(
+    let (summary, diagnostics) = convert_file_with_options(
         &fixture("cover-unsupported-48k-24.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.properties.bits_per_sample, 24);
     assert_eq!(summary.encoded_frames, 3);
@@ -537,12 +572,15 @@ fn external_mode_writes_jpeg_without_embedding() {
     let expected = first_cover_bytes("tagged-cover-jpeg-48k-16.flac");
     let directory = TempDir::new("cover-external-jpeg");
     let output = directory.join("out.m4a");
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -588,12 +626,15 @@ fn both_mode_embeds_and_extracts_the_same_jpeg() {
     let expected = first_cover_bytes("tagged-cover-jpeg-48k-16.flac");
     let directory = TempDir::new("cover-both-jpeg");
     let output = directory.join("out.m4a");
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::Both,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::Both,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -612,12 +653,15 @@ fn external_mode_uses_cover_png_for_png_artwork() {
     let expected = first_cover_bytes("tagged-cover-png-48k-16.flac");
     let directory = TempDir::new("cover-external-png");
     let output = directory.join("out.m4a");
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &fixture("tagged-cover-png-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -634,12 +678,15 @@ fn external_mode_uses_cover_png_for_png_artwork() {
 fn external_cover_mode_keeps_text_and_loudness_atoms() {
     let directory = TempDir::new("cover-external-loudness");
     let output = directory.join("out.m4a");
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &fixture("loud-tagged-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -671,12 +718,15 @@ fn external_cover_mode_keeps_text_and_loudness_atoms() {
 fn external_mode_with_no_artwork_writes_nothing_and_is_silent() {
     let directory = TempDir::new("cover-external-absent");
     let output = directory.join("out.m4a");
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &fixture("stereo-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -697,12 +747,15 @@ fn external_mode_with_no_artwork_writes_nothing_and_is_silent() {
 fn external_mode_with_unsupported_artwork_writes_nothing() {
     let directory = TempDir::new("cover-external-unsupported");
     let output = directory.join("out.m4a");
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &fixture("tagged-cover-unsupported-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -728,12 +781,15 @@ fn external_mode_never_overwrites_existing_cover() {
     let directory = TempDir::new("cover-external-existing");
     let output = directory.join("out.m4a");
     fs::write(directory.join("cover.jpg"), b"user-supplied-cover").unwrap();
-    let (_, _, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, _, reports) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
-        CoverArtMode::External,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::External,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -750,12 +806,15 @@ fn external_mode_never_overwrites_existing_cover() {
 fn no_tags_never_extracts_cover_art() {
     let directory = TempDir::new("cover-external-notags");
     let output = directory.join("out.m4a");
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        false,
-        CoverArtMode::Both,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            cover_art: CoverArtMode::Both,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -774,12 +833,15 @@ fn no_tags_never_extracts_cover_art() {
 fn adts_cover_art_mode_is_a_noop() {
     let directory = TempDir::new("cover-external-adts");
     let output = directory.join("out.aac");
-    let (_, diagnostics, reports) = convert_file_with_format_tags_and_cover_art(
+    let (_, diagnostics, reports) = convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::Adts,
-        true,
-        CoverArtMode::Both,
+        &ConvertOptions {
+            format: OutputFormat::Adts,
+            write_tags: true,
+            cover_art: CoverArtMode::Both,
+            ..Default::default()
+        },
     )
     .unwrap();
 
@@ -1312,12 +1374,16 @@ fn ffprobe_sees_cover_as_attached_pic() {
     }
     let directory = TempDir::new("cover-ffprobe");
     let output = directory.join("cover.m4a");
-    convert_file_with_format_and_tags(
+    convert_file_with_options(
         &fixture("tagged-cover-jpeg-48k-16.flac"),
         &output,
-        OutputFormat::M4a,
-        true,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
     )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
 
     // The image surfaces as an attached-picture video stream beside audio.

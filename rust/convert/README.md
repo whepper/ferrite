@@ -769,18 +769,11 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   uses the undithered (truncating) reduction, so loudness atoms do not depend
   on `--dither`.
 
-## Experimental edit list (opt-in research)
+## Edit lists
 
-The library exposes `convert_file_m4a_experiment` with a `GaplessExperiment`
-switch that adds a single `edts`/`elst` entry (`media_time = 1600`,
-`edit_duration = S`, rate 1.0) on top of the default `iTunSMPB` signalling.
-There is no CLI flag: the default CLI and `convert_file`/
-`convert_file_with_format` outputs carry `iTunSMPB` only.
-
-The edit list exists for player research, not production use: FFmpeg honors
-it except for very short streams (N = 2 AAC frames or fewer decode to zero
-samples), and CoreAudio ignores it under every tested brand set. Do not
-enable it by default and do not present it as gapless playback.
+No edit list is written. M4A output carries `iTunSMPB` gapless signalling
+only; the experimental `edts`/`elst` research switch that earlier versions
+exposed in the library was removed in 1.0.
 
 ## Dependencies
 

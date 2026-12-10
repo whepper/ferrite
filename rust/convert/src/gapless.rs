@@ -15,8 +15,8 @@
 //! No gapless playback is claimed. See the crate README for the validation
 //! status of the experimental output.
 
-use shiguredo_mp4::boxes::{EdtsBox, ElstBox, ElstEntry, UnknownBox};
-use shiguredo_mp4::{BoxSize, BoxType, FixedPointNumber};
+use shiguredo_mp4::boxes::UnknownBox;
+use shiguredo_mp4::{BoxSize, BoxType};
 
 /// Validated gapless accounting for one conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,27 +84,6 @@ impl GaplessAccounting {
             frame_length,
             delay,
             padding: total - needed,
-        })
-    }
-
-    /// Single edit-list entry trimming `D` priming samples and `P` tail
-    /// samples: `media_time = D`, `edit_duration = S`, normal rate.
-    ///
-    /// The caller must ensure the movie timescale equals the media timescale
-    /// (true for this application's single-track files); the entry itself
-    /// carries no timescale.
-    pub(crate) fn edit_list(self) -> Result<EdtsBox, AccountingError> {
-        let media_time =
-            i64::try_from(self.delay).map_err(|_| AccountingError::InvalidParameter)?;
-        Ok(EdtsBox {
-            elst_box: Some(ElstBox {
-                entries: vec![ElstEntry {
-                    edit_duration: self.source_frames,
-                    media_time,
-                    media_rate: FixedPointNumber::new(1i16, 0i16),
-                }],
-            }),
-            unknown_boxes: Vec::new(),
         })
     }
 
@@ -433,27 +412,6 @@ mod tests {
         assert!(EXPERIMENTAL_FTYP_BYTES[16..28]
             .windows(4)
             .any(|w| w == b"isom"));
-    }
-
-    #[test]
-    fn edit_list_entry_trims_delay_and_padding() {
-        let accounting = GaplessAccounting::compute(12_000, 14, FRAME_LENGTH, DELAY).unwrap();
-        let edts = accounting.edit_list().unwrap();
-        let bytes = edts.encode_to_vec().unwrap();
-        // edts(36): size + type + elst(28): size + type + v/f + count +
-        // edit_duration(u32) + media_time(i32) + media_rate(u32).
-        assert_eq!(
-            bytes,
-            [
-                0x00, 0x00, 0x00, 0x24, b'e', b'd', b't', b's', // edts, 36
-                0x00, 0x00, 0x00, 0x1C, b'e', b'l', b's', b't', // elst, 28
-                0x00, 0x00, 0x00, 0x00, // version 0, flags 0
-                0x00, 0x00, 0x00, 0x01, // one entry
-                0x00, 0x00, 0x2E, 0xE0, // edit_duration = 12000
-                0x00, 0x00, 0x06, 0x40, // media_time = 1600
-                0x00, 0x01, 0x00, 0x00, // media_rate = 1.0
-            ],
-        );
     }
 
     #[test]

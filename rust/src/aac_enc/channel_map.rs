@@ -106,6 +106,7 @@ amm-info@iis.fraunhofer.de
 /// Channel mode. Discriminants match `CHANNEL_MODE` in `FDK_audio.h`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
+#[non_exhaustive]
 pub enum ChannelMode {
     /// `MODE_INVALID`.
     Invalid = -1,
@@ -138,14 +139,32 @@ pub enum ChannelMode {
 /// Rows mirror `channelModeConfig` (`channel_map.cpp:139-155`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelModeInfo {
+    mode: ChannelMode,
+    channels: u32,
+    effective_channels: u32,
+    elements: u32,
+}
+
+impl ChannelModeInfo {
     /// Channel mode of this row.
-    pub mode: ChannelMode,
+    pub fn mode(self) -> ChannelMode {
+        self.mode
+    }
+
     /// Total input channels (`nChannels`).
-    pub channels: u32,
+    pub fn channels(self) -> u32 {
+        self.channels
+    }
+
     /// Effective channels for bitrate math; LFE excluded (`nChannelsEff`).
-    pub effective_channels: u32,
+    pub fn effective_channels(self) -> u32 {
+        self.effective_channels
+    }
+
     /// Number of single/channel/LFE elements (`nElements`).
-    pub elements: u32,
+    pub fn elements(self) -> u32 {
+        self.elements
+    }
 }
 
 /// Full mode table in `channelModeConfig` order (`channel_map.cpp:139-155`).

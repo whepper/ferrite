@@ -72,6 +72,7 @@ const MAX_FLUSH_CHUNKS: usize = 16;
 ///
 /// `Off` is the default and preserves the pre-resampling envelope exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ResampleMode {
     /// Never resample: any rate other than 44.1/48 kHz is rejected with
     /// [`ConvertError::UnsupportedSampleRate`].

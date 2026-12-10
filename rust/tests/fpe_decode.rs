@@ -44,11 +44,11 @@ fn encode(engine: PsyEngineKind, channels: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for chunk in &pcm {
         for frame in enc.push(chunk).expect("push") {
-            bytes.extend_from_slice(&frame.bytes);
+            bytes.extend_from_slice(&frame.bytes());
         }
     }
     for frame in enc.flush().expect("flush") {
-        bytes.extend_from_slice(&frame.bytes);
+        bytes.extend_from_slice(&frame.bytes());
     }
     bytes
 }

@@ -109,6 +109,11 @@ amm-info@iis.fraunhofer.de
 //! configured bandwidth (20 000 Hz instead of 19 293 Hz). It is the default
 //! when no profile is explicitly selected. VBR-5 remains available unchanged
 //! as the upstream-compatible baseline.
+//!
+//! The 1.x API is VBR-only: there are no CBR or ABR constructors, and the
+//! user bitrate is ignored. If a constant-bitrate mode is ever added, it
+//! will arrive as a new variant of a `#[non_exhaustive]` mode type so that
+//! existing downstream matches keep compiling.
 
 use super::channel_map::ChannelMode;
 use core::fmt;
@@ -117,27 +122,6 @@ use super::adts::{sample_rate_index, AdtsError};
 
 /// Audio object type: AAC-LC only (`aacenc_lib.cpp:557-560`).
 pub const AOT_AAC_LC: u32 = 2;
-/// Bitrate mode identifiers (`aacenc_lib.h`, `aacenc.h:189-197`).
-/// Upstream FDK defines VBR modes 1–5; VBR-6 is a Ferrite extension.
-pub const BITRATE_MODE_VBR_1: u32 = 1;
-pub const BITRATE_MODE_VBR_2: u32 = 2;
-pub const BITRATE_MODE_VBR_3: u32 = 3;
-pub const BITRATE_MODE_VBR_4: u32 = 4;
-/// Bitrate mode: VBR 5 (`aacenc_lib.cpp:561-563` in the stripped tree).
-pub const BITRATE_MODE_VBR_5: u32 = 5;
-/// Bitrate mode: VBR 6 (Ferrite extension, not upstream FDK).
-pub const BITRATE_MODE_VBR_6: u32 = 6;
-/// VBR-5 quality factor, `FL2FXCONST_DBL(0.070f)` (`qc_main.cpp:131-132`,
-/// v3.0.0 `0.070f` row).
-pub const VBR_5_QUAL_FACTOR: f32 = 0.070;
-/// VBR-5 effective bandwidth in Hz, mono and stereo (`bandwidth.cpp:158`,
-/// v3.0.0 row).
-pub const VBR_5_BANDWIDTH_HZ: u32 = 19293;
-/// VBR-5 nominal per-channel bitrate, mono (`aacenc.cpp:205`, v3.0.0 row).
-pub const VBR_5_CHAN_BITRATE_MONO: u32 = 112_000;
-/// VBR-5 nominal per-channel bitrate, stereo and up (`aacenc.cpp:205`,
-/// v3.0.0 row).
-pub const VBR_5_CHAN_BITRATE_STEREO: u32 = 96_000;
 /// VBR-6 configured bandwidth in Hz (Ferrite extension; VBR-5 is 19 293 Hz).
 pub const VBR_6_BANDWIDTH_HZ: u32 = 20_000;
 /// Long frame length for AAC-LC (`aacenc_lib.cpp:608-613`).
@@ -154,6 +138,7 @@ pub const SUPPORTED_SAMPLE_RATES: [u32; 12] = [
 /// Output transport. The stripped encoder supports ADTS and RAW only;
 /// LATM/LOAS/ADIF are rejected (`aacenc_lib.cpp:593-607`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TransportType {
     /// Raw AAC access units (ASC out-of-band).
     Raw,
@@ -164,6 +149,7 @@ pub enum TransportType {
 /// Configuration rejection reasons. Each maps to an `AACENC_INVALID_CONFIG`
 /// return on the corresponding C++ path cited per variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// Not in the `aacenc.cpp:452-468` whitelist.
     UnsupportedSampleRate(u32),
@@ -196,6 +182,7 @@ impl std::error::Error for ConfigError {}
 /// VBR-6 is a Ferrite extension (VBR-5 settings with 20 kHz bandwidth).
 /// Discriminants match the C enum values (`AACENC_BR_MODE_VBR_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum VbrMode {
     /// Upstream FDK VBR-1 (very low bitrate).
     Vbr1 = 1,
@@ -273,7 +260,14 @@ impl core::str::FromStr for VbrMode {
 
 /// Rejection reason for an invalid VBR profile number.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VbrParseError(pub String);
+pub struct VbrParseError(String);
+
+impl VbrParseError {
+    /// The rejected input text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl fmt::Display for VbrParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -285,6 +279,7 @@ impl std::error::Error for VbrParseError {}
 
 /// Profile origin: upstream FDK AAC vs Ferrite extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VbrOrigin {
     /// Parameter row from upstream Fraunhofer FDK AAC v3.0.0.
     UpstreamFdk,
@@ -464,8 +459,8 @@ impl VbrProfile {
 /// [`EncoderConfig::new_with_mode`] start from the default, and
 /// [`EncoderConfig::with_psy_engine`] picks either lane explicitly while
 /// [`crate::aac_enc::encoder::Encoder::new`] preserves the caller's choice.
-#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PsyEngineKind {
     /// Floating-point psychoacoustic engine (FPE) — production default.
     #[default]
@@ -598,14 +593,12 @@ impl EncoderConfig {
     }
 
     /// Builder: return a copy with an explicit psychoacoustic engine
-    /// (additive, mirrors [`EncoderConfig::with_vbr_mode`]; FPE planning
-    /// `docs/fpe/06` §2). The default is **FPE** (production default since
-    /// OD-12); Q31 remains independently selectable as the numerical
-    /// reference.
-    ///
-    /// **Unstable:** test-selectable from M1/M2; documented, stable public
-    /// exposure happens at M8 after Stage-1 validation.
-    #[doc(hidden)]
+    /// (mirrors [`EncoderConfig::with_vbr_mode`]). The default is **FPE**
+    /// (production default since OD-12); Q31 remains independently
+    /// selectable as the validated numerical reference. The selection is
+    /// honoured end to end by
+    /// [`Encoder::new`](crate::aac_enc::encoder::Encoder::new); the
+    /// `aac-convert` CLI exposes the same choice as `--engine fpe|q31`.
     pub fn with_psy_engine(self, psy_engine: PsyEngineKind) -> Self {
         Self { psy_engine, ..self }
     }
@@ -698,10 +691,8 @@ impl EncoderConfig {
     }
 
     /// Selected psychoacoustic engine (default FPE since OD-12; Q31 is the
-    /// selectable numerical reference).
-    ///
-    /// **Unstable:** see [`EncoderConfig::with_psy_engine`].
-    #[doc(hidden)]
+    /// selectable numerical reference). See
+    /// [`EncoderConfig::with_psy_engine`].
     pub fn psy_engine(self) -> PsyEngineKind {
         self.psy_engine
     }
@@ -792,7 +783,7 @@ impl EncoderConfig {
         let mode = self.channel_mode();
         let info = mode.info().expect("channel mode validated at construction");
         let per_channel = self.profile().channel_bitrate(mode.is_mono());
-        per_channel * info.effective_channels
+        per_channel * info.effective_channels()
     }
 
     /// Per-channel nominal bitrate in bit/s (FDK table entry).

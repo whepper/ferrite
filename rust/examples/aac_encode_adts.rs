@@ -53,9 +53,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let frames = (total_frames - position).min(CHUNK_FRAMES);
         let pcm = pcm_chunk(position, frames);
         for frame in encoder.push(&pcm)? {
-            output.write_all(&frame.bytes)?;
+            output.write_all(&frame.bytes())?;
             encoded_frames += 1;
-            encoded_bytes += frame.bytes.len() as u64;
+            encoded_bytes += frame.bytes().len() as u64;
         }
         position += frames;
     }
@@ -63,9 +63,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Flush exactly once. It emits the padded partial frame and the encoder
     // delay, after which the stream is complete and `is_finished()` is true.
     for frame in encoder.flush()? {
-        output.write_all(&frame.bytes)?;
+        output.write_all(&frame.bytes())?;
         encoded_frames += 1;
-        encoded_bytes += frame.bytes.len() as u64;
+        encoded_bytes += frame.bytes().len() as u64;
     }
     output.flush()?;
 

@@ -1,7 +1,7 @@
 //! Directory batch conversion (M8.2), with bounded-concurrency execution.
 //!
 //! This module layers directory semantics on top of the unchanged single-file
-//! pipeline ([`convert_file_with_format`](crate::convert_file_with_format)).
+//! pipeline ([`convert_file_with_options`](crate::convert_file_with_options)).
 //! It performs discovery, deterministic planning, pre-flight validation, and
 //! bounded-concurrency execution with per-file failure isolation.
 //!
@@ -44,7 +44,7 @@
 //!   instead: never converted, never a failure, tallied as `skipped`. The
 //!   conversion pass does not decode a skipped source (though the M4A
 //!   loudness pre-pass and album-artwork discovery may still read it;
-//!   see [`execute_plan_with_options_and_progress`]). Publication-time
+//!   see [`execute_plan_with_options_and_events`]). Publication-time
 //!   collisions (a destination appearing after planning) are still enforced
 //!   by the atomic hard link and surface as a skip under `skip_existing`, as
 //!   a failure otherwise.
@@ -81,9 +81,7 @@
 //!   accepted and documented at the discovery site).
 //! - Traversal itself uses only `std::fs` with an explicit stack (no
 //!   recursion).
-//! - [`execute_plan_with_options_and_progress`] exposes the legacy
-//!   [`BatchEvent`] callback, while
-//!   [`execute_plan_with_options_and_events`] exposes renderer-agnostic
+//! - [`execute_plan_with_options_and_events`] exposes renderer-agnostic
 //!   [`ProgressEvent`] values (plan counts,
 //!   per-album artwork discovery, per-file loudness completion, preparation
 //!   tallies, and encoding outcomes). Events are emitted on the calling
@@ -114,24 +112,24 @@ use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 pub use crate::progress::BatchProgress;
 
 /// Reason recorded for an ignored directory symlink (verbose reporting).
-pub const SYMLINKED_DIR_REASON: &str = "symlinked dir, not followed";
+pub(crate) const SYMLINKED_DIR_REASON: &str = "symlinked dir, not followed";
 
 /// Reason recorded for an entry whose file name is not a supported input
 /// extension (`.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`, `.alac`;
 /// case-insensitive).
-pub const UNSUPPORTED_EXTENSION_REASON: &str = "unsupported extension";
+pub(crate) const UNSUPPORTED_EXTENSION_REASON: &str = "unsupported extension";
 
 /// Reason recorded for a `.m4a`/`.alac` entry whose audio track is not
 /// ALAC (for example an AAC batch output from an earlier run).
-pub const NON_ALAC_MP4_REASON: &str = "non-ALAC MP4, not converted";
+pub(crate) const NON_ALAC_MP4_REASON: &str = "non-ALAC MP4, not converted";
 
 /// Reason recorded for an entry that is not a regular file or a symlink to
 /// one (FIFO, socket, device, ...).
-pub const NON_REGULAR_FILE_REASON: &str = "not a regular file";
+pub(crate) const NON_REGULAR_FILE_REASON: &str = "not a regular file";
 
 /// Reason recorded for an eligible input below the top level when
 /// `--no-recursive` is active.
-pub const NON_RECURSIVE_REASON: &str = "excluded by --no-recursive";
+pub(crate) const NON_RECURSIVE_REASON: &str = "excluded by --no-recursive";
 
 /// Canonical batch output extension for a format.
 ///
@@ -149,11 +147,10 @@ pub fn batch_extension(format: OutputFormat) -> &'static str {
 ///
 /// The category reuses the variant name so user-facing output stays stable
 /// and greppable without exposing unstable internals.
-pub fn category_for(error: &ConvertError) -> &'static str {
+pub(crate) fn category_for(error: &ConvertError) -> &'static str {
     match error {
         ConvertError::InputOpen(..) => "InputOpen",
         ConvertError::InputNotFile(..) => "InputNotFile",
-        ConvertError::InputNotFlac(..) => "InputNotFlac",
         ConvertError::UnsupportedInput(..) => "UnsupportedInput",
         ConvertError::MissingAudioTrack => "MissingAudioTrack",
         ConvertError::MissingAudioProperties => "MissingAudioProperties",
@@ -183,6 +180,7 @@ pub fn category_for(error: &ConvertError) -> &'static str {
 
 /// Fatal batch setup error: nothing was converted.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum BatchError {
     /// The input path does not exist (including a broken input symlink).
     MissingInput(PathBuf),
@@ -269,6 +267,7 @@ impl std::error::Error for BatchError {
 
 /// One planned conversion: absolute input with its mapped destination.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BatchPlanEntry {
     /// Absolute canonical input file.
     pub input: PathBuf,
@@ -282,6 +281,7 @@ pub struct BatchPlanEntry {
 
 /// A skipped tree entry that is tallied, never a failure.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IgnoredEntry {
     /// Path relative to the canonical input root.
     pub relative: PathBuf,
@@ -292,6 +292,7 @@ pub struct IgnoredEntry {
 /// A discovery-time problem reported as a per-file failure without a
 /// conversion attempt (e.g. an unreadable subdirectory).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DiscoveryFailure {
     /// Path relative to the canonical input root.
     pub relative: PathBuf,
@@ -319,6 +320,7 @@ pub struct BatchPlan {
 
 /// Outcome of one work item.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum BatchFileOutcome {
     /// Converted and published.
     Converted {
@@ -339,7 +341,7 @@ pub enum BatchFileOutcome {
     ///
     /// The M4A loudness pre-pass and album-artwork discovery may still
     /// read a skipped source; see
-    /// [`execute_plan_with_options_and_progress`].
+    /// [`execute_plan_with_options_and_events`].
     Skipped,
     /// The file was not converted.
     Failed {
@@ -353,6 +355,7 @@ pub enum BatchFileOutcome {
 
 /// Ordered per-item batch result.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BatchFileResult {
     /// Input path relative to the input root.
     pub relative_input: PathBuf,
@@ -382,6 +385,7 @@ impl BatchFileResult {
 
 /// Final batch tallies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BatchSummary {
     /// Files converted (real run) or plannable (dry run).
     pub converted: u64,
@@ -400,6 +404,7 @@ pub struct BatchSummary {
 
 /// Ordered results plus tallies.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BatchOutcome {
     /// One item per work unit, in deterministic input order.
     pub results: Vec<BatchFileResult>,
@@ -424,6 +429,11 @@ pub fn default_jobs() -> usize {
 ///
 /// `PartialEq` only: [`PerceptualOptions`] carries an `f64` strength, exactly
 /// like `EncoderConfig` since the Phase 3 P3.1 landing.
+///
+/// Construction policy (1.x): the fields are the supported construction
+/// surface. Construct with a struct literal ending in
+/// `..Default::default()` (or mutate a `Default` value); no field will be
+/// added in a minor release.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatchOptions {
     /// Plan only: create nothing, decode nothing, read no metadata.
@@ -473,67 +483,9 @@ impl Default for BatchOptions {
     }
 }
 
-/// Legacy progress event emitted synchronously during batch execution.
-///
-/// This is the historical surface retained for compatibility. New callers that
-/// want preparation detail (per-album artwork discovery, per-file loudness
-/// completion, reused/extracted tallies) should use
-/// [`ProgressEvent`] through
-/// [`execute_plan_with_options_and_events`].
-///
-/// Every work item emits exactly one terminal event (`Converted`, `Skipped`,
-/// `Failed`, or `Planned`). Real conversion attempts also emit `Started`
-/// before their terminal event; an item already known to be skipped under
-/// `skip_existing` emits only `Skipped`. M4A runs with tags emit one optional
-/// `Preparing` event before the first item when the loudness (and artwork)
-/// pre-pass runs. Dry runs never emit `Started` or `Preparing`: nothing is
-/// encoded or analyzed.
-///
-/// Events are emitted on the calling thread, so a single observer sees no
-/// interleaved or reordered writes from workers. With `jobs == 1` events are
-/// in plan order. With `jobs > 1` they arrive in completion order (which may
-/// differ from plan order), while `BatchProgress::index` and `total` always
-/// identify the item by its deterministic plan position. Each item's
-/// `Started` event still precedes its own terminal event. Events never
-/// replace or duplicate conversion logic; they are observations of the same
-/// per-file pipeline.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BatchEvent {
-    /// Optional real-run phase event: the album loudness (and, when external
-    /// artwork is requested, cover-art) pre-pass is about to start. No
-    /// per-file work has begun yet.
-    Preparing {
-        /// Total work items in this execution.
-        total: usize,
-        /// True when the pre-pass also scans artwork for external extraction.
-        cover_art: bool,
-    },
-    /// A real-run item is about to be checked and converted.
-    Started(BatchProgress),
-    /// The file converted and published successfully.
-    Converted {
-        /// Position and paths.
-        item: BatchProgress,
-        /// Metadata diagnostics for the converted file.
-        tags: TagDiagnostics,
-    },
-    /// The destination existed and `skip_existing` skipped the file.
-    Skipped(BatchProgress),
-    /// The file was not converted.
-    Failed {
-        /// Position and paths.
-        item: BatchProgress,
-        /// Stable failure category.
-        category: &'static str,
-        /// User-facing detail for stderr.
-        message: String,
-    },
-    /// Dry run: the destination is free and the file would be converted.
-    Planned(BatchProgress),
-}
-
 /// Outcome of one batch execution, including external cover-art reports.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BatchExecution {
     /// Per-file results and tallies.
     pub outcome: BatchOutcome,
@@ -616,8 +568,8 @@ pub fn plan_batch(
 ///
 /// - Real runs create the output root (fatal [`BatchError`] on failure),
 ///   then prepare and convert entries through
-///   [`convert_file_with_format_and_tags`](crate::convert_file_with_format_and_tags)
-///   with user metadata writing enabled and at most [`default_jobs`] workers.
+///   the single-file pipeline with user metadata writing enabled and at most
+///   [`default_jobs`] workers.
 /// - Dry runs create nothing and decode nothing (and never read tags); they
 ///   report `Planned` for free destinations and `Failed` (`OutputExists`)
 ///   for taken ones. Dry runs do not start worker threads.
@@ -637,8 +589,9 @@ pub fn plan_batch(
 ///
 /// This wrapper writes user metadata for M4A output. Use
 /// [`execute_plan_with_tags`] to omit user metadata atoms (`--no-tags`), and
-/// [`execute_plan_with_options_and_progress`] for external cover-art control,
-/// an explicit worker limit, or progress events.
+/// [`execute_plan_with_options`] for external cover-art control and an
+/// explicit worker limit, or [`execute_plan_with_options_and_events`] for
+/// progress events.
 pub fn execute_plan(
     plan: &BatchPlan,
     format: OutputFormat,
@@ -699,63 +652,14 @@ pub fn execute_plan_with_options(
     format: OutputFormat,
     options: &BatchOptions,
 ) -> Result<BatchExecution, BatchError> {
-    execute_plan_with_options_and_progress(plan, format, options, |_| {})
-}
-
-/// Execute a plan with explicit options and a synchronous progress observer.
-///
-/// The observer runs only on the calling thread, so events never interleave
-/// with worker output. M4A runs with tags first emit one `Preparing` event for
-/// the loudness and artwork discovery pre-pass. Every work item then
-/// emits exactly one terminal [`BatchEvent`] (`Converted`, `Skipped`,
-/// `Failed`, or `Planned`); real conversion attempts also emit `Started`
-/// first, while items already known to be skipped under `skip_existing` emit
-/// only `Skipped`. Dry runs emit neither `Preparing` nor `Started`.
-/// Conversion logic is not duplicated: events observe the same single-file
-/// pipeline.
-///
-/// With `options.jobs > 1`, preparation and conversion use bounded worker
-/// pools of that size, and events arrive in completion order. `index` and
-/// `total` still identify each item by plan position, and each item's
-/// `Started` event precedes its terminal event. With `jobs == 1` (and for dry
-/// runs, which never start workers) events remain in plan order.
-///
-/// External cover-art publication happens after the conversion stage and is
-/// always sequential. Artwork conflicts and publication problems produce
-/// reports and never fail or roll back otherwise valid audio conversions.
-///
-/// The observer must not panic: it executes synchronously on the calling
-/// thread, and a panic unwinds through the executor, aborting the remaining
-/// batch. Files already published before the panic are not rolled back.
-pub fn execute_plan_with_options_and_progress<F>(
-    plan: &BatchPlan,
-    format: OutputFormat,
-    options: &BatchOptions,
-    mut progress: F,
-) -> Result<BatchExecution, BatchError>
-where
-    F: FnMut(BatchEvent),
-{
-    let preparing = matches!(format, OutputFormat::M4a) && !options.dry_run && options.write_tags;
-    let work_total = plan.entries.len() + plan.discovery_failures.len();
-    execute_plan_with_options_and_events(plan, format, options, |event| {
-        if preparing && matches!(event, ProgressEvent::BatchStarted { .. }) {
-            progress(BatchEvent::Preparing {
-                total: work_total,
-                cover_art: options.cover_art.extracts(),
-            });
-        }
-        if let Some(event) = legacy_event(event) {
-            progress(event);
-        }
-    })
+    execute_plan_with_options_and_events(plan, format, options, |_| {})
 }
 
 /// Execute a plan with explicit options and a structured progress observer.
 ///
-/// This is the renderer-agnostic entry point behind
-/// [`execute_plan_with_options_and_progress`]. It emits [`ProgressEvent`]
-/// values for planning, preparation (album artwork discovery, loudness
+/// This is the renderer-agnostic batch execution entry point. It emits
+/// [`ProgressEvent`] values for planning, preparation (album artwork
+/// discovery, loudness
 /// analysis, reuse/extraction tallies), and encoding. The event stream carries
 /// no terminal formatting, timing, or GUI assumptions; see [`crate::progress`].
 ///
@@ -999,36 +903,6 @@ where
         outcome: BatchOutcome { results, summary },
         cover_art,
     })
-}
-
-/// Translate a rich progress event into the historical [`BatchEvent`] shape.
-///
-/// Preparation detail (per-album artwork and per-file loudness) has no legacy
-/// equivalent and is intentionally dropped here; callers that need it use
-/// [`execute_plan_with_options_and_events`].
-fn legacy_event(event: ProgressEvent) -> Option<BatchEvent> {
-    match event {
-        ProgressEvent::FileStarted(item) => Some(BatchEvent::Started(item)),
-        ProgressEvent::FileConverted { item, tags } => Some(BatchEvent::Converted { item, tags }),
-        ProgressEvent::FileSkipped(item) => Some(BatchEvent::Skipped(item)),
-        ProgressEvent::FileFailed {
-            item,
-            category,
-            message,
-        } => Some(BatchEvent::Failed {
-            item,
-            category,
-            message,
-        }),
-        ProgressEvent::FilePlanned(item) => Some(BatchEvent::Planned(item)),
-        ProgressEvent::BatchStarted { .. }
-        | ProgressEvent::PreparationStarted { .. }
-        | ProgressEvent::ArtworkStarted { .. }
-        | ProgressEvent::ArtworkFinished { .. }
-        | ProgressEvent::LoudnessFinished { .. }
-        | ProgressEvent::PreparationFinished { .. }
-        | ProgressEvent::EncodingStarted { .. } => None,
-    }
 }
 
 /// One unit of execution in deterministic plan order.

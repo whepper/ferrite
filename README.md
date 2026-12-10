@@ -67,11 +67,19 @@ The encoder's floating-point psychoacoustic engine (FPE) is the production defau
 
 Validated on macOS (ARM64) and Linux (x86_64, via CI). Other platforms, including Windows, are expected to build from source but are not validated.
 
+The `ferrite-aac` library target also builds for `wasm32-unknown-unknown`
+(checked in CI); the `aac-convert` application crate is not a wasm target.
+Neither crate defines Cargo features in 1.x, so default and
+`--no-default-features` builds have identical public surface. The encoder
+API is VBR-only (VBR-1 through VBR-6); there are no CBR/ABR modes.
+
 ## Get started
 
 Ferrite ships as source. Released versions of both crates are published to
 crates.io; you need Rust and Cargo **1.99.1** — the toolchain declared by
-the workspace (`rust-version`) and pinned in CI.
+the workspace (`rust-version`) and pinned in CI. The MSRV policy tracks the
+current stable toolchain and may rise on minor releases; it is not a
+long-term minimum-version guarantee.
 
 Install the converter from crates.io:
 

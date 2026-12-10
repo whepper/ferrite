@@ -284,7 +284,6 @@ fn q31_of_ld(ld: f64) -> i32 {
     }
 }
 
-
 /// Window ranges per group for short blocks: group `g` owns
 /// `lens[0]+...+lens[g-1] .. +lens[g]` of the 8 windows. Test-only, used by
 /// the [`grouped_ms_vectors`] oracle.
@@ -1493,7 +1492,8 @@ pub(crate) fn refill_pe_mirror(dst: &mut PeResult, src: &PeResultF64) {
     dst.data.channels.truncate(n);
     for (d, s) in dst.data.channels.iter_mut().zip(src.data.channels.iter()) {
         d.sfb_n_lines.clear();
-        d.sfb_n_lines.extend(s.sfb_n_lines.iter().map(|&v| plain_to_i32(v)));
+        d.sfb_n_lines
+            .extend(s.sfb_n_lines.iter().map(|&v| plain_to_i32(v)));
         d.sfb_pe.clear();
         d.sfb_pe.extend(s.sfb_pe.iter().map(|&v| plain_to_i32(v)));
         d.sfb_const_part.clear();
@@ -1990,7 +1990,6 @@ impl PsyOut {
         }
     }
 
-
     /// Step 3a in-place variant of [`PsyOut::long_lane`]: fills `out` via
     /// `clear` + `extend`, so the per-lane `Vec` allocation disappears.
     /// Bit-identical (same per-element seam or copy).
@@ -2016,7 +2015,6 @@ impl PsyOut {
         }
     }
 
-
     /// Step 3a in-place variant of [`PsyOut::long_energy_ld_q31`].
     fn long_energy_ld_q31_into(
         &self,
@@ -2038,7 +2036,6 @@ impl PsyOut {
         out.extend(rows[0].iter().map(|&v| q31_of_ld(v)));
         Ok(())
     }
-
 
     /// Step 3a in-place variant of [`PsyOut::short_lanes`]: fills `off`, `e`,
     /// `t`, `s` via `clear` + push (same regroup math, same order) and returns
@@ -2125,9 +2122,7 @@ impl PsyOut {
             dest.set_seg(ch, 4, &g.threshold_ld);
         } else {
             fn first(rows: &[Vec<f64>], cnt: usize) -> &[f64] {
-                rows.first()
-                    .map(|r| &r[..r.len().min(cnt)])
-                    .unwrap_or(&[])
+                rows.first().map(|r| &r[..r.len().min(cnt)]).unwrap_or(&[])
             }
             let bands = first(&o.energies, cnt).len();
             dest.begin(ch, bands, false);
@@ -2141,7 +2136,6 @@ impl PsyOut {
             }
         }
     }
-
 
     /// Step 3a in-place variant of [`PsyOut::take_grouped_ms`]: borrows the
     /// grouped output and fills caller-owned `energies`/`ld` via `clear` +
@@ -2860,12 +2854,7 @@ impl StreamEncoder {
             let finputs = [make_finput(0), make_finput(pe_second)];
             // Step 3b: pooled float S1 result (filled in place; contents
             // fully overwritten before any read).
-            let mut pooled = self
-                .scratch
-                .pe_lane
-                .pe_f_pool
-                .take()
-                .unwrap_or_default();
+            let mut pooled = self.scratch.pe_lane.pe_f_pool.take().unwrap_or_default();
             pe_calculation_f64_into(
                 &finputs[..self.channels],
                 &self.scratch.ms_mask,
@@ -3305,14 +3294,10 @@ impl StreamEncoder {
                     energy_ld: c.e_ld.clone(),
                     threshold_ld: s2.threshold_ld[ch].clone(),
                     ff: c.ff.clone(),
-                    energy_f: s2_f
-                        .as_ref()
-                        .map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
+                    energy_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
                     threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[ch].clone()),
                     // Step 3a (test-only): pooled ff replaces `ff_lane`.
-                    ff_f: s2_f
-                        .as_ref()
-                        .map(|_| self.scratch.pe_lane.ff[ch].clone()),
+                    ff_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.ff[ch].clone()),
                     offsets: c.offsets.clone(),
                     cnt: c.cnt,
                     per: c.per,
@@ -7958,19 +7943,20 @@ mod m52_tests {
         out.extend(api.flush().expect("flush succeeds"));
         assert!(!out.is_empty(), "no output frames");
         for (i, fr) in out.iter().enumerate() {
-            assert_eq!(fr.frame_index, i as u32, "dense frame indices");
+            assert_eq!(fr.frame_index(), i as u32, "dense frame indices");
         }
         // Every recovered frame is present in the public output with
         // identical bytes and a structurally valid ADTS header.
         for (crash_frame, crash_bytes) in &recovered {
             let api_frame = out
                 .iter()
-                .find(|fr| fr.frame_index == *crash_frame)
+                .find(|fr| fr.frame_index() == *crash_frame)
                 .unwrap_or_else(|| {
                     panic!("recovered frame {crash_frame} present in public output")
                 });
             assert_eq!(
-                api_frame.bytes, *crash_bytes,
+                api_frame.bytes(),
+                *crash_bytes,
                 "public path emits exactly the recovered driver bytes"
             );
             // ADTS validity on the recovered frame (header + real payload).
@@ -8058,7 +8044,7 @@ mod m52_tests {
         out.extend(api.flush().expect("flush succeeds"));
         assert!(!out.is_empty(), "no output frames");
         for (i, fr) in out.iter().enumerate() {
-            assert_eq!(fr.frame_index, i as u32, "dense frame indices");
+            assert_eq!(fr.frame_index(), i as u32, "dense frame indices");
         }
         for &c in &crashed {
             assert!(
@@ -8068,7 +8054,7 @@ mod m52_tests {
         }
         let mut bytes = Vec::new();
         for fr in &out {
-            bytes.extend_from_slice(&fr.bytes);
+            bytes.extend_from_slice(&fr.bytes());
         }
         // Encode-side framing parses exactly (local header walk).
         let lens = split_lens(&bytes);
@@ -9801,12 +9787,12 @@ mod perf_tests {
         for chunk in fixture.pcm.chunks(chunk) {
             for frame in enc.push(chunk).expect("benchmark Encoder::push") {
                 frames += 1;
-                out.extend_from_slice(&frame.bytes);
+                out.extend_from_slice(&frame.bytes());
             }
         }
         for frame in enc.flush().expect("benchmark Encoder::flush") {
             frames += 1;
-            out.extend_from_slice(&frame.bytes);
+            out.extend_from_slice(&frame.bytes());
         }
         let encode_ns = t1.elapsed().as_nanos();
         check_adts(&out, fixture.frames, &fixture.stem);
@@ -10279,7 +10265,12 @@ mod fpe_seam_tests {
     fn float_lane_mirrors_the_stored_seam_on_the_fpe_arm_only() {
         let mut long_frames = 0usize;
         let mut short_frames = 0usize;
-        for name in ["music-stereo", "onset-stereo", "sine-stereo", "stepdown-stereo"] {
+        for name in [
+            "music-stereo",
+            "onset-stereo",
+            "sine-stereo",
+            "stepdown-stereo",
+        ] {
             let pcm = testdata::fixture_samples(name);
             let sr = testdata::fixture_sample_rate(name);
             let ch = pcm.len();
@@ -10368,11 +10359,8 @@ mod fpe_seam_tests {
             }
             // The Q31 arm owns no float source: the lane must be cleared, never
             // populated from stored ints.
-            let mut q31 = StreamEncoder::with_config(cfg_with_engine(
-                sr,
-                ch as u32,
-                PsyEngineKind::Q31,
-            ));
+            let mut q31 =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Q31));
             let mut q31_feeder = PcmFeeder::new(
                 EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts).expect("cfg"),
             );

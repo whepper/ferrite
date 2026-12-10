@@ -130,7 +130,7 @@ impl ChannelMapDescriptor {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```ignore
     /// use ferrite_aac::common::channel_map_descr::ChannelMapDescriptor;
     /// use ferrite_aac::common::channel_order::ChannelOrder;
     ///

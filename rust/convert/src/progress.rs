@@ -22,6 +22,7 @@ use crate::TagDiagnostics;
 /// This type is re-exported from [`crate::batch`] for compatibility with the
 /// original batch progress API.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BatchProgress {
     /// 1-based position among all work items (planned files plus discovery
     /// failures), in deterministic plan order. Concurrency may change event
@@ -38,6 +39,7 @@ pub struct BatchProgress {
 
 /// Outcome of one file's loudness analysis, for preparation accounting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoudnessOutcome {
     /// The file was analyzed and produced a finite integrated loudness value.
     Analyzed,
@@ -59,6 +61,7 @@ pub enum LoudnessOutcome {
 /// count per-track embedding in `embedded`/`both` modes without an existing
 /// album image, where each track keeps its own picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ArtworkSource {
     /// An existing image file in the source album directory was reused.
     ExistingFile,
@@ -204,6 +207,7 @@ pub enum ProgressEvent {
 /// formatting concerns: elapsed time and ETA belong to the renderer, because
 /// they depend on when observation started, not on the pipeline.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProgressState {
     /// Planned convertible files.
     pub files_discovered: usize,
