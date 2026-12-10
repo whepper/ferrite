@@ -68,7 +68,9 @@ use super::bitcount::NO_NOISE_PNS;
 use super::bitenc::BitWriter;
 use super::block_switch::{BlockSwitch, WindowSequence};
 use super::channel_map::ChannelMode;
-use super::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
+use super::config::{
+    BitrateMode, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+};
 use super::energy;
 use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
@@ -95,9 +97,10 @@ use super::q31::calc_ld_data;
 #[cfg(test)]
 use super::rate::QcFrameOutput;
 use super::rate::{
-    adjust_bitrate, calc_bits_per_frame, derive_qc_init, distribute_state_init,
-    init_bits2pe_factor, total_consumed_bits, BitResMode, DistributeState, QcChannelInput, QcError,
-    QcInitParams, QcState, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
+    adjust_bitrate, calc_bits_per_frame, derive_qc_init, derive_qc_init_cbr, distribute_state_init,
+    init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams, DistributeState,
+    QcChannelInput, QcError, QcInitParams, QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN,
+    GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -1679,6 +1682,12 @@ pub(crate) struct StreamEncoder {
     channels: usize,
     mode: ChannelMode,
     vbr_mode: VbrMode,
+    /// Authoritative rate-control selection (VBR profile or CBR target);
+    /// `vbr_mode` above is the explicit/mapped psychoacoustic profile.
+    bitrate_mode: BitrateMode,
+    /// CBR reservoir capacity in bits (0 on the VBR path, where the
+    /// reservoir stays pinned by the VBR update instead).
+    cbr_reservoir_bits: i32,
     tables: PsyTables,
     min_snr_long: Vec<i32>,
     min_snr_short: Vec<i32>,
@@ -1771,6 +1780,16 @@ impl StreamEncoder {
     /// VBR-5/6 on either engine resolve to the upstream values above, so
     /// their output bytes are unchanged by construction (pinned by
     /// `vbr14_tuning_preserves_q31_and_vbr56_bytes`).
+    ///
+    /// CBR mode (`BitrateMode::Cbr`): `cfg.profile()` is the mapped
+    /// nearest VBR profile, so every psychoacoustic derivation above —
+    /// snapshots keyed by the mapped per-channel bitrate, bandwidth,
+    /// quality factor, `peOffset` — is the mapped profile's, exactly as
+    /// documented on `BitrateMode`. Only the QC plane changes:
+    /// `total_br` is the requested target (`nominal_bitrate`), the init
+    /// comes from `derive_qc_init_cbr`, and the reservoir state starts
+    /// half full at the CBR capacity instead of pinned at the VBR
+    /// maximum. The VBR branch below is untouched.
     pub(crate) fn with_config(cfg: EncoderConfig) -> Self {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels() as usize;
@@ -1822,19 +1841,53 @@ impl StreamEncoder {
         } else {
             Vec::new()
         };
+        let bitrate_mode = cfg.bitrate_mode();
+        let cbr_reservoir_bits = if bitrate_mode.is_cbr() {
+            CBR_RESERVOIR_BITS_PER_EFF_CHAN * channels as i32
+        } else {
+            0
+        };
         let avg0 = calc_bits_per_frame(total_br as i32, FRAME_LENGTH as i32, sample_rate as i32);
-        let init = derive_qc_init(
-            total_br as i32,
-            avg0,
-            channels as i32,
-            channels as i32,
-            sample_rate as i32,
-            bandwidth as i32,
-            FRAME_LENGTH as i32,
-        );
+        // QC init plane: VBR derives the budget from the profile buffer
+        // size; CBR (`total_br` is the requested target there, via
+        // `nominal_bitrate`) derives it from the target average plus the
+        // bounded reservoir. `mean_pe` (bandwidth-derived) and the
+        // element-bitrate derivation are shared.
+        let init = if bitrate_mode.is_cbr() {
+            derive_qc_init_cbr(
+                total_br as i32,
+                avg0,
+                channels as i32,
+                channels as i32,
+                sample_rate as i32,
+                bandwidth as i32,
+                FRAME_LENGTH as i32,
+                cbr_reservoir_bits,
+            )
+        } else {
+            derive_qc_init(
+                total_br as i32,
+                avg0,
+                channels as i32,
+                channels as i32,
+                sample_rate as i32,
+                bandwidth as i32,
+                FRAME_LENGTH as i32,
+            )
+        };
         let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
         let dist = distribute_state_init(init.mean_pe);
-        let qc = QcState::new(init.max_bits);
+        let qc = if bitrate_mode.is_cbr() {
+            // Reservoir starts half full: the first transient may borrow
+            // immediately, and the unspent-residue bound on short clips
+            // is halved. The level itself is settled per frame in
+            // `qc_main_frame_slice`'s CBR branch.
+            let mut qc = QcState::new(cbr_reservoir_bits);
+            qc.bit_res_tot = cbr_reservoir_bits / 2;
+            qc
+        } else {
+            QcState::new(init.max_bits)
+        };
         let mut fpe_ws_seeded = FpeScratch::default();
         // Phase 3 P3.1/P3.2: FPE-only perceptual models (ADR-0006), part of the
         // FPE library default since OD-38. The Q31 arm never reads this
@@ -1857,6 +1910,8 @@ impl StreamEncoder {
             sample_rate,
             channels,
             vbr_mode: cfg.vbr_mode(),
+            bitrate_mode,
+            cbr_reservoir_bits,
             mode: if channels == 1 {
                 ChannelMode::Mono
             } else {
@@ -1929,6 +1984,12 @@ impl StreamEncoder {
     /// Selected VBR profile (diagnostic accessor for the production `Encoder`).
     pub(crate) fn vbr_mode(&self) -> VbrMode {
         self.vbr_mode
+    }
+
+    /// Selected rate-control mode (diagnostic accessor for the production
+    /// `Encoder`).
+    pub(crate) fn bitrate_mode(&self) -> BitrateMode {
+        self.bitrate_mode
     }
 
     /// Selected psychoacoustic engine (test inspection only: FPE selection
@@ -3413,13 +3474,58 @@ impl StreamEncoder {
         } else {
             None
         };
-        let (_, rest) = adjust_bitrate(
+        let (avg_frame_bits, rest) = adjust_bitrate(
             self.padding_rest,
             self.total_br as i32,
             self.sample_rate as i32,
             FRAME_LENGTH as i32,
         );
         self.padding_rest = rest;
+        // Per-frame QC budget. VBR keeps the init plane verbatim
+        // (`maxBitsPerFrame` as both the maximum and the average
+        // argument, reservoir pinned). CBR centres the frame on this
+        // frame's `adjust_bitrate` share of the target
+        // (transport-inclusive), widened by the reservoir level on entry
+        // and floored at the average minus the reservoir headroom; the
+        // reservoir level itself is settled inside the QC driver.
+        let (
+            qc_max_bits,
+            qc_avg_bits_arg,
+            qc_max_bits_el,
+            qc_bit_res_mode,
+            cbr_params,
+            raw_min_bits,
+            raw_max_bits,
+        ) = if let BitrateMode::Cbr(_) = self.bitrate_mode {
+            let reservoir_before = self.qc.bit_res_tot.clamp(0, self.cbr_reservoir_bits);
+            let avg_raw_bits = avg_frame_bits - ADTS_HEADER_BITS as i32;
+            let max_raw_bits = avg_raw_bits + reservoir_before;
+            let min_raw_bits = (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
+            (
+                avg_frame_bits + reservoir_before,
+                avg_frame_bits,
+                avg_frame_bits + reservoir_before,
+                self.init.bit_res_mode,
+                Some(CbrQcParams {
+                    avg_raw_bits,
+                    min_raw_bits,
+                    max_raw_bits,
+                    reservoir_bits: self.cbr_reservoir_bits,
+                }),
+                min_raw_bits,
+                max_raw_bits,
+            )
+        } else {
+            (
+                self.init.max_bits,
+                self.init.max_bits,
+                self.init.max_bits_el,
+                BitResMode::Full,
+                None,
+                0,
+                self.init.max_bits,
+            )
+        };
         // No `catch_unwind` here by design: a gain-loop envelope violation
         // aborts the run (frame in the harness log) and the encoder is
         // discarded, so no later frame can observe the partially mutated
@@ -3432,11 +3538,13 @@ impl StreamEncoder {
             s1static,
             ms_digest,
             ADTS_HEADER_BITS as i32,
-            self.init.max_bits,
-            self.init.max_bits_el,
+            qc_max_bits,
+            qc_avg_bits_arg,
+            qc_max_bits_el,
             MAXVAL_DBL,
             self.init.max_bit_fac,
-            BitResMode::Full,
+            qc_bit_res_mode,
+            cbr_params,
             MAX_ITERATIONS,
         ) {
             Ok(o) => o,
@@ -3518,11 +3626,11 @@ impl StreamEncoder {
                     static_bits: s1static,
                     ms_digest: digest,
                     glob_hdr: ADTS_HEADER_BITS as i32,
-                    max_bits_frame: self.init.max_bits,
-                    max_bits_el: self.init.max_bits_el,
+                    max_bits_frame: qc_max_bits,
+                    max_bits_el: qc_max_bits_el,
                     relative: MAXVAL_DBL,
                     max_bit_fac: self.init.max_bit_fac,
-                    bit_res_mode: BitResMode::Full,
+                    bit_res_mode: qc_bit_res_mode,
                     dist_pre,
                     qc_pre,
                     qc_max,
@@ -3728,8 +3836,8 @@ impl StreamEncoder {
             tot_fill_bits: qc_out.tot_fill_bits,
             align_bits: qc_out.align_bits,
             total_bits: qc_out.total_bits,
-            max_bits_per_frame: self.init.max_bits,
-            min_bits_per_frame: 0,
+            max_bits_per_frame: raw_max_bits,
+            min_bits_per_frame: raw_min_bits,
         };
         // Step 3b: pooled writer + raw bytes (identical bytes; the ADTS
         // product below appends header+raw into the destination buffer).

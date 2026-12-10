@@ -432,8 +432,9 @@ pub fn default_jobs() -> usize {
 ///
 /// Construction policy (1.x): the fields are the supported construction
 /// surface. Construct with a struct literal ending in
-/// `..Default::default()` (or mutate a `Default` value); no field will be
-/// added in a minor release.
+/// `..Default::default()` (or mutate a `Default` value) so that fields
+/// added in a minor release (such as `target_bitrate_bps`) default
+/// correctly instead of breaking the literal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatchOptions {
     /// Plan only: create nothing, decode nothing, read no metadata.
@@ -448,7 +449,15 @@ pub struct BatchOptions {
     /// sequential. Values below one are treated as one.
     pub jobs: usize,
     /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    /// Used only when `target_bitrate_bps` is `None`.
     pub vbr_mode: VbrMode,
+    /// CBR target bitrate in bit/s (total, all channels), or `None`
+    /// (the default) for VBR encoding via `vbr_mode`. When `Some`, every
+    /// file in the batch encodes in constrained CBR mode at that target
+    /// (validated per file against its channel count by the encoder
+    /// library) and `vbr_mode` is ignored; see
+    /// [`ConvertOptions::target_bitrate_bps`](crate::ConvertOptions).
+    pub target_bitrate_bps: Option<u32>,
     /// Psychoacoustic engine for encoding (default [`PsyEngineKind::default`],
     /// the FPE production default since the OD-12 promotion).
     pub engine: PsyEngineKind,
@@ -475,6 +484,7 @@ impl Default for BatchOptions {
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
+            target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
@@ -632,6 +642,7 @@ pub fn execute_plan_with_tags(
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
+            target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
@@ -1164,6 +1175,7 @@ fn execute_entry(
         resolved_cover,
         loudness,
         options.vbr_mode,
+        options.target_bitrate_bps,
         options.engine,
         options.perceptual,
         options.dither,

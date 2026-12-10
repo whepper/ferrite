@@ -12,7 +12,9 @@ use aac_convert::{
     convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, CoverArtReport,
     DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
 };
-use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
+use ferrite_aac::aac_enc::config::{
+    EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+};
 
 mod cli_progress;
 
@@ -46,13 +48,13 @@ fn engine_label(engine: PsyEngineKind) -> &'static str {
 }
 
 const USAGE: &str = "\
-Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--cover-art embedded|external|both] [--no-tags]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
-       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6] [--engine fpe|q31]
+       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
@@ -83,6 +85,18 @@ VBR profile:
   --vbr 1..6     Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are the
                  upstream FDK AAC profiles; VBR-6 is the Ferrite default
                  (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
+
+CBR target bitrate (mutually exclusive with --vbr):
+  --bitrate <kbps>
+                 Encode at a constant/constrained target bitrate of
+                 <kbps> kbit/s total (all channels), e.g. --bitrate 128.
+                 Delivered average bitrate tracks the target within a
+                 few percent (ADTS header included; M4A payload runs
+                 the ~2.6 kbit/s header rate below it). Supported range
+                 is 16..=320 kbit/s overall, validated per file against
+                 the channel count (mono 16..=256, stereo 32..=320).
+                 Passing --vbr and --bitrate together is an error.
+                 A trailing k is accepted (--bitrate 128k).
 
 Psychoacoustic engine:
   --engine fpe   Floating-point psychoacoustic engine (FPE) - default
@@ -244,6 +258,34 @@ fn parse_vbr(value: &OsStr) -> Result<VbrMode, CliError> {
     })
 }
 
+/// Parse `--bitrate <kbps>`: a total target bitrate in kbit/s, with an
+/// optional trailing `k` (e.g. `128`, `128k`). The generic CLI range is
+/// 16..=320 kbit/s; the per-channel-count range (mono 16..=256, stereo
+/// 32..=320) is validated by the encoder library per file, so a value
+/// like 16 passes the CLI and is then rejected for a stereo input with
+/// the encoder's descriptive range error.
+fn parse_bitrate(value: &OsStr) -> Result<u32, CliError> {
+    let text = value
+        .to_str()
+        .ok_or_else(|| CliError::Usage("--bitrate requires a target bitrate in kbit/s".into()))?;
+    let digits = text
+        .strip_suffix("kbps")
+        .or_else(|| text.strip_suffix("k"))
+        .unwrap_or(text);
+    let kbps: u32 = digits.parse().map_err(|_| {
+        CliError::Usage(format!(
+            "invalid --bitrate value: {text} (expected a target bitrate in kbit/s, e.g. 128)"
+        ))
+    })?;
+    if !(16..=320).contains(&kbps) {
+        return Err(CliError::Usage(format!(
+            "invalid --bitrate value: {text} (expected 16..=320 kbit/s overall; \
+             mono supports 16..=256 and stereo 32..=320)"
+        )));
+    }
+    Ok(kbps * 1000)
+}
+
 /// Parse `--engine fpe|q31`.
 ///
 /// Both engines stay explicitly selectable; the omitted flag resolves to the
@@ -340,6 +382,10 @@ fn parse_ath_lref(value: &OsStr) -> Result<f64, CliError> {
 struct Cli {
     explicit_format: Option<OutputFormat>,
     vbr_mode: VbrMode,
+    /// CBR target bitrate in bit/s (`--bitrate`); `None` selects VBR.
+    /// Mutually exclusive with an explicit `--vbr` (enforced at parse
+    /// time by flag presence, so the VBR-6 default never conflicts).
+    target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
     recursive: Option<bool>,
     dry_run: bool,
@@ -372,6 +418,8 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut dither = DitherMode::default();
     let mut resample = ResampleMode::default();
     let mut vbr_mode = VbrMode::Vbr6;
+    let mut vbr_seen = false;
+    let mut target_bitrate_bps: Option<u32> = None;
     let mut engine = PsyEngineKind::default();
     // The perceptual models are *engine-aware* defaults: FPE runs both models,
     // Q31 runs neither (it is the numerical reference and ignores them). Only
@@ -490,16 +538,59 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     continue;
                 }
                 Some("--vbr") => {
+                    if target_bitrate_bps.is_some() {
+                        return Err(CliError::Usage(
+                            "--vbr and --bitrate are mutually exclusive: choose one rate-control mode"
+                                .to_string(),
+                        ));
+                    }
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
                         CliError::Usage("--vbr requires 1, 2, 3, 4, 5, or 6".into())
                     })?;
                     vbr_mode = parse_vbr(value)?;
+                    vbr_seen = true;
                     index += 1;
                     continue;
                 }
                 Some(value) if value.starts_with("--vbr=") => {
+                    if target_bitrate_bps.is_some() {
+                        return Err(CliError::Usage(
+                            "--vbr and --bitrate are mutually exclusive: choose one rate-control mode"
+                                .to_string(),
+                        ));
+                    }
                     vbr_mode = parse_vbr(OsStr::new(&value["--vbr=".len()..]))?;
+                    vbr_seen = true;
+                    index += 1;
+                    continue;
+                }
+                Some("--bitrate") => {
+                    if vbr_seen {
+                        return Err(CliError::Usage(
+                            "--vbr and --bitrate are mutually exclusive: choose one rate-control mode"
+                                .to_string(),
+                        ));
+                    }
+                    index += 1;
+                    let value = arguments.get(index).ok_or_else(|| {
+                        CliError::Usage(
+                            "--bitrate requires a target bitrate in kbit/s (e.g. 128)".into(),
+                        )
+                    })?;
+                    target_bitrate_bps = Some(parse_bitrate(value)?);
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--bitrate=") => {
+                    if vbr_seen {
+                        return Err(CliError::Usage(
+                            "--vbr and --bitrate are mutually exclusive: choose one rate-control mode"
+                                .to_string(),
+                        ));
+                    }
+                    target_bitrate_bps =
+                        Some(parse_bitrate(OsStr::new(&value["--bitrate=".len()..]))?);
                     index += 1;
                     continue;
                 }
@@ -606,6 +697,14 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
             "--verbose and --quiet conflict; choose one".to_string(),
         ));
     }
+    // Belt-and-braces: the per-flag checks above already reject the
+    // second flag in either order; this keeps the invariant obvious (and
+    // enforced) at the point the resolved `Cli` is built.
+    if vbr_seen && target_bitrate_bps.is_some() {
+        return Err(CliError::Usage(
+            "--vbr and --bitrate are mutually exclusive: choose one rate-control mode".to_string(),
+        ));
+    }
     if ath_enable && ath_disable {
         return Err(CliError::Usage(
             "--ath and --no-ath conflict; choose one".to_string(),
@@ -681,6 +780,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     Ok(Some(Cli {
         explicit_format,
         vbr_mode,
+        target_bitrate_bps,
         engine,
         recursive,
         dry_run,
@@ -803,6 +903,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         write_tags: !cli.no_tags,
         cover_art: cli.cover_art,
         vbr_mode: cli.vbr_mode,
+        target_bitrate_bps: cli.target_bitrate_bps,
         engine: cli.engine,
         perceptual: cli.perceptual,
         dither: cli.dither,
@@ -821,18 +922,44 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     for report in &cover_reports {
         print_cover_report(report, false, true);
     }
-    let profile = cli.vbr_mode.profile();
-    let nominal = if summary.properties.channels == 1 {
-        profile.mono_bitrate()
-    } else {
-        profile.stereo_total_bitrate()
-    };
-    // Report the active bandwidth: FPE at VBR-1..4 uses the Ferrite tuned
-    // ladder; every other lane uses the profile table value.
-    let active_bandwidth = if cli.engine == PsyEngineKind::Fpe {
-        profile.fpe_bandwidth_hz()
-    } else {
-        profile.bandwidth_hz()
+    // Rate-control label + nominal rate + active bandwidth. CBR reports
+    // the requested target and the mapped profile's engine-aware
+    // bandwidth (via a throwaway validated config, so the mapping lives
+    // in exactly one place — the encoder library); VBR keeps the
+    // historical profile-table reporting byte-for-byte.
+    let (mode_label, nominal, active_bandwidth) = match cli.target_bitrate_bps {
+        Some(bitrate_bps) => {
+            let cfg = EncoderConfig::new_cbr(
+                summary.properties.sample_rate,
+                summary.properties.channels,
+                FRAME_LENGTH,
+                TransportType::Adts,
+                bitrate_bps,
+            )
+            .expect("a converted CBR file had a validated configuration")
+            .with_psy_engine(cli.engine);
+            (
+                format!("CBR {bitrate_bps} bit/s"),
+                bitrate_bps,
+                cfg.effective_bandwidth_hz(),
+            )
+        }
+        None => {
+            let profile = cli.vbr_mode.profile();
+            let nominal = if summary.properties.channels == 1 {
+                profile.mono_bitrate()
+            } else {
+                profile.stereo_total_bitrate()
+            };
+            // Report the active bandwidth: FPE at VBR-1..4 uses the Ferrite tuned
+            // ladder; every other lane uses the profile table value.
+            let active_bandwidth = if cli.engine == PsyEngineKind::Fpe {
+                profile.fpe_bandwidth_hz()
+            } else {
+                profile.bandwidth_hz()
+            };
+            (cli.vbr_mode.to_string(), nominal, active_bandwidth)
+        }
     };
     println!(
         "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth, encoder {})",
@@ -841,7 +968,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         summary.encoded_frames,
         summary.output_bytes,
         format,
-        cli.vbr_mode,
+        mode_label,
         nominal,
         active_bandwidth,
         encoder_identification_labelled(cli.engine, &cli.perceptual.identification_suffix())
@@ -926,6 +1053,7 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         cover_art: cli.cover_art,
         jobs,
         vbr_mode: cli.vbr_mode,
+        target_bitrate_bps: cli.target_bitrate_bps,
         engine: cli.engine,
         perceptual: cli.perceptual,
         dither: cli.dither,
@@ -994,17 +1122,21 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         } else {
             format!(", resample {}", cli.resample)
         };
+        let mode_label = match cli.target_bitrate_bps {
+            Some(bitrate_bps) => format!("CBR {bitrate_bps} bit/s"),
+            None => cli.vbr_mode.to_string(),
+        };
         if cli.dry_run {
             println!(
                 "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}{resample}, dry-run, {workers}",
                 plan.entries.len(),
-                cli.vbr_mode,
+                mode_label,
             );
         } else {
             println!(
                 "batch: {} files, format {format}, {}, {mode}{skip_suffix}, {engine}{resample}, {workers}",
                 plan.entries.len(),
-                cli.vbr_mode,
+                mode_label,
             );
         }
         if cli.verbose {

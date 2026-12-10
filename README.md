@@ -48,7 +48,7 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | Area | Current support |
 |---|---|
 | Codec | AAC-LC |
-| Profiles | VBR-1 through VBR-6 (VBR-6 default) |
+| Profiles | VBR-1 through VBR-6 (VBR-6 default), plus CBR target bitrate (`--bitrate`) |
 | Psychoacoustic engine | FPE (floating-point, default) and Q31 (fixed-point, selectable numerical reference) |
 | Sample rates | 44.1 kHz and 48 kHz (encoder); the converter additionally accepts Hi-Res input rates only with `--resample` |
 | Channels | Mono and stereo |

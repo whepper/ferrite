@@ -367,8 +367,9 @@ pub struct TagDiagnostics {
 ///
 /// Construction policy (1.x): the fields are the supported construction
 /// surface. Construct with a struct literal ending in
-/// `..Default::default()` (or mutate a `Default` value); no field will be
-/// added in a minor release.
+/// `..Default::default()` (or mutate a `Default` value) so that fields
+/// added in a minor release (such as `target_bitrate_bps`) default
+/// correctly instead of breaking the literal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConvertOptions {
     /// Output container written.
@@ -378,7 +379,22 @@ pub struct ConvertOptions {
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
     /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    /// Used only when `target_bitrate_bps` is `None`; see that field.
     pub vbr_mode: VbrMode,
+    /// CBR target bitrate in bit/s (total, all channels), or `None`
+    /// (the default) for VBR encoding via `vbr_mode`.
+    ///
+    /// When `Some(bps)`, the conversion encodes in constrained CBR mode
+    /// at that target (validated per file by the encoder library:
+    /// 16 000 bit/s per effective channel minimum, up to 256 000 bit/s
+    /// mono / 160 000 bit/s per effective channel) and `vbr_mode` is
+    /// ignored — the psychoacoustic profile is the encoder library's
+    /// nearest-profile mapping for the target. The CLI enforces
+    /// `--vbr`/`--bitrate` mutual exclusion by flag presence; library
+    /// callers set exactly one of the two selections, and this field
+    /// taking precedence is the documented library rule. The default
+    /// `None` reproduces the historical VBR output byte-for-byte.
+    pub target_bitrate_bps: Option<u32>,
     /// Psychoacoustic engine for encoding.
     pub engine: PsyEngineKind,
     /// FPE perceptual models (FPE-only; the library default since OD-38).
@@ -398,6 +414,7 @@ impl Default for ConvertOptions {
             write_tags: true,
             cover_art: CoverArtMode::Embedded,
             vbr_mode: VbrMode::Vbr6,
+            target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
             perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
@@ -649,6 +666,7 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
         None,
         None,
         VbrMode::Vbr6,
+        None,
         PsyEngineKind::default(),
         PerceptualOptions::default(),
         DitherMode::default(),
@@ -667,6 +685,7 @@ fn convert_file_with_artwork(
     write_tags: bool,
     cover_art: CoverArtMode,
     vbr_mode: VbrMode,
+    target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
     dither: DitherMode,
@@ -766,6 +785,7 @@ fn convert_file_with_artwork(
         conversion_cover,
         loudness.as_ref(),
         vbr_mode,
+        target_bitrate_bps,
         engine,
         perceptual,
         dither,
@@ -808,6 +828,7 @@ pub fn convert_file_with_options(
         options.write_tags,
         options.cover_art,
         options.vbr_mode,
+        options.target_bitrate_bps,
         options.engine,
         options.perceptual,
         options.dither,
@@ -834,6 +855,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
+    target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
     dither: DitherMode,
@@ -854,6 +876,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         resolved_cover,
         loudness,
         vbr_mode,
+        target_bitrate_bps,
         engine,
         perceptual,
         dither,
@@ -872,6 +895,7 @@ fn convert_inner(
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
     vbr_mode: VbrMode,
+    target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
     perceptual: PerceptualOptions,
     dither: DitherMode,
@@ -900,13 +924,27 @@ fn convert_inner(
         None => source_properties,
     };
 
-    let config = EncoderConfig::new_with_mode(
-        properties.sample_rate,
-        properties.channels,
-        FRAME_LENGTH,
-        TransportType::Adts,
-        vbr_mode,
-    )
+    // Rate-control selection: a CBR target (`target_bitrate_bps`) takes
+    // precedence over the VBR profile; `None` keeps the historical VBR
+    // construction byte-for-byte. An out-of-range CBR target fails here,
+    // before any temporary output exists, as `EncoderConfig` — the
+    // per-file channel count is only known at this point.
+    let config = match target_bitrate_bps {
+        Some(bitrate_bps) => EncoderConfig::new_cbr(
+            properties.sample_rate,
+            properties.channels,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            bitrate_bps,
+        ),
+        None => EncoderConfig::new_with_mode(
+            properties.sample_rate,
+            properties.channels,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            vbr_mode,
+        ),
+    }
     .map_err(ConvertError::EncoderConfig)?
     .with_psy_engine(engine);
     let config = perceptual.apply(config);
