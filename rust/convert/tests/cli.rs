@@ -20,8 +20,14 @@ fn help_succeeds() {
     );
     assert!(output.stderr.is_empty(), "help is requested output");
     assert!(
-        stdout.contains("Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6]"),
+        stdout.contains(
+            "Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>]"
+        ),
         "{stdout}"
+    );
+    assert!(
+        stdout.contains("mutually exclusive with --vbr"),
+        "help must document --bitrate/--vbr mutual exclusion: {stdout}"
     );
     assert!(stdout.contains("--no-tags"));
     assert!(stdout.contains("--jobs N"));

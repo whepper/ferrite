@@ -95,12 +95,13 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! Native Rust AAC-LC encoder (VBR-1 through VBR-6, afterburner-on,
-//! default VBR-6).
+//! Native Rust AAC-LC encoder (VBR-1 through VBR-6 plus CBR target-bitrate
+//! mode, afterburner-on, default VBR-6).
 //!
 //! Supported public surface: [`aac_enc::config`], [`aac_enc::channel_map`]
-//! and [`aac_enc::encoder`]. The encoder is VBR-only (no CBR/ABR modes),
-//! has no Cargo features in 1.x (default and `--no-default-features`
+//! and [`aac_enc::encoder`]. Rate control is VBR by default with an
+//! optional constrained CBR target on [`aac_enc::config::EncoderConfig`]
+//! (no ABR mode), has no Cargo features in 1.x (default and `--no-default-features`
 //! builds are identical), and its library target builds for
 //! `wasm32-unknown-unknown`; the `aac-convert` application crate is not a
 //! wasm target.

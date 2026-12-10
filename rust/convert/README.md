@@ -10,8 +10,9 @@ warning:
 - **M4A** — audio-only MP4 container, the intended user-facing output.
 - **ADTS** — engineering/test output, retained for encoder validation.
 
-The native Rust encoder runs in VBR ADTS mode (default VBR-6; select
-VBR-1 through VBR-6 with `--vbr`). For M4A, each
+The native Rust encoder runs in VBR ADTS mode by default (VBR-6; select
+VBR-1 through VBR-6 with `--vbr`), or in constrained CBR target-bitrate
+mode with `--bitrate <kbps>` (mutually exclusive with `--vbr`). For M4A, each
 frame's validated raw access-unit payload (`AdtsFrame::raw_payload`) and the
 configuration's AudioSpecificConfig (`EncoderConfig::audio_specific_config`)
 are handed to the muxer. The encoded audio is identical for both containers.
@@ -79,6 +80,10 @@ cargo run -p aac-convert -- --format adts input.flac output.m4a
 cargo run -p aac-convert -- --vbr 5 input.flac output.m4a
 cargo run -p aac-convert -- --vbr 1 input.flac output.aac
 
+# CBR target bitrate (total kbit/s, all channels; mutually exclusive with --vbr)
+cargo run -p aac-convert -- --bitrate 128 input.flac output.m4a
+cargo run -p aac-convert -- --bitrate=96k input.flac output.aac
+
 # M4A without user metadata
 cargo run -p aac-convert -- --no-tags input.flac output.m4a
 
@@ -116,6 +121,20 @@ converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nomin
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
 default (VBR-5 with 20 kHz bandwidth). Invalid values fail with exit 2.
 See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/rust/docs/vbr-profiles.md) for the full table.
+
+`--bitrate <kbps>` selects constrained CBR mode at a total target bitrate
+(`128`, `128k`, and `--bitrate=128` are all accepted; the success message
+then reports `CBR <bps> bit/s` instead of a VBR profile). It is mutually
+exclusive with `--vbr`: passing both is a usage error (exit 2). The
+generic CLI range is 16..=320 kbit/s, validated per file against the
+channel count (mono 16..=256 kbit/s, stereo 32..=320 kbit/s); an
+out-of-range per-file target fails that conversion with the encoder's
+descriptive range error and publishes no output. Delivered average
+bitrate tracks the target within a few percent: the target includes the
+56-bit ADTS header, so M4A audio payload runs the ~2.6 kbit/s header
+rate below it, and a small bounded bit reservoir (1024 bits per effective
+channel) lets quiet frames save bits for loud ones — that bound is also
+the worst-case average-rate residue on very short clips.
 
 `--engine` selects the psychoacoustic engine: `fpe` (the floating-point engine
 and the production default since the OD-12 promotion, 2 December 2026) or

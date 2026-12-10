@@ -95,25 +95,30 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! AAC-LC VBR encoder configuration (VBR-1 through VBR-6).
+//! AAC-LC encoder configuration: VBR-1 through VBR-6 plus CBR target
+//! bitrate ([`BitrateMode::Cbr`]).
 //!
 //! Mirrors the parameter plane enforced by `FDKaacEnc_AdjustEncSettings`
 //! (`cpp/libAACenc/src/aacenc_lib.cpp:544-682`) and the sanity checks in
 //! `FDKaacEnc_Initialize` (`cpp/libAACenc/src/aacenc.cpp:442-514`): AAC-LC
 //! only, VBR modes 1–5 from upstream FDK v3.0.0 plus Ferrite VBR-6,
 //! afterburner always on, ADTS/RAW transport only.
-//! The user bitrate is ignored, exactly like the C++ VBR path
-//! (`aacenc_lib.cpp:618-622`).
+//! On the VBR path the user bitrate is ignored, exactly like the C++ VBR
+//! path (`aacenc_lib.cpp:618-622`).
 //!
 //! VBR-6 is a Ferrite extension: it inherits every VBR-5 setting except the
 //! configured bandwidth (20 000 Hz instead of 19 293 Hz). It is the default
 //! when no profile is explicitly selected. VBR-5 remains available unchanged
 //! as the upstream-compatible baseline.
 //!
-//! The 1.x API is VBR-only: there are no CBR or ABR constructors, and the
-//! user bitrate is ignored. If a constant-bitrate mode is ever added, it
-//! will arrive as a new variant of a `#[non_exhaustive]` mode type so that
-//! existing downstream matches keep compiling.
+//! CBR mode ([`EncoderConfig::new_cbr`]) arrived after the VBR-only 1.0.0
+//! freeze as a new variant of the `#[non_exhaustive]` [`BitrateMode`] type,
+//! so existing downstream matches on the mode type keep compiling and every
+//! VBR constructor/accessor keeps its original meaning: the mapped VBR
+//! profile a CBR configuration resolves to for psychoacoustic setup is
+//! exposed through [`EncoderConfig::vbr_mode`] /
+//! [`EncoderConfig::profile`], while [`EncoderConfig::bitrate_mode`] is the
+//! authoritative selection. There is still no ABR mode.
 
 use super::channel_map::ChannelMode;
 use core::fmt;
@@ -134,6 +139,16 @@ pub const FRAME_LENGTH: usize = 1024;
 pub const SUPPORTED_SAMPLE_RATES: [u32; 12] = [
     8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000,
 ];
+/// Minimum CBR target bitrate per effective (non-LFE) channel, in bit/s.
+/// Mono therefore starts at 16 000 bit/s and stereo at 32 000 bit/s.
+pub const CBR_MIN_BITRATE_PER_CHANNEL: u32 = 16_000;
+/// Maximum CBR target bitrate per effective channel for multichannel
+/// configurations, in bit/s (stereo therefore tops out at 320 000 bit/s).
+pub const CBR_MAX_BITRATE_PER_CHANNEL: u32 = 160_000;
+/// Maximum CBR target bitrate for mono, in bit/s. Mono admits the higher
+/// per-channel ceiling because single-channel AAC-LC at 192/256 kbit/s is a
+/// supported operating point of the validated 44.1/48 kHz matrix.
+pub const CBR_MAX_BITRATE_MONO: u32 = 256_000;
 
 /// Output transport. The stripped encoder supports ADTS and RAW only;
 /// LATM/LOAS/ADIF are rejected (`aacenc_lib.cpp:593-607`).
@@ -157,6 +172,20 @@ pub enum ConfigError {
     UnsupportedChannelCount(u32),
     /// Not 1024 (`aacenc_lib.cpp:611-613`, `aacenc.cpp:496-514`).
     UnsupportedFrameLength(usize),
+    /// CBR target bitrate outside the supported range for the channel
+    /// count. Carries the requested bitrate, the channel count it was
+    /// requested for, and the inclusive supported range, so the rejection
+    /// is self-describing.
+    UnsupportedBitrate {
+        /// Requested total CBR target bitrate in bit/s.
+        bitrate_bps: u32,
+        /// Channel count the bitrate was requested for.
+        channels: u32,
+        /// Inclusive minimum supported total bitrate in bit/s.
+        min_bps: u32,
+        /// Inclusive maximum supported total bitrate in bit/s.
+        max_bps: u32,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -171,6 +200,16 @@ impl fmt::Display for ConfigError {
             ConfigError::UnsupportedFrameLength(fl) => {
                 write!(f, "unsupported frame length: {fl}")
             }
+            ConfigError::UnsupportedBitrate {
+                bitrate_bps,
+                channels,
+                min_bps,
+                max_bps,
+            } => write!(
+                f,
+                "unsupported CBR bitrate {bitrate_bps} bit/s for {channels} channel(s) \
+                 (supported range {min_bps}..={max_bps} bit/s)"
+            ),
         }
     }
 }
@@ -491,6 +530,181 @@ impl VbrProfile {
     }
 }
 
+/// Inclusive supported total-bitrate range (min, max) in bit/s for a CBR
+/// target on `channels` channels: 16 000 bit/s per effective channel at
+/// the low end, capped at [`CBR_MAX_BITRATE_MONO`] for mono and at
+/// [`CBR_MAX_BITRATE_PER_CHANNEL`] per effective channel otherwise.
+pub(crate) fn cbr_bitrate_range(channels: u32) -> (u32, u32) {
+    let effective = ChannelMode::from_channel_count(channels)
+        .and_then(|mode| mode.info())
+        .map(|info| info.effective_channels())
+        .unwrap_or_else(|| channels.max(1));
+    let min_bps = CBR_MIN_BITRATE_PER_CHANNEL * effective;
+    let max_bps = if channels == 1 {
+        CBR_MAX_BITRATE_MONO
+    } else {
+        CBR_MAX_BITRATE_PER_CHANNEL * effective
+    };
+    (min_bps, max_bps)
+}
+
+/// Validate a CBR target bitrate for `channels` channels.
+pub(crate) fn validate_cbr_bitrate(bitrate_bps: u32, channels: u32) -> Result<(), ConfigError> {
+    let (min_bps, max_bps) = cbr_bitrate_range(channels);
+    if bitrate_bps < min_bps || bitrate_bps > max_bps {
+        return Err(ConfigError::UnsupportedBitrate {
+            bitrate_bps,
+            channels,
+            min_bps,
+            max_bps,
+        });
+    }
+    Ok(())
+}
+
+/// Encoder rate-control mode: a VBR profile or a CBR target bitrate.
+///
+/// This is the authoritative mode selection on [`EncoderConfig`] (see
+/// [`EncoderConfig::bitrate_mode`]). It arrived after the VBR-only 1.0.0
+/// freeze as a new `#[non_exhaustive]` enum — exactly the extension point
+/// the freeze anticipated — so existing downstream matches keep compiling
+/// and every VBR constructor keeps its original meaning.
+///
+/// # CBR semantics
+///
+/// [`Cbr`](Self::Cbr) carries the **total** target bitrate in bit/s for the
+/// whole stream (all channels; e.g. `128_000` for a 128 kbit/s encode,
+/// mono or stereo). The delivered average bitrate — complete ADTS frames
+/// (header included) over encoded samples — tracks the target within a
+/// few percent on any programme material and any duration of a second or
+/// more:
+///
+/// - Each frame's bits are budgeted from the target by the same
+///   `adjust_bitrate` cumulative rounding the VBR path uses for its
+///   padding remainder, so fractional bits-per-frame targets accumulate
+///   exactly instead of being truncated per frame.
+/// - The rate control (`aac_enc::rate`) works against that per-frame
+///   average plus a small bounded bit reservoir
+///   (see `CBR_RESERVOIR_BITS_PER_EFF_CHANNEL` in `rate.rs`: 1024 bits per
+///   effective channel, starting half full). Quiet frames may underspend
+///   and save reservoir bits; loud frames may borrow them. Frames are
+///   fill-padded (AAC `FIL` elements) up to at least
+///   `average − reservoir headroom`, so even silence is delivered at the
+///   target rate. The reservoir bound is also the worst-case average-rate
+///   residue on short clips: at 64 kbit/s it is at most ~1.6 % of a
+///   one-second stereo encode and shrinks with duration.
+/// - The 56-bit ADTS header is part of the target budget (the FDK
+///   transport-inclusive accounting). M4A output strips that header, so
+///   its audio-payload rate sits the header rate (56 bit/frame ≈
+///   2.6 kbit/s at 48 kHz) below the target — within the same few-percent
+///   band at every supported CBR rate.
+/// - Psychoacoustic setup (embedded `minSnr` snapshots, bandwidth,
+///   quality factor, `peOffset`) is keyed by bitrate in the FDK tables
+///   this encoder ports, and no snapshots exist for arbitrary CBR
+///   per-channel bitrates. A CBR configuration therefore resolves to the
+///   nearest VBR profile by nominal total bitrate for that channel count
+///   (log-distance; ties resolve to the wider-bandwidth profile, so
+///   192 kbit/s stereo resolves to VBR-6 rather than VBR-5) and uses that
+///   profile's psychoacoustic parameters, while the actual bit budget
+///   above is driven by the requested target. The resolved profile is
+///   what [`EncoderConfig::vbr_mode`] / [`EncoderConfig::profile`]
+///   return in CBR mode; [`EncoderConfig::bitrate_mode`] remains the
+///   authoritative selection.
+///
+/// Both psychoacoustic engines (FPE default and the Q31 reference)
+/// honour the same CBR budget; the engine choice changes the
+/// psychoacoustic decisions, not the rate accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BitrateMode {
+    /// Variable bitrate with an explicit VBR profile (see [`VbrMode`]).
+    Vbr(VbrMode),
+    /// Constant/constrained target bitrate: total target in bit/s for the
+    /// whole stream (all channels). Validated per channel count by
+    /// [`EncoderConfig::new_cbr`] (see the type documentation for the
+    /// supported range).
+    Cbr(u32),
+}
+
+impl BitrateMode {
+    /// True for the CBR variant.
+    pub fn is_cbr(self) -> bool {
+        matches!(self, Self::Cbr(_))
+    }
+
+    /// True for the VBR variant.
+    pub fn is_vbr(self) -> bool {
+        matches!(self, Self::Vbr(_))
+    }
+
+    /// The CBR target bitrate in bit/s, or `None` in VBR mode.
+    pub fn target_bitrate_bps(self) -> Option<u32> {
+        match self {
+            Self::Cbr(bps) => Some(bps),
+            Self::Vbr(_) => None,
+        }
+    }
+
+    /// The explicit VBR profile, or `None` in CBR mode. (In CBR mode the
+    /// *mapped* psychoacoustic profile is available through
+    /// [`EncoderConfig::vbr_mode`]; this accessor reports only an explicit
+    /// VBR selection.)
+    pub fn vbr_mode(self) -> Option<VbrMode> {
+        match self {
+            Self::Vbr(mode) => Some(mode),
+            Self::Cbr(_) => None,
+        }
+    }
+
+    /// VBR profile whose psychoacoustic parameters this mode resolves to
+    /// for `channels` channels: the explicit profile in VBR mode, or the
+    /// nearest VBR profile by nominal total bitrate (log-distance, ties
+    /// to the wider bandwidth) in CBR mode. See the type documentation.
+    pub(crate) fn psy_profile(self, channels: u32) -> VbrMode {
+        match self {
+            Self::Vbr(mode) => mode,
+            Self::Cbr(bps) => {
+                let (is_mono, effective) = match ChannelMode::from_channel_count(channels) {
+                    Some(mode) => {
+                        let eff = mode
+                            .info()
+                            .map(|info| info.effective_channels())
+                            .unwrap_or_else(|| channels.max(1));
+                        (mode.is_mono(), eff)
+                    }
+                    None => (channels == 1, channels.max(1)),
+                };
+                let target = f64::from(bps.max(1));
+                let mut best = VbrMode::Vbr6;
+                let mut best_score = f64::INFINITY;
+                for candidate in VbrMode::ALL {
+                    let profile = candidate.profile();
+                    let nominal = f64::from(profile.channel_bitrate(is_mono) * effective);
+                    // Log-distance: a 2x miss scores the same up or down
+                    // the ladder, matching perceptual rate scaling.
+                    let score = (nominal / target).ln().abs();
+                    let wider_on_tie = score == best_score
+                        && profile.bandwidth_hz() > best.profile().bandwidth_hz();
+                    if score < best_score || wider_on_tie {
+                        best = candidate;
+                        best_score = score;
+                    }
+                }
+                best
+            }
+        }
+    }
+}
+
+impl fmt::Display for BitrateMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Vbr(mode) => write!(f, "{mode}"),
+            Self::Cbr(bps) => write!(f, "CBR {bps} bit/s"),
+        }
+    }
+}
+
 /// Psychoacoustic engine selection (FPE planning ADR-0001,
 /// `docs/fpe/06-encoder-integration.md` §1–§2).
 ///
@@ -518,7 +732,7 @@ pub enum PsyEngineKind {
     Q31,
 }
 
-/// Validated encoder configuration for the AAC-LC VBR path.
+/// Validated encoder configuration for the AAC-LC VBR and CBR paths.
 ///
 /// Afterburner is not a field: it is unconditionally on
 /// (`aacenc_lib.cpp:564-565,574`, `aacenc.cpp:716` with `invQuant=2`).
@@ -532,7 +746,15 @@ pub struct EncoderConfig {
     channels: u32,
     frame_length: usize,
     transport: TransportType,
+    /// Psychoacoustic profile this configuration resolves to: the explicit
+    /// VBR profile in VBR mode, the mapped nearest profile in CBR mode
+    /// (see [`BitrateMode`]). Stored explicitly so every profile-keyed
+    /// derivation below stays a plain table lookup.
     vbr_mode: VbrMode,
+    /// Authoritative rate-control selection. Kept in sync with
+    /// `vbr_mode` by every constructor/builder: `Vbr(m)` stores `m`, and
+    /// `Cbr(bps)` stores the mapped profile in `vbr_mode`.
+    bitrate_mode: BitrateMode,
     /// Psychoacoustic engine selection (additive; default is
     /// [`PsyEngineKind::default`], FPE since the OD-12 promotion). Both lanes
     /// remain explicitly selectable through [`Self::with_psy_engine`].
@@ -586,6 +808,64 @@ impl EncoderConfig {
         transport: TransportType,
         vbr_mode: VbrMode,
     ) -> Result<Self, ConfigError> {
+        Self::new_with_bitrate_mode(
+            sample_rate,
+            channels,
+            frame_length,
+            transport,
+            BitrateMode::Vbr(vbr_mode),
+        )
+    }
+
+    /// Validate and build a configuration with an explicit CBR target
+    /// bitrate (total bit/s for the whole stream; see [`BitrateMode`] for
+    /// the delivered-rate and reservoir semantics).
+    ///
+    /// Fails with [`ConfigError::UnsupportedBitrate`] when `bitrate_bps`
+    /// is outside the supported range for `channels` (16 000 bit/s per
+    /// effective channel at the low end; up to 256 000 bit/s mono /
+    /// 160 000 bit/s per effective channel otherwise), after the usual
+    /// sample-rate/channel/frame-length validation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{BitrateMode, EncoderConfig, TransportType};
+    ///
+    /// let cfg = EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 128_000).unwrap();
+    /// assert_eq!(cfg.bitrate_mode(), BitrateMode::Cbr(128_000));
+    /// assert_eq!(cfg.nominal_bitrate(), 128_000);
+    /// assert!(EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 8_000).is_err());
+    /// ```
+    pub fn new_cbr(
+        sample_rate: u32,
+        channels: u32,
+        frame_length: usize,
+        transport: TransportType,
+        bitrate_bps: u32,
+    ) -> Result<Self, ConfigError> {
+        Self::new_with_bitrate_mode(
+            sample_rate,
+            channels,
+            frame_length,
+            transport,
+            BitrateMode::Cbr(bitrate_bps),
+        )
+    }
+
+    /// Validate and build a configuration with an explicit
+    /// [`BitrateMode`]. This is the shared constructor behind
+    /// [`new_with_mode`](Self::new_with_mode) and
+    /// [`new_cbr`](Self::new_cbr); the validation order (sample rate,
+    /// channels, frame length, then CBR bitrate range) is identical for
+    /// every path.
+    pub fn new_with_bitrate_mode(
+        sample_rate: u32,
+        channels: u32,
+        frame_length: usize,
+        transport: TransportType,
+        bitrate_mode: BitrateMode,
+    ) -> Result<Self, ConfigError> {
         if !SUPPORTED_SAMPLE_RATES.contains(&sample_rate) {
             return Err(ConfigError::UnsupportedSampleRate(sample_rate));
         }
@@ -595,6 +875,10 @@ impl EncoderConfig {
         if frame_length != FRAME_LENGTH {
             return Err(ConfigError::UnsupportedFrameLength(frame_length));
         }
+        if let BitrateMode::Cbr(bps) = bitrate_mode {
+            validate_cbr_bitrate(bps, channels)?;
+        }
+        let vbr_mode = bitrate_mode.psy_profile(channels);
         Ok(Self {
             // OD-38 (2026-12-16): the FPE perceptual models are the library
             // default (ADR-0006; docs/fpe/assessment/
@@ -613,6 +897,7 @@ impl EncoderConfig {
             frame_length,
             transport,
             vbr_mode,
+            bitrate_mode,
             psy_engine: PsyEngineKind::default(),
         })
     }
@@ -631,13 +916,51 @@ impl EncoderConfig {
             frame_length: FRAME_LENGTH,
             transport: TransportType::Adts,
             vbr_mode: VbrMode::Vbr6,
+            bitrate_mode: BitrateMode::Vbr(VbrMode::Vbr6),
             psy_engine: PsyEngineKind::default(),
         }
     }
 
-    /// Builder: return a copy with an explicit VBR profile.
+    /// Builder: return a copy with an explicit VBR profile. This also
+    /// switches a CBR configuration back to VBR mode (the authoritative
+    /// [`bitrate_mode`](Self::bitrate_mode) becomes
+    /// [`BitrateMode::Vbr`]), mirroring how every other builder preserves
+    /// the fields it does not name.
     pub fn with_vbr_mode(self, vbr_mode: VbrMode) -> Self {
-        Self { vbr_mode, ..self }
+        Self {
+            vbr_mode,
+            bitrate_mode: BitrateMode::Vbr(vbr_mode),
+            ..self
+        }
+    }
+
+    /// Builder: return a copy with an explicit [`BitrateMode`].
+    ///
+    /// Unlike the infallible builders, this one validates: a CBR target
+    /// outside the supported range for this configuration's channel count
+    /// fails with [`ConfigError::UnsupportedBitrate`] and the original
+    /// configuration is left usable by the caller (the builder consumes
+    /// by value, so on error the caller keeps any other copy it holds).
+    /// [`BitrateMode::Vbr`] is always accepted.
+    pub fn with_bitrate_mode(self, bitrate_mode: BitrateMode) -> Result<Self, ConfigError> {
+        if let BitrateMode::Cbr(bps) = bitrate_mode {
+            validate_cbr_bitrate(bps, self.channels)?;
+        }
+        let vbr_mode = bitrate_mode.psy_profile(self.channels);
+        Ok(Self {
+            vbr_mode,
+            bitrate_mode,
+            ..self
+        })
+    }
+
+    /// Builder: return a copy with an explicit CBR target bitrate (total
+    /// bit/s). Convenience form of
+    /// [`with_bitrate_mode`](Self::with_bitrate_mode) with
+    /// [`BitrateMode::Cbr`]; validates the range exactly as
+    /// [`new_cbr`](Self::new_cbr) does.
+    pub fn with_cbr_bitrate(self, bitrate_bps: u32) -> Result<Self, ConfigError> {
+        self.with_bitrate_mode(BitrateMode::Cbr(bitrate_bps))
     }
 
     /// Builder: return a copy with an explicit psychoacoustic engine
@@ -745,12 +1068,29 @@ impl EncoderConfig {
         self.psy_engine
     }
 
-    /// Selected VBR profile identifier.
+    /// Selected psychoacoustic VBR profile identifier.
+    ///
+    /// In VBR mode this is the explicit profile. In CBR mode it is the
+    /// nearest-profile mapping documented on [`BitrateMode`] (the profile
+    /// whose embedded psychoacoustic snapshots, bandwidth and quality
+    /// factor drive the encode) — use [`bitrate_mode`](Self::bitrate_mode)
+    /// for the authoritative rate-control selection.
     pub fn vbr_mode(self) -> VbrMode {
         self.vbr_mode
     }
 
-    /// Central profile definition for the selected mode.
+    /// Authoritative rate-control selection (VBR profile or CBR target).
+    pub fn bitrate_mode(self) -> BitrateMode {
+        self.bitrate_mode
+    }
+
+    /// CBR target bitrate in bit/s, or `None` in VBR mode.
+    pub fn target_bitrate_bps(self) -> Option<u32> {
+        self.bitrate_mode.target_bitrate_bps()
+    }
+
+    /// Central profile definition for the selected (or, in CBR mode,
+    /// mapped) profile.
     pub fn profile(self) -> VbrProfile {
         self.vbr_mode.profile()
     }
@@ -823,19 +1163,33 @@ impl EncoderConfig {
         ])
     }
 
-    /// Nominal bitrate in bit/s: per-channel profile table entry times the
-    /// effective (non-LFE) channel count (`FDKaacEnc_GetVBRBitrate`,
-    /// `aacenc.cpp:216-246`). Stereo total is twice the per-channel entry
-    /// (e.g. VBR-5/VBR-6 stereo 2 × 96 000 = 192 000; mono 112 000).
+    /// Nominal bitrate in bit/s. In VBR mode: per-channel profile table
+    /// entry times the effective (non-LFE) channel count
+    /// (`FDKaacEnc_GetVBRBitrate`, `aacenc.cpp:216-246`); stereo total is
+    /// twice the per-channel entry (e.g. VBR-5/VBR-6 stereo
+    /// 2 × 96 000 = 192 000; mono 112 000). In CBR mode: the requested
+    /// total target bitrate (see [`BitrateMode`]).
     pub fn nominal_bitrate(self) -> u32 {
+        if let BitrateMode::Cbr(bps) = self.bitrate_mode {
+            return bps;
+        }
         let mode = self.channel_mode();
         let info = mode.info().expect("channel mode validated at construction");
         let per_channel = self.profile().channel_bitrate(mode.is_mono());
         per_channel * info.effective_channels()
     }
 
-    /// Per-channel nominal bitrate in bit/s (FDK table entry).
+    /// Per-channel nominal bitrate in bit/s. In VBR mode this is the FDK
+    /// table entry. In CBR mode it is the total target divided by the
+    /// effective channel count; note the psychoacoustic setup itself is
+    /// keyed by the *mapped profile's* table entry (see
+    /// [`BitrateMode`]), not by this quotient.
     pub fn channel_bitrate(self) -> u32 {
+        if let BitrateMode::Cbr(bps) = self.bitrate_mode {
+            let mode = self.channel_mode();
+            let info = mode.info().expect("channel mode validated at construction");
+            return bps / info.effective_channels();
+        }
         self.profile()
             .channel_bitrate(self.channel_mode().is_mono())
     }
@@ -1346,5 +1700,155 @@ mod tests {
         assert_eq!(base.psy_engine(), PsyEngineKind::Q31);
         // Selecting Q31 explicitly round-trips to the base config.
         assert_eq!(fpe.with_psy_engine(PsyEngineKind::Q31), base);
+    }
+
+    #[test]
+    fn cbr_constructors_and_accessors() {
+        let cfg =
+            EncoderConfig::new_cbr(48000, 2, FRAME_LENGTH, TransportType::Adts, 128_000).unwrap();
+        assert_eq!(cfg.bitrate_mode(), BitrateMode::Cbr(128_000));
+        assert!(cfg.bitrate_mode().is_cbr());
+        assert!(!cfg.bitrate_mode().is_vbr());
+        assert_eq!(cfg.target_bitrate_bps(), Some(128_000));
+        assert_eq!(cfg.bitrate_mode().vbr_mode(), None);
+        assert_eq!(cfg.nominal_bitrate(), 128_000);
+        assert_eq!(cfg.channel_bitrate(), 64_000);
+        assert_eq!(cfg.psy_engine(), PsyEngineKind::Fpe);
+        // The shared mode constructor agrees with the CBR shortcut.
+        let via_mode = EncoderConfig::new_with_bitrate_mode(
+            48000,
+            2,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            BitrateMode::Cbr(128_000),
+        )
+        .unwrap();
+        assert_eq!(cfg, via_mode);
+        // VBR accessors report the unmapped/vbr-of-mode side truthfully.
+        let vbr = EncoderConfig::new_with_mode(
+            48000,
+            2,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            VbrMode::Vbr6,
+        )
+        .unwrap();
+        assert_eq!(vbr.bitrate_mode(), BitrateMode::Vbr(VbrMode::Vbr6));
+        assert_eq!(vbr.target_bitrate_bps(), None);
+        assert_eq!(vbr.bitrate_mode().vbr_mode(), Some(VbrMode::Vbr6));
+        assert_eq!(BitrateMode::Cbr(128_000).to_string(), "CBR 128000 bit/s");
+        assert_eq!(BitrateMode::Vbr(VbrMode::Vbr6).to_string(), "VBR-6");
+    }
+
+    #[test]
+    fn cbr_bitrate_bounds_are_channel_aware_and_descriptive() {
+        // Mono: 16_000..=256_000. Stereo: 32_000..=320_000.
+        for (channels, below, min_ok, max_ok, above) in [
+            (1u32, 15_999u32, 16_000u32, 256_000u32, 256_001u32),
+            (2u32, 31_999u32, 32_000u32, 320_000u32, 320_001u32),
+        ] {
+            for bps in [min_ok, max_ok] {
+                let cfg =
+                    EncoderConfig::new_cbr(48000, channels, FRAME_LENGTH, TransportType::Adts, bps)
+                        .unwrap();
+                assert_eq!(cfg.nominal_bitrate(), bps, "{channels}ch {bps}");
+            }
+            for bps in [below, above] {
+                let err =
+                    EncoderConfig::new_cbr(48000, channels, FRAME_LENGTH, TransportType::Adts, bps)
+                        .unwrap_err();
+                match err {
+                    ConfigError::UnsupportedBitrate {
+                        bitrate_bps,
+                        channels: err_channels,
+                        min_bps,
+                        max_bps,
+                    } => {
+                        assert_eq!(bitrate_bps, bps);
+                        assert_eq!(err_channels, channels);
+                        assert_eq!(min_bps, min_ok);
+                        assert_eq!(max_bps, max_ok);
+                    }
+                    other => panic!("unexpected error for {bps}: {other:?}"),
+                }
+                let text = err.to_string();
+                assert!(text.contains(&bps.to_string()), "{text}");
+                assert!(text.contains(&min_ok.to_string()), "{text}");
+                assert!(text.contains(&max_ok.to_string()), "{text}");
+            }
+        }
+        // Zero is rejected like any other below-range value.
+        assert!(EncoderConfig::new_cbr(48000, 1, FRAME_LENGTH, TransportType::Adts, 0).is_err());
+        // Validation order: sample rate and channels are reported before
+        // the bitrate range, exactly as the VBR constructors order them.
+        assert_eq!(
+            EncoderConfig::new_cbr(12345, 2, FRAME_LENGTH, TransportType::Adts, 1),
+            Err(ConfigError::UnsupportedSampleRate(12345))
+        );
+        assert_eq!(
+            EncoderConfig::new_cbr(48000, 0, FRAME_LENGTH, TransportType::Adts, 1),
+            Err(ConfigError::UnsupportedChannelCount(0))
+        );
+    }
+
+    #[test]
+    fn cbr_maps_to_nearest_psychoacoustic_profile() {
+        // Stereo nominal totals: 40/64/96/128/192/192 kbit/s.
+        let stereo = [
+            (64_000, VbrMode::Vbr2),
+            (96_000, VbrMode::Vbr3),
+            (128_000, VbrMode::Vbr4),
+            (192_000, VbrMode::Vbr6), // tie with VBR-5 -> wider bandwidth
+            (256_000, VbrMode::Vbr6),
+            (32_000, VbrMode::Vbr1),
+        ];
+        for (bps, want) in stereo {
+            let cfg =
+                EncoderConfig::new_cbr(48000, 2, FRAME_LENGTH, TransportType::Adts, bps).unwrap();
+            assert_eq!(cfg.vbr_mode(), want, "stereo {bps}");
+            assert_eq!(cfg.bitrate_mode(), BitrateMode::Cbr(bps));
+        }
+        // Mono nominal totals: 32/40/56/72/112/112 kbit/s.
+        let mono = [
+            (64_000, VbrMode::Vbr4),
+            (96_000, VbrMode::Vbr6),
+            (128_000, VbrMode::Vbr6),
+            (256_000, VbrMode::Vbr6),
+        ];
+        for (bps, want) in mono {
+            let cfg =
+                EncoderConfig::new_cbr(44100, 1, FRAME_LENGTH, TransportType::Adts, bps).unwrap();
+            assert_eq!(cfg.vbr_mode(), want, "mono {bps}");
+        }
+    }
+
+    #[test]
+    fn bitrate_mode_builders_switch_and_validate() {
+        let vbr = EncoderConfig::stereo_48k_adts();
+        let cbr = vbr.with_cbr_bitrate(96_000).unwrap();
+        assert_eq!(cbr.bitrate_mode(), BitrateMode::Cbr(96_000));
+        assert_eq!(cbr.nominal_bitrate(), 96_000);
+        // Other fields ride along untouched.
+        assert_eq!(cbr.sample_rate(), vbr.sample_rate());
+        assert_eq!(cbr.psy_engine(), vbr.psy_engine());
+        // with_vbr_mode switches back to authoritative VBR.
+        let back = cbr.with_vbr_mode(VbrMode::Vbr3);
+        assert_eq!(back.bitrate_mode(), BitrateMode::Vbr(VbrMode::Vbr3));
+        assert_eq!(
+            back,
+            EncoderConfig::stereo_48k_adts().with_vbr_mode(VbrMode::Vbr3)
+        );
+        // with_bitrate_mode round-trips both directions.
+        let via = vbr
+            .with_bitrate_mode(BitrateMode::Vbr(VbrMode::Vbr2))
+            .unwrap();
+        assert_eq!(via.vbr_mode(), VbrMode::Vbr2);
+        // Out-of-range CBR through the builder is an error, and the
+        // (Copy) original remains valid and unchanged.
+        assert!(matches!(
+            vbr.with_cbr_bitrate(8_000),
+            Err(ConfigError::UnsupportedBitrate { .. })
+        ));
+        assert_eq!(vbr.bitrate_mode(), BitrateMode::Vbr(VbrMode::Vbr6));
     }
 }

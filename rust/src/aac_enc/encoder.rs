@@ -2,8 +2,9 @@
 //! Codec Library for Android. Modifications and Rust implementation copyright
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-10-26.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
-//! Production single-threaded AAC-LC VBR encoder API (VBR-1 through VBR-6,
-//! default VBR-6; FPE psychoacoustic engine by default, Q31 selectable).
+//! Production single-threaded AAC-LC encoder API (VBR-1 through VBR-6,
+//! default VBR-6, plus CBR target-bitrate mode; FPE psychoacoustic engine
+//! by default, Q31 selectable).
 //!
 //! Owned, pull-style `Encoder` over the existing encoding pipeline. No
 //! numerical behavior is changed here: `push`/`flush` drive the same
@@ -11,9 +12,14 @@
 //! and every loud finding still fails loudly (as a typed `Err`, with the
 //! encoder poisoned — never a silent skip).
 //!
-//! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x VBR ADTS.
-//! Anything else is rejected at construction. VBR-6 (Ferrite, 20 kHz) is the
-//! default; VBR-5 remains available explicitly as the upstream baseline.
+//! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x ADTS, in
+//! VBR (profiles 1–6) or CBR target-bitrate mode. Anything else is rejected
+//! at construction. VBR-6 (Ferrite, 20 kHz) is the default; VBR-5 remains
+//! available explicitly as the upstream baseline. CBR mode is selected on
+//! [`EncoderConfig`] (`new_cbr` / `with_cbr_bitrate` /
+//! `with_bitrate_mode`) and honoured end to end by both engines; see
+//! [`BitrateMode`](super::config::BitrateMode) for its reservoir and
+//! delivered-rate semantics.
 //!
 //! Psychoacoustic engine: [`EncoderConfig::with_psy_engine`] selects the lane
 //! and [`Encoder::new`] preserves it, so the OD-12 default (FPE) and the
@@ -361,7 +367,8 @@ enum Lifecycle {
     Poisoned,
 }
 
-/// Owned single-threaded AAC-LC VBR encoder (default VBR-6).
+/// Owned single-threaded AAC-LC encoder (default VBR-6; CBR target
+/// bitrate selectable on [`EncoderConfig`]).
 /// Feed PCM with [`push`](Self::push) until the input is exhausted, then call
 /// [`flush`](Self::flush) exactly once to emit the padded tail; the stream is
 /// complete only after a successful `flush`.
@@ -442,9 +449,9 @@ fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usi
 
 impl Encoder {
     /// Build an encoder for the validated matrix only (mono/stereo ×
-    /// 44.1/48 kHz × ADTS, any VBR-1 through VBR-6 profile; default VBR-6
-    /// when the config uses [`EncoderConfig::new`] or
-    /// [`EncoderConfig::stereo_48k_adts`]).
+    /// 44.1/48 kHz × ADTS, any VBR-1 through VBR-6 profile or any valid
+    /// CBR target; default VBR-6 when the config uses
+    /// [`EncoderConfig::new`] or [`EncoderConfig::stereo_48k_adts`]).
     ///
     /// Configuration snapshots are embedded at compile time, so construction
     /// has no runtime filesystem, installation, or source-tree dependency.
@@ -462,26 +469,39 @@ impl Encoder {
         }
         // Re-validate through the constructor (infallible given the screen
         // above, but the constructor owns the truth about validity);
-        // preserve the selected VBR profile and the selected psychoacoustic
-        // engine, so explicit `with_psy_engine` reaches the production path.
-        let cfg =
-            EncoderConfig::new_with_mode(sr, ch, config.frame_length(), tp, config.vbr_mode())
-                .map_err(EncodeError::Config)?
-                .with_psy_engine(config.psy_engine())
-                // Phase 3 P3.1: carried across the re-validation exactly like the
-                // psychoacoustic engine selection. Dropping it here would make
-                // `with_tonality_strength` a silent no-op whose only symptom is
-                // output that matches the default — the failure mode the
-                // default-off design makes invisible.
-                .with_tonality_strength(config.tonality_strength())
-                // Phase 3 P3.2: the absolute-threshold triple rides the same
-                // re-validation. Every one of the three is carried, because a
-                // dropped cap or level reference silently disables the model's
-                // only bandwidth protection while still "looking" enabled —
-                // the P3.1 silent-no-op failure mode, one field wider.
-                .with_ath(config.ath_enabled())
-                .with_ath_level_reference(config.ath_level_reference())
-                .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
+        // preserve the selected rate-control mode and the selected
+        // psychoacoustic engine, so explicit `with_psy_engine` reaches the
+        // production path. The mode is carried as the authoritative
+        // `BitrateMode`, not as `config.vbr_mode()`: in CBR mode the
+        // latter is only the mapped psychoacoustic profile, and routing
+        // the re-validation through `new_with_mode` would silently
+        // downgrade a CBR request to that VBR profile — the same
+        // silent-no-op failure mode the tonality/ATH carries below guard
+        // against (a CBR stream delivered at VBR rates, indistinguishable
+        // unless the caller measures it).
+        let cfg = EncoderConfig::new_with_bitrate_mode(
+            sr,
+            ch,
+            config.frame_length(),
+            tp,
+            config.bitrate_mode(),
+        )
+        .map_err(EncodeError::Config)?
+        .with_psy_engine(config.psy_engine())
+        // Phase 3 P3.1: carried across the re-validation exactly like the
+        // psychoacoustic engine selection. Dropping it here would make
+        // `with_tonality_strength` a silent no-op whose only symptom is
+        // output that matches the default — the failure mode the
+        // default-off design makes invisible.
+        .with_tonality_strength(config.tonality_strength())
+        // Phase 3 P3.2: the absolute-threshold triple rides the same
+        // re-validation. Every one of the three is carried, because a
+        // dropped cap or level reference silently disables the model's
+        // only bandwidth protection while still "looking" enabled —
+        // the P3.1 silent-no-op failure mode, one field wider.
+        .with_ath(config.ath_enabled())
+        .with_ath_level_reference(config.ath_level_reference())
+        .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
         Ok(Self {
             feeder: PcmFeeder::new(cfg),
             inner: StreamEncoder::with_config(cfg),
@@ -492,12 +512,22 @@ impl Encoder {
         })
     }
 
-    /// Selected VBR profile for this encoder.
+    /// Selected VBR profile for this encoder. In CBR mode this is the
+    /// mapped psychoacoustic profile (see
+    /// [`BitrateMode`](super::config::BitrateMode)); use
+    /// [`bitrate_mode`](Self::bitrate_mode) for the authoritative
+    /// rate-control selection.
     pub fn vbr_mode(&self) -> super::config::VbrMode {
         // The StreamEncoder stores the profile it was built from, so this
         // reads the mode the caller's `EncoderConfig` selected (VBR-6 when
         // the config came from a default constructor).
         self.inner.vbr_mode()
+    }
+
+    /// Selected rate-control mode for this encoder (VBR profile or CBR
+    /// target), preserved end to end from the caller's `EncoderConfig`.
+    pub fn bitrate_mode(&self) -> super::config::BitrateMode {
+        self.inner.bitrate_mode()
     }
 
     /// Feed interleaved i16 PCM (`[LRLR..]` stereo, `[M..]` mono).
@@ -1085,6 +1115,108 @@ mod tests {
         // Bad frame length fails at the constructor level.
         let bad = EncoderConfig::new(48000, 2, 512, TransportType::Adts);
         assert!(matches!(bad, Err(ConfigError::UnsupportedFrameLength(512))));
+    }
+
+    /// Deterministic multi-tone + noise programme (same generator shape as
+    /// the `rust/tests/cbr.rs` integration matrix, trimmed to unit-test
+    /// length): tones at moderate level plus 6 % pseudo-noise exercise
+    /// both the clamp (loud frames) and fill (quiet frames) sides of the
+    /// CBR budget.
+    fn cbr_programme(sr: u32, ch: u32, seconds: usize) -> Vec<i16> {
+        let frames = sr as usize * seconds;
+        let mut out = vec![0i16; frames * ch as usize];
+        let mut seed: u32 = 0x1234_5678 ^ sr ^ (ch << 16);
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 16) as i32) - 32768
+        };
+        for i in 0..frames {
+            let t = i as f64 / sr as f64;
+            for c in 0..ch as usize {
+                let f = 220.0 + 110.0 * c as f64;
+                let s = (t * f * std::f64::consts::TAU).sin() * 9000.0
+                    + (t * (f * 2.76) * std::f64::consts::TAU).sin() * 4500.0
+                    + (t * 347.0 * std::f64::consts::TAU).sin() * 3000.0
+                    + rnd() as f64 * 0.06;
+                let env = 0.75 + 0.25 * (t * 1.7).sin();
+                out[i * ch as usize + c] = (s * env).clamp(-32767.0, 32767.0) as i16;
+            }
+        }
+        out
+    }
+
+    /// Encode `pcm` in CBR mode and return (delivered bit/s, bytes, frames).
+    /// Delivered rate is over emitted frames (input + flush delay frames,
+    /// each budgeted at the target), matching `rust/tests/cbr.rs`.
+    fn encode_cbr(sr: u32, ch: u32, bitrate_bps: u32, engine: PsyEngineKind, pcm: &[i16]) -> f64 {
+        let cfg = EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bitrate_bps)
+            .unwrap()
+            .with_psy_engine(engine);
+        let mut enc = Encoder::new(cfg).unwrap();
+        assert_eq!(
+            enc.bitrate_mode(),
+            crate::aac_enc::config::BitrateMode::Cbr(bitrate_bps),
+            "CBR selection must survive Encoder::new re-validation"
+        );
+        let mut bytes = 0usize;
+        let mut frames = 0usize;
+        for f in enc.push(pcm).unwrap() {
+            bytes += f.bytes().len();
+            frames += 1;
+        }
+        for f in enc.flush().unwrap() {
+            bytes += f.bytes().len();
+            frames += 1;
+        }
+        bytes as f64 * 8.0 / (frames as f64 * 1024.0 / sr as f64)
+    }
+
+    #[test]
+    fn cbr_delivers_target_within_tolerance_on_both_engines() {
+        for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+            for (sr, ch, bps) in [(48000u32, 2u32, 128_000u32), (44100, 1, 64_000)] {
+                let pcm = cbr_programme(sr, ch, 2);
+                let delivered = encode_cbr(sr, ch, bps, engine, &pcm);
+                let err = (delivered - bps as f64).abs() / bps as f64;
+                assert!(
+                    err <= 0.05,
+                    "{engine:?} {sr}Hz {ch}ch target {bps}: delivered {delivered:.0} ({err:.2}%)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cbr_silence_is_fill_padded_to_target() {
+        // Silence spends almost nothing naturally; CBR must fill-pad
+        // frames up to the budget instead of collapsing toward zero.
+        let pcm = vec![0i16; 48_000 * 2];
+        let delivered = encode_cbr(48000, 1, 96_000, PsyEngineKind::Fpe, &pcm);
+        let err = (delivered - 96_000.0).abs() / 96_000.0;
+        assert!(err <= 0.05, "silence delivered {delivered:.0} ({err:.2}%)");
+    }
+
+    #[test]
+    fn cbr_builder_and_constructor_agree_byte_for_byte() {
+        let via_ctor = EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 96_000).unwrap();
+        let via_builder = EncoderConfig::new(48000, 2, 1024, TransportType::Adts)
+            .unwrap()
+            .with_cbr_bitrate(96_000)
+            .unwrap();
+        assert_eq!(via_ctor, via_builder);
+        let pcm = cbr_programme(48000, 2, 1);
+        let encode = |cfg: EncoderConfig| {
+            let mut enc = Encoder::new(cfg).unwrap();
+            let mut out = Vec::new();
+            for f in enc.push(&pcm).unwrap() {
+                out.extend_from_slice(f.bytes());
+            }
+            for f in enc.flush().unwrap() {
+                out.extend_from_slice(f.bytes());
+            }
+            out
+        };
+        assert_eq!(encode(via_ctor), encode(via_builder));
     }
 
     // M6.0 lifecycle 9+10 + crash policy: mapping table unit coverage.

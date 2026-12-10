@@ -1443,6 +1443,24 @@ mod tests {
             assert_eq!(emitted as usize, w.len_bits());
         }
         assert_eq!(write_fill_extension(0, &mut BitWriter::new(16)).unwrap(), 0);
+        // Large fills (CBR mode only; VBR demands never exceed 7 bits):
+        // the writer's physical emission for a sized fill must equal the
+        // S6 count, and a sized fill must be a fixed point of the
+        // counter — QC hands the *sized* value to the writer, so
+        // `fill(fill(d)) == fill(d)` is the invariant the raw-block
+        // tally (`emitted == totFillBits`) depends on.
+        for payload in [8, 15, 100, 867, 1000, 1300, 2152, 5000, 5400] {
+            let counted = crate::aac_enc::rate::fill_extension_bits(payload);
+            let mut w = BitWriter::new(1024);
+            let emitted = write_fill_extension(counted, &mut w).unwrap();
+            assert_eq!(emitted, counted as u32, "sized payload {payload}");
+            assert_eq!(emitted as usize, w.len_bits(), "payload {payload}");
+            assert_eq!(
+                crate::aac_enc::rate::fill_extension_bits(counted),
+                counted,
+                "sized fill for {payload} must be a counter fixed point"
+            );
+        }
     }
 
     fn tns_from_s1(

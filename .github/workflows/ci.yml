@@ -91,6 +91,9 @@ jobs:
       - name: Run public encoder API integration tests
         run: cargo test --locked --test production_api
 
+      - name: Run CBR mode integration tests
+        run: cargo test --locked --test cbr
+
       - name: Run allocation budget tests
         run: cargo test --locked --test alloc_budget
 

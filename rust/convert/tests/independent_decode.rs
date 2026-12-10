@@ -433,3 +433,98 @@ fn independent_m4a_tag_and_cover_round_trip() {
         );
     }
 }
+
+/// ffprobe + ffmpeg decode gate for one converted file: AAC-LC stream at
+/// the expected rate/channel count, and a silent (error-free) decode.
+fn probe_and_decode(output: &Path, sample_rate: u32, channels: u32) {
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name,profile,sample_rate,channels",
+            "-of",
+            "default=nw=1",
+        ])
+        .arg(output)
+        .output()
+        .unwrap();
+    assert!(
+        probe.status.success(),
+        "ffprobe stderr: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let text = String::from_utf8_lossy(&probe.stdout);
+    assert!(text.contains("codec_name=aac"), "{text}");
+    assert!(text.contains("profile=LC"), "{text}");
+    assert!(
+        text.contains(&format!("sample_rate={sample_rate}")),
+        "{text}"
+    );
+    assert!(text.contains(&format!("channels={channels}")), "{text}");
+
+    let decode = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(output)
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        decode.status.success(),
+        "ffmpeg stderr: {}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+    assert!(
+        decode.stderr.is_empty(),
+        "ffmpeg reported errors: {}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn cbr_adts_decodes_with_ffmpeg() {
+    if !ffmpeg_available() {
+        eprintln!("ffmpeg/ffprobe are not available; CBR ADTS decode check skipped");
+        return;
+    }
+    let directory = TempDir::new("ffmpeg-cbr-adts");
+    let output = directory.join("cbr128.aac");
+    aac_convert::convert_file_with_options(
+        &fixture("loud-clip-48k-16.flac"),
+        &output,
+        &ConvertOptions {
+            format: aac_convert::OutputFormat::Adts,
+            target_bitrate_bps: Some(128_000),
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
+    probe_and_decode(&output, 48_000, 2);
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn cbr_m4a_decodes_with_ffmpeg() {
+    if !ffmpeg_available() {
+        eprintln!("ffmpeg/ffprobe are not available; CBR M4A decode check skipped");
+        return;
+    }
+    let directory = TempDir::new("ffmpeg-cbr-m4a");
+    let output = directory.join("cbr96.m4a");
+    aac_convert::convert_file_with_options(
+        &fixture("loud-mono-441k-16.flac"),
+        &output,
+        &ConvertOptions {
+            format: aac_convert::OutputFormat::M4a,
+            target_bitrate_bps: Some(96_000),
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
+    probe_and_decode(&output, 44_100, 1);
+}

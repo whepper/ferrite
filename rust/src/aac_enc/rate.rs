@@ -482,6 +482,116 @@ pub fn derive_qc_init(
     }
 }
 
+/// CBR bit-reservoir capacity per effective channel, in bits.
+///
+/// Deliberately far smaller than the VBR `MIN_BUFSIZE_PER_EFF_CHAN` buffer
+/// (6144 bit/ch): the reservoir is the worst-case average-rate residue on
+/// a short clip (bits saved but unspent when the stream ends), so keeping
+/// it at 1024 bit/ch bounds that residue to ~1.6 % of a one-second
+/// 64 kbit/s stereo encode — and proportionally less on longer material —
+/// while still letting a transient frame overspend its per-frame average
+/// by a meaningful margin at low target rates.
+pub const CBR_RESERVOIR_BITS_PER_EFF_CHAN: i32 = 1024;
+
+/// CBR QC-init derivations: the [`derive_qc_init`] VBR plane re-centred on
+/// the target average instead of the VBR buffer size.
+///
+/// All bit counts here are in the same transport-inclusive units as the
+/// VBR derivation's `average_bits` (the `CalcBitsPerFrame` output for the
+/// target bitrate): a frame whose raw payload plus the 56-bit ADTS header
+/// lands within `[average − headroom, average + reservoir]` satisfies the
+/// CBR envelope. Concretely:
+///
+/// - `average_bits` — `(avg + 7) & !7`, exactly as VBR.
+/// - `bit_res` — the CBR reservoir capacity (`1024 * n_eff`, see
+///   [`CBR_RESERVOIR_BITS_PER_EFF_CHAN`]); the per-frame reservoir level
+///   itself lives in [`QcState::bit_res_tot`], starting half full.
+/// - `max_bits` — `average_bits + bit_res`: the nominal largest frame
+///   (full reservoir spent). The stream driver passes the exact
+///   per-frame maximum (`average_frame + reservoir level`) to the QC
+///   frame driver; this init value is the nominal bound it derives
+///   `max_bit_fac` and the diagnostics from.
+/// - `min_bits` — `average_bits − bit_res`, clamped at 0: the nominal
+///   smallest frame (full reservoir headroom saved).
+/// - `bit_res_mode` — FULL when the reservoir clears the same
+///   `BITRES_MIN` threshold the VBR derivation uses (always at the
+///   operating points this encoder validates), else REDUCED/DISABLED.
+/// - `mean_pe`, `max_bit_fac`, `ch_bitrate_el`, `max_bits_el` — the same
+///   derivations as [`derive_qc_init`] with the CBR `max_bits` above.
+///
+/// This is a Ferrite constrained-bitrate plane built from the ported VBR
+/// primitives, not a bit-exact port of the FDK CBR branch (which the VBR
+/// port deliberately left unimplemented): the averaging, reservoir,
+/// gain-loop and fill machinery are the verified VBR pieces, driven with
+/// CBR budgets.
+#[allow(clippy::too_many_arguments)]
+pub fn derive_qc_init_cbr(
+    total_bitrate: i32,
+    average_bits_per_frame: i32,
+    n_channels: i32,
+    n_eff: i32,
+    sample_rate: i32,
+    bandwidth_90db: i32,
+    frame_length: i32,
+    reservoir_bits: i32,
+) -> QcInitParams {
+    let average_bits = (average_bits_per_frame + 7) & !7;
+    let max_bits = average_bits + reservoir_bits;
+    let min_bits = fix_max(0, average_bits - reservoir_bits);
+    let bit_res_mode = if reservoir_bits >= BITRES_MIN * n_channels {
+        BitResMode::Full
+    } else if reservoir_bits > 0 {
+        BitResMode::Reduced
+    } else {
+        BitResMode::Disabled
+    };
+    let (bw_ratio, qbw) = fdiv_norm_e(10 * frame_length * bandwidth_90db, sample_rate);
+    let mean_pe = fix_max(scale_value(bw_ratio, qbw + 1 - (DFRACT_BITS - 1)), 1);
+    let (mbfac, mbfac_e) = fdiv_norm_e(max_bits, average_bits);
+    let max_bit_fac = scale_value(mbfac, -(DFRACT_BITS - 1 - 24 - mbfac_e));
+    let (ch_bitrate_el, max_bits_el) = if n_eff == 1 {
+        (total_bitrate, max_bits)
+    } else {
+        (total_bitrate >> 1, 2 * (max_bits / n_eff))
+    };
+    QcInitParams {
+        average_bits,
+        max_bits,
+        min_bits,
+        bit_res: reservoir_bits,
+        bit_res_mode,
+        bit_distribution_mode: 1,
+        mean_pe,
+        max_bit_fac,
+        ch_bitrate_el,
+        max_bits_el,
+    }
+}
+
+/// Per-frame CBR envelope handed to [`qc_main_frame_slice`] alongside the
+/// transport-inclusive frame maximum. All counts are **raw** bits (ADTS
+/// header excluded), matching `finalize_bit_consumption`'s `total`:
+///
+/// - `avg_raw_bits` — this frame's share of the target
+///   (`adjust_bitrate` output minus the 56-bit header);
+/// - `min_raw_bits` — smallest permitted raw frame (`avg − headroom`,
+///   where headroom is the reservoir space still available);
+/// - `max_raw_bits` — largest permitted raw frame (`avg + reservoir
+///   level`);
+/// - `reservoir_bits` — total reservoir capacity, for the post-frame
+///   level update `clamp(level + avg − total, 0, capacity)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CbrQcParams {
+    /// This frame's raw average bits (target share, header excluded).
+    pub avg_raw_bits: i32,
+    /// Smallest permitted raw frame this frame (fill floor).
+    pub min_raw_bits: i32,
+    /// Largest permitted raw frame this frame (reservoir allowance).
+    pub max_raw_bits: i32,
+    /// Total reservoir capacity in bits.
+    pub reservoir_bits: i32,
+}
+
 /// `DistributeBits`-owned `ATS_ELEMENT` subset (`adj_thr_data.h:139-166`).
 /// Initialized exactly like `AdjThrInit` (`adj_thr.cpp:2535-2595`) for the
 /// VBR-5 operating point; S2 never touches these fields.
@@ -1736,7 +1846,19 @@ pub fn fill_extension_bits(payload_bits: i32) -> i32 {
         // (`bitenc.cpp`, `extPayloadBits >= EXT_TYPE_BITS` gate).
         cnt = fix_min(cnt * 8, payload);
         if cnt >= 4 {
-            ext_used += 4 + (cnt & !0x7) - 8;
+            // Physical payload bits the writer emits for `cnt` demanded
+            // bits: 4-bit extension type + 4-bit nibble + whole 0xA5
+            // bytes for the remainder (`frame.rs::write_fill_payload`),
+            // i.e. `(cnt & !7)` rounded up to the 8-bit header byte for
+            // the `4 <= cnt < 8` tail. (The C counting formula this was
+            // ported from, `4 + (cnt & !7) - 8`, undercounts the emitted
+            // bits by 4 per fill element; at the VBR operating point —
+            // fill demands of at most 7 bits, where this branch never
+            // runs — the two formulas agree, so VBR output is unchanged.
+            // Large fills only occur in CBR mode, where the counter must
+            // match the writer exactly or the raw-block tally rejects
+            // the frame.)
+            ext_used += (cnt & !0x7).max(8);
         }
         payload -= cnt;
     }
@@ -1978,10 +2100,14 @@ pub fn qc_main_frame(
         input.ms_digest,
         input.glob_hdr_bits,
         input.max_bits_per_frame,
+        // VBR: the average-bits argument *is* `maxBitsPerFrame`
+        // (`qc_main.cpp:805-806,836-839`), and there is no CBR envelope.
+        input.max_bits_per_frame,
         input.max_bits_el,
         input.relative_bits_el,
         input.max_bit_fac,
         input.bit_res_mode,
+        None,
         max_iterations,
     )
 }
@@ -2001,10 +2127,12 @@ pub(crate) fn qc_main_frame_slice(
     ms_digest: MsDigest,
     glob_hdr_bits: i32,
     max_bits_per_frame: i32,
+    avg_bits_per_frame_arg: i32,
     max_bits_el: i32,
     relative_bits_el: i32,
     max_bit_fac: i32,
     bit_res_mode: BitResMode,
+    cbr: Option<CbrQcParams>,
     max_iterations: i32,
 ) -> Result<QcFrameOutput, QcError> {
     use super::bitcount::BLOCK_SHORT;
@@ -2015,18 +2143,26 @@ pub(crate) fn qc_main_frame_slice(
         n_channels == 1 || n_channels == 2,
         "qc_main_frame: single element mono/stereo"
     );
-    // 1. Bit-reservoir redistribution (VBR arg = maxBitsPerFrame).
+    // CBR reservoir level on entry (unused on the VBR path, where the
+    // reservoir is pinned full by `update_bitres_vbr` below). Captured
+    // before redistribution so the post-frame update can settle accounts
+    // against exactly the level this frame was budgeted with.
+    let cbr_reservoir_before = qc.bit_res_tot;
+    // 1. Bit-reservoir redistribution. VBR passes `maxBitsPerFrame` as
+    // both arguments (the reservoir term vanishes); CBR passes the
+    // frame maximum (average + reservoir level) and the frame average,
+    // so the redistribution yields the available reservoir level.
     let (bit_res_level_el, bit_res_max_el) = bit_res_redistribution(
         qc.bit_res_tot,
         qc.bit_res_tot_max,
         max_bits_per_frame,
-        max_bits_per_frame,
+        avg_bits_per_frame_arg,
         relative_bits_el,
     )?;
-    // 2. Grants (VBR arg = maxBitsPerFrame).
+    // 2. Grants (same avg-argument convention as redistribution).
     let (granted, max_dyn) = prepare_grants(
         max_bits_per_frame,
-        max_bits_per_frame,
+        avg_bits_per_frame_arg,
         glob_hdr_bits,
         GLOBAL_EXT_BITS,
         static_bits,
@@ -2468,18 +2604,96 @@ pub(crate) fn qc_main_frame_slice(
         }
     }
     // 5. Fill, finalize, reservoir (`:955-968` driver order).
-    let (tot_fill, _) = update_fill_bits(frame_granted, el_dyn, el_static, 0, GLOBAL_EXT_BITS, 0);
-    let (tot_fill_sized, align_bits, total_bits) = finalize_bit_consumption(
-        el_static,
-        el_dyn,
-        tot_fill,
-        0,
-        GLOBAL_EXT_BITS,
-        glob_hdr_bits,
-        max_bits_per_frame,
-        0,
-    )?;
-    qc.bit_res_tot = update_bitres_vbr(max_bits_per_frame, qc.bit_res_tot_max);
+    let (tot_fill_sized, align_bits, total_bits) = match cbr {
+        None => {
+            // VBR path, byte-identical to the pre-CBR driver: alignment
+            // fill only, `minBitsPerFrame = 0`, reservoir pinned by
+            // `update_bitres_vbr`.
+            let (tot_fill, _) =
+                update_fill_bits(frame_granted, el_dyn, el_static, 0, GLOBAL_EXT_BITS, 0);
+            let out = finalize_bit_consumption(
+                el_static,
+                el_dyn,
+                tot_fill,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                max_bits_per_frame,
+                0,
+            )?;
+            qc.bit_res_tot = update_bitres_vbr(max_bits_per_frame, qc.bit_res_tot_max);
+            out
+        }
+        Some(cbr) => {
+            // CBR path: fill up to at least `min_raw_bits` (the average
+            // minus the reservoir headroom still available), then settle
+            // the reservoir against the frame's actual raw total.
+            let (mut demand, _) = update_fill_bits(
+                frame_granted,
+                el_dyn,
+                el_static,
+                0,
+                GLOBAL_EXT_BITS,
+                cbr.min_raw_bits,
+            );
+            // The fill sizing (`fill_extension_bits` + alignment) can
+            // land a few bits either side of the demand, which is
+            // harmless inside the `[min, max]` envelope but must not
+            // cross it: re-demand the delta and re-finalize (with loose
+            // bounds) until the total sits inside the envelope. The
+            // sizing is monotone in the demand, so this
+            // converges in a couple of passes; eight is a loud bound,
+            // and the strict finalize below still fails closed with
+            // `QuantError` if a pathological frame ever exhausted it.
+            let mut probe = finalize_bit_consumption(
+                el_static,
+                el_dyn,
+                demand,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                i32::MAX,
+                0,
+            )?;
+            for _ in 0..8 {
+                let total = probe.2;
+                if total >= cbr.min_raw_bits && total <= cbr.max_raw_bits {
+                    break;
+                }
+                if total < cbr.min_raw_bits {
+                    demand += cbr.min_raw_bits - total;
+                } else {
+                    demand = (demand - (total - cbr.max_raw_bits)).max(0);
+                    if demand == 0 {
+                        break;
+                    }
+                }
+                probe = finalize_bit_consumption(
+                    el_static,
+                    el_dyn,
+                    demand,
+                    0,
+                    GLOBAL_EXT_BITS,
+                    glob_hdr_bits,
+                    i32::MAX,
+                    0,
+                )?;
+            }
+            let out = finalize_bit_consumption(
+                el_static,
+                el_dyn,
+                demand,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                cbr.max_raw_bits,
+                cbr.min_raw_bits,
+            )?;
+            qc.bit_res_tot =
+                (cbr_reservoir_before + cbr.avg_raw_bits - out.2).clamp(0, cbr.reservoir_bits);
+            out
+        }
+    };
     #[cfg(test)]
     {
         let (f_lvl, f_max, f_gr, f_md, f_el_init, f_av) = probe_frame_entry;
@@ -2649,6 +2863,50 @@ pub(crate) mod tests {
         // Stereo 48k: difference = (128*192000) % 48000 = 0 → pad every frame.
         let (avg, rest) = adjust_bitrate(48000, 192_000, 48000, 1024);
         assert_eq!((avg, rest), (4096, 48000));
+    }
+
+    #[test]
+    fn s6_cbr_init_derive_centres_on_the_average() {
+        // 128 kbit/s stereo at 48 kHz: avg/frame = 2730.66 -> 2736 rounded.
+        let abpf = calc_bits_per_frame(128_000, 1024, 48000);
+        assert_eq!(abpf, 2730);
+        let reservoir = CBR_RESERVOIR_BITS_PER_EFF_CHAN * 2;
+        let p = derive_qc_init_cbr(128_000, abpf, 2, 2, 48000, 19293, 1024, reservoir);
+        assert_eq!(p.average_bits, 2736);
+        assert_eq!(p.bit_res, reservoir);
+        assert_eq!(p.max_bits, 2736 + reservoir);
+        assert_eq!(p.min_bits, 2736 - reservoir);
+        assert_eq!(p.bit_res_mode, BitResMode::Full);
+        assert_eq!(p.ch_bitrate_el, 64_000);
+        assert_eq!(p.max_bits_el, p.max_bits);
+        // meanPe derivation is shared with the VBR plane (bandwidth-only).
+        let vbr = derive_qc_init(
+            192_000,
+            calc_bits_per_frame(192_000, 1024, 48000),
+            2,
+            2,
+            48000,
+            19293,
+            1024,
+        );
+        assert_eq!(p.mean_pe, vbr.mean_pe);
+        assert!(p.mean_pe > 0);
+        // Mono at a small reservoir selects the reduced branch.
+        let mono = derive_qc_init_cbr(
+            16_000,
+            calc_bits_per_frame(16_000, 1024, 48000),
+            1,
+            1,
+            48000,
+            19293,
+            1024,
+            100,
+        );
+        assert_eq!(mono.bit_res_mode, BitResMode::Reduced);
+        assert_eq!(mono.ch_bitrate_el, 16_000);
+        let disabled = derive_qc_init_cbr(16_000, 341, 1, 1, 48000, 19293, 1024, 0);
+        assert_eq!(disabled.bit_res_mode, BitResMode::Disabled);
+        assert_eq!(disabled.min_bits, disabled.average_bits);
     }
 
     #[test]
