@@ -46,6 +46,10 @@ use crate::aac_enc::psy::{
     self, ChannelInput, ChannelOutput, MsOutput, PsyChannel, PsyScratch, PsyTables,
 };
 use crate::aac_enc::psy_config::load_cfg_for_profile;
+use crate::aac_enc::rate::{
+    calc_bits_per_frame, derive_qc_init, distribute_state_init, init_bits2pe_factor,
+};
+use crate::aac_enc::sfb::{BlockKind, SfbConfig};
 use crate::aac_enc::stream_driver::{FrontendOut, R22Capture, StreamEncoder};
 use crate::aac_enc::testdata;
 use crate::aac_enc::threshold_vbr::{AH_ACTIVE, AH_INACTIVE, NO_AH};
@@ -1585,17 +1589,36 @@ fn op_encoder_pair(
         PsyEngineKind::Fpe,
         "{op} {mat}: FPE eng"
     );
-    // Resolved derivations agree (profile table, not invented constants).
+    // Resolved derivations agree with each arm's own active profile values
+    // (profile table, not invented constants). Since the Ferrite VBR 1–4
+    // FPE tuning, the FPE arm at VBR-1..4 intentionally divergences from
+    // the upstream table in qual factor and effective bandwidth (see
+    // `docs/benchmarks/vbr14-tuning.md`); Q31 and FPE VBR-5/6 still resolve
+    // to the upstream values. Expectations therefore come from the
+    // engine-aware profile accessors, per arm.
     let profile = vbr.profile();
     for (arm, cfg) in [("Q31", q_cfg), ("FPE", f_cfg)] {
+        let (want_qual, want_qual_q31, want_bw) = if arm == "FPE" {
+            (
+                profile.fpe_qual_factor(),
+                profile.fpe_qual_q31(),
+                profile.fpe_bandwidth_hz(),
+            )
+        } else {
+            (
+                profile.qual_factor(),
+                profile.qual_q31(),
+                profile.bandwidth_hz(),
+            )
+        };
         assert_eq!(
             cfg.vbr_qual_factor(),
-            profile.qual_factor(),
+            want_qual,
             "{op} {mat} {arm}: qual_factor"
         );
         assert_eq!(
             cfg.vbr_qual_q31(),
-            profile.qual_q31(),
+            want_qual_q31,
             "{op} {mat} {arm}: qual_q31"
         );
         assert_eq!(
@@ -1605,18 +1628,49 @@ fn op_encoder_pair(
         );
         assert_eq!(
             cfg.effective_bandwidth_hz(),
-            profile.bandwidth_hz().min(sample_rate / 2),
+            want_bw.min(sample_rate / 2),
             "{op} {mat} {arm}: effective bw"
         );
     }
     let q = StreamEncoder::with_config(q_cfg);
     let f = StreamEncoder::with_config(f_cfg);
-    // Encoder-owned init derivations agree across arms (average/max bits,
-    // bits-to-PE factor, PE min/max): keyed-constant drift would show here.
+    // Encoder-owned init derivations agree with each arm's own derived
+    // expectation (average/max bits, bits-to-PE factor, PE min/max from
+    // `derive_qc_init` at that arm's active bandwidth): keyed-constant
+    // drift would show here. At VBR-5/6 the expectations coincide, which
+    // recovers the former cross-arm parity assertion.
+    let expected_summary = |cfg: EncoderConfig| {
+        let total = cfg.nominal_bitrate() as i32;
+        let avg0 = calc_bits_per_frame(total, FRAME_LENGTH as i32, sample_rate as i32);
+        let init = derive_qc_init(
+            total,
+            avg0,
+            channels as i32,
+            channels as i32,
+            sample_rate as i32,
+            cfg.effective_bandwidth_hz() as i32,
+            FRAME_LENGTH as i32,
+        );
+        let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
+        let dist = distribute_state_init(init.mean_pe);
+        (
+            init.average_bits,
+            init.max_bits,
+            b2m,
+            b2e,
+            dist.pe_min,
+            dist.pe_max,
+        )
+    };
     assert_eq!(
         q.init_summary(),
+        expected_summary(q_cfg),
+        "{op} {mat}: Q31 init_summary derivation"
+    );
+    assert_eq!(
         f.init_summary(),
-        "{op} {mat}: init_summary parity"
+        expected_summary(f_cfg),
+        "{op} {mat}: FPE init_summary derivation"
     );
     println!(
         "OP-INIT {op} mat={mat} vbr={vbr} sr={sample_rate} ch={channels} \
@@ -1654,9 +1708,15 @@ fn op_assert_frame0_ats(
             cap.state.ats_pre.pe_offset, expect_off,
             "{op} {mat} {arm}: peOffset"
         );
+        // FPE at VBR-1..4 carries the tuned quality factor by design
+        // (VBR 1–4 tuning); Q31 and FPE VBR-5/6 carry the upstream value.
+        let want_qual = if arm == "FPE" {
+            profile.fpe_qual_q31()
+        } else {
+            profile.qual_q31()
+        };
         assert_eq!(
-            cap.state.ats_pre.vbr_qual_factor,
-            profile.qual_q31(),
+            cap.state.ats_pre.vbr_qual_factor, want_qual,
             "{op} {mat} {arm}: vbrQualFactor"
         );
     }
@@ -1690,14 +1750,33 @@ fn op_assert_long_geometry(
         lcfg.sfb_active <= lcfg.sfb_cnt,
         "{op} {pin_mat}: active exceeds total"
     );
+    // Per-arm active-band expectation: Q31 uses the snapshot geometry
+    // (upstream bandwidth); FPE at VBR-1..4 uses the tuned bandwidth, so
+    // its active count is the `SfbConfig` derivation at that bandwidth.
+    // Offsets/minSnr prefixes below still come from the same snapshot.
+    let fpe_active = SfbConfig::new(
+        sample_rate,
+        BlockKind::Long,
+        profile.channel_bitrate(is_mono),
+        profile.fpe_bandwidth_hz().min(sample_rate / 2),
+        true,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{op} {pin_mat}: FPE geometry config rejected ({e})"))
+    .sfb_active();
     for (arm, cap) in [("Q31", q_long), ("FPE", f_long)] {
+        let want_active = if arm == "FPE" {
+            fpe_active
+        } else {
+            lcfg.sfb_active
+        };
         for (i, c) in cap.s1.ch.iter().enumerate() {
             assert!(!c.short, "{op} {pin_mat} {arm} ch{i}: pin needs LONG");
             // LONG working sets span the lowpass-limited active bands
             // (`long_ac = tables.long_cfg.sfb_active()`); the band-coded
             // offsets are the matching active prefix of the snapshot.
             assert_eq!(
-                c.cnt, lcfg.sfb_active,
+                c.cnt, want_active,
                 "{op} {pin_mat} {arm} ch{i}: active sfb_cnt"
             );
             assert_eq!(

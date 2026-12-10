@@ -39,6 +39,27 @@ for all six profiles; below ~38.6 kHz it binds (e.g. 8 kHz → 4 kHz cap).
 | TNS | On | On | On | On | On | On |
 | PNS | Off | Off | Off | Off | Off | Off |
 
+### Ferrite FPE tuning at VBR-1..4 (engine-specific)
+
+The table above is the upstream profile plane and remains exact for the Q31
+engine at every profile and for both engines at VBR-5/6. In the default FPE
+engine only, VBR-1..4 use a tuned ladder (2026-12-10, see
+[`benchmarks/vbr14-tuning.md`](benchmarks/vbr14-tuning.md)):
+
+| FPE tuned setting | VBR-1 | VBR-2 | VBR-3 | VBR-4 |
+|---|---:|---:|---:|---:|
+| Bandwidth limit | 18,250 Hz | 18,500 Hz | 18,750 Hz | 19,000 Hz |
+| VBR quality factor | 0.250 | 0.225 | 0.200 | 0.170 |
+
+`EncoderConfig::effective_bandwidth_hz()` / `vbr_qual_factor()` /
+`vbr_qual_q31()` return the active (engine-aware) values;
+`VbrProfile::bandwidth_hz()` / `qual_factor()` / `qual_q31()` remain the
+upstream table. Nominal bitrates, `minSnr` snapshots, IS/PNS/TNS and
+block-switching are unchanged. Measured effect on the standard corpus:
+the FPE ladder becomes strictly monotonic in delivered bitrate and
+MOS-LQO, and FPE moves ahead of matched-rate Opus/Apple AAC at VBR-1..4
+at +2.9 % mean bitrate (sweep report §5/F8).
+
 Upstream provenance (FDK AAC v3.0.0, `mstorsjo/fdk-aac` tag `v3.0.0`):
 
 - Bitrates: `cpp/libAACenc/src/aacenc.cpp:199-205`

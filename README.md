@@ -172,29 +172,32 @@ encoded at the same measured rate for comparison (Apple lane measured on macOS).
 
 | Profile | Ferrite FPE (default) | Ferrite Q31 | Opus (matched rate) | Apple AAC (matched rate) |
 |---|---:|---:|---:|---:|
-| VBR-1 | 71.7 kbps · **4.306** | 78.5 kbps · 4.315 | 72.6 kbps · 4.513 | 73.5 kbps · 4.525 |
-| VBR-2 | 69.9 kbps · **4.305** | 76.8 kbps · 4.310 | 71.0 kbps · 4.512 | 72.3 kbps · 4.516 |
-| VBR-3 | 75.8 kbps · **4.459** | 85.3 kbps · 4.470 | 76.6 kbps · 4.516 | 78.5 kbps · 4.575 |
-| VBR-4 | 93.9 kbps · **4.496** | 104.4 kbps · 4.500 | 95.4 kbps · 4.621 | 93.4 kbps · 4.619 |
+| VBR-1 | 71.4 kbps · **4.654** | 78.5 kbps · 4.315 | 72.2 kbps · 4.482 | 76.8 kbps · 4.570 |
+| VBR-2 | 76.5 kbps · **4.662** | 76.8 kbps · 4.310 | 77.7 kbps · 4.511 | 80.0 kbps · 4.580 |
+| VBR-3 | 82.1 kbps · **4.677** | 85.3 kbps · 4.470 | 83.2 kbps · 4.573 | 83.6 kbps · 4.592 |
+| VBR-4 | 90.3 kbps · **4.687** | 104.4 kbps · 4.500 | 91.9 kbps · 4.623 | 91.6 kbps · 4.613 |
 | VBR-5 | 128.9 kbps · **4.709** | 147.8 kbps · 4.716 | 130.6 kbps · 4.696 | 126.8 kbps · 4.693 |
 | VBR-6 | 129.4 kbps · **4.710** | 150.9 kbps · 4.719 | 131.4 kbps · 4.696 | 127.0 kbps · 4.695 |
 
 - **The nominal VBR bitrates are reference points, not delivered rates.** At VBR-1 the
-  measured rate is 92 kbps on music and 51 kbps on speech; at VBR-5/6 the speech
+  measured rate is 99 kbps on music and 46 kbps on speech; at VBR-5/6 the speech
   fixtures reach only 78–80 kbps against a 192 kbps nominal.
-- **FPE and Q31 are perceptually equivalent here** (≤0.011 MOS-LQO apart on the
-  four-fixture mean; worst single cell 0.017), while Q31 costs 1–36 % more bits — up to a
-  third more on speech, where the FPE default saves the most.
-- **Opus leads on music at low and mid rates** (up to +0.68 MOS-LQO at ~93 kbps) and
-  converges at the top of the ladder; on speech the lanes are within ±0.09.
-- **Apple AAC is ahead of Ferrite at low and mid rates** (+0.12…+0.22 MOS-LQO on the
-  four-fixture mean at VBR-1…4, up to +0.47 on a single cell) and converges with the
-  other lanes at the top; on music it sits between Ferrite and Opus.
+- **The FPE ladder is monotonic** in both delivered bitrate and MOS-LQO
+  (VBR-1…6), after the VBR 1–4 FPE tuning (raised bandwidth ladder
+  18.25–19.0 kHz and monotonic quality factors 0.250→0.170; Q31 and VBR-5/6
+  bytes unchanged). See [the tuning report](rust/docs/benchmarks/vbr14-tuning.md).
+- **At VBR-5/6 FPE and Q31 remain equivalent** (≤0.009 MOS-LQO apart on the
+  mean); at VBR-1…4 tuned FPE leads Q31 by 0.19–0.35 mean MOS-LQO, while Q31
+  costs up to a third more bits on speech.
+- **At matched rate, tuned FPE is ahead of Opus at VBR-1…4**
+  (+0.06…+0.17 MOS-LQO for Ferrite on the mean; pre-tuning Opus led by up to
+  +0.68 on music) and of Apple AAC by +0.07…+0.09 (Apple speech cells sit at
+  its 64 kbps stereo floor at VBR-1…3); all lanes converge at VBR-5/6.
 
 A perfect reconstruction scores 4.7321, so the top of every column sits in a compressed
-band. These are objective scores on four fixtures without a listening test; the Apple
-AAC lane was measured on macOS (`afconvert`), the other lanes on Linux, with the same
-pinned ViSQOL v3 binary scoring every row. Methodology, per-fixture tables, alignment checks,
+band. These are objective scores on four fixtures without a listening test, measured
+with the same pinned ViSQOL v3 binary scoring every row (2026-12-10 re-run on macOS).
+Methodology, per-fixture tables, alignment checks,
 provenance (ViSQOL image digest and binary SHA-256) and the reproducible harness are in
 [the VBR ViSQOL benchmark](rust/docs/benchmarks/visqol-vbr-sweep.md).
 
