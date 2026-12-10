@@ -28,14 +28,14 @@ caller's choice.
 ## Encoder identification in output files
 
 Every M4A file records `©too` = `Ferrite <crate version> (<engine>)`, for
-example `Ferrite 0.9.0 (FPE)` or `Ferrite 0.9.0 (Q31)`. The version comes from
+example `Ferrite 1.0.0 (FPE)` or `Ferrite 1.0.0 (Q31)`. The version comes from
 Cargo package metadata (`CARGO_PKG_VERSION`), never a hardcoded string, and the
 engine name is the lane the file was actually encoded with — including when it
 differs from the default.
 
 Since 0.5.0, the FPE lane also names the active perceptual models in that
-field — `Ferrite 0.9.0 (FPE+tonality=1+ath@96)` for the default lane,
-`Ferrite 0.9.0 (FPE)` under `--no-perceptual`. Both models are part of the
+field — `Ferrite 1.0.0 (FPE+tonality=1+ath@96)` for the default lane,
+`Ferrite 1.0.0 (FPE)` under `--no-perceptual`. Both models are part of the
 **encoder library's** default since the OD-38 promotion of 16 December 2026
 (`EncoderConfig::new` / `stereo_48k_adts`, and `aac-convert`'s
 `PerceptualOptions::default`), so the bare `(FPE)` label now identifies the
@@ -48,7 +48,7 @@ pre-OD-38 arrangement. See
 
 **ADTS limitation:** ADTS has no metadata container, so ADTS output carries no
 encoder identity. For `--format adts` the identity appears only in the tool's
-summary line (`encoder Ferrite 0.9.0 (FPE+tonality=1+ath@96)`); it is not
+summary line (`encoder Ferrite 1.0.0 (FPE+tonality=1+ath@96)`); it is not
 recoverable from the bitstream.
 
 ## Known limitation carried by the promotion
