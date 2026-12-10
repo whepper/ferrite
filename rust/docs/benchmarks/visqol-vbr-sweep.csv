@@ -2,76 +2,100 @@ fixture,lane,vbr,target_kbps,bytes,kbps,moslqo,lag_measured,lag_applied,residual
 music,fpe,1,40,115231,92.185,3.71202,1600,1600,0,0.942138,0.958371,"converted music.flac -> music.fpe.vbr1.adts (471 AAC frames, 115231 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,1,40,116827,93.462,3.72848,1600,1600,0,0.942176,0.958444,"converted music.flac -> music.q31.vbr1.adts (471 AAC frames, 116827 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,1,92,116935,93.548,4.39319,0,0,0,0.997515,0.997760,
+music,apple,1,92,113370,90.696,4.17833,0,0,0,0.992728,0.991498,
 music,fpe,2,64,111252,89.002,3.72735,1600,1600,0,0.942106,0.958317,"converted music.flac -> music.fpe.vbr2.adts (471 AAC frames, 111252 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,2,64,112588,90.070,3.71326,1600,1600,0,0.942152,0.958419,"converted music.flac -> music.q31.vbr2.adts (471 AAC frames, 112588 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,2,89,113096,90.477,4.38742,0,0,0,0.997502,0.997730,
+music,apple,2,89,112581,90.065,4.15509,0,0,0,0.992727,0.991496,
 music,fpe,3,96,124140,99.312,4.13122,1600,1600,0,0.942154,0.958356,"converted music.flac -> music.fpe.vbr3.adts (471 AAC frames, 124140 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,3,96,126388,101.110,4.13266,1600,1600,0,0.942195,0.958451,"converted music.flac -> music.q31.vbr3.adts (471 AAC frames, 126388 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,3,99,125697,100.558,4.41612,0,0,0,0.997789,0.998115,
+music,apple,3,99,125007,100.006,4.35431,0,0,0,0.995191,0.995186,
 music,fpe,4,128,158732,126.986,4.21301,1600,1600,0,0.942270,0.958487,"converted music.flac -> music.fpe.vbr4.adts (471 AAC frames, 158732 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,4,128,161386,129.109,4.21788,1600,1600,0,0.942290,0.958536,"converted music.flac -> music.q31.vbr4.adts (471 AAC frames, 161386 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,4,127,161247,128.998,4.62719,0,0,0,0.998197,0.998334,
+music,apple,4,127,160502,128.402,4.47804,0,0,0,0.998945,0.998709,
 music,fpe,5,192,235064,188.051,4.70858,1600,1600,0,0.999934,0.999922,"converted music.flac -> music.fpe.vbr5.adts (471 AAC frames, 235064 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,5,192,250926,200.741,4.71717,1600,1600,0,0.999949,0.999947,"converted music.flac -> music.q31.vbr5.adts (471 AAC frames, 250926 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,5,188,237915,190.332,4.71526,0,0,0,0.998602,0.998651,
+music,apple,5,188,231793,185.434,4.69851,0,0,0,0.999703,0.999636,
 music,fpe,6,192,236950,189.560,4.71575,1600,1600,0,0.999934,0.999922,"converted music.flac -> music.fpe.vbr6.adts (471 AAC frames, 236950 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 music,q31,6,192,256763,205.410,4.72508,1600,1600,0,0.999950,0.999949,"converted music.flac -> music.q31.vbr6.adts (471 AAC frames, 256763 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 music,opus,6,190,240430,192.344,4.71570,0,0,0,0.998613,0.998669,
+music,apple,6,190,231777,185.422,4.69854,0,0,0,0.999703,0.999636,
 music,identical,0,0,0,nan,4.73210,0,0,0,1.000000,1.000000,
 speech-clean,fpe,1,40,64367,51.494,4.53791,1600,1600,0,0.990847,0.984964,"converted speech-clean.flac -> speech-clean.fpe.vbr1.adts (471 AAC frames, 64367 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,1,40,79738,63.790,4.55130,1600,1600,0,0.991107,0.985256,"converted speech-clean.flac -> speech-clean.q31.vbr1.adts (471 AAC frames, 79738 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,1,51,63562,50.850,4.54226,-3,0,0,0.998274,0.998523,
+speech-clean,apple,1,51,69937,55.950,4.67537,0,0,0,0.999172,0.997423,
 speech-clean,fpe,2,64,63339,50.671,4.52994,1600,1600,0,0.990792,0.984914,"converted speech-clean.flac -> speech-clean.fpe.vbr2.adts (471 AAC frames, 63339 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,2,64,79229,63.383,4.55529,1600,1600,0,0.991084,0.985243,"converted speech-clean.flac -> speech-clean.q31.vbr2.adts (471 AAC frames, 79229 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,2,51,63562,50.850,4.54226,-3,0,0,0.998274,0.998523,
+speech-clean,apple,2,51,69937,55.950,4.67537,0,0,0,0.999172,0.997423,
 speech-clean,fpe,3,96,64243,51.394,4.52877,1600,1600,0,0.990782,0.984880,"converted speech-clean.flac -> speech-clean.fpe.vbr3.adts (471 AAC frames, 64243 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,3,96,87322,69.858,4.55846,1600,1600,0,0.991120,0.985276,"converted speech-clean.flac -> speech-clean.q31.vbr3.adts (471 AAC frames, 87322 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,3,51,63562,50.850,4.54226,-3,0,0,0.998274,0.998523,
+speech-clean,apple,3,51,69937,55.950,4.67537,0,0,0,0.999172,0.997423,
 speech-clean,fpe,4,128,76265,61.012,4.55216,1600,1600,0,0.991049,0.985172,"converted speech-clean.flac -> speech-clean.fpe.vbr4.adts (471 AAC frames, 76265 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,4,128,101272,81.018,4.56757,1600,1600,0,0.991193,0.985334,"converted speech-clean.flac -> speech-clean.q31.vbr4.adts (471 AAC frames, 101272 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,4,61,77918,62.334,4.63528,0,0,0,0.998267,0.997985,
+speech-clean,apple,4,61,75462,60.370,4.68732,0,0,0,0.999453,0.998502,
 speech-clean,fpe,5,192,97979,78.383,4.71868,1600,1600,0,0.999896,0.999890,"converted speech-clean.flac -> speech-clean.fpe.vbr5.adts (471 AAC frames, 97979 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,5,192,127900,102.320,4.72819,1600,1600,0,0.999962,0.999963,"converted speech-clean.flac -> speech-clean.q31.vbr5.adts (471 AAC frames, 127900 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,5,78,99328,79.462,4.68136,0,0,0,0.999158,0.999013,
+speech-clean,apple,5,78,96113,76.890,4.69477,0,0,0,0.999791,0.999503,
 speech-clean,fpe,6,192,98038,78.430,4.71869,1600,1600,0,0.999895,0.999890,"converted speech-clean.flac -> speech-clean.fpe.vbr6.adts (471 AAC frames, 98038 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-clean,q31,6,192,129335,103.468,4.72633,1600,1600,0,0.999963,0.999963,"converted speech-clean.flac -> speech-clean.q31.vbr6.adts (471 AAC frames, 129335 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-clean,opus,6,78,99328,79.462,4.68136,0,0,0,0.999158,0.999013,
+speech-clean,apple,6,78,96113,76.890,4.69477,0,0,0,0.999791,0.999503,
 speech-clean,identical,0,0,0,nan,4.73210,0,0,0,1.000000,1.000000,
 speech-pauses,fpe,1,40,64510,51.608,4.58366,1600,1600,0,0.996844,0.997162,"converted speech-pauses.flac -> speech-pauses.fpe.vbr1.adts (471 AAC frames, 64510 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,1,40,79068,63.254,4.59002,1600,1600,0,0.997046,0.997291,"converted speech-pauses.flac -> speech-pauses.q31.vbr1.adts (471 AAC frames, 79068 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,1,52,66662,53.330,4.63571,0,0,0,0.997915,0.997959,
+speech-pauses,apple,1,52,68960,55.168,4.67915,0,0,0,0.999443,0.998740,
 speech-pauses,fpe,2,64,63564,50.851,4.57933,1600,1600,0,0.996796,0.997106,"converted speech-pauses.flac -> speech-pauses.fpe.vbr2.adts (471 AAC frames, 63564 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,2,64,78625,62.900,4.58762,1600,1600,0,0.997021,0.997271,"converted speech-pauses.flac -> speech-pauses.q31.vbr2.adts (471 AAC frames, 78625 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,2,51,65353,52.282,4.63413,0,0,0,0.997857,0.998056,
+speech-pauses,apple,2,51,68960,55.168,4.67915,0,0,0,0.999443,0.998740,
 speech-pauses,fpe,3,96,64883,51.906,4.58211,1600,1600,0,0.996775,0.997087,"converted speech-pauses.flac -> speech-pauses.fpe.vbr3.adts (471 AAC frames, 64883 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,3,96,85106,68.085,4.59215,1600,1600,0,0.997063,0.997297,"converted speech-pauses.flac -> speech-pauses.q31.vbr3.adts (471 AAC frames, 85106 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,3,52,66662,53.330,4.63571,0,0,0,0.997915,0.997959,
+speech-pauses,apple,3,52,68960,55.168,4.67915,0,0,0,0.999443,0.998740,
 speech-pauses,fpe,4,128,78040,62.432,4.59848,1600,1600,0,0.997005,0.997280,"converted speech-pauses.flac -> speech-pauses.fpe.vbr4.adts (471 AAC frames, 78040 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,4,128,99397,79.518,4.60023,1600,1600,0,0.997132,0.997369,"converted speech-pauses.flac -> speech-pauses.q31.vbr4.adts (471 AAC frames, 99397 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,4,62,79202,63.362,4.67496,0,0,0,0.998667,0.998795,
+speech-pauses,apple,4,62,76801,61.441,4.69212,0,0,0,0.999641,0.999297,
 speech-pauses,fpe,5,192,99995,79.996,4.72079,1600,1600,0,0.999913,0.999929,"converted speech-pauses.flac -> speech-pauses.fpe.vbr5.adts (471 AAC frames, 99995 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,5,192,125818,100.654,4.72708,1600,1600,0,0.999959,0.999966,"converted speech-pauses.flac -> speech-pauses.q31.vbr5.adts (471 AAC frames, 125818 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,5,80,101767,81.414,4.70677,0,0,0,0.999354,0.999411,
+speech-pauses,apple,5,80,99834,79.867,4.71340,0,0,0,0.999892,0.999823,
 speech-pauses,fpe,6,192,100217,80.174,4.72057,1600,1600,0,0.999913,0.999929,"converted speech-pauses.flac -> speech-pauses.fpe.vbr6.adts (471 AAC frames, 100217 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 speech-pauses,q31,6,192,127326,101.861,4.72781,1600,1600,0,0.999958,0.999966,"converted speech-pauses.flac -> speech-pauses.q31.vbr6.adts (471 AAC frames, 127326 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 speech-pauses,opus,6,80,101767,81.414,4.70677,0,0,0,0.999354,0.999411,
+speech-pauses,apple,6,80,99834,79.867,4.71340,0,0,0,0.999892,0.999823,
 speech-pauses,identical,0,0,0,nan,4.73210,0,0,0,1.000000,1.000000,
 eroica,fpe,1,40,114364,91.491,4.39023,1600,1600,0,0.996260,0.992622,"converted eroica.flac -> eroica.fpe.vbr1.adts (471 AAC frames, 114364 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,1,40,116677,93.342,4.38868,1600,1600,0,0.996462,0.992837,"converted eroica.flac -> eroica.q31.vbr1.adts (471 AAC frames, 116677 bytes, ADTS, VBR-1, nominal 40000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,1,91,115626,92.501,4.47867,0,0,0,0.992530,0.991745,
+eroica,apple,1,91,115241,92.193,4.56615,0,0,0,0.994112,0.993018,
 eroica,fpe,2,64,111506,89.205,4.38149,1600,1600,0,0.995748,0.992043,"converted eroica.flac -> eroica.fpe.vbr2.adts (471 AAC frames, 111506 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,2,64,113532,90.826,4.38373,1600,1600,0,0.995978,0.992265,"converted eroica.flac -> eroica.q31.vbr2.adts (471 AAC frames, 113532 bytes, ADTS, VBR-2, nominal 64000 bit/s, 13000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,2,89,113107,90.486,4.48499,0,0,0,0.992192,0.991343,
+eroica,apple,2,89,109798,87.838,4.55461,0,0,0,0.993697,0.992917,
 eroica,fpe,3,96,125466,100.373,4.59372,1600,1600,0,0.996369,0.992747,"converted eroica.flac -> eroica.fpe.vbr3.adts (471 AAC frames, 125466 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,3,96,127832,102.266,4.59503,1600,1600,0,0.996513,0.992904,"converted eroica.flac -> eroica.q31.vbr3.adts (471 AAC frames, 127832 bytes, ADTS, VBR-3, nominal 96000 bit/s, 15750 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,3,100,127046,101.637,4.46830,0,0,0,0.993908,0.993054,
+eroica,apple,3,100,128596,102.877,4.59079,0,0,0,0.995950,0.995447,
 eroica,fpe,4,128,156193,124.954,4.61852,1600,1600,0,0.998016,0.994633,"converted eroica.flac -> eroica.fpe.vbr4.adts (471 AAC frames, 156193 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,4,128,159692,127.754,4.61488,1600,1600,0,0.998102,0.994724,"converted eroica.flac -> eroica.q31.vbr4.adts (471 AAC frames, 159692 bytes, ADTS, VBR-4, nominal 128000 bit/s, 16500 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,4,125,158800,127.040,4.54802,0,0,0,0.996361,0.995894,
+eroica,apple,4,125,154248,123.398,4.61921,0,0,0,0.998044,0.997745,
 eroica,fpe,5,192,211507,169.206,4.68580,1600,1600,0,0.999589,0.999543,"converted eroica.flac -> eroica.fpe.vbr5.adts (471 AAC frames, 211507 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,5,192,234229,187.383,4.69281,1600,1600,0,0.999677,0.999637,"converted eroica.flac -> eroica.q31.vbr5.adts (471 AAC frames, 234229 bytes, ADTS, VBR-5, nominal 192000 bit/s, 19293 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,5,169,214032,171.226,4.68015,0,0,0,0.997806,0.997536,
+eroica,apple,5,169,206321,165.057,4.66722,0,0,0,0.999028,0.998893,
 eroica,fpe,6,192,211923,169.538,4.68401,1600,1600,0,0.999588,0.999543,"converted eroica.flac -> eroica.fpe.vbr6.adts (471 AAC frames, 211923 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))"
 eroica,q31,6,192,241021,192.817,4.69637,1600,1600,0,0.999692,0.999650,"converted eroica.flac -> eroica.q31.vbr6.adts (471 AAC frames, 241021 bytes, ADTS, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (Q31))"
 eroica,opus,6,170,215296,172.237,4.68083,0,0,0,0.997830,0.997556,
+eroica,apple,6,170,207409,165.927,4.67297,0,0,0,0.999036,0.998899,
 eroica,identical,0,0,0,nan,4.73210,0,0,0,1.000000,1.000000,

@@ -272,10 +272,41 @@ def encode_opus(ffmpeg, fixture, vbr, target_kbps, work):
     return out
 
 
+APPLE_MIN_BPS = 64000
+APPLE_TOLERANCE = 0.015
+APPLE_MAX_PROBES = 6
+
+
 def encode_apple(afconvert, fixture, vbr, target_kbps, work):
+    # Strategy 3 (VBR) ignores -b entirely on current macOS afconvert (the
+    # output size is identical for every -b, and -q selects one of three
+    # coarse rates), so it cannot be rate-matched. Strategy 2
+    # (VBR_constrained) honours -b only approximately, so calibrate -b
+    # against the measured file size: probe, scale -b by target/measured,
+    # and keep the file closest to the target. afconvert rejects stereo
+    # -b below APPLE_MIN_BPS, which floors the achievable rate when the
+    # target itself is lower; the measured rate in the CSV is the record.
     out = fresh(os.path.join(work, "%s.apple.vbr%d.%dk.m4a" % (fixture.label, vbr, target_kbps)))
-    run([afconvert, "-f", "m4af", "-d", "aac", "-s", "3",
-         "-b", str(target_kbps * 1000), fixture.flac, out], "afconvert")
+    probe = out + ".probe.m4a"
+    requested = max(APPLE_MIN_BPS, target_kbps * 1000)
+    best_error = None
+    for _ in range(APPLE_MAX_PROBES):
+        run([afconvert, "-f", "m4af", "-d", "aac", "-s", "2",
+             "-b", str(requested), fixture.flac, fresh(probe)], "afconvert")
+        measured_kbps = os.path.getsize(probe) * 8 / fixture.seconds / 1000.0
+        error = abs(measured_kbps - target_kbps) / target_kbps
+        if best_error is None or error < best_error:
+            best_error = error
+            shutil.copyfile(probe, out)
+        if error <= APPLE_TOLERANCE:
+            break
+        adjusted = max(APPLE_MIN_BPS,
+                       int(round(requested * target_kbps / measured_kbps)))
+        if adjusted == requested:
+            break
+        requested = adjusted
+    if os.path.exists(probe):
+        os.unlink(probe)
     return out
 
 
@@ -558,7 +589,8 @@ def table(rows, fixtures, vbrs, lanes, mode):
 def per_fixture(rows, fixture, vbrs, lanes):
     index = {}
     for row in rows:
-        index[(row["lane"], row["vbr"])] = row
+        if row["fixture"] == fixture.label:
+            index[(row["lane"], row["vbr"])] = row
     header = ["Profile"]
     for lane in lanes:
         header.extend(["%s kbps" % LANE_TITLES[lane], "MOS-LQO"])
