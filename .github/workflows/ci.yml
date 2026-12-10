@@ -152,10 +152,43 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Runner images occasionally come up with only third-party APT lists
+      # configured (for example packages.microsoft.com) and no Ubuntu archive
+      # sources, so `ffmpeg` installs on most runners and fails with
+      # "E: Unable to locate package ffmpeg" on others. The first attempt is the
+      # unchanged `apt-get` pair; if it fails, the archive sources are restored
+      # from the image's own mirrorlist/codename and the install is retried once.
+      # The job still fails loudly when ffmpeg cannot be installed, so the
+      # verification below never silently degrades into a skip.
       - name: Install ffmpeg
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          set -uo pipefail
+          install_ffmpeg() {
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          }
+          if install_ffmpeg; then
+            ffmpeg -version | head -1
+            exit 0
+          fi
+          . /etc/os-release
+          codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
+          if [ -z "$codename" ]; then
+            echo 'error: cannot determine the Ubuntu codename for the archive sources' >&2
+            exit 1
+          fi
+          if [ -r /etc/apt/apt-mirrors.txt ]; then
+            archive='mirror+file:/etc/apt/apt-mirrors.txt'
+          else
+            archive='http://azure.archive.ubuntu.com/ubuntu'
+          fi
+          {
+            printf 'deb %s %s main restricted universe multiverse\n' "$archive" "$codename"
+            printf 'deb %s %s-updates main restricted universe multiverse\n' "$archive" "$codename"
+            printf 'deb %s %s-security main restricted universe multiverse\n' "$archive" "$codename"
+          } | sudo tee /etc/apt/sources.list.d/00-ubuntu-archive.list >/dev/null
+          install_ffmpeg
+          ffmpeg -version | head -1
 
       - name: Run independent decoder tests
         run: cargo test --locked -p aac-convert --test independent_decode -- --ignored --nocapture
