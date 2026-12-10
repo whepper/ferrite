@@ -257,6 +257,40 @@ pinned image digest, conformance **300**) after the FPE-only VBR-1..4 tuning
   harness alignment is silence-dominated in its first 2 s; the measured MOS
   is reported as produced and flagged wherever that row is quoted.
 
+### 4.7 Apple VBR-1..4 realignment verification (2026-12-10, `main @ e0beb01`)
+
+On branch `docs/v100-apple-aac-realign` (from `origin/main @ e0beb01`, after PR
+#132 merged, hence including the PR #130 tuning and PR #131 CBR mode), the
+macOS Apple lane was re-run alone for VBR-1..4, matched to the tuned FPE rates
+(mean 71.39 / 76.54 / 82.07 / 90.33 kbps in §5):
+
+```bash
+python3.14 rust/tools/visqol-sweep.py --lanes apple --vbr 1,2,3,4 \
+  --visqol-mode docker --work /tmp/visqol-realign-work \
+  --out-csv /tmp/visqol-realign-apple14.csv --keep-work
+```
+
+Host/provenance: Apple M5, macOS 27.0.1 (26A434); `aac-convert` 0.9.0 built
+from `e0beb01` (`rustc 1.99.1`, binary SHA-256
+`13087d232bb67dd555f6a22fcfe4729d6127c61a551378ad9307ab7899ba7eba`);
+Homebrew `ffmpeg 9.0.2`; Python 3.14.8 / numpy 2.5.2 (harness alignment only —
+scoring is the pinned Docker binary); `jonashaag/visqol:v3` digest
+`sha256:693652aa…`, printed conformance **300**, identical ceiling 4.73210 on
+4/4.
+
+- The FPE encodes (used by the harness only to derive the matched targets)
+  reproduced the committed §5 encoded sizes **16/16** at VBR-1..4, so every
+  integer Apple target is unchanged (e.g. `music` 99/106/115/127 kbps;
+  `speech-clean`/`speech-pauses` 46/50/53 kbps at VBR-1..3, at the 64 kbps
+  stereo floor as in §3.2).
+- The 16 Apple rows reproduced the committed CSV **byte-for-byte in every
+  column** (bytes, kbps, MOS-LQO, NCCs), with `lag_measured = 0`,
+  `lag_applied = 0` and **`residual_lag = 0` on 16/16**.
+- Consequently no numeric row changes in this verification: the CSV (all
+  lanes, VBR-5/6 included), the §5 tables and the root `README.md` summary
+  already hold the PR #130-matched Apple values. This section is the
+  post-#132 provenance record for that alignment.
+
 ## 5. Results
 
 Mean across the four fixtures. `Δ Q31−FPE`, `Δ Opus−FPE` and `Δ Apple−FPE` are MOS-LQO
