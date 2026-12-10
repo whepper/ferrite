@@ -830,7 +830,7 @@ fn mixed_16_and_24_bit_batch_converts_both_with_targeted_warning() {
                     let precision = tags
                         .warnings
                         .iter()
-                        .filter(|w| w.contains("24-bit input"))
+                        .filter(|w| w.contains("24-bit → 16-bit (TPDF dither)"))
                         .count();
                     if properties.bits_per_sample == 24 {
                         assert!(result.relative_input.ends_with("deep.flac"));
@@ -1565,7 +1565,7 @@ fn cli_batch_24_bit_warns_once_per_affected_file() {
     // also be present; they are out of scope for this assertion.)
     let precision: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.contains("24-bit input is truncated to 16-bit PCM"))
+        .filter(|line| line.contains("24-bit → 16-bit (TPDF dither)"))
         .collect();
     assert_eq!(precision.len(), 1, "{stderr}");
     assert!(precision[0].contains("deep.flac"), "{stderr}");
@@ -1619,7 +1619,7 @@ fn cli_batch_24_bit_no_tags_still_warns_about_precision() {
     // warnings but must preserve it.
     let precision: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.contains("24-bit input is truncated to 16-bit PCM"))
+        .filter(|line| line.contains("24-bit → 16-bit (TPDF dither)"))
         .collect();
     assert_eq!(precision.len(), 1, "{stderr}");
     assert!(

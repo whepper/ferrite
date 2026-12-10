@@ -19,6 +19,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+use crate::dither::{DitherMode, WideTo16};
 use crate::{AudioProperties, ConvertError};
 
 /// Probe hint for a supported input extension, or `None` to let Symphonia
@@ -43,8 +44,9 @@ pub(crate) fn hint_for_path(path: &Path) -> Option<&'static str> {
 /// Effective bits per sample for floating-point PCM codecs. The RIFF
 /// reader reports `bits_per_sample = None` for float WAVE/AIFF, so the
 /// codec identity is the only source for the exact width; returning it
-/// here lets `AudioProperties::validate` reject float input with
-/// `UnsupportedBitDepth` instead of a generic missing-properties error.
+/// here lets `AudioProperties::validate` admit 32-bit float input (and
+/// reject 64-bit float with `UnsupportedBitDepth`) instead of failing
+/// with a generic missing-properties error.
 fn float_pcm_bits(codec: AudioCodecId) -> Option<u32> {
     match codec {
         CODEC_ID_PCM_F32LE
@@ -153,17 +155,30 @@ pub(crate) fn is_alac_codec(codec: AudioCodecId) -> bool {
 
 /// A validated FLAC, WAV, AIFF, or ALAC-in-M4A stream and its decoder, producing
 /// interleaved `i16` PCM under the converter's fixed input envelope
-/// (44.1/48 kHz, mono/stereo, 16-bit or 24-bit integer; see
-/// `AudioProperties::validate`).
+/// (44.1/48 kHz, mono/stereo, 16- or 24-bit integer, 32-bit integer, or
+/// 32-bit float; see `AudioProperties::validate`).
+///
+/// 16-bit input is handed to the caller unchanged. Wider sources are decoded
+/// as normalized `f64`, clamped, and reduced to the `i16` encoder interface
+/// with the selected [`DitherMode`] (TPDF dither by default).
 pub(crate) struct AudioSource {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     properties: AudioProperties,
+    /// True when the admitted codec is IEEE floating-point PCM, which only
+    /// changes the diagnostic wording (`32-bit float` vs `32-bit integer`).
+    is_float: bool,
+    /// Reduction used for sources wider than 16 bits.
+    reduction: WideTo16,
+    /// Scratch buffer holding one packet of normalized wide samples.
+    wide: Vec<f64>,
 }
 
 impl AudioSource {
-    pub(crate) fn open(path: &Path) -> Result<Self, ConvertError> {
+    /// Open a source with an explicit reduction policy for sources wider than
+    /// 16 bits. 16-bit sources are unaffected by `dither`.
+    pub(crate) fn open_with_dither(path: &Path, dither: DitherMode) -> Result<Self, ConvertError> {
         let file =
             File::open(path).map_err(|err| ConvertError::InputOpen(path.to_path_buf(), err))?;
         let metadata = file
@@ -187,7 +202,7 @@ impl AudioSource {
             )
             .map_err(|_| ConvertError::UnsupportedInput(path.to_path_buf()))?;
 
-        let (track_id, properties, decoder) = {
+        let (track_id, properties, is_float, decoder) = {
             let track = format
                 .default_track(TrackType::Audio)
                 .ok_or(ConvertError::MissingAudioTrack)?;
@@ -228,7 +243,12 @@ impl AudioSource {
                 .make_audio_decoder(params, &options)
                 .map_err(|_| ConvertError::UnsupportedInput(path.to_path_buf()))?;
 
-            (track.id, properties, decoder)
+            (
+                track.id,
+                properties,
+                float_pcm_bits(params.codec).is_some(),
+                decoder,
+            )
         };
 
         Ok(Self {
@@ -236,6 +256,9 @@ impl AudioSource {
             decoder,
             track_id,
             properties,
+            is_float,
+            reduction: WideTo16::new(dither),
+            wide: Vec::new(),
         })
     }
 
@@ -243,13 +266,27 @@ impl AudioSource {
         self.properties
     }
 
+    /// Source width as reported to the user (`16-bit`, `24-bit`,
+    /// `32-bit integer`, `32-bit float`), for the per-file precision notice.
+    pub(crate) fn depth_label(&self) -> &'static str {
+        match (self.properties.bits_per_sample, self.is_float) {
+            (16, _) => "16-bit",
+            (24, _) => "24-bit",
+            (32, true) => "32-bit float",
+            (32, false) => "32-bit integer",
+            _ => "unsupported-depth",
+        }
+    }
+
     /// Decode the next audio packet into interleaved `i16` PCM.
     ///
     /// Returns `false` at end of stream. The destination vector is replaced
-    /// with exactly the samples from one decoded packet. Samples wider than
-    /// 16 bits arrive left-justified from the decoder and are truncated to
-    /// their top 16 bits by Symphonia's conversion; callers disclose that
-    /// reduction (see `AudioProperties::validate`).
+    /// with exactly the samples from one decoded packet. 16-bit sources are
+    /// converted by Symphonia exactly as before. Wider sources are decoded as
+    /// normalized `f64`, clamped to full scale (NaN/Inf become silence), and
+    /// reduced with the source's [`DitherMode`]; with [`DitherMode::Tpdf`] one
+    /// noise draw advances per sample, so the reduction depends only on the
+    /// sample sequence, never on packet or container boundaries.
     pub(crate) fn next_pcm(&mut self, pcm: &mut Vec<i16>) -> Result<bool, ConvertError> {
         loop {
             let packet = match self.format.next_packet() {
@@ -270,7 +307,15 @@ impl AudioSource {
             {
                 return Err(ConvertError::DecodeFailed);
             }
-            decoded.copy_to_vec_interleaved::<i16>(pcm);
+            if self.properties.bits_per_sample == 16 {
+                decoded.copy_to_vec_interleaved::<i16>(pcm);
+            } else {
+                let Self {
+                    wide, reduction, ..
+                } = self;
+                decoded.copy_to_vec_interleaved::<f64>(wide);
+                reduction.reduce(wide, pcm);
+            }
             return Ok(true);
         }
     }
@@ -300,9 +345,17 @@ mod tests {
             .join(name)
     }
 
+    fn open(name: &str) -> AudioSource {
+        AudioSource::open_with_dither(&fixture(name), DitherMode::default()).unwrap()
+    }
+
+    fn open_undithered(name: &str) -> AudioSource {
+        AudioSource::open_with_dither(&fixture(name), DitherMode::None).unwrap()
+    }
+
     #[test]
     fn decodes_stereo_16_bit_interleaved_pcm() {
-        let mut source = AudioSource::open(&fixture("stereo-48k-16.flac")).unwrap();
+        let mut source = open("stereo-48k-16.flac");
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -333,8 +386,8 @@ mod tests {
     }
 
     #[test]
-    fn accepts_24_bit_input_truncated_to_top_16_bits() {
-        let mut source = AudioSource::open(&fixture("stereo-48k-24.flac")).unwrap();
+    fn accepts_24_bit_input_truncated_to_top_16_bits_without_dither() {
+        let mut source = open_undithered("stereo-48k-24.flac");
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -359,7 +412,7 @@ mod tests {
 
     #[test]
     fn truncates_24_bit_boundary_values_exactly() {
-        let mut source = AudioSource::open(&fixture("boundary-48k-24.flac")).unwrap();
+        let mut source = open_undithered("boundary-48k-24.flac");
         assert_eq!(source.properties().bits_per_sample, 24);
 
         let mut pcm = Vec::new();
@@ -396,7 +449,7 @@ mod tests {
 
     #[test]
     fn accepts_mono_24_bit_input() {
-        let mut source = AudioSource::open(&fixture("mono-441k-24.flac")).unwrap();
+        let mut source = open("mono-441k-24.flac");
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -417,7 +470,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_sample_rate() {
-        let err = match AudioSource::open(&fixture("mono-32k-16.flac")) {
+        let err = match AudioSource::open_with_dither(
+            &fixture("mono-32k-16.flac"),
+            DitherMode::default(),
+        ) {
             Ok(_) => panic!("32 kHz input was accepted"),
             Err(err) => err,
         };
@@ -428,7 +484,7 @@ mod tests {
     fn wav_and_aiff_decode_the_same_pcm_as_flac() {
         // stereo-48k-16.wav/.aiff carry the exact PCM of the FLAC fixture.
         for name in ["stereo-48k-16.wav", "stereo-48k-16.aiff"] {
-            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            let mut source = open(name);
             assert_eq!(
                 source.properties(),
                 AudioProperties {
@@ -453,7 +509,7 @@ mod tests {
         }
         // mono-441k-16.wav/.aiff: same 3,000-frame signal as the FLAC.
         for name in ["mono-441k-16.wav", "mono-441k-16.aiff"] {
-            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            let mut source = open(name);
             assert_eq!(source.properties().sample_rate, 44_100, "{name}");
             assert_eq!(source.properties().channels, 1, "{name}");
             let mut pcm = Vec::new();
@@ -469,7 +525,7 @@ mod tests {
     #[test]
     fn wav_and_aiff_24_bit_truncate_like_flac() {
         for name in ["stereo-48k-24.wav", "stereo-48k-24.aiff"] {
-            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            let mut source = open_undithered(name);
             assert_eq!(source.properties().bits_per_sample, 24, "{name}");
             let mut pcm = Vec::new();
             assert!(source.next_pcm(&mut pcm).unwrap(), "{name}");
@@ -477,7 +533,7 @@ mod tests {
             source.verify().unwrap();
         }
         for name in ["mono-441k-24.wav", "mono-441k-24.aiff"] {
-            let mut source = AudioSource::open(&fixture(name)).unwrap();
+            let mut source = open_undithered(name);
             let mut pcm = Vec::new();
             let mut frames = 0usize;
             while source.next_pcm(&mut pcm).unwrap() {
@@ -489,16 +545,95 @@ mod tests {
     }
 
     #[test]
-    fn rejects_32_bit_float_and_int_wav() {
-        for name in ["float-stereo-48k.wav", "int32-stereo-48k.wav"] {
-            let err = match AudioSource::open(&fixture(name)) {
-                Ok(_) => panic!("32-bit input was accepted: {name}"),
-                Err(err) => err,
-            };
-            assert!(
-                matches!(err, ConvertError::UnsupportedBitDepth(32)),
-                "{name}: {err:?}"
+    fn accepts_32_bit_int_and_float_wav() {
+        // Both fixtures carry the exact PCM of stereo-48k-16.flac: the integer
+        // form left-justified, the float form normalized. With dithering off
+        // the reduction reproduces the 16-bit source sample for sample, which
+        // proves the wider decode path is bit-exact and not merely close.
+        for (name, expected_label) in [
+            ("int32-stereo-48k.wav", "32-bit integer"),
+            ("float-stereo-48k.wav", "32-bit float"),
+        ] {
+            let mut source = open_undithered(name);
+            assert_eq!(
+                source.properties(),
+                AudioProperties {
+                    sample_rate: 48_000,
+                    channels: 2,
+                    bits_per_sample: 32,
+                },
+                "{name}"
             );
+            assert_eq!(source.depth_label(), expected_label, "{name}");
+
+            let mut pcm = Vec::new();
+            let mut all = Vec::new();
+            while source.next_pcm(&mut pcm).unwrap() {
+                all.extend_from_slice(&pcm);
+            }
+            source.verify().unwrap();
+            assert_eq!(all.len(), 12_000 * 2, "{name}");
+            assert_eq!(
+                &all[0..6],
+                &[-12_000, 12_000, -11_998, 11_998, -11_996, 11_996],
+                "{name}"
+            );
+            assert_eq!(
+                &all[all.len() - 4..],
+                &[11_996, -11_996, 11_998, -11_998],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_input_is_dithered_by_default_and_reproducibly() {
+        // The default policy (TPDF) must move the low-order decision away from
+        // the truncation result, stay within one 16-bit LSB of it, and replay
+        // exactly on a second pass over the same file.
+        let mut truncated = Vec::new();
+        let mut source = open_undithered("int32-stereo-48k.wav");
+        let mut pcm = Vec::new();
+        while source.next_pcm(&mut pcm).unwrap() {
+            truncated.extend_from_slice(&pcm);
+        }
+        source.verify().unwrap();
+
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let mut source = open("int32-stereo-48k.wav");
+            let mut dithered = Vec::new();
+            let mut pcm = Vec::new();
+            while source.next_pcm(&mut pcm).unwrap() {
+                dithered.extend_from_slice(&pcm);
+            }
+            source.verify().unwrap();
+            runs.push(dithered);
+        }
+
+        assert_eq!(
+            runs[0], runs[1],
+            "repeated conversions must be bit-identical"
+        );
+        assert_ne!(runs[0], truncated, "TPDF must differ from truncation");
+        for (index, (loud, quiet)) in runs[0].iter().zip(&truncated).enumerate() {
+            assert!(
+                (i32::from(*loud) - i32::from(*quiet)).abs() <= 1,
+                "sample {index}: {loud} vs {quiet}"
+            );
+        }
+    }
+
+    #[test]
+    fn depth_labels_name_the_source_width() {
+        for (name, expected) in [
+            ("stereo-48k-16.flac", "16-bit"),
+            ("stereo-48k-24.flac", "24-bit"),
+            ("int32-stereo-48k.wav", "32-bit integer"),
+            ("float-stereo-48k.wav", "32-bit float"),
+        ] {
+            let source = open(name);
+            assert_eq!(source.depth_label(), expected, "{name}");
         }
     }
 
@@ -507,7 +642,7 @@ mod tests {
         // stereo-48k-16.m4a carries the exact PCM of the FLAC fixture;
         // bit depth comes from the ALAC magic cookie (Symphonia's
         // isomp4 reader does not surface it in codec parameters).
-        let mut source = AudioSource::open(&fixture("stereo-48k-16.m4a")).unwrap();
+        let mut source = open("stereo-48k-16.m4a");
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -529,14 +664,14 @@ mod tests {
         );
         assert_eq!(&all[all.len() - 4..], &[11_996, -11_996, 11_998, -11_998]);
 
-        let mut source = AudioSource::open(&fixture("stereo-48k-24.m4a")).unwrap();
+        let mut source = open_undithered("stereo-48k-24.m4a");
         assert_eq!(source.properties().bits_per_sample, 24);
         let mut pcm = Vec::new();
         assert!(source.next_pcm(&mut pcm).unwrap());
         assert_eq!(&pcm[0..4], &[-1954, 1953, -1950, 1949]);
         source.verify().unwrap();
 
-        let mut source = AudioSource::open(&fixture("mono-441k-16.m4a")).unwrap();
+        let mut source = open("mono-441k-16.m4a");
         assert_eq!(
             source.properties(),
             AudioProperties {
@@ -561,7 +696,10 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_channel_count() {
-        let err = match AudioSource::open(&fixture("three-channel-48k-16.flac")) {
+        let err = match AudioSource::open_with_dither(
+            &fixture("three-channel-48k-16.flac"),
+            DitherMode::default(),
+        ) {
             Ok(_) => panic!("three-channel input was accepted"),
             Err(err) => err,
         };

@@ -80,15 +80,17 @@ The input must be a native FLAC file or a directory containing FLAC files.
 | Container | FLAC |
 | Sample rate | 44,100 Hz or 48,000 Hz |
 | Channels | Mono or stereo |
-| Bit depth | 16-bit, or 24-bit with truncation to 16-bit |
+| Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
 Other sample rates, channel counts and bit depths are rejected. Ferrite does not resample, downmix or change channel layouts.
 
-### Important: 24-bit FLAC
+### Important: 24-bit and 32-bit input
 
-24-bit FLAC is accepted, but it is **not** passed to the encoder at its original precision. Each decoded sample is truncated to its top 16 bits using an arithmetic right shift. There is no rounding, dithering or noise shaping. A warning is printed for each converted 24-bit file, and the low-order source precision is discarded.
+24-bit integer, 32-bit integer and 32-bit float input is accepted, but it is **not** passed to the encoder at its original precision. Each decoded sample is reduced to 16-bit PCM before encoding, and the encoded AAC is therefore 16-bit-derived audio.
 
-16-bit FLAC is the straightforward path when you want to avoid this conversion.
+The default reduction adds deterministic triangular-PDF (TPDF) dither, so the discarded low-order bits become a small amount of decorrelated noise instead of correlated quantization distortion. `--dither none` restores the older behaviour, which truncates each sample to its top 16 bits with no dithering at all. A warning is printed for each converted wide input file; it names the source width and the policy actually used (for example `24-bit → 16-bit (TPDF dither)`).
+
+16-bit input is never dithered and is used as-is, which is the straightforward path when you want to avoid this conversion entirely.
 
 ### FLAC integrity
 
@@ -611,9 +613,9 @@ A fatal setup error occurs before file conversion begins. A per-file failure in 
 
 The converter accepts only 44.1 or 48 kHz, mono or stereo FLAC. It does not resample or downmix. Convert the source to a supported format with a separate audio tool before running Ferrite.
 
-### “24-bit FLAC input is truncated…”
+### “24-bit → 16-bit (TPDF dither)…”
 
-This is an informational warning, not a conversion failure. Ferrite encodes 16-bit PCM. The converter truncates 24-bit samples to their top 16 bits without dithering.
+This is an informational warning, not a conversion failure. Ferrite encodes 16-bit PCM, so input wider than 16 bits is reduced before encoding; by default that reduction is dithered. Pass `--dither none` if you need the older plain-truncation reduction for comparison.
 
 ### “Output already exists” / publication failure
 
@@ -651,7 +653,7 @@ Ferrite 0.8.0 is deliberately focused:
   See [VBR profiles](vbr-profiles.md).
 - FLAC input only; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo.
-- 16-bit encoder input; 24-bit FLAC is truncated with no dithering.
+- 16-bit encoder input; 24-bit and 32-bit input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
 - No resampling or downmixing.
 - Single-atom core metadata (repeated text values joined with `; `), one JPEG/PNG cover image per output directory (embedded and/or external); no identifier mapping.
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.

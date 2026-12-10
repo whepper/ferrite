@@ -44,6 +44,113 @@ fn help_succeeds() {
     assert!(stdout.contains("--cover-art embedded"));
     assert!(stdout.contains("--cover-art external"));
     assert!(stdout.contains("--cover-art both"));
+    assert!(
+        stdout.contains("--dither tpdf|none"),
+        "help must document the 16-bit reduction policy: {stdout}"
+    );
+}
+
+#[test]
+fn help_documents_32_bit_input_and_dither() {
+    let output = Command::new(binary()).arg("--help").output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for needle in [
+        "32-bit integer",
+        "32-bit float",
+        "--dither tpdf",
+        "--dither none",
+        "Triangular-PDF dither",
+        "fixed per-track seed",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "help must document {needle}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn dither_none_is_accepted_and_reported_in_the_notice() {
+    let directory = TempDir::new("cli-dither-none");
+    let output = directory.join("out.aac");
+    let result = Command::new(binary())
+        .arg("--dither")
+        .arg("none")
+        .arg(fixture("float-stereo-48k.wav"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains(
+            "32-bit float → 16-bit (truncation, no dither) before AAC encoding; low-order \
+             source precision is discarded"
+        ),
+        "{stderr}"
+    );
+    assert!(output.is_file());
+}
+
+#[test]
+fn dither_mode_accepts_the_equals_form_and_defaults_to_tpdf() {
+    let directory = TempDir::new("cli-dither-default");
+    let output = directory.join("out.aac");
+    let result = Command::new(binary())
+        .arg("--dither=tpdf")
+        .arg(fixture("int32-stereo-48k.wav"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("32-bit integer → 16-bit (TPDF dither)"),
+        "{stderr}"
+    );
+
+    // Omitting the flag selects TPDF, so the two runs are byte-identical.
+    let default_output = directory.join("default.aac");
+    let result = Command::new(binary())
+        .arg(fixture("int32-stereo-48k.wav"))
+        .arg(&default_output)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        fs::read(&output).unwrap(),
+        fs::read(&default_output).unwrap(),
+        "the default reduction must be TPDF"
+    );
+}
+
+#[test]
+fn missing_and_invalid_dither_values_are_usage_errors() {
+    let result = Command::new(binary()).arg("--dither").output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--dither requires"));
+
+    let directory = TempDir::new("cli-bad-dither");
+    let output = directory.join("out.aac");
+    let result = Command::new(binary())
+        .arg("--dither")
+        .arg("rectangular")
+        .arg(fixture("stereo-48k-16.flac"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("invalid dither mode"), "{stderr}");
+    assert!(!output.exists());
 }
 
 #[test]
@@ -149,8 +256,8 @@ fn accepts_24_bit_with_single_precision_warning() {
     assert_eq!(warnings.len(), 1, "{stderr}");
     assert!(
         stderr.contains(
-            "24-bit input is truncated to 16-bit PCM (arithmetic right shift, no dithering) \
-             before AAC encoding; low-order source precision is discarded"
+            "24-bit → 16-bit (TPDF dither) before AAC encoding; low-order source precision is \
+             replaced by deterministic dither noise"
         ),
         "{stderr}"
     );
