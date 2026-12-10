@@ -385,31 +385,44 @@ fn golden_m4a(input: &str) -> String {
 /// reproduces: VBR-6, FPE with the OD-38 perceptual default, TPDF dither,
 /// embedded cover art, user tags on.
 ///
+/// **Re-recorded for 0.9.0.** The only difference from the 0.8.0 recording is
+/// the crate version inside the `©too` atom (`Ferrite 0.9.0 (…)` instead of
+/// `Ferrite 0.8.0 (…)`): every M4A here has byte-identical length and exactly
+/// one differing byte versus the 0.8.0 output, and substituting `0.9.0` back
+/// to `0.8.0` reproduces the previous digest exactly. The ADTS hashes are
+/// unchanged because ADTS carries no version metadata. Previous M4A hashes
+/// retained verbatim for provenance:
+///
+/// - `stereo-48k-16.flac`: `f39e1cc48104615ce7ebf06ce2f343400d9eeff3a04accd8fcd4a3a13776ac5e`
+/// - `mono-441k-16.flac`: `e02c6365f2d8969aec5d23c5634e8886bfe8d94f486a575e99b63a8fc39649d9`
+/// - `stereo-48k-24.flac`: `06177f8871de7c3ffd23a51929bd73243894f33fe0f6418cb46374d1fd6152de`
+/// - `tagged-full-48k-16.flac`: `406639809a8066d4487fc8241a3a4ce2b118c27268fe921aa2c5cd88d33a478d`
+///
 /// Layout: `(fixture, source rate, ADTS hash, M4A hash)`.
 const GOLDENS: [(&str, u32, &str, &str); 4] = [
     (
         "stereo-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "f39e1cc48104615ce7ebf06ce2f343400d9eeff3a04accd8fcd4a3a13776ac5e",
+        "d82d350c4c2c0a7759e3a2ba92cef1718e933c63470e505469d14ec89f41f493",
     ),
     (
         "mono-441k-16.flac",
         44_100,
         "56b02e5dc8bd8f3309a2c90a2feccb61cb93d927c83533f7b8ee4bb1599c4c00",
-        "e02c6365f2d8969aec5d23c5634e8886bfe8d94f486a575e99b63a8fc39649d9",
+        "a050d55f317a48fb8ce038bd1d494f19ec476913d5e1a979458c750f3fa0ad63",
     ),
     (
         "stereo-48k-24.flac",
         48_000,
         "2f2e4e5089ac8b574cb5c144ed77fc6ba21561ef40887994c5cf677a5418595c",
-        "06177f8871de7c3ffd23a51929bd73243894f33fe0f6418cb46374d1fd6152de",
+        "24eb5aa91ae6f307e6d0f0299cabaaaf6d22b5cb3cb88aea15902f5776652753",
     ),
     (
         "tagged-full-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "406639809a8066d4487fc8241a3a4ce2b118c27268fe921aa2c5cd88d33a478d",
+        "d14bcd59ab943f1ac9cc968301373d16e6a525ed9ccfefd7835392a7f393a05f",
     ),
 ];
 

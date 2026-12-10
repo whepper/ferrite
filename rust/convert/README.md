@@ -109,7 +109,7 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.8.0 (FPE+tonality=1+ath@96))
+converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 0.9.0 (FPE+tonality=1+ath@96))
 ```
 
 `--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
@@ -242,11 +242,11 @@ header lines, so an A/B pair is distinguishable from the files themselves:
 
 | Command (FPE) | `©too` / summary label |
 |---|---|
-| *(default)* | `Ferrite 0.8.0 (FPE+tonality=1+ath@96)` |
-| `--ath-lref 108` | `Ferrite 0.8.0 (FPE+tonality=1+ath@108)` |
-| `--no-ath` | `Ferrite 0.8.0 (FPE+tonality=1)` |
-| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 0.8.0 (FPE)` |
-| `--engine q31` | `Ferrite 0.8.0 (Q31)` |
+| *(default)* | `Ferrite 0.9.0 (FPE+tonality=1+ath@96)` |
+| `--ath-lref 108` | `Ferrite 0.9.0 (FPE+tonality=1+ath@108)` |
+| `--no-ath` | `Ferrite 0.9.0 (FPE+tonality=1)` |
+| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 0.9.0 (FPE)` |
+| `--engine q31` | `Ferrite 0.9.0 (Q31)` |
 
 Notes and limits:
 
@@ -548,9 +548,9 @@ source file.
 `<version>` comes from Cargo package metadata (`CARGO_PKG_VERSION`); there is
 no separately maintained version constant. `<engine>` is the lane the file was
 actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
-`Ferrite 0.8.0 (FPE)` and never changes when the default does but the flag
+`Ferrite 0.9.0 (FPE)` and never changes when the default does but the flag
 does. The Phase 3 models (see Perceptual models) append their settings to the
-engine field — `Ferrite 0.8.0 (FPE+tonality=1+ath@96)` for the default FPE lane
+engine field — `Ferrite 0.9.0 (FPE+tonality=1+ath@96)` for the default FPE lane
 — and are omitted entirely when inactive, so the historical value is what
 `--no-perceptual` still produces. This atom is
 technical output metadata, not a copy of source tags: it is
@@ -609,7 +609,7 @@ Rules (revised metadata policy):
   MusicBrainz IDs, ISRC, label, catalogue number, barcode, `encoder`, and
   anything else outside the table) are ignored for output, counted in the
   verbose-only `unmapped` diagnostic, and never an error. These deferred
-  keys remain **unmapped in 0.8.0**: they are not written to M4A output in
+  keys remain **unmapped in 0.9.0**: they are not written to M4A output in
   any form (including freeform atoms), so values such as ISRC or
   MusicBrainz IDs survive only in the source file. The always-present
   `©too` encoder identification is generated independently and is never
