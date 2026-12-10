@@ -156,6 +156,36 @@ aac-convert --cover-art external "music/" "converted/"
 
 See `aac-convert --help` and the [user manual](rust/docs/user-manual.md) for all options and behavior.
 
+## Perceptual quality (ViSQOL v3)
+
+Measured MOS-LQO on the ViSQOL v3 audio-mode 0–4.7321 scale, mean over four 48 kHz
+stereo fixtures, at the **measured** bitrate of each profile. Opus was encoded at the
+same measured rate for comparison.
+
+| Profile | Ferrite FPE (default) | Ferrite Q31 | Opus (matched rate) |
+|---|---:|---:|---:|
+| VBR-1 | 71.7 kbps · **4.306** | 78.5 kbps · 4.315 | 72.6 kbps · 4.513 |
+| VBR-2 | 69.9 kbps · **4.305** | 76.8 kbps · 4.310 | 71.0 kbps · 4.512 |
+| VBR-3 | 75.8 kbps · **4.459** | 85.3 kbps · 4.470 | 76.6 kbps · 4.516 |
+| VBR-4 | 93.9 kbps · **4.496** | 104.4 kbps · 4.500 | 95.4 kbps · 4.621 |
+| VBR-5 | 128.9 kbps · **4.709** | 147.8 kbps · 4.716 | 130.6 kbps · 4.696 |
+| VBR-6 | 129.4 kbps · **4.710** | 150.9 kbps · 4.719 | 131.4 kbps · 4.696 |
+
+- **The nominal VBR bitrates are reference points, not delivered rates.** At VBR-1 the
+  measured rate is 92 kbps on music and 51 kbps on speech; at VBR-5/6 the speech
+  fixtures reach only 78–80 kbps against a 192 kbps nominal.
+- **FPE and Q31 are perceptually equivalent here** (≤0.011 MOS-LQO apart on the
+  four-fixture mean; worst single cell 0.017), while Q31 costs 1–36 % more bits — up to a
+  third more on speech, where the FPE default saves the most.
+- **Opus leads on music at low and mid rates** (up to +0.68 MOS-LQO at ~93 kbps) and
+  converges at the top of the ladder; on speech the lanes are within ±0.09.
+
+A perfect reconstruction scores 4.7321, so the top of every column sits in a compressed
+band. These are objective scores on four fixtures without a listening test, and the Apple
+AAC lane was not measured on Linux. Methodology, per-fixture tables, alignment checks,
+provenance (ViSQOL image digest and binary SHA-256) and the reproducible harness are in
+[the VBR ViSQOL benchmark](rust/docs/benchmarks/visqol-vbr-sweep.md).
+
 ## Build and test
 
 Run the following commands from the `rust/` Cargo workspace root:

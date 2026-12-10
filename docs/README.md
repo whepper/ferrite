@@ -198,6 +198,18 @@ decisions were reached, not as current normative guidance.
   music/long workloads within ~3.4% and speech ~12.7%. Evidence record, not
   normative guidance.
 
+### Perceptual quality benchmark (evidence)
+
+- [VBR-1 through VBR-6 ViSQOL v3 sweep](../rust/docs/benchmarks/visqol-vbr-sweep.md) —
+  measured MOS-LQO for the FPE and Q31 lanes over four 48 kHz stereo
+  fixtures at every profile, with Opus encoded at the same measured
+  bitrate; ViSQOL v3 audio mode, image digest and binary SHA-256 pinned,
+  alignment and determinism checked. FPE and Q31 are ≤0.011 MOS-LQO apart
+  on the four-fixture mean (worst single cell 0.017) while Q31 costs
+  1–36 % more bits; the nominal VBR bitrates are not delivered rates. Reproducible via
+  [`rust/tools/visqol-sweep.py`](../rust/tools/visqol-sweep.py). Evidence
+  record on one host — not a listening test and not normative guidance.
+
 ## Archive
 
 [archive/](archive/) holds dated plans, implementation reports, and
