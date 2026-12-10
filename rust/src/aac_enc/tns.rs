@@ -715,12 +715,31 @@ fn quarter_normalized(
     }
     let mut out = [0.0f64; 13];
     out[0] = 1.0;
-    for lag in 1..=max_lag {
-        let mut acc = 0.0f64;
-        for i in start..stop.saturating_sub(lag) {
-            acc += spectrum[i] * spectrum[i + lag];
+    // Single traversal over the quarter with one accumulator per lag.
+    // Each lag's additions still run in ascending-`i` order (the tail
+    // loop continues where the main loop stopped), so every product is
+    // added in exactly the former lag-outer order and `acc * inv` is
+    // bit-identical; only the loop nesting changed.
+    let mut accs = [0.0f64; 13];
+    let main_end = stop.saturating_sub(max_lag);
+    let mut i = start;
+    while i < main_end {
+        let x = spectrum[i];
+        for lag in 1..=max_lag {
+            accs[lag] += x * spectrum[i + lag];
         }
-        out[lag] = acc * inv;
+        i += 1;
+    }
+    while i < stop {
+        let x = spectrum[i];
+        let lag_max = (stop - 1 - i).min(max_lag);
+        for lag in 1..=lag_max {
+            accs[lag] += x * spectrum[i + lag];
+        }
+        i += 1;
+    }
+    for lag in 1..=max_lag {
+        out[lag] = accs[lag] * inv;
     }
     Some(out)
 }

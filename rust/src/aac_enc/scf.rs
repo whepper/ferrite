@@ -1277,9 +1277,8 @@ fn assimilate_multiple_scf<L: ScfLd>(
     loop {
         act -= 1;
         let mut scf_tmp = [0i32; 60];
-        for i in 0..60 {
-            scf_tmp[i] = if i < cnt { scf[i] } else { 0 };
-        }
+        let n_copy = cnt.min(60);
+        scf_tmp[..n_copy].copy_from_slice(&scf[..n_copy]);
         // `do { region scan ... } while (stopSfb <= sfbCnt)`.
         let mut stop = 0usize;
         loop {
@@ -1508,9 +1507,8 @@ fn assimilate_multiple_scf2<L: ScfLd>(
                             break;
                         }
                         let mut trial = [0i32; 60];
-                        for i in 0..60 {
-                            trial[i] = if i < cnt { scf[i] } else { 0 };
-                        }
+                        let n_copy = cnt.min(60);
+                        trial[..n_copy].copy_from_slice(&scf[..n_copy]);
                         for b in start..stop {
                             if trial[b] != NO_SCF {
                                 trial[b] = nw;
@@ -1710,9 +1708,8 @@ fn assimilate_multiple_scf2<L: ScfLd>(
                         step2_attempted = true;
                     }
                     let mut trial = [0i32; 60];
-                    for i in 0..60 {
-                        trial[i] = if i < cnt { scf[i] } else { 0 };
-                    }
+                    let n_copy = cnt.min(60);
+                    trial[..n_copy].copy_from_slice(&scf[..n_copy]);
                     let nw = lo;
                     let mut viol = false;
                     #[cfg(test)]
