@@ -123,6 +123,12 @@ pub(crate) mod energy;
 pub(crate) mod fpe;
 pub(crate) mod frame;
 pub(crate) mod intensity;
+#[allow(unexpected_cfgs)]
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod intensity_avx2;
+#[allow(unexpected_cfgs)]
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod intensity_neon;
 // Phase 2 P2.5a-1: native f64 log-domain primitives for the float lane.
 // Additive only — no `q31` behavior and no existing call site changes.
 pub(crate) mod ld_float;

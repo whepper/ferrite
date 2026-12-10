@@ -148,7 +148,7 @@ fn clamp(v: i32, lo: i32, hi: i32) -> i32 {
 /// `GetInvInt` (`fixpoint_math.h:948`): exact rounded `1/n` in Q31.
 /// The C table uses `0x7fffffff` for n=1 and `round(2^31/n)` otherwise.
 #[inline]
-fn inv_int(n: usize) -> i32 {
+pub(crate) fn inv_int(n: usize) -> i32 {
     match n {
         0 => 0,
         1 => i32::MAX,
@@ -160,11 +160,35 @@ fn inv_int(n: usize) -> i32 {
 }
 
 /// `calcSfbMaxScale` (`intensity.cpp:190-207`).
-fn calc_sfb_max_scale(spec: &[i32], start: usize, end: usize) -> i32 {
-    let mut max = 0i32;
-    for &v in &spec[start..end] {
-        max = max.max(fix_abs(v));
-    }
+pub(crate) fn calc_sfb_max_scale(spec: &[i32], start: usize, end: usize) -> i32 {
+    let band = &spec[start..end];
+    #[cfg(target_arch = "aarch64")]
+    let max = {
+        // SAFETY: NEON is part of the AArch64 baseline. The kernel reads
+        // exactly `band` and returns the same wrapping-abs maximum as
+        // the scalar scan (see `intensity_neon` module docs).
+        unsafe { super::intensity_neon::max_abs_neon(band) }
+    };
+    #[cfg(target_arch = "x86_64")]
+    let max = if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: feature-checked above; the kernel reads exactly
+        // `band` and returns the scalar wrapping-abs maximum.
+        unsafe { super::intensity_avx2::max_abs_avx2(band) }
+    } else {
+        let mut max = 0i32;
+        for &v in band {
+            max = max.max(fix_abs(v));
+        }
+        max
+    };
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let max = {
+        let mut max = 0i32;
+        for &v in band {
+            max = max.max(fix_abs(v));
+        }
+        max
+    };
     if max == 0 {
         30
     } else {
@@ -173,6 +197,9 @@ fn calc_sfb_max_scale(spec: &[i32], start: usize, end: usize) -> i32 {
 }
 
 /// `fPow2Div2(a)` (`common_fix.h:249`): `(a*a)>>32`.
+// Only the scalar correlation fallback below calls this now; on AArch64
+// the NEON kernels inline the same product, leaving it unused there.
+#[allow(dead_code)]
 #[inline]
 fn fpow2_div2(v: i32) -> i32 {
     fmult_div2(v, v)
@@ -183,6 +210,105 @@ fn fpow2_div2(v: i32) -> i32 {
 #[inline]
 fn q31_abs(v: i32) -> i32 {
     fix_abs(v)
+}
+
+/// Scalar reference for the first `sfb_correlation` pass (see
+/// [`correlation_means`]). Unused on AArch64, where dispatch always
+/// selects NEON; kept as the exact fallback for other targets.
+#[allow(dead_code)]
+fn correlation_means_scalar(spec_l: &[i32], spec_r: &[i32], s: i32, inv_n: i32) -> (i32, i32) {
+    let mut ml = 0i32;
+    let mut mr = 0i32;
+    for j in 0..spec_l.len() {
+        ml = ml.wrapping_add(fmult_div2(shift_int(spec_l[j], s), inv_n));
+        mr = mr.wrapping_add(fmult_div2(shift_int(spec_r[j], s), inv_n));
+    }
+    (ml, mr)
+}
+
+/// Scalar reference for the second `sfb_correlation` pass (see
+/// [`correlation_cross`]). Unused on AArch64 (NEON dispatch); see
+/// [`correlation_means_scalar`].
+#[allow(dead_code)]
+fn correlation_cross_scalar(
+    spec_l: &[i32],
+    spec_r: &[i32],
+    s: i32,
+    inv_n: i32,
+    ml: i32,
+    mr: i32,
+) -> (i32, i32, i32) {
+    let mut prod_lr = 0i32;
+    let mut square_l = 0i32;
+    let mut square_r = 0i32;
+    for j in 0..spec_l.len() {
+        let tmp_l = fmult_div2(shift_int(spec_l[j], s), inv_n).wrapping_sub(ml);
+        let tmp_r = fmult_div2(shift_int(spec_r[j], s), inv_n).wrapping_sub(mr);
+        prod_lr = prod_lr.wrapping_add(fmult_div2(tmp_l, tmp_r));
+        square_l = square_l.wrapping_add(fpow2_div2(tmp_l));
+        square_r = square_r.wrapping_add(fpow2_div2(tmp_r));
+    }
+    (prod_lr, square_l, square_r)
+}
+
+/// First-pass wrapping sums of `sfb_correlation`, dispatched to the
+/// NEON/AVX2 kernels where available (bit-identical wrapping sums; see
+/// the kernel module docs). `spec_l`/`spec_r` are the band slices.
+fn correlation_means(spec_l: &[i32], spec_r: &[i32], s: i32, inv_n: i32) -> (i32, i32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is part of the AArch64 baseline; the kernel reads
+        // exactly the paired band slices.
+        unsafe { super::intensity_neon::correlation_means_neon(spec_l, spec_r, s, inv_n) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: feature-checked above; the kernel reads exactly
+            // the paired band slices.
+            unsafe { super::intensity_avx2::correlation_means_avx2(spec_l, spec_r, s, inv_n) }
+        } else {
+            correlation_means_scalar(spec_l, spec_r, s, inv_n)
+        }
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        correlation_means_scalar(spec_l, spec_r, s, inv_n)
+    }
+}
+
+/// Second-pass wrapping sums of `sfb_correlation`, dispatched like
+/// [`correlation_means`].
+fn correlation_cross(
+    spec_l: &[i32],
+    spec_r: &[i32],
+    s: i32,
+    inv_n: i32,
+    ml: i32,
+    mr: i32,
+) -> (i32, i32, i32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is part of the AArch64 baseline; the kernel reads
+        // exactly the paired band slices.
+        unsafe { super::intensity_neon::correlation_cross_neon(spec_l, spec_r, s, inv_n, ml, mr) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: feature-checked above; the kernel reads exactly
+            // the paired band slices.
+            unsafe {
+                super::intensity_avx2::correlation_cross_avx2(spec_l, spec_r, s, inv_n, ml, mr)
+            }
+        } else {
+            correlation_cross_scalar(spec_l, spec_r, s, inv_n, ml, mr)
+        }
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        correlation_cross_scalar(spec_l, spec_r, s, inv_n, ml, mr)
+    }
 }
 
 /// C `fMultDiv2`-based correlation for one SFB.
@@ -200,26 +326,12 @@ pub(crate) fn sfb_correlation(spec_l: &[i32], spec_r: &[i32], start: usize, end:
     let s_r = calc_sfb_max_scale(spec_r, start, end);
     let s = s_l.min(s_r);
 
-    let mut ml = 0i32;
-    let mut mr = 0i32;
-    let mut prod_lr = 0i32;
-    let mut square_l = 0i32;
-    let mut square_r = 0i32;
-
-    for j in start..end {
-        ml = ml.wrapping_add(fmult_div2(shift_int(spec_l[j], s), inv_n));
-        mr = mr.wrapping_add(fmult_div2(shift_int(spec_r[j], s), inv_n));
-    }
+    let (mut ml, mut mr) = correlation_means(&spec_l[start..end], &spec_r[start..end], s, inv_n);
     ml = fmult_div2(ml, inv_n);
     mr = fmult_div2(mr, inv_n);
 
-    for j in start..end {
-        let tmp_l = fmult_div2(shift_int(spec_l[j], s), inv_n).wrapping_sub(ml);
-        let tmp_r = fmult_div2(shift_int(spec_r[j], s), inv_n).wrapping_sub(mr);
-        prod_lr = prod_lr.wrapping_add(fmult_div2(tmp_l, tmp_r));
-        square_l = square_l.wrapping_add(fpow2_div2(tmp_l));
-        square_r = square_r.wrapping_add(fpow2_div2(tmp_r));
-    }
+    let (mut prod_lr, mut square_l, mut square_r) =
+        correlation_cross(&spec_l[start..end], &spec_r[start..end], s, inv_n, ml, mr);
     prod_lr = prod_lr.wrapping_shl(1);
     square_l = square_l.wrapping_shl(1);
     square_r = square_r.wrapping_shl(1);
