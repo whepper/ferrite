@@ -95,12 +95,13 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! Native Rust AAC-LC encoder (VBR-1 through VBR-6, afterburner-on, default VBR-6).
+//! Native Rust AAC-LC encoder (VBR-1 through VBR-6 plus CBR target-bitrate
+//! mode, afterburner-on, default VBR-6).
 //!
 //! This module is the isolated home of the native encoder. It uses the
 //! shared `common` primitives by call only.
 //!
-//! The supported public surface is [`config`] (validated VBR
+//! The supported public surface is [`config`] (validated VBR/CBR
 //! configuration and its AAC-LC AudioSpecificConfig), [`channel_map`] (channel
 //! modes), and [`encoder`] (the owned pull-style encoder, its ADTS output, and
 //! the borrowed raw access-unit payload).
