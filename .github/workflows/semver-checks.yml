@@ -1,0 +1,82 @@
+name: semver-checks
+
+# Semver verification for the published crates (ferrite-aac and aac-convert).
+#
+# Both crates are published on crates.io at 1.0.0, so every change under
+# rust/ is checked against the latest published baseline. cargo-semver-checks
+# downloads the baseline crate from crates.io and fails the job if the
+# current public API breaks semver without the corresponding version bump.
+# This workflow is a dedicated file (like publish.yml and
+# avx2-native-validation.yml) rather than a job in ci.yml so that the
+# rust/** path filter gates only this check, not the whole CI suite.
+# The workflow file itself is also a trigger path so edits to this
+# workflow are exercised on the pull request that makes them.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - ".github/workflows/semver-checks.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - ".github/workflows/semver-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semver-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  semver-checks:
+    name: Semver checks (ferrite-aac, aac-convert)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust/target/
+          key: ${{ runner.os }}-cargo-semver-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-semver-
+
+      - name: Install cargo-semver-checks 0.52.0
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # taiki-e/install-action v2.90.19
+        with:
+          tool: cargo-semver-checks@0.52.0
+
+      # The manifest path below is workspace-relative, so this step runs
+      # from the workspace root instead of the workflow-wide rust/
+      # working directory. Both published crates are checked against
+      # their latest crates.io baselines (1.0.0 at the time of writing).
+      - name: Run cargo-semver-checks
+        working-directory: ${{ github.workspace }}
+        run: cargo semver-checks --manifest-path rust/Cargo.toml --package ferrite-aac --package aac-convert
