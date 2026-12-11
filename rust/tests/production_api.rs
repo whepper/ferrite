@@ -243,7 +243,10 @@ fn unsupported_configurations_fail_with_explicit_errors() {
         (32_000, 2, TransportType::Adts),
         (96_000, 1, TransportType::Adts),
         (48_000, 6, TransportType::Adts),
-        (48_000, 2, TransportType::Raw),
+        // Raw is accepted inside the validated matrix (see the Raw
+        // parity tests in the encoder unit tests); outside it, both
+        // transports are refused identically.
+        (32_000, 1, TransportType::Raw),
     ] {
         let config = EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, transport).unwrap();
         match Encoder::new(config) {
@@ -257,6 +260,63 @@ fn unsupported_configurations_fail_with_explicit_errors() {
             }
             Ok(_) => panic!("{sample_rate} Hz / {channels} ch unexpectedly accepted"),
             Err(other) => panic!("unexpected error for {sample_rate} Hz / {channels} ch: {other}"),
+        }
+    }
+}
+
+#[test]
+fn raw_transport_emits_bare_access_units_with_audio_specific_config() {
+    use ferrite_aac::aac_enc::encoder::AdtsBuffer;
+
+    for (sample_rate, channels, asc) in [
+        (44_100u32, 1u32, [0x12, 0x08]),
+        (44_100, 2, [0x12, 0x10]),
+        (48_000, 1, [0x11, 0x88]),
+        (48_000, 2, [0x11, 0x90]),
+    ] {
+        let ctx = format!("{sample_rate} Hz / {channels} ch");
+        let pcm = pcm_sine(5_000, channels as usize, sample_rate, 0);
+
+        let adts_config =
+            EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Adts).unwrap();
+        let adts_frames = encode_all(adts_config, 5_000, 5_000);
+
+        // Raw selected through the builder; the encoder reports the
+        // transport and the exact two-byte AudioSpecificConfig.
+        let raw_config = EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Raw)
+            .unwrap()
+            .with_transport(TransportType::Raw);
+        let mut encoder = Encoder::new(raw_config).unwrap();
+        assert_eq!(encoder.transport(), TransportType::Raw, "{ctx}");
+        assert_eq!(encoder.audio_specific_config(), asc, "{ctx} ASC");
+
+        let mut buf = AdtsBuffer::new();
+        encoder.push_into_buffer(&pcm, &mut buf).unwrap();
+        encoder.flush_into_buffer(&mut buf).unwrap();
+        assert!(encoder.is_finished(), "{ctx}");
+        assert_eq!(buf.transport(), TransportType::Raw, "{ctx} buffer transport");
+        assert_eq!(buf.frame_count(), adts_frames.len(), "{ctx} frame count");
+        assert_eq!(
+            buf.frame_lengths().iter().sum::<usize>(),
+            buf.bytes().len(),
+            "{ctx} lengths tile the buffer"
+        );
+        for (i, (raw_frame, adts_frame)) in
+            buf.frames().zip(&adts_frames).enumerate()
+        {
+            assert_eq!(
+                raw_frame,
+                &adts_frame.bytes()[ADTS_HEADER_BYTES..],
+                "{ctx} frame {i}: raw == adts[7..]"
+            );
+            assert_eq!(
+                buf.frame_lengths()[i] + ADTS_HEADER_BYTES,
+                adts_frame.bytes().len(),
+                "{ctx} frame {i}: raw length"
+            );
+        }
+        for payload in buf.raw_payloads() {
+            assert!(!payload.is_empty(), "{ctx} payload non-empty");
         }
     }
 }
