@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-aac"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 # MSRV policy: `rust-version` tracks the current stable toolchain and is
 # the exact version CI tests; it may rise on minor releases and is not a
@@ -14,9 +14,6 @@ repository = "https://github.com/whepper/ferrite"
 documentation = "https://docs.rs/ferrite-aac"
 keywords = ["aac", "audio", "codec", "encoder", "fdk"]
 categories = ["multimedia::audio", "multimedia::encoding"]
-
-[package.metadata.docs.rs]
-toolchain = "stable"
 
 # Published-crate contents: the production library plus the materials needed
 # to build, use, and understand it. Development-only material (test corpus,
@@ -48,6 +45,9 @@ exclude = [
     # `cargo publish --locked -p ferrite-aac` and ships the lock as-is.
     # The repository Cargo.lock itself is unaffected.
 ]
+
+[package.metadata.docs.rs]
+toolchain = "stable"
 
 [lib]
 crate-type = ["lib"]

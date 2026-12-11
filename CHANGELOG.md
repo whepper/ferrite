@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to Ferrite (`ferrite-aac` and `aac-convert`, versioned
+together on the release train) are recorded here, newest first. The format
+follows the per-release style used since 0.4.0: a
+`## [version] - YYYY-MM-DD` heading with bold-lead bullets.
+
+This file is introduced with 1.1.0. Releases before 1.1.0 had no
+`CHANGELOG.md`; their changelog entries live at the top of their
+per-release notes under `rust/docs/releases/` (detailed release notes for
+every release, including 1.1.0, live there too).
+
+## [1.1.0] - 2026-12-11
+
+- **Zero-alloc `f32` PCM input** (`ferrite-aac`, PRs #138, #140).
+  `Encoder::push_f32`, `Encoder::push_f32_into`, and
+  `Encoder::push_f32_into_buffer` mirror the `i16` `push` / `push_into` /
+  `push_into_buffer` APIs 1-to-1 (after #140, `push_f32_into` has the exact
+  `push_into` signature apart from the sample type, including separate
+  `out` / `frame_lengths` caller buffers). Conversion happens directly into
+  the feeder's existing per-channel staging buffers — no temporary
+  `Vec<i16>` is allocated — with panic-free clamping (`NaN` → `0`,
+  `<= -1.0` including `-inf` → `i16::MIN`, `>= 1.0` including `+inf` →
+  `i16::MAX`, otherwise `round(sample * 32768.0)` ties-away-from-zero,
+  `-0.0` → `0`). Every `i16` value round-trips exactly through
+  `v as f32 / 32768.0`, so quantized `f32` input encodes byte-identically
+  to the equivalent `i16` programme. No existing API, default, or ADTS
+  output changes.
+- **`TransportType::Raw` emission and `Encoder::audio_specific_config()`**
+  (`ferrite-aac`, PR #141). The `Raw` variant existed in 1.0.0 but
+  `Encoder::new` rejected it; it is now accepted and emits bare AAC-LC
+  access units with no 7-byte ADTS header through every sink (`push`,
+  `push_into`, `push_into_buffer`, the `push_f32_*` family, and all flush
+  forms). New `EncoderConfig::with_transport(...)` builder (ADTS remains
+  the default everywhere), new infallible
+  `Encoder::audio_specific_config() -> [u8; 2]` returning the ISO/IEC
+  14496-3 AAC-LC AudioSpecificConfig, and new `Encoder::transport()` /
+  `AdtsFrame::transport()` / `AdtsBuffer::transport()` accessors. Rate
+  control is transport-independent (the ADTS header bits stay budgeted),
+  so every Raw frame is byte-identical to `adts_frame[7..]` of the
+  equivalent ADTS frame.
+- **stdin (`-`) and stdout (`-o -`) piping** (`aac-convert`, PR #142).
+  New `-o` / `--output` flag (separate, `=`-joined, and glued `-o<path>`
+  forms) complementing the historical positional pair, with `-` accepted
+  in either positional slot. Input format (WAV / FLAC / AIFF /
+  ALAC-in-M4A) is probed from the stream bytes; stdout defaults to ADTS,
+  and `--format m4a` writes a complete fast-start M4A (moov before mdat)
+  to stdout. Streams are staged through a seekable temp directory so the
+  file-to-file pipeline runs unchanged — piped bytes are byte-identical
+  to file output by construction, and a late decode failure emits no
+  partial audio. When stdout carries audio it carries only audio bytes:
+  banner, warnings, summaries, and usage errors go to stderr. Directory
+  and batch-to-stdout forms and other incompatible combinations are
+  rejected with exit 2 and empty stdout. No library API change.
+- **Safety and panic hardening** (PR #136). Audit of every `unsafe`
+  occurrence in both crates (106 sites; `aac-convert` has none): the NEON
+  and AVX2 SIMD kernels (`intensity_neon`, `quant_neon`,
+  `intensity_avx2`, `quant_avx2`), their dispatchers, and
+  `common::checked_cast` were verified sound with no SIMD code changes
+  needed. Two reachable panics on untrusted input were fixed: a Symphonia
+  `u16` channel-count overflow while probing WAV/AIFF headers is now
+  rejected by a `probe_hazard` preflight at all three probe sites with
+  the typed errors release builds already reach, and tripping
+  `MAX_OUTER_PASSES` in `qc_main_frame_slice` now returns a clean
+  `QcError::QuantError` (mapped to `FrameFailed`) instead of panicking.
+  Zero public API changes and zero output changes for valid inputs.
+- **Docs and CI** (PRs #135, #137). Runnable crate-level doctests for
+  both crates (a three-example `ferrite-aac` quickstart — VBR, CBR, and
+  flush — compiled and executed, plus `aac-convert` entry-point examples
+  checked under `cargo test --doc`); the workspace builds docs cleanly
+  under `RUSTDOCFLAGS="-D warnings"`; and CI now runs automated
+  `cargo-semver-checks` (pinned 0.52.0) against the published crates.io
+  baseline for both `ferrite-aac` and `aac-convert`
+  (`.github/workflows/semver-checks.yml`).
+- **Migration from `1.0.0` is not required.** 1.1.0 is additive and
+  semver-compatible: no API removed or changed incompatibly, encoder
+  defaults unchanged (FPE with `tonality=1.0` + ATH@96, VBR-6 default,
+  CBR opt-in, Q31 default-off for both perceptual models). For an
+  unchanged ADTS or M4A configuration the only output difference from
+  1.0.0 is the `Ferrite 1.1.0 (…)` version string in the M4A `©too` atom
+  and the converter summary line. Full notes:
+  [`rust/docs/releases/v1.1.0.md`](rust/docs/releases/v1.1.0.md).
+
+## [1.0.0] - 2026-12-11
+
+- **Semver-stable 1.0.0 public API** (PRs #127–#128), **FPE VBR-1..4
+  perceptual tuning** (PRs #129–#130, #133), **CBR target-bitrate mode**
+  (PR #131), and **profile-driven SIMD/hotspot speedups** (PR #132). The
+  full 1.0.0 changelog entry is at the top of
+  [`rust/docs/releases/v1.0.0.md`](rust/docs/releases/v1.0.0.md); releases
+  before 1.0.0 are recorded in the per-release notes in
+  `rust/docs/releases/`.
