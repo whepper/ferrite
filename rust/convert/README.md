@@ -117,6 +117,56 @@ selected format and VBR profile:
 converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 1.0.0 (FPE+tonality=1+ath@96))
 ```
 
+### Piping: stdin (`-`) and stdout (`-o -`)
+
+Single-stream piping composes with every conversion flag (`--format`, `--vbr`,
+`--bitrate`, `--engine`, `--dither`, `--resample`, `--no-tags`, cover art):
+
+```sh
+# stdin -> file (format probed from the stream bytes, no filename needed)
+cat song.wav | aac-convert - -o song.aac
+cat song.flac | aac-convert - -o song.m4a
+
+# file -> stdout (ADTS by default)
+aac-convert song.wav -o - > song.aac
+
+# stdin -> stdout, and explicit M4A to stdout
+cat song.wav | aac-convert - -o - > song.aac
+aac-convert song.wav -o - --format m4a > song.m4a
+```
+
+- `-` as the input reads source audio from stdin; `-o -` (also `--output -`,
+  or `-` as the positional output) writes encoded audio to stdout. `-o` and
+  `--output` accept a separate value, an `=`-joined value, and the glued
+  `-o<path>` short form, and may replace the positional output in both
+  single-file and batch mode (`aac-convert -o outdir indir/`). A literal file
+  named `-` is reached as `./-`.
+- **Format rules.** Input is probed from the stream bytes (WAV, FLAC, AIFF,
+  and ALAC-in-M4A are supported), so a piped stream needs no extension.
+  Without `--format`, stdout output defaults to ADTS — the natively streamable
+  container — while file outputs keep the historical extension inference
+  (`- -o out.m4a` still selects M4A). `--format m4a` with `-o -` writes a
+  complete fast-start M4A container to stdout.
+- **Stdout hygiene.** When stdout carries audio it carries *only* audio: the
+  startup banner, warnings, cover-art reports, and the `converted ...` summary
+  all go to stderr, and usage errors never write to stdout either. Piped bytes
+  are byte-identical to the equivalent file-to-file conversion (the test suite
+  pins this for ADTS and M4A).
+- **Buffering.** stdin is buffered through a temporary file, and stdout output
+  is rendered to a temporary file before being streamed out. The decoders,
+  tag/loudness readers, and the M4A muxer's fast-start relocation all require
+  a seekable source/destination, staging files provide it without holding the
+  stream in memory, and a late decode failure never emits partial audio to
+  stdout. Staging files live in a private directory under the system temp dir
+  and are removed afterwards.
+- **Rejections (exit 2, message on stderr).** Input `-` without an output;
+  multiple inputs combined with `-o -`; directory/batch conversion to stdout;
+  batch-only flags (`--recursive`, `--dry-run`, `--skip-existing`, `--jobs`,
+  `--verbose`/`--quiet`) with `-`; and `--cover-art external`/`both` for M4A to
+  stdout (there is no file beside stdout for `cover.jpg`; embedded and
+  `--no-tags` still work). Empty or unrecognizable stdin fails as a conversion
+  error (exit 1) naming `stdin`, with no output written.
+
 `--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
 default (VBR-5 with 20 kHz bandwidth). Invalid values fail with exit 2.

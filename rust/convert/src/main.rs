@@ -1,8 +1,9 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use aac_convert::batch::{
     default_jobs, execute_plan_with_options_and_events, plan_batch, BatchFileOutcome, BatchOptions,
@@ -62,6 +63,8 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [-
                    [--skip-existing] [--no-tags] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
                    <input-dir> <output-root>
+       aac-convert [options] -o <output> <input>
+                   (-o - writes encoded audio to stdout; input - reads stdin)
 
 Convert FLAC, WAV, AIFF, or ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or
 stereo) to AAC-LC using the native Ferrite Rust AAC-LC encoder (VBR-6
@@ -80,6 +83,13 @@ discovered FLAC/WAV/AIFF/ALAC file, mirroring the input structure.
 Output format:
   --format m4a    Audio-only MP4/M4A container
   --format adts   ADTS AAC stream (engineering/test output)
+
+Output destination:
+  -o <output>, --output <output>
+                  Output path instead of the second positional argument;
+                  -o - (or --output -) writes encoded audio to stdout.
+                  Both -o and --output accept a separate or =-joined value,
+                  and -o<output> glued is accepted too.
 
 VBR profile:
   --vbr 1..6     Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are the
@@ -155,6 +165,25 @@ byte-identical; loudness is measured on the source stream at its own rate.
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
 
+Standard streams (stdin/stdout piping, single stream only):
+  - as the input reads source audio from stdin. The format (WAV, FLAC, AIFF,
+    or ALAC-in-M4A) is probed from the stream bytes; no filename extension is
+    needed. Because decoders, tag/loudness readers, and the M4A muxer need a
+    seekable source, stdin is buffered through a temporary file.
+  -o - (--output -, or - as the positional output) writes encoded audio to
+    stdout. Without --format, stdout defaults to ADTS (natively streamable);
+    --format m4a writes a complete fast-start M4A container to stdout,
+    buffered so its bytes match file-to-file output exactly.
+  When audio goes to stdout, stdout carries audio bytes only: the startup
+    banner, warnings, cover-art reports, and the summary line go to stderr.
+  stdin/stdout are single-stream only. Directory/batch conversion, multiple
+    inputs with -o -, --dry-run, and batch-only flags reject '-' inputs or
+    '-' outputs with a usage error. For M4A to stdout, --cover-art external
+    and both are rejected (there is no file beside stdout to write cover.jpg
+    to); embedded (default) and --no-tags work. Input - always requires an
+    output: -o <file>, -o -, or a second positional output path. A literal
+    file named - is reached as ./-.
+
 Batch (directory) mode: --format defaults to m4a and selects the output
 extension (.m4a or .aac). Traversal is recursive by default; --no-recursive
 converts only top-level files (last of the two flags wins). --dry-run prints
@@ -187,21 +216,26 @@ Without --format, a .m4a or .mp4 output selects M4A; every other extension
 selects ADTS. Existing output files are never overwritten.
 ";
 
-fn print_usage() {
+fn usage_text() -> String {
     // The header carries the application identity; the version comes from
     // Cargo package metadata (no separate constant to drift).
-    println!("{APP_NAME} {VERSION}");
-    println!();
-    print!("{USAGE}");
+    format!("{APP_NAME} {VERSION}\n\n{USAGE}")
+}
+
+fn print_usage() {
+    print!("{}", usage_text());
 }
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Usage(message)) => {
+            // Usage errors go to stderr only: when stdout is the requested
+            // audio destination a failed invocation must never emit text
+            // there. (Explicitly requested `--help` still prints to stdout.)
             eprintln!("error: {message}");
             eprintln!();
-            print_usage();
+            eprint!("{}", usage_text());
             ExitCode::from(2)
         }
         Err(CliError::Conversion { input, error }) => {
@@ -406,6 +440,36 @@ struct Cli {
     output: PathBuf,
 }
 
+impl Cli {
+    /// True when the input path is the single dash: read audio from stdin.
+    fn input_is_stdin(&self) -> bool {
+        self.input == Path::new("-")
+    }
+
+    /// True when the output path is the single dash: write audio to stdout.
+    fn output_is_stdout(&self) -> bool {
+        self.output == Path::new("-")
+    }
+
+    /// Human-readable input name for diagnostics (`stdin` or the path).
+    fn input_label(&self) -> String {
+        if self.input_is_stdin() {
+            "stdin".to_string()
+        } else {
+            self.input.display().to_string()
+        }
+    }
+
+    /// Human-readable output name for diagnostics (`stdout` or the path).
+    fn output_label(&self) -> String {
+        if self.output_is_stdout() {
+            "stdout".to_string()
+        } else {
+            self.output.display().to_string()
+        }
+    }
+}
+
 fn parse_cli() -> Result<Option<Cli>, CliError> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let mut positional = Vec::new();
@@ -434,6 +498,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut jobs = None;
     let mut verbose = false;
     let mut quiet = false;
+    let mut output_flag: Option<PathBuf> = None;
     let mut options_done = false;
     let mut index = 0;
 
@@ -453,6 +518,54 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                 }
                 Some("--") => {
                     options_done = true;
+                    index += 1;
+                    continue;
+                }
+                Some("-o" | "--output") => {
+                    index += 1;
+                    let value = arguments.get(index).ok_or_else(|| {
+                        CliError::Usage(
+                            "-o/--output requires an output path ('-' writes audio to stdout)"
+                                .into(),
+                        )
+                    })?;
+                    if value.is_empty() {
+                        return Err(CliError::Usage(
+                            "-o/--output requires a non-empty output path ('-' writes audio \
+                             to stdout)"
+                                .into(),
+                        ));
+                    }
+                    output_flag = Some(PathBuf::from(value));
+                    index += 1;
+                    continue;
+                }
+                Some(value) if value.starts_with("--output=") => {
+                    let raw = &value["--output=".len()..];
+                    if raw.is_empty() {
+                        return Err(CliError::Usage(
+                            "-o/--output requires a non-empty output path ('-' writes audio \
+                             to stdout)"
+                                .into(),
+                        ));
+                    }
+                    output_flag = Some(PathBuf::from(raw));
+                    index += 1;
+                    continue;
+                }
+                Some(value)
+                    if value.starts_with("-o") && value.len() > 2 && !value.starts_with("--") =>
+                {
+                    // Glued short form: -o<path> (also -o=<path>, -o-).
+                    let raw = value[2..].strip_prefix('=').unwrap_or(&value[2..]);
+                    if raw.is_empty() {
+                        return Err(CliError::Usage(
+                            "-o/--output requires a non-empty output path ('-' writes audio \
+                             to stdout)"
+                                .into(),
+                        ));
+                    }
+                    output_flag = Some(PathBuf::from(raw));
                     index += 1;
                     continue;
                 }
@@ -677,7 +790,8 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     index += 1;
                     continue;
                 }
-                Some(value) if value.starts_with('-') => {
+                // A bare `-` is the stdin/stdout sentinel, never an option.
+                Some(value) if value.starts_with('-') && value != "-" => {
                     return Err(CliError::Usage(format!("unknown option: {value}")));
                 }
                 _ => {}
@@ -687,11 +801,47 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         index += 1;
     }
 
-    if positional.len() != 2 {
-        return Err(CliError::Usage(
-            "expected exactly one input path and one output path".to_string(),
-        ));
-    }
+    // Resolve the input/output pair from positionals and/or -o/--output:
+    // - with -o/--output: exactly one positional (the input; `-` = stdin),
+    //   and `-o -`/`--output -` means stdout;
+    // - without it: exactly two positionals (input, output; either may be `-`).
+    let (input_path, output_path) = if let Some(flag_output) = output_flag {
+        if positional.len() != 1 {
+            let detail = if flag_output == Path::new("-") && positional.len() > 1 {
+                "multiple input paths cannot be combined with -o - (stdout): stdout \
+                 accepts exactly one input stream (one file, or '-' for stdin)"
+            } else if positional.is_empty() {
+                "missing input path: with -o/--output pass exactly one input \
+                 ('-' reads stdin)"
+            } else {
+                "with -o/--output pass exactly one input path ('-' reads stdin); \
+                 multiple inputs are not supported"
+            };
+            return Err(CliError::Usage(format!(
+                "expected exactly one input path and one output path: {detail}"
+            )));
+        }
+        (PathBuf::from(positional.remove(0)), flag_output)
+    } else if positional.len() != 2 {
+        let detail = if positional.len() == 1 && positional[0] == Path::new("-") {
+            "input '-' (stdin) requires an output: pass -o <file>, -o - for stdout, \
+             or a second positional output path"
+        } else if positional.len() > 2 {
+            "multiple input paths are not supported: pass exactly one input and one \
+             output ('-' = stdin/stdout)"
+        } else {
+            "pass exactly one input and one output ('-' = stdin/stdout), or one input \
+             with -o <output>"
+        };
+        return Err(CliError::Usage(format!(
+            "expected exactly one input path and one output path: {detail}"
+        )));
+    } else {
+        (
+            PathBuf::from(positional.remove(0)),
+            PathBuf::from(positional.remove(0)),
+        )
+    };
     if verbose && quiet {
         return Err(CliError::Usage(
             "--verbose and --quiet conflict; choose one".to_string(),
@@ -793,8 +943,8 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         verbose,
         quiet,
         perceptual,
-        input: PathBuf::from(positional.remove(0)),
-        output: PathBuf::from(positional.remove(0)),
+        input: input_path,
+        output: output_path,
     }))
 }
 
@@ -859,9 +1009,31 @@ fn run() -> Result<(), CliError> {
     if !cli.quiet && !cli.dry_run {
         eprintln!("{APP_NAME} {VERSION}");
     }
+    // Stdin is a single stream by definition: it never dispatches to batch
+    // mode, and batch-only flags are rejected by the single-file path below.
+    if cli.input_is_stdin() {
+        if io::stdin().is_terminal() {
+            return Err(CliError::Usage(
+                "input '-' (stdin) is a terminal: pipe audio into stdin (for example \
+                 `cat song.wav | aac-convert - -o out.aac`), or name a file input"
+                    .to_string(),
+            ));
+        }
+        return run_single_file(&cli);
+    }
     match dispatch_input(&cli.input)? {
         InputKind::File => run_single_file(&cli),
-        InputKind::Directory => run_batch(&cli),
+        InputKind::Directory => {
+            if cli.output_is_stdout() {
+                return Err(CliError::Usage(
+                    "-o - (stdout) requires a single-file input: directory/batch \
+                     conversion cannot write to stdout; convert files individually \
+                     or name an output directory"
+                        .to_string(),
+                ));
+            }
+            run_batch(&cli)
+        }
     }
 }
 
@@ -895,9 +1067,24 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         ));
     }
 
+    // Without --format, stdout (`-`) has no extension to infer from and
+    // `from_output_path` yields the streamable ADTS default; `--format m4a`
+    // with `-o -` overrides it to a complete M4A container.
     let format = cli
         .explicit_format
         .unwrap_or_else(|| OutputFormat::from_output_path(&cli.output));
+    // Stdout M4A keeps embedded artwork only: an external cover file would be
+    // written beside the temporary staging output and discarded, so refuse
+    // it instead of silently losing the artwork. ADTS never writes external
+    // covers, so the historical no-op there is preserved.
+    if cli.output_is_stdout() && matches!(format, OutputFormat::M4a) && cli.cover_art.extracts() {
+        return Err(CliError::Usage(
+            "--cover-art external/both cannot write an external cover file when the \
+             audio output is stdout (-o -): use --cover-art embedded (the default) \
+             or --no-tags"
+                .to_string(),
+        ));
+    }
     let options = ConvertOptions {
         format,
         write_tags: !cli.no_tags,
@@ -909,15 +1096,52 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         dither: cli.dither,
         resample: cli.resample,
     };
+    // Spool stdin/stdout through a seekable temporary staging directory so
+    // the exact file-to-file pipeline runs unchanged (Symphonia probing,
+    // tag/loudness re-reads, and the M4A fast-start relocation all need a
+    // seekable file). Converting to a staging file first also guarantees no
+    // partial audio reaches stdout when decoding fails late, and makes
+    // piped output byte-identical to file output by construction.
+    let mut spool: Option<SpoolDir> = None;
+    let convert_input = if cli.input_is_stdin() {
+        let dir = SpoolDir::create()?;
+        let path = spool_stdin(dir.path())?;
+        spool = Some(dir);
+        path
+    } else {
+        cli.input.clone()
+    };
+    let convert_output = if cli.output_is_stdout() {
+        if spool.is_none() {
+            spool = Some(SpoolDir::create()?);
+        }
+        spool
+            .as_ref()
+            .expect("spool directory exists for stdout staging")
+            .path()
+            .join(if matches!(format, OutputFormat::M4a) {
+                "output.m4a"
+            } else {
+                "output.aac"
+            })
+    } else {
+        cli.output.clone()
+    };
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_options(&cli.input, &cli.output, &options).map_err(|error| {
-            CliError::Conversion {
-                input: cli.input.clone(),
-                error,
-            }
+        convert_file_with_options(&convert_input, &convert_output, &options).map_err(|error| {
+            let (error, input) = if cli.input_is_stdin() {
+                (sanitize_stdin_error(error), PathBuf::from("stdin"))
+            } else {
+                (error, cli.input.clone())
+            };
+            CliError::Conversion { input, error }
         })?;
     for warning in &diagnostics.warnings {
-        eprintln!("warning: {}: {warning}", cli.input.display());
+        eprintln!("warning: {}: {warning}", cli.input_label());
+    }
+    if cli.output_is_stdout() {
+        // Audio bytes only, after warnings: stdout carries nothing else.
+        write_file_to_stdout(&convert_output)?;
     }
     for report in &cover_reports {
         print_cover_report(report, false, true);
@@ -961,10 +1185,10 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
             (cli.vbr_mode.to_string(), nominal, active_bandwidth)
         }
     };
-    println!(
+    let summary_line = format!(
         "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth, encoder {})",
-        cli.input.display(),
-        cli.output.display(),
+        cli.input_label(),
+        cli.output_label(),
         summary.encoded_frames,
         summary.output_bytes,
         format,
@@ -973,7 +1197,160 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         active_bandwidth,
         encoder_identification_labelled(cli.engine, &cli.perceptual.identification_suffix())
     );
+    // Strict stdout hygiene: when stdout carries encoded audio the summary
+    // is a diagnostic and belongs on stderr; file-to-file runs keep the
+    // historical stdout summary byte-for-byte.
+    if cli.output_is_stdout() {
+        eprintln!("{summary_line}");
+    } else {
+        println!("{summary_line}");
+    }
     Ok(())
+}
+
+/// Unique staging directory for stdin/stdout spooling, removed on drop.
+///
+/// Everything a piped conversion stages (the spooled stdin bytes and/or the
+/// rendered stdout file) lives here and nowhere else, so a failure leaves no
+/// stray files in the caller's directories and album-artwork discovery beside
+/// a spooled input sees an empty directory, never the caller's pictures.
+struct SpoolDir(PathBuf);
+
+static SPOOL_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl SpoolDir {
+    fn create() -> Result<Self, CliError> {
+        for _ in 0..64 {
+            let sequence = SPOOL_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "aac-convert-stdio-{}-{sequence}",
+                std::process::id()
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(CliError::Setup(format!(
+                        "could not create temporary staging directory for stdin/stdout \
+                         buffering ({}): {err}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        Err(CliError::Setup(
+            "could not create temporary staging directory for stdin/stdout buffering: \
+             name space exhausted"
+                .to_string(),
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for SpoolDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Spool-file extension for a probed stdin prefix. The spool file carries the
+/// sniffed extension so Symphonia probing (and the tag readers keyed by
+/// path) see the same hint a real file of that format would get, while the
+/// choice itself comes from the stream bytes, never from a user filename.
+fn sniff_extension(prefix: &[u8]) -> &'static str {
+    if prefix.len() >= 4 && &prefix[0..4] == b"fLaC" {
+        ".flac"
+    } else if prefix.len() >= 12
+        && (&prefix[0..4] == b"RIFF" || &prefix[0..4] == b"RF64")
+        && &prefix[8..12] == b"WAVE"
+    {
+        ".wav"
+    } else if prefix.len() >= 12
+        && &prefix[0..4] == b"FORM"
+        && (&prefix[8..12] == b"AIFF" || &prefix[8..12] == b"AIFC")
+    {
+        ".aiff"
+    } else if prefix.len() >= 8 && &prefix[4..8] == b"ftyp" {
+        ".m4a"
+    } else {
+        ""
+    }
+}
+
+/// Read all of stdin into `directory` and return the spooled file path.
+///
+/// The first bytes are peeked to pick the spool extension (see
+/// [`sniff_extension`]); the remainder streams after them. Short reads and
+/// an immediately-empty stdin are handled by construction: an empty spool
+/// simply fails probing downstream as an unsupported input.
+fn spool_stdin(directory: &Path) -> Result<PathBuf, CliError> {
+    let stdin = io::stdin();
+    let mut lock = stdin.lock();
+    let mut prefix = [0u8; 16];
+    let mut filled = 0usize;
+    while filled < prefix.len() {
+        match lock.read(&mut prefix[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                return Err(CliError::Setup(format!("could not read stdin: {err}")));
+            }
+        }
+    }
+    let path = directory.join(format!("input{}", sniff_extension(&prefix[..filled])));
+    let mut file = fs::File::create(&path).map_err(|err| {
+        CliError::Setup(format!(
+            "could not create temporary staging file for stdin ({}): {err}",
+            path.display()
+        ))
+    })?;
+    file.write_all(&prefix[..filled]).map_err(|err| {
+        CliError::Setup(format!(
+            "could not buffer stdin to the temporary staging file: {err}"
+        ))
+    })?;
+    io::copy(&mut lock, &mut file)
+        .map_err(|err| CliError::Setup(format!("could not read stdin: {err}")))?;
+    file.flush().map_err(|err| {
+        CliError::Setup(format!(
+            "could not buffer stdin to the temporary staging file: {err}"
+        ))
+    })?;
+    Ok(path)
+}
+
+/// Stream a finished staging file to stdout, audio bytes only.
+fn write_file_to_stdout(path: &Path) -> Result<(), CliError> {
+    let mut file = fs::File::open(path).map_err(|err| {
+        CliError::Setup(format!(
+            "could not read the converted audio for stdout: {err}"
+        ))
+    })?;
+    let stdout = io::stdout();
+    let mut lock = stdout.lock();
+    io::copy(&mut file, &mut lock).map_err(|err| {
+        CliError::Setup(format!("could not write encoded audio to stdout: {err}"))
+    })?;
+    lock.flush().map_err(|err| {
+        CliError::Setup(format!("could not write encoded audio to stdout: {err}"))
+    })?;
+    Ok(())
+}
+
+/// Replace staging paths in conversion errors with the `stdin` label, so a
+/// failed piped conversion names the stream rather than a temporary file.
+fn sanitize_stdin_error(error: aac_convert::ConvertError) -> aac_convert::ConvertError {
+    use aac_convert::ConvertError;
+    match error {
+        ConvertError::UnsupportedInput(_) => ConvertError::UnsupportedInput(PathBuf::from("stdin")),
+        ConvertError::InputOpen(_, err) => ConvertError::InputOpen(PathBuf::from("stdin"), err),
+        ConvertError::InputNotFile(_) => ConvertError::InputNotFile(PathBuf::from("stdin")),
+        other => other,
+    }
 }
 
 fn channel_word(channels: u32) -> &'static str {
