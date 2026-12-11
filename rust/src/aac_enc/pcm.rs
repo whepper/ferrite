@@ -182,6 +182,39 @@ impl fmt::Display for FeederError {
 
 impl std::error::Error for FeederError {}
 
+/// Convert one normalized `f32` PCM sample to `i16`.
+///
+/// This is the exact conversion applied by the `f32` feeder path
+/// ([`PcmFeeder::push_interleaved_f32`], surfaced on the public API as the
+/// `Encoder::push_f32_*` methods): `NaN` becomes `0`, values `<= -1.0`
+/// (including `-inf`) saturate to [`i16::MIN`], values `>= 1.0` (including
+/// `+inf`) saturate to [`i16::MAX`], and finite in-range values are scaled
+/// by `32768.0`, rounded to nearest (ties away from zero, matching
+/// [`f32::round`]), and clamped to the `i16` range. The clamp matters only
+/// for in-range values close to `1.0` whose rounded product is `32768.0`.
+/// The conversion never panics. Note the asymmetry inherited from the
+/// scale: `1.0`/`-1.0` map to `MAX`/`MIN`, while `32767/32768` maps to
+/// `32767`, so every `i16` value round-trips exactly through
+/// `value as f32 / 32768.0`.
+pub(crate) fn f32_sample_to_i16(sample: f32) -> i16 {
+    if sample.is_nan() {
+        0
+    } else if sample <= -1.0 {
+        i16::MIN
+    } else if sample >= 1.0 {
+        i16::MAX
+    } else {
+        let scaled = (sample * 32768.0).round();
+        if scaled <= i16::MIN as f32 {
+            i16::MIN
+        } else if scaled >= i16::MAX as f32 {
+            i16::MAX
+        } else {
+            scaled as i16
+        }
+    }
+}
+
 /// Accumulates interleaved PCM and emits complete input frames.
 ///
 /// Single-use lifecycle: any number of [`push_interleaved`](Self::push_interleaved)
@@ -316,6 +349,39 @@ impl PcmFeeder {
         }
         for (i, sample) in samples.iter().enumerate() {
             self.pending[i % self.channels as usize].push(*sample);
+        }
+        let frames = self.drain_full_frames();
+        self.compact();
+        Ok(frames)
+    }
+
+    /// Feed interleaved normalized `f32` samples, converting each sample
+    /// with [`f32_sample_to_i16`] directly into the per-channel pending
+    /// buffers. This is the `f32` twin of
+    /// [`push_interleaved`](Self::push_interleaved): identical framing,
+    /// alignment rejection, and lifecycle rules, and no temporary `i16`
+    /// buffer is allocated for the input — conversion happens in place
+    /// while deinterleaving, so a steady-state feeder allocates nothing
+    /// beyond the pending-buffer capacity it already retains.
+    pub(crate) fn push_interleaved_f32(
+        &mut self,
+        samples: &[f32],
+    ) -> Result<Vec<PcmFrame>, FeederError> {
+        if self.finished {
+            return Err(FeederError::AlreadyFinished);
+        }
+        if samples.len() % self.channels as usize != 0 {
+            return Err(FeederError::UnalignedInput {
+                len: samples.len(),
+                channels: self.channels,
+            });
+        }
+        let per_channel = samples.len() / self.channels as usize;
+        for pending in self.pending.iter_mut() {
+            pending.reserve(per_channel);
+        }
+        for (i, sample) in samples.iter().enumerate() {
+            self.pending[i % self.channels as usize].push(f32_sample_to_i16(*sample));
         }
         let frames = self.drain_full_frames();
         self.compact();
@@ -602,5 +668,101 @@ mod tests {
             Err(FeederError::AlreadyFinished)
         );
         assert_eq!(feeder.finish(), Err(FeederError::AlreadyFinished));
+    }
+
+    #[test]
+    fn f32_sample_conversion_table() {
+        // (input, expected) — pins the documented conversion exactly,
+        // including saturation, NaN handling, and rounding ties.
+        let cases: &[(f32, i16)] = &[
+            (f32::NAN, 0),
+            (f32::INFINITY, i16::MAX),
+            (f32::NEG_INFINITY, i16::MIN),
+            (2.5, i16::MAX),
+            (-2.5, i16::MIN),
+            (1.0, i16::MAX),
+            (-1.0, i16::MIN),
+            (0.0, 0),
+            (-0.0, 0),
+            (0.5, 16384),
+            (-0.5, -16384),
+            (32767.0 / 32768.0, 32767),
+            (-32767.0 / 32768.0, -32767),
+            // Just below 1.0: 0.99999 * 32768 = 32767.67 rounds to
+            // 32768 and clamps to MAX; 0.99997 * 32768 = 32767.02 -> 32767.
+            (0.99999, i16::MAX),
+            (0.99997, 32767),
+            // Ties round away from zero: (16384.5)/32768 and its negation.
+            (16384.5 / 32768.0, 16385),
+            (-16384.5 / 32768.0, -16385),
+            // Sub-LSB magnitudes round to zero.
+            (0.4 / 32768.0, 0),
+            (-0.4 / 32768.0, 0),
+            (f32::MIN_POSITIVE, 0),
+        ];
+        for &(input, want) in cases {
+            assert_eq!(f32_sample_to_i16(input), want, "f32_sample_to_i16({input})");
+        }
+    }
+
+    #[test]
+    fn f32_sample_conversion_roundtrips_every_i16() {
+        // v as f32 / 32768.0 is exact for every i16 (15 significant bits),
+        // and the conversion must invert it exactly — this is what makes
+        // quantized f32 input byte-identical to the i16 programme.
+        for v in i16::MIN..=i16::MAX {
+            assert_eq!(f32_sample_to_i16(v as f32 / 32768.0), v, "roundtrip {v}");
+        }
+    }
+
+    #[test]
+    fn f32_feeder_matches_i16_feeder_and_rejects_like_it() {
+        for channels in [1usize, 2] {
+            let config = if channels == 1 {
+                mono_48k()
+            } else {
+                stereo_48k()
+            };
+            let total = 5000usize;
+            let i16_input = interleave(channels, total, pattern);
+            let f32_input: Vec<f32> = i16_input.iter().map(|&s| s as f32 / 32768.0).collect();
+
+            let mut want_feeder = PcmFeeder::new(config);
+            let mut want = Vec::new();
+            let chunk = 333 * channels;
+            for part in i16_input.chunks(chunk) {
+                want.extend(want_feeder.push_interleaved(part).unwrap());
+            }
+            want.extend(want_feeder.finish().unwrap());
+
+            let mut got_feeder = PcmFeeder::new(config);
+            let mut got = Vec::new();
+            for part in f32_input.chunks(chunk) {
+                got.extend(got_feeder.push_interleaved_f32(part).unwrap());
+            }
+            got.extend(got_feeder.finish().unwrap());
+            assert_eq!(got, want, "{channels}ch f32 feeder must match i16");
+        }
+
+        // Alignment and lifecycle rejection mirror push_interleaved.
+        let mut feeder = PcmFeeder::new(stereo_48k());
+        assert_eq!(
+            feeder.push_interleaved_f32(&[0.0, 0.5, -0.5]),
+            Err(FeederError::UnalignedInput {
+                len: 3,
+                channels: 2
+            })
+        );
+        assert_eq!(
+            feeder.pending_per_channel(),
+            0,
+            "rejected push leaves no residue"
+        );
+        assert_eq!(feeder.push_interleaved_f32(&[]).unwrap().len(), 0);
+        feeder.finish().unwrap();
+        assert_eq!(
+            feeder.push_interleaved_f32(&[0.0, 0.0]),
+            Err(FeederError::AlreadyFinished)
+        );
     }
 }

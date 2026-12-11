@@ -38,6 +38,14 @@
 //! for muxers. Output bytes, frame boundaries, and failure semantics are
 //! identical to `push`/`flush` on both psychoacoustic engines; the existing
 //! `push`/`flush`/`AdtsFrame` surface is unchanged.
+//!
+//! Additive `f32` input: [`Encoder::push_f32`] /
+//! [`Encoder::push_f32_into`] / [`Encoder::push_f32_into_buffer`] accept
+//! normalized interleaved `f32` PCM in place of `i16`, converting each
+//! sample directly into the feeder's staging buffers (no temporary `i16`
+//! allocation). The conversion and clamping rules are documented on
+//! [`Encoder::push_f32_into_buffer`]; output for inputs that quantize to
+//! the same `i16` programme is byte-identical to the `i16` paths.
 
 pub use super::adts::AdtsError;
 pub use super::bitenc::BitEncError;
@@ -382,7 +390,10 @@ enum Lifecycle {
 /// [`push_into`](Self::push_into) / [`flush_into`](Self::flush_into) (or
 /// their [`AdtsBuffer`] forms) append to caller-owned buffers
 /// with byte-identical output and no per-call output allocation in steady
-/// state.
+/// state. Normalized `f32` PCM can be fed instead of `i16` through
+/// [`push_f32`](Self::push_f32) / [`push_f32_into`](Self::push_f32_into) /
+/// [`push_f32_into_buffer`](Self::push_f32_into_buffer) with identical
+/// output for the same quantized programme.
 ///
 /// # Examples
 ///
@@ -417,12 +428,17 @@ pub struct Encoder {
 
 /// Destination for completed frames in the shared emit core. `Frames` is
 /// the legacy owned-frames sink; `Buffer` appends ADTS bytes and frame
-/// lengths to caller-owned vectors.
+/// lengths to caller-owned vectors; `Flat` appends only the bytes (the
+/// flat form behind `push_f32_into`, whose caller asked for no frame
+/// boundaries — use the `Buffer`/`AdtsBuffer` forms when they are needed).
 enum EmitSink<'a> {
     Frames(&'a mut Vec<AdtsFrame>),
     Buffer {
         out: &'a mut Vec<u8>,
         frame_lengths: &'a mut Vec<usize>,
+    },
+    Flat {
+        out: &'a mut Vec<u8>,
     },
 }
 
@@ -441,9 +457,13 @@ struct SteppedFrame {
 /// Restore a `Buffer` sink to its entry lengths (no-op for `Frames`,
 /// whose in-call frames are dropped by the caller on error).
 fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usize) {
-    if let EmitSink::Buffer { out, frame_lengths } = sink {
-        out.truncate(out_len);
-        frame_lengths.truncate(frame_lengths_len);
+    match sink {
+        EmitSink::Buffer { out, frame_lengths } => {
+            out.truncate(out_len);
+            frame_lengths.truncate(frame_lengths_len);
+        }
+        EmitSink::Flat { out } => out.truncate(out_len),
+        EmitSink::Frames(_) => {}
     }
 }
 
@@ -635,6 +655,140 @@ impl Encoder {
         self.push_into(samples, &mut buf.bytes, &mut buf.frame_lengths)
     }
 
+    /// Feed interleaved normalized `f32` PCM (`[LRLR..]` stereo, `[M..]`
+    /// mono) — the `f32` twin of [`push`](Self::push). Returns one
+    /// [`AdtsFrame`] per completed 1024-sample block, in order. Empty
+    /// input is a successful no-op. Unaligned input is rejected before
+    /// buffering (recoverable). Any encoding failure poisons the encoder.
+    ///
+    /// Each sample is converted to `i16` exactly as documented on
+    /// [`push_f32_into_buffer`](Self::push_f32_into_buffer), directly into
+    /// the feeder's staging buffers: no temporary `i16` buffer is
+    /// allocated for the input.
+    ///
+    /// Termination and error semantics are identical to [`push`](Self::push).
+    pub fn push_f32(&mut self, pcm: &[f32]) -> Result<Vec<AdtsFrame>, EncodeError> {
+        self.ensure_open()?;
+        if pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+        let frames = self.feed_f32(pcm)?;
+        self.emit_frames(frames)
+    }
+
+    /// Feed interleaved normalized `f32` PCM into a caller-owned byte
+    /// buffer, appending one complete ADTS frame per completed
+    /// 1024-sample block — the `f32` twin of [`push_into`](Self::push_into)
+    /// in flat-bytes form. Returns the number of frames appended by this
+    /// call. `out` is appended to, never cleared; keeping it across calls
+    /// (draining it between batches) makes steady-state calls
+    /// allocation-free. Each sample is converted directly into the
+    /// feeder's staging buffers, so no temporary `i16` buffer is allocated
+    /// for the input on any call.
+    ///
+    /// This flat form does not report per-frame byte lengths. When frame
+    /// boundaries are needed, use
+    /// [`push_f32_into_buffer`](Self::push_f32_into_buffer), which records
+    /// them in the [`AdtsBuffer`] exactly as
+    /// [`push_into_buffer`](Self::push_into_buffer) does for `i16`.
+    ///
+    /// Termination and error semantics are identical to
+    /// [`push_f32`](Self::push_f32). In particular, on a terminal
+    /// [`EncodeError::FrameFailed`] `out` is restored to its entry length
+    /// (frames completed earlier in this call are discarded and counted in
+    /// `completed_before`) and the encoder is poisoned; on recoverable or
+    /// lifecycle errors (`UnalignedInput`, `AlreadyFinished`, `Poisoned`)
+    /// `out` is untouched. Empty input is a successful no-op returning `0`.
+    /// See [`push_f32_into_buffer`](Self::push_f32_into_buffer) for the
+    /// exact `f32`-to-`i16` conversion and clamping rules.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::Encoder;
+    ///
+    /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// let mut out = Vec::new();
+    /// assert_eq!(encoder.push_f32_into(&vec![0.0f32; 2048], &mut out).unwrap(), 2);
+    /// assert_eq!(&out[..2], &[0xFF, 0xF1], "ADTS syncword");
+    /// for frame in encoder.flush().unwrap() {
+    ///     out.extend_from_slice(frame.bytes());
+    /// }
+    /// assert!(encoder.is_finished());
+    /// ```
+    pub fn push_f32_into(&mut self, pcm: &[f32], out: &mut Vec<u8>) -> Result<usize, EncodeError> {
+        self.ensure_open()?;
+        if pcm.is_empty() {
+            return Ok(0);
+        }
+        let frames = self.feed_f32(pcm)?;
+        self.emit_frames_into_flat(frames, out)
+    }
+
+    /// Feed interleaved normalized `f32` PCM into an [`AdtsBuffer`] — the
+    /// `f32` twin of [`push_into_buffer`](Self::push_into_buffer): same
+    /// bytes, boundaries, and failure semantics, with the buffer invariant
+    /// (`sum(frame_lengths) == bytes.len()`) maintained by the type.
+    /// Termination is the usual [`flush_into_buffer`](Self::flush_into_buffer)
+    /// (or the owned [`flush`](Self::flush)); there is no `f32`-specific
+    /// flush because flushing takes no input.
+    ///
+    /// Conversion (exact and panic-free). Input is normalized interleaved
+    /// `f32` PCM, nominally in `[-1.0, 1.0]`; out-of-range and non-finite
+    /// values are converted, never rejected:
+    ///
+    /// - `NaN` becomes `0`;
+    /// - values `<= -1.0` (including `-inf`) saturate to [`i16::MIN`];
+    /// - values `>= 1.0` (including `+inf`) saturate to [`i16::MAX`];
+    /// - finite values in between are scaled by `32768.0`, rounded to
+    ///   nearest with ties away from zero (matching [`f32::round`]), and
+    ///   clamped to the `i16` range — the clamp only takes effect for
+    ///   values just below `1.0` whose rounded product is `32768.0`.
+    ///   `-0.0` converts to `0`.
+    ///
+    /// Quantized equivalence: an `i16` sample `v` fed as
+    /// `v as f32 / 32768.0` converts back to exactly `v` (for every `v`,
+    /// including [`i16::MIN`]), so `f32` input derived that way encodes
+    /// byte-identically to the corresponding `i16` programme on every
+    /// validated configuration. Conversion happens directly into the
+    /// feeder's staging buffers: no temporary `i16` buffer is allocated
+    /// for the input on any call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::{AdtsBuffer, Encoder};
+    ///
+    /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// let mut buf = AdtsBuffer::with_capacity(4096, 16);
+    /// assert_eq!(encoder.push_f32_into_buffer(&vec![0.0f32; 2048], &mut buf).unwrap(), 2);
+    /// assert_eq!(buf.frame_count(), 2);
+    /// for payload in buf.raw_payloads() {
+    ///     assert!(!payload.is_empty());
+    /// }
+    /// assert!(encoder.flush_into_buffer(&mut buf).unwrap() > 0);
+    /// assert!(encoder.is_finished());
+    /// assert_eq!(&buf.bytes()[..2], &[0xFF, 0xF1], "ADTS syncword");
+    /// buf.clear(); // retains capacity for the next batch
+    /// assert!(buf.is_empty() && buf.byte_capacity() >= 4096);
+    /// ```
+    pub fn push_f32_into_buffer(
+        &mut self,
+        pcm: &[f32],
+        out: &mut AdtsBuffer,
+    ) -> Result<usize, EncodeError> {
+        self.ensure_open()?;
+        if pcm.is_empty() {
+            return Ok(0);
+        }
+        let frames = self.feed_f32(pcm)?;
+        self.emit_frames_into(frames, &mut out.bytes, &mut out.frame_lengths)
+    }
+
     /// End of input: emit the padded partial frame (if any) plus zero-padded
     /// delay frames, exactly once. Marks the encoder finished.
     pub fn flush(&mut self) -> Result<Vec<AdtsFrame>, EncodeError> {
@@ -720,6 +874,26 @@ impl Encoder {
         }
     }
 
+    /// Buffer one push of normalized `f32` PCM, mapping feeder errors
+    /// exactly as [`feed`](Self::feed) does for `i16`. The feeder converts
+    /// each sample directly into its staging buffers, so no temporary
+    /// `i16` buffer is allocated here. Caller must have passed
+    /// [`ensure_open`](Self::ensure_open) and the empty-input check.
+    fn feed_f32(&mut self, pcm: &[f32]) -> Result<Vec<PcmFrame>, EncodeError> {
+        match self.feeder.push_interleaved_f32(pcm) {
+            Ok(frames) => Ok(frames),
+            Err(FeederError::UnalignedInput { len, channels }) => {
+                Err(EncodeError::UnalignedInput { len, channels })
+            }
+            // Unreachable: state is Open, so the feeder cannot be finished.
+            // Fail closed (poison) rather than inventing a recovery mapping.
+            Err(FeederError::AlreadyFinished) => {
+                self.state = Lifecycle::Poisoned;
+                Err(EncodeError::Poisoned)
+            }
+        }
+    }
+
     /// Finish the feeder for `flush`/`flush_into`; same fail-closed
     /// mapping as the legacy `flush`.
     fn finish_feeder(&mut self) -> Result<Vec<PcmFrame>, EncodeError> {
@@ -760,18 +934,31 @@ impl Encoder {
         self.emit_frames_sink(frames, EmitSink::Buffer { out, frame_lengths })
     }
 
+    /// Drive one [`PcmFrame`] batch through the shared emit core into a
+    /// caller-owned flat byte buffer (the `push_f32_into` sink). Returns
+    /// the number of frames appended by this call; per-frame lengths are
+    /// not recorded.
+    fn emit_frames_into_flat(
+        &mut self,
+        frames: Vec<PcmFrame>,
+        out: &mut Vec<u8>,
+    ) -> Result<usize, EncodeError> {
+        self.emit_frames_sink(frames, EmitSink::Flat { out })
+    }
+
     /// Shared emit core behind `push`/`flush` and `push_into`/`flush_into`:
     /// one loop, one outcome classification, one failure contract. The
     /// sinks differ only in where a completed frame's bytes land — a fresh
     /// owned `Vec` per frame (`Frames`, via `step_frame`) or an append to
-    /// the caller's buffer (`Buffer`, via `step_frame_into`, allocating
-    /// nothing when the buffer has spare capacity).
+    /// the caller's buffer (`Buffer`/`Flat`, via `step_frame_into`,
+    /// allocating nothing when the buffer has spare capacity).
     ///
-    /// Fail-closed contract, identical for both sinks: in-call completed
+    /// Fail-closed contract, identical for all sinks: in-call completed
     /// frames are discarded on failure (reported via `completed_before`)
     /// and the encoder is poisoned. For the `Buffer` sink "discarded"
     /// means both caller buffers are truncated back to their entry
-    /// lengths, so a failed call appends nothing net.
+    /// lengths, so a failed call appends nothing net; for `Flat` the byte
+    /// buffer alone is truncated back.
     fn emit_frames_sink(
         &mut self,
         mut frames: Vec<PcmFrame>,
@@ -780,6 +967,7 @@ impl Encoder {
         let (entry_out_len, entry_lengths_len) = match &sink {
             EmitSink::Frames(_) => (0, 0),
             EmitSink::Buffer { out, frame_lengths } => (out.len(), frame_lengths.len()),
+            EmitSink::Flat { out } => (out.len(), 0),
         };
         let mut completed = 0usize;
         // Drain by value so each stepped frame (and finally the empty batch
@@ -801,7 +989,7 @@ impl Encoder {
                         notes: snap.notes,
                     }
                 }
-                EmitSink::Buffer { out, .. } => {
+                EmitSink::Buffer { out, .. } | EmitSink::Flat { out } => {
                     let (len, snap) = self.inner.step_frame_into(idx, fr.channels(), out);
                     SteppedFrame {
                         has_bytes: len.is_some(),
@@ -856,6 +1044,10 @@ impl Encoder {
                             frame_lengths.push(
                                 appended_len.expect("classify Ok implies a length (Buffer sink)"),
                             );
+                        }
+                        EmitSink::Flat { .. } => {
+                            // Flat form: bytes already appended by the step;
+                            // no frame length is recorded.
                         }
                     }
                 }
@@ -2113,6 +2305,474 @@ mod tests {
             assert_eq!(lengths.capacity(), len_cap, "length buffer grew");
             out.clear();
             lengths.clear();
+        }
+    }
+
+    // ---- Additive f32 input (`push_f32`/`push_f32_into`/`push_f32_into_buffer`) ----
+
+    /// Quantized conversion used by the equivalence tests: every `i16`
+    /// value is exact in `f32` after scaling by `1/32768`, and the
+    /// documented `f32` conversion inverts it exactly (pinned for all
+    /// values in `pcm::tests::f32_sample_conversion_roundtrips_every_i16`).
+    fn to_f32_pcm(pcm: &[i16]) -> Vec<f32> {
+        pcm.iter().map(|&s| s as f32 / 32768.0).collect()
+    }
+
+    /// Encode `pcm` through `push_into_buffer`/`flush_into_buffer` in the
+    /// given per-channel chunk schedule (cycled). Returns the flat bytes
+    /// and frame lengths.
+    fn encode_i16_buffer(
+        cfg: EncoderConfig,
+        pcm: &[i16],
+        chunks: &[usize],
+    ) -> (Vec<u8>, Vec<usize>) {
+        let channels = cfg.channels() as usize;
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut buf = AdtsBuffer::new();
+        let mut pos = 0usize;
+        let mut ci = 0usize;
+        while pos < pcm.len() {
+            let take = (chunks[ci % chunks.len()] * channels).min(pcm.len() - pos);
+            assert!(take > 0, "chunking stalled");
+            enc.push_into_buffer(&pcm[pos..pos + take], &mut buf)
+                .unwrap();
+            pos += take;
+            ci += 1;
+        }
+        enc.flush_into_buffer(&mut buf).unwrap();
+        assert!(enc.is_finished());
+        (buf.bytes().to_vec(), buf.frame_lengths().to_vec())
+    }
+
+    /// `f32` twin of [`encode_i16_buffer`].
+    fn encode_f32_buffer(
+        cfg: EncoderConfig,
+        pcm: &[f32],
+        chunks: &[usize],
+    ) -> (Vec<u8>, Vec<usize>) {
+        let channels = cfg.channels() as usize;
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut buf = AdtsBuffer::new();
+        let mut pos = 0usize;
+        let mut ci = 0usize;
+        while pos < pcm.len() {
+            let take = (chunks[ci % chunks.len()] * channels).min(pcm.len() - pos);
+            assert!(take > 0, "chunking stalled");
+            enc.push_f32_into_buffer(&pcm[pos..pos + take], &mut buf)
+                .unwrap();
+            pos += take;
+            ci += 1;
+        }
+        enc.flush_into_buffer(&mut buf).unwrap();
+        assert!(enc.is_finished());
+        (buf.bytes().to_vec(), buf.frame_lengths().to_vec())
+    }
+
+    // Byte-identical parity: i16 vs f32 (quantized) across the full
+    // validated matrix on both engines, fed in frame-unaligned chunks.
+    #[test]
+    fn f32_into_buffer_matches_i16_across_matrix() {
+        for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+            for (sr, ch) in [(44100u32, 1usize), (44100, 2), (48000, 1), (48000, 2)] {
+                let ctx = format!("{engine:?} {sr}Hz {ch}ch");
+                let pcm = pattern_pcm(5000, ch);
+                let f32_pcm = to_f32_pcm(&pcm);
+                let want = encode_i16_buffer(cfg_for(sr, ch as u32, engine), &pcm, &[333]);
+                let got = encode_f32_buffer(cfg_for(sr, ch as u32, engine), &f32_pcm, &[333]);
+                assert_eq!(got.1, want.1, "{ctx}: frame boundaries");
+                assert_eq!(got.0, want.0, "{ctx}: bytes");
+            }
+        }
+    }
+
+    // Byte-identical parity across explicit VBR profiles and CBR targets,
+    // with an irregular chunk schedule (1, 1023, 17, 2048 samples/channel).
+    #[test]
+    fn f32_into_buffer_matches_i16_vbr_and_cbr() {
+        use crate::aac_enc::config::VbrMode;
+        let chunks = &[1usize, 1023, 17, 2048];
+        let configs: Vec<(String, EncoderConfig)> = vec![
+            (
+                "VBR1 stereo48".to_string(),
+                EncoderConfig::new(48000, 2, 1024, TransportType::Adts)
+                    .unwrap()
+                    .with_vbr_mode(VbrMode::Vbr1),
+            ),
+            (
+                "VBR4 mono44".to_string(),
+                EncoderConfig::new(44100, 1, 1024, TransportType::Adts)
+                    .unwrap()
+                    .with_vbr_mode(VbrMode::Vbr4),
+            ),
+            (
+                "CBR128k stereo48".to_string(),
+                EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 128_000).unwrap(),
+            ),
+            (
+                "CBR64k mono44".to_string(),
+                EncoderConfig::new_cbr(44100, 1, 1024, TransportType::Adts, 64_000).unwrap(),
+            ),
+        ];
+        for (ctx, cfg) in configs {
+            let ch = cfg.channels() as usize;
+            let pcm = pattern_pcm(4096, ch);
+            let f32_pcm = to_f32_pcm(&pcm);
+            let want = encode_i16_buffer(cfg, &pcm, chunks);
+            let got = encode_f32_buffer(cfg, &f32_pcm, chunks);
+            assert_eq!(got, want, "{ctx}");
+        }
+    }
+
+    // Flat (`push_f32_into` + owned `flush`) and owned (`push_f32`/`flush`)
+    // forms are byte-identical to the i16 reference stream.
+    #[test]
+    fn f32_flat_and_owned_match_i16_reference() {
+        for ch in [1usize, 2] {
+            let ctx = format!("{ch}ch");
+            let cfg = || EncoderConfig::new(48000, ch as u32, 1024, TransportType::Adts).unwrap();
+            let pcm = pattern_pcm(3000, ch);
+            let f32_pcm = to_f32_pcm(&pcm);
+
+            let mut reference = Encoder::new(cfg()).unwrap();
+            let mut want: Vec<u8> = Vec::new();
+            let mut want_frames = 0usize;
+            for part in pcm.chunks(333 * ch) {
+                for f in reference.push(part).unwrap() {
+                    want_frames += 1;
+                    want.extend_from_slice(&f.bytes);
+                }
+            }
+            for f in reference.flush().unwrap() {
+                want_frames += 1;
+                want.extend_from_slice(&f.bytes);
+            }
+
+            // Flat form, then owned flush appended manually.
+            let mut flat_enc = Encoder::new(cfg()).unwrap();
+            let mut flat: Vec<u8> = Vec::new();
+            let mut got_frames = 0usize;
+            for part in f32_pcm.chunks(333 * ch) {
+                got_frames += flat_enc.push_f32_into(part, &mut flat).unwrap();
+            }
+            for f in flat_enc.flush().unwrap() {
+                got_frames += 1;
+                flat.extend_from_slice(&f.bytes);
+            }
+            assert!(flat_enc.is_finished(), "{ctx} flat");
+            assert_eq!(got_frames, want_frames, "{ctx} flat: frame count");
+            assert_eq!(flat, want, "{ctx} flat: bytes");
+
+            // Owned form.
+            let mut owned_enc = Encoder::new(cfg()).unwrap();
+            let mut got: Vec<u8> = Vec::new();
+            let mut got_indexes: Vec<u32> = Vec::new();
+            for part in f32_pcm.chunks(333 * ch) {
+                for f in owned_enc.push_f32(part).unwrap() {
+                    got_indexes.push(f.frame_index());
+                    got.extend_from_slice(f.bytes());
+                }
+            }
+            for f in owned_enc.flush().unwrap() {
+                got_indexes.push(f.frame_index());
+                got.extend_from_slice(f.bytes());
+            }
+            assert_eq!(got_indexes.len(), want_frames, "{ctx} owned: frame count");
+            assert_eq!(
+                got_indexes,
+                (0..want_frames as u32).collect::<Vec<_>>(),
+                "{ctx} owned: frame indexes"
+            );
+            assert_eq!(got, want, "{ctx} owned: bytes");
+        }
+    }
+
+    // Edge values encode exactly as the hand-written expected i16
+    // programme: NaN -> 0, +/-inf and out-of-range saturate, full-scale
+    // and silence match their i16 counterparts.
+    #[test]
+    fn f32_edge_values_match_documented_i16_programme() {
+        let f32_pattern: [f32; 17] = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            2.5,
+            -2.5,
+            1.0,
+            -1.0,
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            32767.0 / 32768.0,
+            -32767.0 / 32768.0,
+            0.99999,
+            0.99997,
+            16384.5 / 32768.0,
+            -16384.5 / 32768.0,
+        ];
+        let i16_pattern: [i16; 17] = [
+            0,
+            i16::MAX,
+            i16::MIN,
+            i16::MAX,
+            i16::MIN,
+            i16::MAX,
+            i16::MIN,
+            0,
+            0,
+            16384,
+            -16384,
+            32767,
+            -32767,
+            i16::MAX,
+            32767,
+            16385,
+            -16385,
+        ];
+        let total = 4096usize;
+        let mut f32_pcm = Vec::with_capacity(total);
+        let mut i16_pcm = Vec::with_capacity(total);
+        for i in 0..total {
+            f32_pcm.push(f32_pattern[i % f32_pattern.len()]);
+            i16_pcm.push(i16_pattern[i % i16_pattern.len()]);
+        }
+        let want = encode_i16_buffer(mono48(), &i16_pcm, &[1024]);
+        let got = encode_f32_buffer(mono48(), &f32_pcm, &[1024]);
+        assert_eq!(got, want, "edge programme mono");
+
+        // Stereo full-scale alternating extremes plus silence.
+        let mut f32_full: Vec<f32> = Vec::with_capacity(4096);
+        let mut i16_full: Vec<i16> = Vec::with_capacity(4096);
+        for _ in 0..2048 {
+            f32_full.extend_from_slice(&[1.0, -1.0]);
+            i16_full.extend_from_slice(&[i16::MAX, i16::MIN]);
+        }
+        let want = encode_i16_buffer(stereo48(), &i16_full, &[1024]);
+        let got = encode_f32_buffer(stereo48(), &f32_full, &[1024]);
+        assert_eq!(got, want, "full-scale stereo");
+
+        let want = encode_i16_buffer(stereo48(), &vec![0i16; 4096], &[333]);
+        let got = encode_f32_buffer(stereo48(), &vec![0.0f32; 4096], &[333]);
+        assert_eq!(got, want, "silence stereo");
+    }
+
+    // Empty input, unaligned input, and lifecycle/poisoned states mirror
+    // the i16 contract and leave caller buffers untouched.
+    #[test]
+    fn f32_errors_leave_buffers_untouched_and_recover() {
+        let mut enc = Encoder::new(stereo48()).unwrap();
+        let mut buf = AdtsBuffer {
+            bytes: vec![0xEE; 3],
+            frame_lengths: vec![3],
+        };
+        assert_eq!(enc.push_f32_into_buffer(&[], &mut buf).unwrap(), 0);
+        assert_eq!(buf.bytes(), [0xEE; 3]);
+        assert_eq!(buf.frame_lengths(), [3]);
+        let mut flat = vec![0xEEu8; 3];
+        assert_eq!(enc.push_f32_into(&[], &mut flat).unwrap(), 0);
+        assert_eq!(flat, [0xEE; 3]);
+        assert!(enc.push_f32(&[]).unwrap().is_empty());
+
+        assert!(matches!(
+            enc.push_f32_into_buffer(&[0.0, 0.5, -0.5], &mut buf),
+            Err(EncodeError::UnalignedInput {
+                len: 3,
+                channels: 2
+            })
+        ));
+        assert_eq!(buf.bytes(), [0xEE; 3], "unaligned must not append");
+        assert_eq!(buf.frame_lengths(), [3]);
+        assert!(matches!(
+            enc.push_f32_into(&[0.0, 0.5, -0.5], &mut flat),
+            Err(EncodeError::UnalignedInput {
+                len: 3,
+                channels: 2
+            })
+        ));
+        assert_eq!(flat, [0xEE; 3]);
+        assert!(!enc.is_finished(), "unaligned input is recoverable");
+
+        // Retry with aligned input: the rejected samples left no residue,
+        // so the stream matches a fresh encoder byte-for-byte.
+        buf.clear();
+        assert_eq!(
+            enc.push_f32_into_buffer(&vec![0.0f32; 2048], &mut buf)
+                .unwrap(),
+            1
+        );
+        let fresh = encode_f32_buffer(stereo48(), &vec![0.0f32; 2048], &[2048]);
+        let flushed = enc.flush_into_buffer(&mut buf).unwrap();
+        assert!(flushed > 0);
+        assert!(enc.is_finished());
+        assert_eq!(
+            (buf.bytes().to_vec(), buf.frame_lengths().to_vec()),
+            fresh,
+            "rejected f32 push must leave no buffered state"
+        );
+
+        // After finish: AlreadyFinished (including for empty input — the
+        // lifecycle check precedes the empty no-op), buffers untouched.
+        let snapshot = (buf.bytes().to_vec(), buf.frame_lengths().to_vec());
+        assert!(matches!(
+            enc.push_f32_into_buffer(&[0.0, 0.0], &mut buf),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert!(matches!(
+            enc.push_f32_into(&[0.0, 0.0], &mut flat),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert!(matches!(
+            enc.push_f32(&[]),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert!(matches!(
+            enc.push_f32_into_buffer(&[], &mut buf),
+            Err(EncodeError::AlreadyFinished)
+        ));
+        assert_eq!(
+            (buf.bytes().to_vec(), buf.frame_lengths().to_vec()),
+            snapshot
+        );
+        assert_eq!(flat, [0xEE; 3]);
+
+        // Poisoned encoder: all f32 forms reject, buffers untouched.
+        let mut poisoned = Encoder::new(mono48()).unwrap();
+        poisoned.state = Lifecycle::Poisoned;
+        let mut p_buf = AdtsBuffer {
+            bytes: vec![0x11; 2],
+            frame_lengths: vec![2],
+        };
+        let mut p_flat = vec![0x11u8; 2];
+        assert!(matches!(
+            poisoned.push_f32_into_buffer(&[0.0; 4], &mut p_buf),
+            Err(EncodeError::Poisoned)
+        ));
+        assert!(matches!(
+            poisoned.push_f32_into(&[0.0; 4], &mut p_flat),
+            Err(EncodeError::Poisoned)
+        ));
+        assert!(matches!(
+            poisoned.push_f32(&[0.0; 4]),
+            Err(EncodeError::Poisoned)
+        ));
+        assert_eq!(p_buf.bytes(), [0x11; 2]);
+        assert_eq!(p_buf.frame_lengths(), [2]);
+        assert_eq!(p_flat, [0x11; 2]);
+    }
+
+    // Terminal failure mid-call: buffer/flat sinks restored to entry
+    // state (in-call frames discarded, counted in completed_before),
+    // encoder poisoned — the push contract applied to the f32 forms.
+    #[test]
+    fn f32_push_failure_restores_buffers_and_poisons() {
+        let mut enc = Encoder::new(mono48()).unwrap();
+        enc.inject_failure(
+            2,
+            EncodeFailure::CrashedFrame {
+                notes: vec!["injected".to_string()],
+            },
+        );
+        let mut buf = AdtsBuffer {
+            bytes: vec![0xEE; 5],
+            frame_lengths: vec![5],
+        };
+        match enc.push_f32_into_buffer(&vec![0.0f32; 4096], &mut buf) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 2);
+                assert_eq!(completed_before, 2, "two frames completed, then discarded");
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(
+            buf.bytes(),
+            [0xEE; 5],
+            "failed call must append nothing net"
+        );
+        assert_eq!(buf.frame_lengths(), [5]);
+        assert!(enc.is_finished(), "terminal failure poisons");
+        assert!(matches!(
+            enc.push_f32_into_buffer(&[0.0; 4], &mut buf),
+            Err(EncodeError::Poisoned)
+        ));
+
+        // Flat sink: same rollback on the byte buffer alone.
+        let mut flat_enc = Encoder::new(mono48()).unwrap();
+        flat_enc.inject_failure(
+            1,
+            EncodeFailure::CrashedFrame {
+                notes: vec!["injected".to_string()],
+            },
+        );
+        let mut flat = vec![0x11u8; 2];
+        match flat_enc.push_f32_into(&vec![0.0f32; 4096], &mut flat) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 1);
+                assert_eq!(completed_before, 1);
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(flat, [0x11; 2], "failed flat call must append nothing net");
+        assert!(flat_enc.is_finished(), "terminal failure poisons");
+    }
+
+    // Steady-state reuse on the f32 hot path: after warm-up (and a
+    // one-time reserve), clearing and refilling the caller buffers
+    // performs zero reallocations — conversion allocates no temporary
+    // i16 buffer.
+    #[test]
+    fn f32_into_buffers_do_not_reallocate_in_steady_state() {
+        let chunk_i16 = pattern_pcm(1024, 2); // exactly one stereo frame per call
+        let chunk = to_f32_pcm(&chunk_i16);
+
+        // AdtsBuffer form.
+        let mut enc = Encoder::new(stereo48()).unwrap();
+        let mut buf = AdtsBuffer::with_capacity(8192, 64);
+        for _ in 0..8 {
+            assert_eq!(enc.push_f32_into_buffer(&chunk, &mut buf).unwrap(), 1);
+            buf.clear();
+        }
+        let (bytes_ptr, bytes_cap, len_ptr, len_cap) = (
+            buf.bytes().as_ptr(),
+            buf.byte_capacity(),
+            buf.frame_lengths().as_ptr(),
+            buf.frame_capacity(),
+        );
+        assert!(bytes_cap >= 8192 && len_cap >= 64, "pre-sized capacities");
+        for _ in 0..32 {
+            assert_eq!(enc.push_f32_into_buffer(&chunk, &mut buf).unwrap(), 1);
+            assert_eq!(buf.bytes().as_ptr(), bytes_ptr, "byte buffer reallocated");
+            assert_eq!(buf.byte_capacity(), bytes_cap, "byte buffer grew");
+            assert_eq!(
+                buf.frame_lengths().as_ptr(),
+                len_ptr,
+                "length buffer reallocated"
+            );
+            assert_eq!(buf.frame_capacity(), len_cap, "length buffer grew");
+            buf.clear();
+        }
+
+        // Flat form.
+        let mut flat_enc = Encoder::new(stereo48()).unwrap();
+        let mut flat: Vec<u8> = Vec::with_capacity(8192);
+        for _ in 0..8 {
+            assert_eq!(flat_enc.push_f32_into(&chunk, &mut flat).unwrap(), 1);
+            flat.clear();
+        }
+        let (flat_ptr, flat_cap) = (flat.as_ptr(), flat.capacity());
+        assert!(flat_cap >= 8192, "pre-sized capacity");
+        for _ in 0..32 {
+            assert_eq!(flat_enc.push_f32_into(&chunk, &mut flat).unwrap(), 1);
+            assert_eq!(flat.as_ptr(), flat_ptr, "flat buffer reallocated");
+            assert_eq!(flat.capacity(), flat_cap, "flat buffer grew");
+            flat.clear();
         }
     }
 }
