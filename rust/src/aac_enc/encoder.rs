@@ -12,8 +12,8 @@
 //! and every loud finding still fails loudly (as a typed `Err`, with the
 //! encoder poisoned — never a silent skip).
 //!
-//! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x ADTS, in
-//! VBR (profiles 1–6) or CBR target-bitrate mode. Anything else is rejected
+//! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x ADTS or
+//! Raw, in VBR (profiles 1–6) or CBR target-bitrate mode. Anything else is rejected
 //! at construction. VBR-6 (Ferrite, 20 kHz) is the default; VBR-5 remains
 //! available explicitly as the upstream baseline. CBR mode is selected on
 //! [`EncoderConfig`] (`new_cbr` / `with_cbr_bitrate` /
@@ -30,6 +30,15 @@
 //! [`EncoderConfig::audio_specific_config`] (the two-byte AAC-LC
 //! AudioSpecificConfig). Encoded bytes, transport selection, delay, and flush
 //! behavior are unchanged.
+//!
+//! Additive Raw transport: with [`TransportType::Raw`]
+//! every sink emits the raw AAC-LC access unit alone (no 7-byte ADTS
+//! header), byte-identical to the corresponding ADTS frame's payload,
+//! with [`Encoder::audio_specific_config`] supplying the out-of-band
+//! AudioSpecificConfig for MP4/M4A (`mp4a`/`esds`), HLS/fMP4, WebCodecs,
+//! and RTP muxers. Rate-control decisions are transport-independent, and
+//! [`TransportType::Adts`] output is
+//! byte-unchanged.
 //!
 //! Additive reuse API: [`Encoder::push_into`] / [`Encoder::flush_into`]
 //! append ADTS bytes to caller-owned buffers instead of allocating a fresh
@@ -49,7 +58,7 @@
 
 pub use super::adts::AdtsError;
 pub use super::bitenc::BitEncError;
-use super::config::{ConfigError, EncoderConfig};
+use super::config::{ConfigError, EncoderConfig, TransportType};
 pub use super::frame::FrameError;
 use super::pcm::{FeederError, PcmFeeder, PcmFrame};
 pub use super::rate::QcError;
@@ -57,18 +66,27 @@ use super::stream_driver::{StepError, StreamEncoder};
 
 use super::adts::{ADTS_HEADER_BYTES, ADTS_PROFILE_AAC_LC};
 
-/// One complete ADTS frame as emitted by the encoder.
+/// One complete frame as emitted by the encoder: an ADTS frame (7-byte
+/// header plus raw-data block) under [`TransportType::Adts`], or a bare
+/// raw AAC-LC access unit under [`TransportType::Raw`].
 #[derive(Debug, Clone)]
 pub struct AdtsFrame {
     bytes: Vec<u8>,
     frame_index: u32,
+    transport: TransportType,
 }
 
 impl AdtsFrame {
-    /// The complete frame bytes: 7-byte ADTS header plus raw-data block,
-    /// byte-exact.
+    /// The complete frame bytes: 7-byte ADTS header plus raw-data block
+    /// under ADTS transport, or the raw AAC access unit alone under Raw
+    /// transport, byte-exact either way.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// Transport this frame was emitted under.
+    pub fn transport(&self) -> TransportType {
+        self.transport
     }
 
     /// 0-based position of this frame in the stream.
@@ -76,12 +94,16 @@ impl AdtsFrame {
         self.frame_index
     }
 
-    /// Borrow the raw AAC access-unit payload, excluding the 7-byte ADTS
-    /// header.
+    /// Borrow the raw AAC access-unit payload.
     ///
-    /// The returned slice starts at the first byte of the `raw_data_block`.
+    /// Under Raw transport the frame bytes already are the raw access
+    /// unit, so the whole slice is returned. Under ADTS transport the
+    /// returned slice starts at the first byte of the `raw_data_block`
+    /// (the 7-byte header excluded), and the framing invariant below is
+    /// re-checked before anything is returned.
+    ///
     /// It is a view into [`bytes`](Self::bytes); nothing is copied or
-    /// re-encoded. Because the frame bytes are exposed to callers, this
+    /// re-encoded. Because the ADTS frame bytes are exposed to callers, this
     /// accessor re-checks
     /// the framing invariant before returning: MPEG-4 ADTS, layer 0, no CRC,
     /// AAC-LC profile, a declared frame length equal to the buffer length, and
@@ -103,6 +125,12 @@ impl AdtsFrame {
     /// assert!(!payload.is_empty());
     /// ```
     pub fn raw_payload(&self) -> Result<&[u8], AdtsError> {
+        if self.transport == TransportType::Raw {
+            if self.bytes.is_empty() {
+                return Err(AdtsError::MalformedFrame("frame contains no AAC payload"));
+            }
+            return Ok(&self.bytes);
+        }
         let bytes = &self.bytes;
         if bytes.len() <= ADTS_HEADER_BYTES {
             return Err(AdtsError::MalformedFrame(
@@ -142,8 +170,9 @@ impl AdtsFrame {
 }
 
 /// Caller-owned reusable buffer for [`Encoder::push_into_buffer`] /
-/// [`Encoder::flush_into_buffer`]: the flat concatenation of every ADTS
-/// frame appended since the last [`clear`](Self::clear), plus the exact
+/// [`Encoder::flush_into_buffer`]: the flat concatenation of every frame
+/// appended since the last [`clear`](Self::clear) (ADTS frames, or bare
+/// raw access units under [`TransportType::Raw`]), plus the exact
 /// byte length of each frame in order.
 ///
 /// Keeping the two vectors bundled (and the fields private) preserves the
@@ -153,10 +182,26 @@ impl AdtsFrame {
 /// allocation in steady state. Slices handed out by [`frames`](Self::frames)
 /// are complete ADTS frames; [`raw_payloads`](Self::raw_payloads) strips the
 /// 7-byte header, giving a muxer the bare AAC access units directly.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AdtsBuffer {
     bytes: Vec<u8>,
     frame_lengths: Vec<usize>,
+    /// Transport of the encoder that last appended to this buffer
+    /// ([`TransportType::Adts`] until the first append); the
+    /// `push_into_buffer`/`flush_into_buffer` forms keep it in sync so
+    /// [`raw_payloads`](Self::raw_payloads) interprets frames correctly
+    /// under either transport.
+    transport: TransportType,
+}
+
+impl Default for AdtsBuffer {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            frame_lengths: Vec::new(),
+            transport: TransportType::Adts,
+        }
+    }
 }
 
 impl AdtsBuffer {
@@ -165,13 +210,20 @@ impl AdtsBuffer {
         Self::default()
     }
 
-    /// An empty buffer pre-sized for `byte_capacity` ADTS bytes and
+    /// An empty buffer pre-sized for `byte_capacity` frame bytes and
     /// `frame_capacity` frames, so steady-state appends do not reallocate.
     pub fn with_capacity(byte_capacity: usize, frame_capacity: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(byte_capacity),
             frame_lengths: Vec::with_capacity(frame_capacity),
+            transport: TransportType::Adts,
         }
+    }
+
+    /// Transport of the encoder that last appended to this buffer
+    /// ([`TransportType::Adts`] until the first append).
+    pub fn transport(&self) -> TransportType {
+        self.transport
     }
 
     /// Drop all buffered frames while retaining capacity for reuse.
@@ -180,7 +232,8 @@ impl AdtsBuffer {
         self.frame_lengths.clear();
     }
 
-    /// Flat ADTS bytes in stream order (sum of all frame lengths).
+    /// Flat frame bytes in stream order (sum of all frame lengths):
+    /// ADTS-framed, or bare raw access units under Raw transport.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -210,8 +263,9 @@ impl AdtsBuffer {
         self.frame_lengths.capacity()
     }
 
-    /// Iterate the buffered frames as complete ADTS byte slices (header
-    /// included), in stream order.
+    /// Iterate the buffered frames as complete emitted byte slices
+    /// (ADTS header included under ADTS transport; the bare access unit
+    /// under Raw transport), in stream order.
     pub fn frames(&self) -> impl Iterator<Item = &[u8]> + '_ {
         let bytes: &[u8] = &self.bytes;
         let mut offset = 0usize;
@@ -222,11 +276,22 @@ impl AdtsBuffer {
         })
     }
 
-    /// Iterate the buffered frames' raw AAC access-unit payloads (the ADTS
-    /// header removed), in stream order — the slices an MP4/M4A muxer wants.
+    /// Iterate the buffered frames' raw AAC access-unit payloads, in
+    /// stream order — the slices an MP4/M4A muxer wants.
+    ///
+    /// Under ADTS transport the 7-byte header is removed from each frame;
+    /// under Raw transport each frame already is a bare access unit and
+    /// is yielded whole, so `raw_payloads()` equals [`frames`](Self::frames)
+    /// in content.
     pub fn raw_payloads(&self) -> impl Iterator<Item = &[u8]> + '_ {
-        self.frames()
-            .map(|frame| frame.get(ADTS_HEADER_BYTES..).unwrap_or(&[]))
+        let transport = self.transport;
+        self.frames().map(move |frame| {
+            if transport == TransportType::Raw {
+                frame
+            } else {
+                frame.get(ADTS_HEADER_BYTES..).unwrap_or(&[])
+            }
+        })
     }
 }
 
@@ -236,7 +301,7 @@ impl AdtsBuffer {
 #[non_exhaustive]
 pub enum EncodeError {
     /// Configuration outside the validated matrix (mono/stereo x
-    /// 44.1/48 kHz x ADTS). Decided here so `ConfigError` keeps its
+    /// 44.1/48 kHz x ADTS/Raw). Decided here so `ConfigError` keeps its
     /// truthful meaning for constructor-level validation.
     UnsupportedConfiguration {
         /// Requested sample rate in Hz.
@@ -311,7 +376,7 @@ impl std::fmt::Display for EncodeError {
                 channels,
                 transport,
             } => {
-                write!(f, "unsupported configuration: {sample_rate} Hz, {channels}ch, {transport:?} (validated: mono/stereo x 44.1/48 kHz x ADTS)")
+                write!(f, "unsupported configuration: {sample_rate} Hz, {channels}ch, {transport:?} (validated: mono/stereo x 44.1/48 kHz x ADTS/Raw)")
             }
             EncodeError::Config(e) => write!(f, "invalid encoder config: {e}"),
             EncodeError::UnalignedInput { len, channels } => {
@@ -395,6 +460,16 @@ enum Lifecycle {
 /// [`push_f32_into_buffer`](Self::push_f32_into_buffer) with identical
 /// output for the same quantized programme.
 ///
+/// With [`TransportType::Raw`], every sink (`push`, `push_into`,
+/// `push_into_buffer`, the `push_f32` forms, and their `flush` twins)
+/// emits the bare AAC-LC access unit — no 7-byte ADTS header — suitable
+/// for MP4/M4A (`mp4a`/`esds`), HLS/fMP4, WebCodecs, and RTP muxers
+/// alongside [`audio_specific_config`](Self::audio_specific_config).
+/// Each Raw frame is byte-identical to the payload of the corresponding
+/// ADTS frame (`adts_frame[7..]`), frame lengths record the raw lengths,
+/// and failure/rollback semantics are unchanged.
+/// [`TransportType::Adts`] remains the default and is byte-unchanged.
+///
 /// # Examples
 ///
 /// Encode one second of mono 48 kHz silence and collect the ADTS stream:
@@ -416,6 +491,11 @@ enum Lifecycle {
 /// assert_eq!(&stream[..2], &[0xFF, 0xF1], "ADTS syncword");
 /// ```
 pub struct Encoder {
+    /// Validated configuration this encoder was built from (transport
+    /// selection and AudioSpecificConfig source). Carried across the
+    /// re-validation in [`new`](Self::new) exactly like the
+    /// psychoacoustic/rate-control selections.
+    config: EncoderConfig,
     feeder: PcmFeeder,
     inner: StreamEncoder,
     state: Lifecycle,
@@ -460,7 +540,7 @@ fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usi
 
 impl Encoder {
     /// Build an encoder for the validated matrix only (mono/stereo ×
-    /// 44.1/48 kHz × ADTS, any VBR-1 through VBR-6 profile or any valid
+    /// 44.1/48 kHz × ADTS or Raw, any VBR-1 through VBR-6 profile or any valid
     /// CBR target; default VBR-6 when the config uses
     /// [`EncoderConfig::new`] or [`EncoderConfig::stereo_48k_adts`]).
     ///
@@ -470,7 +550,7 @@ impl Encoder {
         let (sr, ch, tp) = (config.sample_rate(), config.channels(), config.transport());
         if !((sr == 44100 || sr == 48000)
             && (ch == 1 || ch == 2)
-            && tp == super::config::TransportType::Adts)
+            && matches!(tp, TransportType::Adts | TransportType::Raw))
         {
             return Err(EncodeError::UnsupportedConfiguration {
                 sample_rate: sr,
@@ -514,6 +594,7 @@ impl Encoder {
         .with_ath_level_reference(config.ath_level_reference())
         .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
         Ok(Self {
+            config: cfg,
             feeder: PcmFeeder::new(cfg),
             inner: StreamEncoder::with_config(cfg),
             state: Lifecycle::Open,
@@ -541,6 +622,61 @@ impl Encoder {
         self.inner.bitrate_mode()
     }
 
+    /// Output transport this encoder emits under, preserved from the
+    /// caller's [`EncoderConfig`] ([`TransportType::Adts`] by default;
+    /// [`TransportType::Raw`] emits bare AAC-LC access units). See the
+    /// type-level documentation for the Raw payload contract.
+    pub fn transport(&self) -> TransportType {
+        self.config.transport()
+    }
+
+    /// Two-byte ISO/IEC 14496-3 §1.6.2.1 `AudioSpecificConfig` for this
+    /// encoder's configuration: `audioObjectType = 2` (AAC-LC), the
+    /// sampling-frequency index, the channel configuration, and
+    /// `GASpecificConfig = 0b000` (1024-sample frames, no core-coder or
+    /// extension signalling) — exactly the configuration this encoder
+    /// implements, in either transport.
+    ///
+    /// This is the out-of-band configuration a muxer pairs with
+    /// [`TransportType::Raw`] access units (MP4/M4A `mp4a`/`esds`,
+    /// HLS/fMP4, WebCodecs, RTP). It is also the bytes
+    /// [`EncoderConfig::audio_specific_config`] returns for the same
+    /// configuration; the result is infallible here because construction
+    /// already screened the sample rate and channel count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    /// use ferrite_aac::aac_enc::encoder::Encoder;
+    ///
+    /// let cfg = EncoderConfig::new(48000, 2, 1024, TransportType::Raw).unwrap();
+    /// let mut encoder = Encoder::new(cfg).unwrap();
+    /// assert_eq!(encoder.transport(), TransportType::Raw);
+    /// assert_eq!(encoder.audio_specific_config(), [0x11, 0x90]);
+    ///
+    /// // Raw frames need no header stripping: frame bytes already are
+    /// // the access units the AudioSpecificConfig describes.
+    /// let frames = encoder.push(&vec![0i16; 4096]).unwrap();
+    /// assert_eq!(frames.len(), 2);
+    /// for frame in &frames {
+    ///     assert_eq!(frame.bytes(), frame.raw_payload().unwrap());
+    ///     assert!(!frame.bytes().is_empty());
+    /// }
+    /// assert!(encoder.flush().unwrap().len() > 0);
+    /// assert!(encoder.is_finished());
+    /// ```
+    pub fn audio_specific_config(&self) -> [u8; 2] {
+        // `Encoder::new` screened the configuration to the validated
+        // matrix (44.1/48 kHz, mono/stereo), which the two-byte form
+        // always expresses, so the fallible config accessor cannot fail
+        // here — the same construction-validated invariant
+        // `EncoderConfig::channel_mode` relies on.
+        self.config
+            .audio_specific_config()
+            .expect("validated at construction: ASC is always expressible")
+    }
+
     /// Feed interleaved i16 PCM (`[LRLR..]` stereo, `[M..]` mono).
     /// Returns one [`AdtsFrame`] per completed 1024-sample block, in order.
     /// Empty input is a successful no-op. Unaligned input is rejected before
@@ -562,6 +698,9 @@ impl Encoder {
 
     /// Feed interleaved i16 PCM into caller-owned buffers, appending one
     /// complete ADTS frame per completed 1024-sample block.
+    ///
+    /// Under [`TransportType::Raw`] each appended frame is the bare
+    /// access unit and the recorded lengths are the raw lengths.
     ///
     /// Bytes are appended to `out` and each frame's exact byte length to
     /// `frame_lengths`, in order; neither buffer is cleared, so frames
@@ -643,7 +782,12 @@ impl Encoder {
         samples: &[i16],
         buf: &mut AdtsBuffer,
     ) -> Result<usize, EncodeError> {
-        self.push_into(samples, &mut buf.bytes, &mut buf.frame_lengths)
+        let n = self.push_into(samples, &mut buf.bytes, &mut buf.frame_lengths)?;
+        // Record the writing encoder's transport so `AdtsBuffer` payload
+        // slicing interprets the appended frames correctly (bare access
+        // units under Raw, header-stripped under ADTS).
+        buf.transport = self.config.transport();
+        Ok(n)
     }
 
     /// Feed interleaved normalized `f32` PCM (`[LRLR..]` stereo, `[M..]`
@@ -671,6 +815,9 @@ impl Encoder {
     /// appending one complete ADTS frame per completed 1024-sample block
     /// — the `f32` twin of [`push_into`](Self::push_into), with identical
     /// signature and semantics.
+    ///
+    /// Under [`TransportType::Raw`] each appended frame is the bare
+    /// access unit and the recorded lengths are the raw lengths.
     ///
     /// Bytes are appended to `out` and each frame's exact byte length to
     /// `frame_lengths`, in order; neither buffer is cleared, so frames
@@ -784,7 +931,9 @@ impl Encoder {
         pcm: &[f32],
         out: &mut AdtsBuffer,
     ) -> Result<usize, EncodeError> {
-        self.push_f32_into(pcm, &mut out.bytes, &mut out.frame_lengths)
+        let n = self.push_f32_into(pcm, &mut out.bytes, &mut out.frame_lengths)?;
+        out.transport = self.config.transport();
+        Ok(n)
     }
 
     /// End of input: emit the padded partial frame (if any) plus zero-padded
@@ -840,7 +989,9 @@ impl Encoder {
     /// [`flush_into`](Self::flush_into) for an [`AdtsBuffer`]; see
     /// [`push_into_buffer`](Self::push_into_buffer).
     pub fn flush_into_buffer(&mut self, buf: &mut AdtsBuffer) -> Result<usize, EncodeError> {
-        self.flush_into(&mut buf.bytes, &mut buf.frame_lengths)
+        let n = self.flush_into(&mut buf.bytes, &mut buf.frame_lengths)?;
+        buf.transport = self.config.transport();
+        Ok(n)
     }
 
     /// Lifecycle gate shared by `push`/`flush` and their `_into` twins:
@@ -1022,6 +1173,7 @@ impl Encoder {
                                 bytes: owned_bytes
                                     .expect("classify Ok implies bytes present (Frames sink)"),
                                 frame_index: idx,
+                                transport: self.config.transport(),
                             });
                         }
                         EmitSink::Buffer { frame_lengths, .. } => {
@@ -1078,6 +1230,7 @@ fn map_outcome(
     Ok(Some(AdtsFrame {
         bytes: bytes.expect("classify_outcome Ok implies bytes present"),
         frame_index,
+        transport: TransportType::Adts,
     }))
 }
 
@@ -1278,10 +1431,19 @@ mod tests {
                 "out-of-scope cell {sr}/{ch} refused, got {err:?}"
             );
         }
-        // Raw transport passes the constructor but is outside the API scope.
-        let raw = EncoderConfig::new(48000, 2, 1024, TransportType::Raw).unwrap();
+        // Raw transport is accepted across the same validated matrix
+        // (its payload-parity contract is pinned by the Raw tests below)
+        // and refused outside it, exactly like ADTS.
+        for (sr, ch) in [(44100, 1), (44100, 2), (48000, 1), (48000, 2)] {
+            assert!(
+                Encoder::new(EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap())
+                    .is_ok(),
+                "raw validated cell {sr}/{ch}"
+            );
+        }
+        let raw_oos = EncoderConfig::new(32000, 1, 1024, TransportType::Raw).unwrap();
         assert!(matches!(
-            Encoder::new(raw),
+            Encoder::new(raw_oos),
             Err(EncodeError::UnsupportedConfiguration { .. })
         ));
         // Bad frame length fails at the constructor level.
@@ -2553,6 +2715,7 @@ mod tests {
         let mut buf = AdtsBuffer {
             bytes: vec![0xEE; 3],
             frame_lengths: vec![3],
+            transport: TransportType::Adts,
         };
         assert_eq!(enc.push_f32_into_buffer(&[], &mut buf).unwrap(), 0);
         assert_eq!(buf.bytes(), [0xEE; 3]);
@@ -2638,6 +2801,7 @@ mod tests {
         let mut p_buf = AdtsBuffer {
             bytes: vec![0x11; 2],
             frame_lengths: vec![2],
+            transport: TransportType::Adts,
         };
         let mut p_flat = vec![0x11u8; 2];
         let mut p_flat_lengths = vec![2usize];
@@ -2674,6 +2838,7 @@ mod tests {
         let mut buf = AdtsBuffer {
             bytes: vec![0xEE; 5],
             frame_lengths: vec![5],
+            transport: TransportType::Adts,
         };
         match enc.push_f32_into_buffer(&vec![0.0f32; 4096], &mut buf) {
             Err(EncodeError::FrameFailed {
@@ -2804,6 +2969,453 @@ mod tests {
             assert_eq!(flat_lengths.capacity(), flat_len_cap, "length buffer grew");
             flat.clear();
             flat_lengths.clear();
+        }
+    }
+
+    // ---- Additive Raw transport (`TransportType::Raw`) ----
+
+    fn raw_cfg_for(sr: u32, ch: u32, cbr: bool, tp: TransportType) -> EncoderConfig {
+        if cbr {
+            let bps = if ch == 1 { 64_000 } else { 128_000 };
+            EncoderConfig::new_cbr(sr, ch, 1024, tp, bps).unwrap()
+        } else {
+            EncoderConfig::new(sr, ch, 1024, tp).unwrap()
+        }
+    }
+
+    fn encode_owned_i16(cfg: EncoderConfig, pcm: &[i16]) -> Vec<AdtsFrame> {
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut out = enc.push(pcm).unwrap();
+        out.extend(enc.flush().unwrap());
+        assert!(enc.is_finished());
+        out
+    }
+
+    fn encode_owned_f32(cfg: EncoderConfig, pcm: &[f32]) -> Vec<AdtsFrame> {
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut out = enc.push_f32(pcm).unwrap();
+        out.extend(enc.flush().unwrap());
+        assert!(enc.is_finished());
+        out
+    }
+
+    fn encode_flat_i16(cfg: EncoderConfig, pcm: &[i16]) -> (Vec<u8>, Vec<usize>) {
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut out = Vec::new();
+        let mut lengths = Vec::new();
+        enc.push_into(pcm, &mut out, &mut lengths).unwrap();
+        enc.flush_into(&mut out, &mut lengths).unwrap();
+        assert!(enc.is_finished());
+        (out, lengths)
+    }
+
+    fn encode_flat_f32(cfg: EncoderConfig, pcm: &[f32]) -> (Vec<u8>, Vec<usize>) {
+        let mut enc = Encoder::new(cfg).unwrap();
+        let mut out = Vec::new();
+        let mut lengths = Vec::new();
+        enc.push_f32_into(pcm, &mut out, &mut lengths).unwrap();
+        enc.flush_into(&mut out, &mut lengths).unwrap();
+        assert!(enc.is_finished());
+        (out, lengths)
+    }
+
+    // Byte-for-byte parity: every Raw frame equals the ADTS frame's
+    // payload across mono/stereo x 44.1/48 kHz x VBR/CBR x i16/f32 x
+    // every sink (owned, flat buffers, AdtsBuffer), push and flush.
+    #[test]
+    fn raw_matches_adts_payload_across_matrix_and_sinks() {
+        for (sr, ch) in [(44100u32, 1usize), (44100, 2), (48000, 1), (48000, 2)] {
+            for cbr in [false, true] {
+                let ctx = format!("{sr}Hz {ch}ch cbr={cbr}");
+                let pcm = pattern_pcm(5000, ch);
+                let f32_pcm = to_f32_pcm(&pcm);
+                let adts_cfg = || raw_cfg_for(sr, ch as u32, cbr, TransportType::Adts);
+                let raw_cfg = || raw_cfg_for(sr, ch as u32, cbr, TransportType::Raw);
+
+                // Owned i16 sink (`push`/`flush`).
+                let adts_frames = encode_owned_i16(adts_cfg(), &pcm);
+                let raw_frames = encode_owned_i16(raw_cfg(), &pcm);
+                assert_eq!(
+                    raw_frames.len(),
+                    adts_frames.len(),
+                    "{ctx} owned: frame count"
+                );
+                assert!(!adts_frames.is_empty(), "{ctx} owned: non-empty");
+                for (i, (raw, adts)) in raw_frames.iter().zip(&adts_frames).enumerate() {
+                    assert_eq!(
+                        raw.frame_index(),
+                        adts.frame_index(),
+                        "{ctx} frame {i}: index"
+                    );
+                    assert_eq!(
+                        raw.bytes(),
+                        &adts.bytes()[ADTS_HEADER_BYTES..],
+                        "{ctx} frame {i}: raw == adts[7..]"
+                    );
+                    assert_eq!(
+                        raw.transport(),
+                        TransportType::Raw,
+                        "{ctx} frame {i}: raw transport"
+                    );
+                    assert_eq!(
+                        adts.transport(),
+                        TransportType::Adts,
+                        "{ctx} frame {i}: adts transport"
+                    );
+                    assert_eq!(
+                        raw.raw_payload().unwrap(),
+                        raw.bytes(),
+                        "{ctx} frame {i}: raw payload is the frame"
+                    );
+                    assert_eq!(
+                        adts.raw_payload().unwrap(),
+                        &adts.bytes()[ADTS_HEADER_BYTES..],
+                        "{ctx} frame {i}: adts payload"
+                    );
+                }
+
+                // Owned f32 sink (`push_f32`/`flush`): the quantized f32
+                // programme is the i16 programme, established above.
+                let raw_f32_frames = encode_owned_f32(raw_cfg(), &f32_pcm);
+                assert_eq!(
+                    raw_f32_frames.len(),
+                    adts_frames.len(),
+                    "{ctx} f32 owned: frame count"
+                );
+                for (i, (raw, adts)) in raw_f32_frames.iter().zip(&adts_frames).enumerate() {
+                    assert_eq!(
+                        raw.frame_index(),
+                        adts.frame_index(),
+                        "{ctx} f32 frame {i}: index"
+                    );
+                    assert_eq!(
+                        raw.bytes(),
+                        &adts.bytes()[ADTS_HEADER_BYTES..],
+                        "{ctx} f32 frame {i}: raw == adts[7..]"
+                    );
+                }
+
+                // Flat-buffer sinks (`push_into`/`push_f32_into` +
+                // `flush_into`): recorded lengths are the raw lengths.
+                for (label, adts_flat, raw_flat) in [
+                    (
+                        "i16 push_into",
+                        encode_flat_i16(adts_cfg(), &pcm),
+                        encode_flat_i16(raw_cfg(), &pcm),
+                    ),
+                    (
+                        "f32 push_f32_into",
+                        encode_flat_f32(adts_cfg(), &f32_pcm),
+                        encode_flat_f32(raw_cfg(), &f32_pcm),
+                    ),
+                ] {
+                    let c = format!("{ctx} {label}");
+                    assert_eq!(raw_flat.1.len(), adts_flat.1.len(), "{c}: frame count");
+                    assert_eq!(
+                        raw_flat.1.iter().sum::<usize>(),
+                        raw_flat.0.len(),
+                        "{c}: lengths tile the buffer"
+                    );
+                    for (i, (&raw_len, &adts_len)) in
+                        raw_flat.1.iter().zip(&adts_flat.1).enumerate()
+                    {
+                        assert_eq!(
+                            raw_len + ADTS_HEADER_BYTES,
+                            adts_len,
+                            "{c} frame {i}: raw length"
+                        );
+                    }
+                    let raw_slices = split_frames(&raw_flat.0, &raw_flat.1);
+                    let adts_slices = split_frames(&adts_flat.0, &adts_flat.1);
+                    for (i, (r, a)) in raw_slices.iter().zip(&adts_slices).enumerate() {
+                        assert_eq!(*r, &a[ADTS_HEADER_BYTES..], "{c} frame {i}: bytes");
+                    }
+                }
+
+                // AdtsBuffer i16 sink (`push_into_buffer` /
+                // `flush_into_buffer`), fed in unaligned chunks.
+                let (adts_bytes, adts_lens) = encode_i16_buffer(adts_cfg(), &pcm, &[333]);
+                let mut raw_enc = Encoder::new(raw_cfg()).unwrap();
+                let mut raw_buf = AdtsBuffer::new();
+                let mut pos = 0usize;
+                let chunk = 333 * ch;
+                while pos < pcm.len() {
+                    let take = chunk.min(pcm.len() - pos);
+                    raw_enc
+                        .push_into_buffer(&pcm[pos..pos + take], &mut raw_buf)
+                        .unwrap();
+                    pos += take;
+                }
+                raw_enc.flush_into_buffer(&mut raw_buf).unwrap();
+                assert!(raw_enc.is_finished(), "{ctx} buffer: finished");
+                assert_eq!(
+                    raw_buf.transport(),
+                    TransportType::Raw,
+                    "{ctx} buffer: transport synced from the encoder"
+                );
+                assert_eq!(
+                    raw_buf.frame_count(),
+                    adts_lens.len(),
+                    "{ctx} buffer: frame count"
+                );
+                assert_eq!(
+                    raw_buf.frame_lengths().iter().sum::<usize>(),
+                    raw_buf.bytes().len(),
+                    "{ctx} buffer: lengths tile the buffer"
+                );
+                let adts_slices = split_frames(&adts_bytes, &adts_lens);
+                for (i, (payload, adts_frame)) in
+                    raw_buf.raw_payloads().zip(&adts_slices).enumerate()
+                {
+                    assert_eq!(
+                        payload,
+                        &adts_frame[ADTS_HEADER_BYTES..],
+                        "{ctx} buffer frame {i}: payload"
+                    );
+                }
+                for (i, (frame, payload)) in
+                    raw_buf.frames().zip(raw_buf.raw_payloads()).enumerate()
+                {
+                    assert_eq!(
+                        frame, payload,
+                        "{ctx} buffer frame {i}: frames == payloads under Raw"
+                    );
+                }
+
+                // AdtsBuffer f32 sink (`push_f32_into_buffer`).
+                let (adts_f32_bytes, adts_f32_lens) =
+                    encode_f32_buffer(adts_cfg(), &f32_pcm, &[333]);
+                let (raw_f32_bytes, raw_f32_lens) = encode_f32_buffer(raw_cfg(), &f32_pcm, &[333]);
+                assert_eq!(
+                    raw_f32_lens.len(),
+                    adts_f32_lens.len(),
+                    "{ctx} f32 buffer: frame count"
+                );
+                for (i, (&r, &a)) in raw_f32_lens.iter().zip(&adts_f32_lens).enumerate() {
+                    assert_eq!(
+                        r + ADTS_HEADER_BYTES,
+                        a,
+                        "{ctx} f32 buffer frame {i}: length"
+                    );
+                }
+                let raw_slices = split_frames(&raw_f32_bytes, &raw_f32_lens);
+                let adts_slices = split_frames(&adts_f32_bytes, &adts_f32_lens);
+                for (i, (r, a)) in raw_slices.iter().zip(&adts_slices).enumerate() {
+                    assert_eq!(
+                        *r,
+                        &a[ADTS_HEADER_BYTES..],
+                        "{ctx} f32 buffer frame {i}: bytes"
+                    );
+                }
+            }
+        }
+    }
+
+    // Exact AudioSpecificConfig vectors for every validated
+    // (sample_rate, channels) cell, on the Encoder, agreeing with the
+    // EncoderConfig accessor (the bytes aac-convert's M4A `esds`
+    // builder embeds) in both transports.
+    #[test]
+    fn encoder_audio_specific_config_matches_vectors_and_config() {
+        let cases: [(u32, u32, [u8; 2]); 4] = [
+            (44100, 1, [0x12, 0x08]),
+            (44100, 2, [0x12, 0x10]),
+            (48000, 1, [0x11, 0x88]),
+            (48000, 2, [0x11, 0x90]),
+        ];
+        for (sr, ch, want) in cases {
+            for tp in [TransportType::Adts, TransportType::Raw] {
+                let ctx = format!("{sr}Hz {ch}ch {tp:?}");
+                let cfg = EncoderConfig::new(sr, ch, 1024, tp).unwrap();
+                let enc = Encoder::new(cfg).unwrap();
+                assert_eq!(enc.transport(), tp, "{ctx}: transport");
+                assert_eq!(enc.audio_specific_config(), want, "{ctx}: ASC vector");
+                assert_eq!(
+                    enc.audio_specific_config(),
+                    cfg.audio_specific_config().unwrap(),
+                    "{ctx}: ASC agrees with EncoderConfig"
+                );
+            }
+        }
+    }
+
+    // Terminal-failure rollback under Raw mirrors ADTS exactly: caller
+    // buffers are restored to their entry lengths, in-call frames are
+    // discarded and counted, and the encoder is poisoned.
+    #[test]
+    fn raw_push_and_flush_failures_roll_back_like_adts() {
+        let raw_mono = || mono48().with_transport(TransportType::Raw);
+
+        // push_into mid-call failure.
+        let mut enc = Encoder::new(raw_mono()).unwrap();
+        enc.inject_failure(
+            2,
+            EncodeFailure::CrashedFrame {
+                notes: vec!["injected".to_string()],
+            },
+        );
+        let mut out = vec![0xEEu8; 5];
+        let mut lengths = vec![5usize];
+        match enc.push_into(&vec![0i16; 4096], &mut out, &mut lengths) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 2);
+                assert_eq!(completed_before, 2, "two frames completed, discarded");
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(out, [0xEE; 5], "failed call must append nothing net");
+        assert_eq!(lengths, [5]);
+        assert!(enc.is_finished(), "terminal failure poisons");
+
+        // flush_into_buffer failure: pre-call buffer contents restored.
+        let mut enc = Encoder::new(raw_mono()).unwrap();
+        let mut buf = AdtsBuffer::new();
+        assert_eq!(
+            enc.push_into_buffer(&vec![0i16; 1500], &mut buf).unwrap(),
+            1
+        );
+        let before = (buf.bytes().to_vec(), buf.frame_lengths().to_vec());
+        enc.inject_failure(1, EncodeFailure::QcFailed(QcError::BitresTooLow));
+        match enc.flush_into_buffer(&mut buf) {
+            Err(EncodeError::FrameFailed {
+                frame_index,
+                completed_before,
+                ..
+            }) => {
+                assert_eq!(frame_index, 1);
+                assert_eq!(completed_before, 0);
+            }
+            other => panic!("expected FrameFailed, got {other:?}"),
+        }
+        assert_eq!(
+            (buf.bytes().to_vec(), buf.frame_lengths().to_vec()),
+            before,
+            "failed flush must restore the pre-call buffer"
+        );
+        assert!(enc.is_finished(), "terminal failure poisons");
+    }
+
+    // Zero-reallocation steady state under Raw on both reuse sinks,
+    // mirroring the ADTS guarantee: after warm-up and a one-time
+    // reserve, clearing and refilling performs no reallocation.
+    #[test]
+    fn raw_into_buffers_do_not_reallocate_in_steady_state() {
+        let chunk = pattern_pcm(1024, 2); // exactly one stereo frame per call
+        let raw_stereo = || stereo48().with_transport(TransportType::Raw);
+
+        // Separate-buffer form (`push_into`). A shadow ADTS encoder is fed
+        // the identical chunk sequence in lockstep so each measured frame
+        // has a same-position ADTS length to compare (raw length + 7);
+        // frame lengths vary with encoder state, so a first-frame
+        // reference would not be comparable.
+        let mut enc = Encoder::new(raw_stereo()).unwrap();
+        let mut shadow = Encoder::new(stereo48()).unwrap();
+        let mut shadow_out: Vec<u8> = Vec::new();
+        let mut shadow_lengths: Vec<usize> = Vec::new();
+        let mut out: Vec<u8> = Vec::new();
+        let mut lengths: Vec<usize> = Vec::new();
+        out.reserve(8192);
+        lengths.reserve(64);
+        for _ in 0..8 {
+            assert_eq!(enc.push_into(&chunk, &mut out, &mut lengths).unwrap(), 1);
+            assert_eq!(
+                shadow
+                    .push_into(&chunk, &mut shadow_out, &mut shadow_lengths)
+                    .unwrap(),
+                1
+            );
+            out.clear();
+            lengths.clear();
+            shadow_out.clear();
+            shadow_lengths.clear();
+        }
+        let (out_ptr, out_cap, len_ptr, len_cap) = (
+            out.as_ptr(),
+            out.capacity(),
+            lengths.as_ptr(),
+            lengths.capacity(),
+        );
+        assert!(out_cap >= 8192 && len_cap >= 64, "pre-sized capacities");
+        for _ in 0..32 {
+            assert_eq!(enc.push_into(&chunk, &mut out, &mut lengths).unwrap(), 1);
+            assert_eq!(
+                shadow
+                    .push_into(&chunk, &mut shadow_out, &mut shadow_lengths)
+                    .unwrap(),
+                1
+            );
+            assert_eq!(out.as_ptr(), out_ptr, "byte buffer reallocated");
+            assert_eq!(out.capacity(), out_cap, "byte buffer grew");
+            assert_eq!(lengths.as_ptr(), len_ptr, "length buffer reallocated");
+            assert_eq!(lengths.capacity(), len_cap, "length buffer grew");
+            assert_eq!(
+                lengths[0] + ADTS_HEADER_BYTES,
+                shadow_lengths[0],
+                "raw length"
+            );
+            assert_eq!(
+                &out[..],
+                &shadow_out[ADTS_HEADER_BYTES..],
+                "raw bytes == adts[7..]"
+            );
+            assert_eq!(out.len(), lengths[0], "raw length tiles the buffer");
+            out.clear();
+            lengths.clear();
+            shadow_out.clear();
+            shadow_lengths.clear();
+        }
+
+        // AdtsBuffer form (`push_into_buffer`), with a lockstep ADTS
+        // shadow encoder as above.
+        let mut enc = Encoder::new(raw_stereo()).unwrap();
+        let mut shadow = Encoder::new(stereo48()).unwrap();
+        let mut shadow_buf = AdtsBuffer::new();
+        let mut buf = AdtsBuffer::with_capacity(8192, 64);
+        for _ in 0..8 {
+            assert_eq!(enc.push_into_buffer(&chunk, &mut buf).unwrap(), 1);
+            assert_eq!(shadow.push_into_buffer(&chunk, &mut shadow_buf).unwrap(), 1);
+            buf.clear();
+            shadow_buf.clear();
+        }
+        assert_eq!(
+            buf.transport(),
+            TransportType::Raw,
+            "buffer transport synced from the encoder"
+        );
+        let (bytes_ptr, bytes_cap, len_ptr, len_cap) = (
+            buf.bytes().as_ptr(),
+            buf.byte_capacity(),
+            buf.frame_lengths().as_ptr(),
+            buf.frame_capacity(),
+        );
+        assert!(bytes_cap >= 8192 && len_cap >= 64, "pre-sized capacities");
+        for _ in 0..32 {
+            assert_eq!(enc.push_into_buffer(&chunk, &mut buf).unwrap(), 1);
+            assert_eq!(shadow.push_into_buffer(&chunk, &mut shadow_buf).unwrap(), 1);
+            assert_eq!(buf.bytes().as_ptr(), bytes_ptr, "byte buffer reallocated");
+            assert_eq!(buf.byte_capacity(), bytes_cap, "byte buffer grew");
+            assert_eq!(
+                buf.frame_lengths().as_ptr(),
+                len_ptr,
+                "length buffer reallocated"
+            );
+            assert_eq!(buf.frame_capacity(), len_cap, "length buffer grew");
+            assert_eq!(
+                buf.frame_lengths()[0] + ADTS_HEADER_BYTES,
+                shadow_buf.frame_lengths()[0],
+                "raw length"
+            );
+            assert_eq!(
+                buf.bytes(),
+                &shadow_buf.bytes()[ADTS_HEADER_BYTES..],
+                "raw bytes == adts[7..]"
+            );
+            buf.clear();
+            shadow_buf.clear();
         }
     }
 }

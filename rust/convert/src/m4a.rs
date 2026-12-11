@@ -691,6 +691,49 @@ mod tests {
         }
     }
 
+    // The `esds` DecoderSpecificInfo built for the `mp4a` sample entry
+    // carries exactly the two-byte AudioSpecificConfig the Raw-transport
+    // encoder reports for the same configuration — the bytes an
+    // MP4/M4A muxer pairs with bare access units.
+    #[test]
+    fn esds_asc_matches_raw_encoder_audio_specific_config() {
+        use ferrite_aac::aac_enc::config::TransportType;
+        use ferrite_aac::aac_enc::encoder::Encoder;
+
+        let cases: [(u32, u32, [u8; 2]); 4] = [
+            (44100, 1, [0x12, 0x08]),
+            (44100, 2, [0x12, 0x10]),
+            (48000, 1, [0x11, 0x88]),
+            (48000, 2, [0x11, 0x90]),
+        ];
+        for (sample_rate, channels, want) in cases {
+            let ctx = format!("{sample_rate} Hz {channels} ch");
+            let cfg = EncoderConfig::new(sample_rate, channels, 1024, TransportType::Raw)
+                .expect("validated Raw configuration");
+            let encoder = Encoder::new(cfg).expect("validated Raw encoder");
+            let asc = encoder.audio_specific_config();
+            assert_eq!(asc, want, "{ctx}: encoder ASC vector");
+
+            let properties = AudioProperties {
+                sample_rate,
+                channels,
+                bits_per_sample: 16,
+            };
+            let entry = mp4a_sample_entry(properties, asc);
+            let SampleEntry::Mp4a(mp4a) = entry else {
+                panic!("{ctx}: expected an mp4a sample entry");
+            };
+            let payload = mp4a
+                .esds_box
+                .es
+                .dec_config_descr
+                .dec_specific_info
+                .expect("esds carries DecoderSpecificInfo")
+                .payload;
+            assert_eq!(payload, asc.to_vec(), "{ctx}: esds ASC");
+        }
+    }
+
     #[test]
     fn chunk_offset_overflow_fails_closed() {
         let mut table = co64(&[u64::MAX - 5]);

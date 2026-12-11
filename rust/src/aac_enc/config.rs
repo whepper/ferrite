@@ -152,10 +152,23 @@ pub const CBR_MAX_BITRATE_MONO: u32 = 256_000;
 
 /// Output transport. The stripped encoder supports ADTS and RAW only;
 /// LATM/LOAS/ADIF are rejected (`aacenc_lib.cpp:593-607`).
+///
+/// With [`TransportType::Raw`], each emitted frame is a raw AAC-LC access
+/// unit without a 7-byte ADTS header, suitable for MP4/M4A (`mp4a`/`esds`),
+/// HLS/fMP4, WebCodecs, and RTP muxers, which carry the configuration
+/// out-of-band via [`audio_specific_config`](EncoderConfig::audio_specific_config)
+/// (or `Encoder::audio_specific_config`). The raw payload is byte-identical
+/// to the corresponding ADTS frame's payload: rate-control decisions are
+/// transport-independent, so a Raw frame is exactly `adts_frame[7..]`.
+/// [`TransportType::Adts`] remains the default and is byte-unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TransportType {
     /// Raw AAC access units (ASC out-of-band).
+    ///
+    /// Each emitted frame is one raw-data block with no ADTS header; pair
+    /// it with the two-byte AudioSpecificConfig from
+    /// [`audio_specific_config`](EncoderConfig::audio_specific_config).
     Raw,
     /// ADTS framing (default, as in `aac-enc.c`).
     Adts,
@@ -973,6 +986,28 @@ impl EncoderConfig {
         Self { psy_engine, ..self }
     }
 
+    /// Builder: return a copy with an explicit output transport (mirrors
+    /// [`with_psy_engine`](Self::with_psy_engine)). [`TransportType::Adts`]
+    /// is the default; [`TransportType::Raw`] emits bare AAC-LC access
+    /// units (no 7-byte ADTS header) for MP4/M4A, HLS/fMP4, WebCodecs, and
+    /// RTP muxers, paired with
+    /// [`audio_specific_config`](Self::audio_specific_config). Every other
+    /// field — sample rate, channels, rate-control selection, and the
+    /// psychoacoustic-engine selection — is preserved.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    ///
+    /// let cfg = EncoderConfig::stereo_48k_adts().with_transport(TransportType::Raw);
+    /// assert_eq!(cfg.transport(), TransportType::Raw);
+    /// assert_eq!(cfg.audio_specific_config().unwrap(), [0x11, 0x90]);
+    /// ```
+    pub fn with_transport(self, transport: TransportType) -> Self {
+        Self { transport, ..self }
+    }
+
     /// Builder: return a copy with an explicit Phase 3 tonality strength
     /// (ADR-0006), in `0.0..=1.0`.
     ///
@@ -1410,6 +1445,31 @@ mod tests {
                 "{channels} channels: channel configuration"
             );
         }
+    }
+
+    #[test]
+    fn with_transport_switches_and_preserves_the_rest() {
+        let base = EncoderConfig::stereo_48k_adts();
+        assert_eq!(base.transport(), TransportType::Adts);
+        let raw = base.with_transport(TransportType::Raw);
+        assert_eq!(raw.transport(), TransportType::Raw);
+        // Every field the builder does not name is preserved.
+        assert_eq!(raw.sample_rate(), base.sample_rate());
+        assert_eq!(raw.channels(), base.channels());
+        assert_eq!(raw.frame_length(), base.frame_length());
+        assert_eq!(raw.vbr_mode(), base.vbr_mode());
+        assert_eq!(raw.bitrate_mode(), base.bitrate_mode());
+        assert_eq!(raw.psy_engine(), base.psy_engine());
+        assert_eq!(raw.nominal_bitrate(), base.nominal_bitrate());
+        // The AudioSpecificConfig is transport-independent.
+        assert_eq!(raw.audio_specific_config(), base.audio_specific_config());
+        // Round trip restores the original configuration exactly, and the
+        // builder agrees with the constructor-selected Raw configuration.
+        assert_eq!(raw.with_transport(TransportType::Adts), base);
+        assert_eq!(
+            EncoderConfig::new(48000, 2, 1024, TransportType::Raw).unwrap(),
+            base.with_transport(TransportType::Raw)
+        );
     }
 
     #[test]

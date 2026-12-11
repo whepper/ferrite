@@ -109,9 +109,9 @@ amm-info@iis.fraunhofer.de
 //! ## Quickstart
 //!
 //! [`aac_enc::encoder::Encoder`] accepts interleaved `i16` PCM for the
-//! validated matrix (mono/stereo × 44.1/48 kHz × ADTS, 1024-sample frames).
-//! Feed PCM in channel-aligned chunks, then flush exactly once: the stream
-//! is complete only after a successful flush.
+//! validated matrix (mono/stereo × 44.1/48 kHz × ADTS or Raw, 1024-sample
+//! frames). Feed PCM in channel-aligned chunks, then flush exactly once:
+//! the stream is complete only after a successful flush.
 //!
 //! ### Basic VBR encoding
 //!
@@ -170,6 +170,37 @@ amm-info@iis.fraunhofer.de
 //! validates the target for the channel count; see
 //! [`BitrateMode`](aac_enc::config::BitrateMode) for the supported range
 //! and delivered-rate semantics.
+//!
+//! ### Raw access units (no ADTS header)
+//!
+//! Selecting [`TransportType::Raw`](aac_enc::config::TransportType::Raw)
+//! (via the constructors or
+//! [`EncoderConfig::with_transport`](aac_enc::config::EncoderConfig::with_transport))
+//! makes every sink emit bare AAC-LC access units — each frame
+//! byte-identical to the corresponding ADTS frame's payload — for
+//! MP4/M4A (`mp4a`/`esds`), HLS/fMP4, WebCodecs, and RTP muxers, which
+//! take the configuration from
+//! [`Encoder::audio_specific_config`](aac_enc::encoder::Encoder::audio_specific_config).
+//! ADTS remains the default and is byte-unchanged.
+//!
+//! ```
+//! use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+//! use ferrite_aac::aac_enc::encoder::Encoder;
+//!
+//! let cfg = EncoderConfig::stereo_48k_adts().with_transport(TransportType::Raw);
+//! let mut encoder = Encoder::new(cfg).unwrap();
+//! assert_eq!(encoder.transport(), TransportType::Raw);
+//! assert_eq!(encoder.audio_specific_config(), [0x11, 0x90]);
+//!
+//! // Interleaved stereo: 4096 i16 samples are 2048 sample frames.
+//! let frames = encoder.push(&vec![0i16; 4096]).unwrap();
+//! assert_eq!(frames.len(), 2);
+//! for frame in &frames {
+//!     // No header to strip: bytes already are the raw access unit.
+//!     assert_eq!(frame.bytes(), frame.raw_payload().unwrap());
+//! }
+//! assert!(encoder.flush().unwrap().len() > 0);
+//! ```
 //!
 //! ### Flushing at end-of-stream
 //!

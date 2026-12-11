@@ -1181,6 +1181,8 @@ pub(crate) struct FrameSnapshot {
     pub total: i32,
     pub npass: usize,
     pub crash: i32,
+    /// Bytes appended for this frame: ADTS header + raw block under ADTS
+    /// transport, raw block alone under Raw transport.
     pub adts_len: usize,
     /// True once the stereo MS decision actually ran this frame (digest /
     /// mask_ones are meaningful only then; mono or pre-MS skips leave them
@@ -1688,6 +1690,13 @@ pub(crate) struct StreamEncoder {
     /// CBR reservoir capacity in bits (0 on the VBR path, where the
     /// reservoir stays pinned by the VBR update instead).
     cbr_reservoir_bits: i32,
+    /// Output transport selected on the `EncoderConfig`: ADTS appends the
+    /// 7-byte header before the raw block at the S8 write, Raw appends the
+    /// raw block alone. Every decision above that write — including the
+    /// rate-control budgets, which account the ADTS header bits in both
+    /// modes — is transport-independent, so a Raw frame is byte-identical
+    /// to the corresponding ADTS frame's payload.
+    transport: TransportType,
     tables: PsyTables,
     min_snr_long: Vec<i32>,
     min_snr_short: Vec<i32>,
@@ -1912,6 +1921,7 @@ impl StreamEncoder {
             vbr_mode: cfg.vbr_mode(),
             bitrate_mode,
             cbr_reservoir_bits,
+            transport: cfg.transport(),
             mode: if channels == 1 {
                 ChannelMode::Mono
             } else {
@@ -2593,10 +2603,11 @@ impl StreamEncoder {
     }
 
     /// Append-variant of [`step_frame`](Self::step_frame): identical encode
-    /// path and identical bytes, but a completed frame's ADTS bytes are
+    /// path and identical bytes, but a completed frame's bytes are
     /// appended to the caller-owned `out` instead of a fresh per-frame
     /// `Vec`. Returns `(appended_len_or_none, snapshot)`; the length is the
-    /// complete ADTS frame size (header included). On every `None` path
+    /// complete emitted frame size — under ADTS transport the header is
+    /// included, under Raw transport it is the raw-block length alone. On every `None` path
     /// nothing is appended, so `out` never holds a partial frame from a
     /// failed step (the `Encoder` emit core additionally truncates a
     /// completed step's bytes when outcome classification rejects it).
@@ -3867,12 +3878,26 @@ impl StreamEncoder {
                 return (None, snap);
             }
         };
-        let adts_len = match build_adts_frame_into(
-            self.mode,
-            self.sample_rate,
-            &self.scratch.raw_bytes,
-            out,
-        ) {
+        // Transport write: ADTS prepends its 7-byte header to the raw
+        // block; Raw appends the raw block alone. The raw bytes (and every
+        // rate-control decision above) are identical in both modes, so a
+        // Raw frame equals `adts_frame[ADTS_HEADER_BYTES..]` byte-for-byte.
+        // The empty-raw rejection mirrors `build_adts_frame_into` exactly.
+        let frame_result = match self.transport {
+            TransportType::Adts => {
+                build_adts_frame_into(self.mode, self.sample_rate, &self.scratch.raw_bytes, out)
+            }
+            TransportType::Raw => {
+                if self.scratch.raw_bytes.is_empty() {
+                    Err(FrameError::BadFrameLength("empty raw block"))
+                } else {
+                    let start = out.len();
+                    out.extend_from_slice(&self.scratch.raw_bytes);
+                    Ok(out.len() - start)
+                }
+            }
+        };
+        let adts_len = match frame_result {
             Ok(n) => n,
             Err(e) => {
                 snap.notes.push(format!("adts: {e:?}"));

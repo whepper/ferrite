@@ -103,8 +103,8 @@ amm-info@iis.fraunhofer.de
 //!
 //! The supported public surface is [`config`] (validated VBR/CBR
 //! configuration and its AAC-LC AudioSpecificConfig), [`channel_map`] (channel
-//! modes), and [`encoder`] (the owned pull-style encoder, its ADTS output, and
-//! the borrowed raw access-unit payload).
+//! modes), and [`encoder`] (the owned pull-style encoder, its ADTS or raw
+//! output, and the borrowed raw access-unit payload).
 //!
 //! DSP, psychoacoustic, quantization, rate-control, and stream-orchestration
 //! modules are crate-internal implementation details.
