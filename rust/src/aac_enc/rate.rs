@@ -193,9 +193,9 @@ amm-info@iis.fraunhofer.de
 //! `maxSfbPerGroup` from the top until `savedBits >= bitsToSave`, then
 //! rebalances static/grant/maxDyn via a static recount.
 //! `QUANT_ERROR`/`BITRES_TOO_LOW` paths return [`QcError`] (loud, never
-//! silent). The outer loop is bounded by [`MAX_OUTER_PASSES`] (25), which
-//! panics if tripped — C terminates via the same exit matrix on valid
-//! inputs.
+//! silent). The outer loop is bounded by [`MAX_OUTER_PASSES`] (25); tripping
+//! the bound returns [`QcError::QuantError`] instead of panicking — C
+//! terminates via the same exit matrix on valid inputs.
 //!
 //! ## Q31 literals
 //!
@@ -241,8 +241,8 @@ pub const BITRES_MIN: i32 = 300;
 pub const MAXVAL_DBL: i32 = i32::MAX;
 /// `MAX_FILL_DATA_BYTES = 269` (`bitenc.cpp:814`).
 pub const MAX_FILL_DATA_BYTES: i32 = 269;
-/// Loud outer-loop bound for the gain loop (C terminates via the exit
-/// matrix; this guard only fires on implementation bugs).
+/// Outer-loop bound for the gain loop (C terminates via the exit matrix;
+/// tripping the bound fails the frame with [`QcError::QuantError`]).
 pub const MAX_OUTER_PASSES: i32 = 25;
 /// `maxIterations = 5` for non-LD (`aacenc.cpp:727-731`).
 pub const MAX_ITERATIONS: i32 = 5;
@@ -2076,14 +2076,14 @@ impl QcState {
 /// S6 frame driver: grants → gain loop → fill/finalize/bitres
 /// (`qc_main.cpp:788-1117` orchestration at VBR-5, single element).
 /// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
-/// silent); trips the [`MAX_OUTER_PASSES`] panic only on implementation
-/// bugs (C terminates via the same exit matrix).
+/// silent), including when the [`MAX_OUTER_PASSES`] bound trips (C
+/// terminates via the same exit matrix).
 #[allow(clippy::too_many_arguments)]
 /// S6 frame driver: grants → gain loop → fill/finalize/bitres
 /// (`qc_main.cpp:788-1117` orchestration at VBR-5, single element).
 /// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
-/// silent); trips a [`MAX_OUTER_PASSES`] panic only on implementation bugs
-/// (C terminates via the same exit matrix on valid inputs).
+/// silent), including when the [`MAX_OUTER_PASSES`] bound trips (C
+/// terminates via the same exit matrix on valid inputs).
 #[allow(dead_code)] // production driver uses `qc_main_frame_slice` directly
 pub fn qc_main_frame(
     qc: &mut QcState,
@@ -2307,7 +2307,7 @@ pub(crate) fn qc_main_frame_slice(
     };
     while !done {
         if outer_guard >= MAX_OUTER_PASSES {
-            panic!("qc_main_frame: outer loop runaway (implementation bug)");
+            return Err(QcError::QuantError);
         }
         outer_guard += 1;
         // S6 probe: per-outer-pass entry snapshot (actual local values,

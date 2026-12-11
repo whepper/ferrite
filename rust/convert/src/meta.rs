@@ -473,6 +473,11 @@ fn read_riff_info_pairs(path: &Path) -> Vec<(String, TagValue)> {
 fn probe_format(
     path: &Path,
 ) -> Result<Box<dyn symphonia::core::formats::FormatReader>, ConvertError> {
+    // Same probing-overflow guard as `AudioSource::open` (this probe can run
+    // before any audio open, e.g. cover pre-reads); see `audio::probe_hazard`.
+    if crate::audio::probe_hazard(path).is_some() {
+        return Err(ConvertError::Metadata("could not read tags"));
+    }
     let file =
         std::fs::File::open(path).map_err(|_| ConvertError::Metadata("could not read tags"))?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());

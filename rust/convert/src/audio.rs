@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use symphonia::core::codecs::audio::well_known::{
@@ -126,10 +127,146 @@ fn alac_cookie_bits(codec: AudioCodecId, extra_data: &Option<Box<[u8]>>) -> Opti
     (1..=32).contains(&depth).then_some(depth)
 }
 
+/// A header shape that makes Symphonia 0.6.1's RIFF reader overflow a
+/// `u16` multiply (`num_channels * bytes_per_sample`) while probing, which
+/// panics in overflow-checked builds. Neither shape can occur in a valid
+/// converter input (channels are gated to 1 or 2 later), so rejecting it in
+/// [`probe_hazard`] preserves every accepted input's behavior while turning
+/// the debug-build panic into the typed error the release build produces
+/// (the multiply wraps there and probing then fails or reports the absurd
+/// channel count).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeHazard {
+    /// WAV PCM `fmt` whose channel count overflows Symphonia's `u16`
+    /// block-align multiply during probing (probing then fails there).
+    WavPcmChannelOverflow,
+    /// AIFF/AIFC PCM `COMM` whose channel count overflows the same multiply
+    /// in `make_packet_info` (probing succeeds there and reports the count).
+    AiffPcmChannelOverflow {
+        /// Declared channel count.
+        channels: u16,
+        /// Effective PCM bits per sample after Symphonia's rounding.
+        bits_per_sample: u16,
+    },
+}
+
+/// Sniff `path` for a [`ProbeHazard`] by walking RIFF/AIFF chunks to the
+/// first `fmt `/`COMM` chunk. Permissive by design: every ambiguity (short
+/// reads, unknown magics, non-PCM formats, in-range counts) returns `None`
+/// and leaves the file to Symphonia's own handling unchanged.
+pub(crate) fn probe_hazard(path: &Path) -> Option<ProbeHazard> {
+    let mut file = File::open(path).ok()?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    if (&header[0..4] == b"RIFF" || &header[0..4] == b"RF64") && &header[8..12] == b"WAVE" {
+        wav_probe_hazard(&mut file)
+    } else if &header[0..4] == b"FORM" && (&header[8..12] == b"AIFF" || &header[8..12] == b"AIFC") {
+        aiff_probe_hazard(&mut file, &header[8..12] == b"AIFC")
+    } else {
+        None
+    }
+}
+
+fn skip_chunk(file: &mut File, size: u64) -> Option<()> {
+    file.seek(SeekFrom::Current((size + (size % 2)) as i64))
+        .ok()?;
+    Some(())
+}
+
+fn wav_probe_hazard(file: &mut File) -> Option<ProbeHazard> {
+    loop {
+        let mut chunk = [0u8; 8];
+        file.read_exact(&mut chunk).ok()?;
+        let size = u64::from(u32::from_le_bytes(chunk[4..8].try_into().ok()?));
+        if &chunk[0..4] == b"fmt " {
+            if size < 16 {
+                return None;
+            }
+            let mut fmt = [0u8; 16];
+            file.read_exact(&mut fmt).ok()?;
+            let format_tag = u16::from_le_bytes(fmt[0..2].try_into().ok()?);
+            let channels = u16::from_le_bytes(fmt[2..4].try_into().ok()?);
+            let bits = u16::from_le_bytes(fmt[14..16].try_into().ok()?);
+            if format_tag == 1
+                && matches!(bits, 16 | 24 | 32)
+                && u32::from(channels) * (u32::from(bits) / 8) > u32::from(u16::MAX)
+            {
+                return Some(ProbeHazard::WavPcmChannelOverflow);
+            }
+            return None;
+        }
+        skip_chunk(file, size)?;
+    }
+}
+
+fn aiff_probe_hazard(file: &mut File, aifc: bool) -> Option<ProbeHazard> {
+    fn rounded_pcm_bits(sample_size: u16) -> Option<u16> {
+        match sample_size {
+            1..=8 => Some(8),
+            9..=16 => Some(16),
+            17..=24 => Some(24),
+            25..=32 => Some(32),
+            _ => None,
+        }
+    }
+    loop {
+        let mut chunk = [0u8; 8];
+        file.read_exact(&mut chunk).ok()?;
+        let size = u64::from(u32::from_be_bytes(chunk[4..8].try_into().ok()?));
+        if &chunk[0..4] == b"COMM" {
+            let need: usize = if aifc { 22 } else { 18 };
+            if size < need as u64 {
+                return None;
+            }
+            let mut comm = [0u8; 22];
+            file.read_exact(&mut comm[..need]).ok()?;
+            let channels = u16::from_be_bytes(comm[0..2].try_into().ok()?);
+            let sample_size = u16::from_be_bytes(comm[6..8].try_into().ok()?);
+            let effective_bits = if !aifc {
+                rounded_pcm_bits(sample_size)?
+            } else {
+                match &comm[18..22] {
+                    b"none" | b"NONE" => rounded_pcm_bits(sample_size)?,
+                    b"in24" | b"IN24" if sample_size == 24 => 24,
+                    b"in32" | b"IN32" | b"23ni" | b"23NI" if sample_size == 32 => 32,
+                    b"sowt" | b"SOWT" | b"twos" | b"TWOS" if sample_size == 16 => 16,
+                    b"raw " | b"RAW " if sample_size == 8 => 8,
+                    _ => return None,
+                }
+            };
+            if u32::from(channels) * (u32::from(effective_bits) / 8) > u32::from(u16::MAX) {
+                return Some(ProbeHazard::AiffPcmChannelOverflow {
+                    channels,
+                    bits_per_sample: effective_bits,
+                });
+            }
+            return None;
+        }
+        skip_chunk(file, size)?;
+    }
+}
+
 /// Probe only the audio codec identity of `path` (no decode), for
 /// batch discovery's `.m4a` sniff. `None` means the file could not be
 /// probed at all; callers decide how to treat unknown codecs.
 pub(crate) fn probe_audio_codec(path: &Path) -> Option<AudioCodecId> {
+    match probe_hazard(path) {
+        // Probing fails for this shape, exactly as Symphonia reports it.
+        Some(ProbeHazard::WavPcmChannelOverflow) => return None,
+        // Probing succeeds there with a PCM codec (never ALAC); reporting
+        // the codec preserves the batch admission decision.
+        Some(ProbeHazard::AiffPcmChannelOverflow {
+            bits_per_sample, ..
+        }) => {
+            return Some(match bits_per_sample {
+                8 => CODEC_ID_PCM_S8,
+                16 => CODEC_ID_PCM_S16BE,
+                24 => CODEC_ID_PCM_S24BE,
+                _ => CODEC_ID_PCM_S32BE,
+            })
+        }
+        None => {}
+    }
     let file = File::open(path).ok()?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -199,6 +336,18 @@ impl AudioSource {
             .map_err(|err| ConvertError::InputOpen(path.to_path_buf(), err))?;
         if !metadata.is_file() {
             return Err(ConvertError::InputNotFile(path.to_path_buf()));
+        }
+        // Reject the two header shapes that overflow Symphonia's probing
+        // multiply in overflow-checked builds, with the typed errors the
+        // release build reaches for them (see `probe_hazard`).
+        match probe_hazard(path) {
+            Some(ProbeHazard::WavPcmChannelOverflow) => {
+                return Err(ConvertError::UnsupportedInput(path.to_path_buf()))
+            }
+            Some(ProbeHazard::AiffPcmChannelOverflow { channels, .. }) => {
+                return Err(ConvertError::UnsupportedChannels(u32::from(channels)))
+            }
+            None => {}
         }
 
         let source = MediaSourceStream::new(Box::new(file), Default::default());
@@ -751,5 +900,148 @@ mod tests {
             Err(err) => err,
         };
         assert!(matches!(err, ConvertError::UnsupportedChannels(3)));
+    }
+
+    fn crafted_wav(channels: u16, bits: u16, format_tag: u16, junk_before_fmt: bool) -> Vec<u8> {
+        let mut body = b"WAVE".to_vec();
+        if junk_before_fmt {
+            body.extend_from_slice(b"JUNK");
+            body.extend_from_slice(&3u32.to_le_bytes());
+            body.extend_from_slice(b"abc\0"); // 3 payload bytes + pad
+        }
+        body.extend_from_slice(b"fmt ");
+        body.extend_from_slice(&16u32.to_le_bytes());
+        body.extend_from_slice(&format_tag.to_le_bytes());
+        body.extend_from_slice(&channels.to_le_bytes());
+        body.extend_from_slice(&48_000u32.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&0u16.to_le_bytes());
+        body.extend_from_slice(&bits.to_le_bytes());
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&0u32.to_le_bytes());
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes
+    }
+
+    fn write_temp(filename: &str, bytes: &[u8]) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("ferrite-audit-{}-{filename}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// Regression (v1.0.1 audit): Symphonia 0.6.1's WAV PCM fmt reader
+    /// multiplies `num_channels * (bits/8)` in `u16` before validating the
+    /// count, panicking in overflow-checked builds for absurd counts.
+    /// `probe_hazard` must flag exactly the overflowing combinations.
+    #[test]
+    fn probe_hazard_flags_wav_pcm_channel_overflow_boundaries() {
+        let cases: &[(u16, u16, u16, Option<ProbeHazard>)] = &[
+            // (channels, bits, format_tag, expected)
+            (2, 16, 1, None),
+            (32_767, 16, 1, None),
+            (32_768, 16, 1, Some(ProbeHazard::WavPcmChannelOverflow)),
+            (21_845, 24, 1, None),
+            (21_846, 24, 1, Some(ProbeHazard::WavPcmChannelOverflow)),
+            (16_383, 32, 1, None),
+            (16_384, 32, 1, Some(ProbeHazard::WavPcmChannelOverflow)),
+            (65_535, 8, 1, None), // x1 never overflows; probing rejects it cleanly
+            (65_535, 32, 3, None), // float fmt has no such multiply
+            (65_535, 64, 1, None), // invalid PCM width is rejected before the multiply
+        ];
+        for &(channels, bits, tag, expected) in cases {
+            let path = write_temp(
+                &format!("hazard-wav-{channels}-{bits}-{tag}.wav"),
+                &crafted_wav(channels, bits, tag, false),
+            );
+            assert_eq!(
+                probe_hazard(&path),
+                expected,
+                "channels={channels} bits={bits} tag={tag}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+        // The chunk walk must skip an odd-sized chunk (with pad byte) before fmt.
+        let path = write_temp("hazard-wav-junk.wav", &crafted_wav(65_535, 16, 1, true));
+        assert_eq!(
+            probe_hazard(&path),
+            Some(ProbeHazard::WavPcmChannelOverflow)
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Regression (v1.0.1 audit): AIFF channel counts are `Discrete(n)` for
+    /// any `n`, so the same `u16` multiply in `make_packet_info` overflows
+    /// during probing in overflow-checked builds.
+    #[test]
+    fn probe_hazard_flags_aiff_pcm_channel_overflow_boundaries() {
+        let fixture_bytes = std::fs::read(fixture("stereo-48k-16.aiff")).unwrap();
+        let comm = fixture_bytes
+            .windows(4)
+            .position(|window| window == b"COMM")
+            .expect("fixture COMM chunk");
+        for (channels, expected) in [
+            (2u16, None),
+            (32_767, None),
+            (
+                32_768,
+                Some(ProbeHazard::AiffPcmChannelOverflow {
+                    channels: 32_768,
+                    bits_per_sample: 16,
+                }),
+            ),
+            (
+                65_535,
+                Some(ProbeHazard::AiffPcmChannelOverflow {
+                    channels: 65_535,
+                    bits_per_sample: 16,
+                }),
+            ),
+        ] {
+            let mut bytes = fixture_bytes.clone();
+            bytes[comm + 8..comm + 10].copy_from_slice(&channels.to_be_bytes());
+            let path = write_temp(&format!("hazard-aiff-{channels}.aiff"), &bytes);
+            assert_eq!(probe_hazard(&path), expected, "channels={channels}");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn absurd_wav_channel_count_is_typed_error_not_panic() {
+        for (channels, bits) in [(65_535u16, 16u16), (21_846, 24), (16_384, 32)] {
+            let path = write_temp(
+                &format!("absurd-wav-{channels}-{bits}.wav"),
+                &crafted_wav(channels, bits, 1, false),
+            );
+            let err = AudioSource::open(&path, DitherMode::default(), ResampleMode::Off)
+                .err()
+                .expect("absurd channel count must be rejected");
+            assert!(
+                matches!(err, ConvertError::UnsupportedInput(_)),
+                "channels={channels} bits={bits}: {err:?}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn absurd_aiff_channel_count_is_typed_error_not_panic() {
+        let mut bytes = std::fs::read(fixture("stereo-48k-16.aiff")).unwrap();
+        let comm = bytes
+            .windows(4)
+            .position(|window| window == b"COMM")
+            .unwrap();
+        bytes[comm + 8..comm + 10].copy_from_slice(&65_535u16.to_be_bytes());
+        let path = write_temp("absurd-aiff.aiff", &bytes);
+        let err = AudioSource::open(&path, DitherMode::default(), ResampleMode::Off)
+            .err()
+            .expect("absurd channel count must be rejected");
+        assert!(
+            matches!(err, ConvertError::UnsupportedChannels(65_535)),
+            "{err:?}"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }
