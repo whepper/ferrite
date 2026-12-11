@@ -140,6 +140,13 @@ amm-info@iis.fraunhofer.de
 //! [`push_into`](aac_enc::encoder::Encoder::push_into). Call `buf.clear()`
 //! after draining a batch to reuse its capacity.
 //!
+//! Normalized `f32` PCM (`[-1.0, 1.0]`) can be fed instead of `i16` via
+//! [`push_f32_into_buffer`](aac_enc::encoder::Encoder::push_f32_into_buffer)
+//! (or the flat-bytes / owned twins `push_f32_into` / `push_f32`), with the
+//! documented saturation-and-rounding conversion applied in the feeder's
+//! staging buffers — no temporary `i16` allocation — and byte-identical
+//! output for the same quantized programme.
+//!
 //! ### CBR encoding
 //!
 //! ```
