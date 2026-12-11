@@ -428,17 +428,12 @@ pub struct Encoder {
 
 /// Destination for completed frames in the shared emit core. `Frames` is
 /// the legacy owned-frames sink; `Buffer` appends ADTS bytes and frame
-/// lengths to caller-owned vectors; `Flat` appends only the bytes (the
-/// flat form behind `push_f32_into`, whose caller asked for no frame
-/// boundaries — use the `Buffer`/`AdtsBuffer` forms when they are needed).
+/// lengths to caller-owned vectors.
 enum EmitSink<'a> {
     Frames(&'a mut Vec<AdtsFrame>),
     Buffer {
         out: &'a mut Vec<u8>,
         frame_lengths: &'a mut Vec<usize>,
-    },
-    Flat {
-        out: &'a mut Vec<u8>,
     },
 }
 
@@ -457,13 +452,9 @@ struct SteppedFrame {
 /// Restore a `Buffer` sink to its entry lengths (no-op for `Frames`,
 /// whose in-call frames are dropped by the caller on error).
 fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usize) {
-    match sink {
-        EmitSink::Buffer { out, frame_lengths } => {
-            out.truncate(out_len);
-            frame_lengths.truncate(frame_lengths_len);
-        }
-        EmitSink::Flat { out } => out.truncate(out_len),
-        EmitSink::Frames(_) => {}
+    if let EmitSink::Buffer { out, frame_lengths } = sink {
+        out.truncate(out_len);
+        frame_lengths.truncate(frame_lengths_len);
     }
 }
 
@@ -676,31 +667,32 @@ impl Encoder {
         self.emit_frames(frames)
     }
 
-    /// Feed interleaved normalized `f32` PCM into a caller-owned byte
-    /// buffer, appending one complete ADTS frame per completed
-    /// 1024-sample block — the `f32` twin of [`push_into`](Self::push_into)
-    /// in flat-bytes form. Returns the number of frames appended by this
-    /// call. `out` is appended to, never cleared; keeping it across calls
-    /// (draining it between batches) makes steady-state calls
-    /// allocation-free. Each sample is converted directly into the
-    /// feeder's staging buffers, so no temporary `i16` buffer is allocated
-    /// for the input on any call.
+    /// Feed interleaved normalized `f32` PCM into caller-owned buffers,
+    /// appending one complete ADTS frame per completed 1024-sample block
+    /// — the `f32` twin of [`push_into`](Self::push_into), with identical
+    /// signature and semantics.
     ///
-    /// This flat form does not report per-frame byte lengths. When frame
-    /// boundaries are needed, use
-    /// [`push_f32_into_buffer`](Self::push_f32_into_buffer), which records
-    /// them in the [`AdtsBuffer`] exactly as
-    /// [`push_into_buffer`](Self::push_into_buffer) does for `i16`.
+    /// Bytes are appended to `out` and each frame's exact byte length to
+    /// `frame_lengths`, in order; neither buffer is cleared, so frames
+    /// slice out as `out[prefix..prefix + frame_lengths[i]]`. Returns the
+    /// number of frames appended by this call. Keeping both buffers across
+    /// calls (draining them together, e.g. with [`Vec::clear`] on each, or
+    /// via [`AdtsBuffer`]) makes steady-state calls allocation-free:
+    /// pre-size once with `reserve`/`with_capacity` and no per-frame byte
+    /// vector is ever allocated. Each sample is converted directly into
+    /// the feeder's staging buffers, so no temporary `i16` buffer is
+    /// allocated for the input on any call.
     ///
     /// Termination and error semantics are identical to
     /// [`push_f32`](Self::push_f32). In particular, on a terminal
-    /// [`EncodeError::FrameFailed`] `out` is restored to its entry length
-    /// (frames completed earlier in this call are discarded and counted in
-    /// `completed_before`) and the encoder is poisoned; on recoverable or
-    /// lifecycle errors (`UnalignedInput`, `AlreadyFinished`, `Poisoned`)
-    /// `out` is untouched. Empty input is a successful no-op returning `0`.
-    /// See [`push_f32_into_buffer`](Self::push_f32_into_buffer) for the
-    /// exact `f32`-to-`i16` conversion and clamping rules.
+    /// [`EncodeError::FrameFailed`] both buffers are restored to their
+    /// entry lengths (frames completed earlier in this call are discarded
+    /// and counted in `completed_before`) and the encoder is poisoned; on
+    /// recoverable or lifecycle errors (`UnalignedInput`,
+    /// `AlreadyFinished`, `Poisoned`) the buffers are untouched. Empty
+    /// input is a successful no-op returning `0`. See
+    /// [`push_f32_into_buffer`](Self::push_f32_into_buffer) for the exact
+    /// `f32`-to-`i16` conversion and clamping rules.
     ///
     /// # Examples
     ///
@@ -711,20 +703,31 @@ impl Encoder {
     /// let cfg = EncoderConfig::new(48000, 1, 1024, TransportType::Adts).unwrap();
     /// let mut encoder = Encoder::new(cfg).unwrap();
     /// let mut out = Vec::new();
-    /// assert_eq!(encoder.push_f32_into(&vec![0.0f32; 2048], &mut out).unwrap(), 2);
+    /// let mut frame_lengths = Vec::new();
+    /// let n = encoder
+    ///     .push_f32_into(&vec![0.0f32; 2048], &mut out, &mut frame_lengths)
+    ///     .unwrap();
+    /// assert_eq!(n, 2);
+    /// assert_eq!(frame_lengths.iter().sum::<usize>(), out.len());
     /// assert_eq!(&out[..2], &[0xFF, 0xF1], "ADTS syncword");
-    /// for frame in encoder.flush().unwrap() {
-    ///     out.extend_from_slice(frame.bytes());
-    /// }
+    /// // First frame's raw AAC payload: header stripped, bounds exact.
+    /// let payload = &out[7..frame_lengths[0]];
+    /// assert!(!payload.is_empty());
+    /// assert!(encoder.flush_into(&mut out, &mut frame_lengths).unwrap() > 0);
     /// assert!(encoder.is_finished());
     /// ```
-    pub fn push_f32_into(&mut self, pcm: &[f32], out: &mut Vec<u8>) -> Result<usize, EncodeError> {
+    pub fn push_f32_into(
+        &mut self,
+        pcm: &[f32],
+        out: &mut Vec<u8>,
+        frame_lengths: &mut Vec<usize>,
+    ) -> Result<usize, EncodeError> {
         self.ensure_open()?;
         if pcm.is_empty() {
             return Ok(0);
         }
         let frames = self.feed_f32(pcm)?;
-        self.emit_frames_into_flat(frames, out)
+        self.emit_frames_into(frames, out, frame_lengths)
     }
 
     /// Feed interleaved normalized `f32` PCM into an [`AdtsBuffer`] — the
@@ -781,12 +784,7 @@ impl Encoder {
         pcm: &[f32],
         out: &mut AdtsBuffer,
     ) -> Result<usize, EncodeError> {
-        self.ensure_open()?;
-        if pcm.is_empty() {
-            return Ok(0);
-        }
-        let frames = self.feed_f32(pcm)?;
-        self.emit_frames_into(frames, &mut out.bytes, &mut out.frame_lengths)
+        self.push_f32_into(pcm, &mut out.bytes, &mut out.frame_lengths)
     }
 
     /// End of input: emit the padded partial frame (if any) plus zero-padded
@@ -934,31 +932,18 @@ impl Encoder {
         self.emit_frames_sink(frames, EmitSink::Buffer { out, frame_lengths })
     }
 
-    /// Drive one [`PcmFrame`] batch through the shared emit core into a
-    /// caller-owned flat byte buffer (the `push_f32_into` sink). Returns
-    /// the number of frames appended by this call; per-frame lengths are
-    /// not recorded.
-    fn emit_frames_into_flat(
-        &mut self,
-        frames: Vec<PcmFrame>,
-        out: &mut Vec<u8>,
-    ) -> Result<usize, EncodeError> {
-        self.emit_frames_sink(frames, EmitSink::Flat { out })
-    }
-
     /// Shared emit core behind `push`/`flush` and `push_into`/`flush_into`:
     /// one loop, one outcome classification, one failure contract. The
     /// sinks differ only in where a completed frame's bytes land — a fresh
     /// owned `Vec` per frame (`Frames`, via `step_frame`) or an append to
-    /// the caller's buffer (`Buffer`/`Flat`, via `step_frame_into`,
-    /// allocating nothing when the buffer has spare capacity).
+    /// the caller's buffer (`Buffer`, via `step_frame_into`, allocating
+    /// nothing when the buffer has spare capacity).
     ///
-    /// Fail-closed contract, identical for all sinks: in-call completed
+    /// Fail-closed contract, identical for both sinks: in-call completed
     /// frames are discarded on failure (reported via `completed_before`)
     /// and the encoder is poisoned. For the `Buffer` sink "discarded"
     /// means both caller buffers are truncated back to their entry
-    /// lengths, so a failed call appends nothing net; for `Flat` the byte
-    /// buffer alone is truncated back.
+    /// lengths, so a failed call appends nothing net.
     fn emit_frames_sink(
         &mut self,
         mut frames: Vec<PcmFrame>,
@@ -967,7 +952,6 @@ impl Encoder {
         let (entry_out_len, entry_lengths_len) = match &sink {
             EmitSink::Frames(_) => (0, 0),
             EmitSink::Buffer { out, frame_lengths } => (out.len(), frame_lengths.len()),
-            EmitSink::Flat { out } => (out.len(), 0),
         };
         let mut completed = 0usize;
         // Drain by value so each stepped frame (and finally the empty batch
@@ -989,7 +973,7 @@ impl Encoder {
                         notes: snap.notes,
                     }
                 }
-                EmitSink::Buffer { out, .. } | EmitSink::Flat { out } => {
+                EmitSink::Buffer { out, .. } => {
                     let (len, snap) = self.inner.step_frame_into(idx, fr.channels(), out);
                     SteppedFrame {
                         has_bytes: len.is_some(),
@@ -1044,10 +1028,6 @@ impl Encoder {
                             frame_lengths.push(
                                 appended_len.expect("classify Ok implies a length (Buffer sink)"),
                             );
-                        }
-                        EmitSink::Flat { .. } => {
-                            // Flat form: bytes already appended by the step;
-                            // no frame length is recorded.
                         }
                     }
                 }
@@ -2423,10 +2403,11 @@ mod tests {
         }
     }
 
-    // Flat (`push_f32_into` + owned `flush`) and owned (`push_f32`/`flush`)
-    // forms are byte-identical to the i16 reference stream.
+    // Separate-buffer (`push_f32_into`/`flush_into`) and owned
+    // (`push_f32`/`flush`) forms are byte-identical to the i16 reference
+    // stream, including frame boundaries.
     #[test]
-    fn f32_flat_and_owned_match_i16_reference() {
+    fn f32_into_and_owned_match_i16_reference() {
         for ch in [1usize, 2] {
             let ctx = format!("{ch}ch");
             let cfg = || EncoderConfig::new(48000, ch as u32, 1024, TransportType::Adts).unwrap();
@@ -2435,32 +2416,40 @@ mod tests {
 
             let mut reference = Encoder::new(cfg()).unwrap();
             let mut want: Vec<u8> = Vec::new();
-            let mut want_frames = 0usize;
+            let mut want_lengths: Vec<usize> = Vec::new();
             for part in pcm.chunks(333 * ch) {
                 for f in reference.push(part).unwrap() {
-                    want_frames += 1;
+                    want_lengths.push(f.bytes.len());
                     want.extend_from_slice(&f.bytes);
                 }
             }
             for f in reference.flush().unwrap() {
-                want_frames += 1;
+                want_lengths.push(f.bytes.len());
                 want.extend_from_slice(&f.bytes);
             }
+            let want_frames = want_lengths.len();
 
-            // Flat form, then owned flush appended manually.
-            let mut flat_enc = Encoder::new(cfg()).unwrap();
-            let mut flat: Vec<u8> = Vec::new();
+            // Separate-buffer form: bytes and lengths recorded exactly as
+            // `push_into`/`flush_into` record them for i16.
+            let mut into_enc = Encoder::new(cfg()).unwrap();
+            let mut out: Vec<u8> = Vec::new();
+            let mut lengths: Vec<usize> = Vec::new();
             let mut got_frames = 0usize;
             for part in f32_pcm.chunks(333 * ch) {
-                got_frames += flat_enc.push_f32_into(part, &mut flat).unwrap();
+                got_frames += into_enc
+                    .push_f32_into(part, &mut out, &mut lengths)
+                    .unwrap();
             }
-            for f in flat_enc.flush().unwrap() {
-                got_frames += 1;
-                flat.extend_from_slice(&f.bytes);
-            }
-            assert!(flat_enc.is_finished(), "{ctx} flat");
-            assert_eq!(got_frames, want_frames, "{ctx} flat: frame count");
-            assert_eq!(flat, want, "{ctx} flat: bytes");
+            got_frames += into_enc.flush_into(&mut out, &mut lengths).unwrap();
+            assert!(into_enc.is_finished(), "{ctx} into");
+            assert_eq!(got_frames, want_frames, "{ctx} into: frame count");
+            assert_eq!(lengths, want_lengths, "{ctx} into: frame boundaries");
+            assert_eq!(
+                lengths.iter().sum::<usize>(),
+                out.len(),
+                "{ctx} into: lengths tile the buffer"
+            );
+            assert_eq!(out, want, "{ctx} into: bytes");
 
             // Owned form.
             let mut owned_enc = Encoder::new(cfg()).unwrap();
@@ -2569,8 +2558,14 @@ mod tests {
         assert_eq!(buf.bytes(), [0xEE; 3]);
         assert_eq!(buf.frame_lengths(), [3]);
         let mut flat = vec![0xEEu8; 3];
-        assert_eq!(enc.push_f32_into(&[], &mut flat).unwrap(), 0);
+        let mut flat_lengths = vec![3usize];
+        assert_eq!(
+            enc.push_f32_into(&[], &mut flat, &mut flat_lengths)
+                .unwrap(),
+            0
+        );
         assert_eq!(flat, [0xEE; 3]);
+        assert_eq!(flat_lengths, [3]);
         assert!(enc.push_f32(&[]).unwrap().is_empty());
 
         assert!(matches!(
@@ -2583,13 +2578,14 @@ mod tests {
         assert_eq!(buf.bytes(), [0xEE; 3], "unaligned must not append");
         assert_eq!(buf.frame_lengths(), [3]);
         assert!(matches!(
-            enc.push_f32_into(&[0.0, 0.5, -0.5], &mut flat),
+            enc.push_f32_into(&[0.0, 0.5, -0.5], &mut flat, &mut flat_lengths),
             Err(EncodeError::UnalignedInput {
                 len: 3,
                 channels: 2
             })
         ));
         assert_eq!(flat, [0xEE; 3]);
+        assert_eq!(flat_lengths, [3]);
         assert!(!enc.is_finished(), "unaligned input is recoverable");
 
         // Retry with aligned input: the rejected samples left no residue,
@@ -2618,7 +2614,7 @@ mod tests {
             Err(EncodeError::AlreadyFinished)
         ));
         assert!(matches!(
-            enc.push_f32_into(&[0.0, 0.0], &mut flat),
+            enc.push_f32_into(&[0.0, 0.0], &mut flat, &mut flat_lengths),
             Err(EncodeError::AlreadyFinished)
         ));
         assert!(matches!(
@@ -2634,6 +2630,7 @@ mod tests {
             snapshot
         );
         assert_eq!(flat, [0xEE; 3]);
+        assert_eq!(flat_lengths, [3]);
 
         // Poisoned encoder: all f32 forms reject, buffers untouched.
         let mut poisoned = Encoder::new(mono48()).unwrap();
@@ -2643,12 +2640,13 @@ mod tests {
             frame_lengths: vec![2],
         };
         let mut p_flat = vec![0x11u8; 2];
+        let mut p_flat_lengths = vec![2usize];
         assert!(matches!(
             poisoned.push_f32_into_buffer(&[0.0; 4], &mut p_buf),
             Err(EncodeError::Poisoned)
         ));
         assert!(matches!(
-            poisoned.push_f32_into(&[0.0; 4], &mut p_flat),
+            poisoned.push_f32_into(&[0.0; 4], &mut p_flat, &mut p_flat_lengths),
             Err(EncodeError::Poisoned)
         ));
         assert!(matches!(
@@ -2658,9 +2656,10 @@ mod tests {
         assert_eq!(p_buf.bytes(), [0x11; 2]);
         assert_eq!(p_buf.frame_lengths(), [2]);
         assert_eq!(p_flat, [0x11; 2]);
+        assert_eq!(p_flat_lengths, [2]);
     }
 
-    // Terminal failure mid-call: buffer/flat sinks restored to entry
+    // Terminal failure mid-call: both caller buffers restored to entry
     // state (in-call frames discarded, counted in completed_before),
     // encoder poisoned — the push contract applied to the f32 forms.
     #[test]
@@ -2699,7 +2698,7 @@ mod tests {
             Err(EncodeError::Poisoned)
         ));
 
-        // Flat sink: same rollback on the byte buffer alone.
+        // Separate-buffer sink: both buffers roll back to entry lengths.
         let mut flat_enc = Encoder::new(mono48()).unwrap();
         flat_enc.inject_failure(
             1,
@@ -2708,7 +2707,8 @@ mod tests {
             },
         );
         let mut flat = vec![0x11u8; 2];
-        match flat_enc.push_f32_into(&vec![0.0f32; 4096], &mut flat) {
+        let mut flat_lengths = vec![2usize];
+        match flat_enc.push_f32_into(&vec![0.0f32; 4096], &mut flat, &mut flat_lengths) {
             Err(EncodeError::FrameFailed {
                 frame_index,
                 completed_before,
@@ -2719,7 +2719,14 @@ mod tests {
             }
             other => panic!("expected FrameFailed, got {other:?}"),
         }
-        assert_eq!(flat, [0x11; 2], "failed flat call must append nothing net");
+        assert_eq!(
+            flat, [0x11; 2],
+            "failed call must append nothing net to out"
+        );
+        assert_eq!(
+            flat_lengths, [2],
+            "failed call must append nothing net to frame_lengths"
+        );
         assert!(flat_enc.is_finished(), "terminal failure poisons");
     }
 
@@ -2759,20 +2766,44 @@ mod tests {
             buf.clear();
         }
 
-        // Flat form.
+        // Separate-buffer form.
         let mut flat_enc = Encoder::new(stereo48()).unwrap();
         let mut flat: Vec<u8> = Vec::with_capacity(8192);
+        let mut flat_lengths: Vec<usize> = Vec::with_capacity(64);
         for _ in 0..8 {
-            assert_eq!(flat_enc.push_f32_into(&chunk, &mut flat).unwrap(), 1);
+            assert_eq!(
+                flat_enc
+                    .push_f32_into(&chunk, &mut flat, &mut flat_lengths)
+                    .unwrap(),
+                1
+            );
             flat.clear();
+            flat_lengths.clear();
         }
-        let (flat_ptr, flat_cap) = (flat.as_ptr(), flat.capacity());
-        assert!(flat_cap >= 8192, "pre-sized capacity");
+        let (flat_ptr, flat_cap, flat_len_ptr, flat_len_cap) = (
+            flat.as_ptr(),
+            flat.capacity(),
+            flat_lengths.as_ptr(),
+            flat_lengths.capacity(),
+        );
+        assert!(flat_cap >= 8192 && flat_len_cap >= 64, "pre-sized capacities");
         for _ in 0..32 {
-            assert_eq!(flat_enc.push_f32_into(&chunk, &mut flat).unwrap(), 1);
-            assert_eq!(flat.as_ptr(), flat_ptr, "flat buffer reallocated");
-            assert_eq!(flat.capacity(), flat_cap, "flat buffer grew");
+            assert_eq!(
+                flat_enc
+                    .push_f32_into(&chunk, &mut flat, &mut flat_lengths)
+                    .unwrap(),
+                1
+            );
+            assert_eq!(flat.as_ptr(), flat_ptr, "byte buffer reallocated");
+            assert_eq!(flat.capacity(), flat_cap, "byte buffer grew");
+            assert_eq!(
+                flat_lengths.as_ptr(),
+                flat_len_ptr,
+                "length buffer reallocated"
+            );
+            assert_eq!(flat_lengths.capacity(), flat_len_cap, "length buffer grew");
             flat.clear();
+            flat_lengths.clear();
         }
     }
 }
