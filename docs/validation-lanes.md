@@ -486,6 +486,25 @@ reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
 
 **Lane B remains not verified end to end after §3.9.** No acceptance, gate, or default change.
 
+### 3.10 Exponent-alignment baseline (2026-12-13, `d27e10d`, x86-64 Linux)
+
+PR #152 merged as `d27e10d` (parity from #150 plus S2 exponent alignment
+for `PTHLD`/`MINSNR1`/`THRV`/spreads; `THREXP` deliberately excluded —
+floor bands prove the same scaling wrong there). Hosted
+`reference-validation` run `49175076999` on
+`main @ d27e10d07c7042a69dcde5464a94a9c323e2c679` (`ubuntu-26.04`,
+reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
+
+| Item | Result (this run) |
+|---|---|
+| `run-reference-validation.sh --validate` | **exit 1 — Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** |
+| ↳ Linux S1, reported separately | **`tierb_fpe_s1_frontend_agreement_sine_f5` PASS** |
+| ↳ S2, verbatim | `ch0 S2 thrExp (THREXP) band 9: \|3320416481.474 - 3984925744.692\| = 664509263.218 > tol_C_FPE 7969893.216` at `m9_tierb_fpe.rs:564` — `PTHLD` clears with alignment (bands 9–11 to `d≈1.0`); first red is now `THREXP band 9`, honestly measured (unaligned `THREXP`, `m5_law` carve-out retained) |
+| ↳ Other failure / skips | `phase1i_multitone_f5_tier_b` unchanged (band-31 region); 2 IS-probe skips unchanged |
+| `THREXP` band-12 claim | **Still not observed** on `main` or any hosted run to date |
+
+**Lane B remains not verified end to end after §3.10.** No acceptance, gate, or default change. `THREXP band 9` needs its own domain rule (`thr>>2` + `CalcInvLdData` amplification) as a separate step.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
