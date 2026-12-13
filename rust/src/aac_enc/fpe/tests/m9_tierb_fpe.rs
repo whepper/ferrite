@@ -504,8 +504,17 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
 
         let mut cmp_ld = |rust: &[i32], cref: &[i32], idx: usize, label: &'static str| {
             for b in 0..cnt {
-                // Exponent-aligned (see above): FPE linear energy × energy_factor.
-                let er = ld_to_e(rust[b]) * energy_factor;
+                // Exponent-aligned (see above) for PTHLD/MINSNR/THRV only:
+                // FPE linear energy × energy_factor. THREXP (idx==1) is
+                // excluded — floor bands prove the same scaling is wrong
+                // there (identical threxp_ld becomes a 4× linear gap), and
+                // band-9 THREXP needs its own domain rule (thr>>2 +
+                // CalcInvLdData amplification). Bounds unchanged.
+                let er = if idx == 1 {
+                    ld_to_e(rust[b])
+                } else {
+                    ld_to_e(rust[b]) * energy_factor
+                };
                 let ec = ld_to_e(cref[b]);
                 let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], ec, &mut unsupported) else {
                     continue;
