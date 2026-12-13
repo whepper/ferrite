@@ -44,9 +44,13 @@
 //! append ADTS bytes to caller-owned buffers instead of allocating a fresh
 //! `Vec<AdtsFrame>` (and a fresh byte vector per frame) on every call, and
 //! [`AdtsBuffer`] bundles those buffers with frame/payload slicing helpers
-//! for muxers. Output bytes, frame boundaries, and failure semantics are
-//! identical to `push`/`flush` on both psychoacoustic engines; the existing
-//! `push`/`flush`/`AdtsFrame` surface is unchanged.
+//! for muxers. A nonempty [`AdtsBuffer`] accepts only appends of its own
+//! transport (a mismatched append is rejected with
+//! [`EncodeError::TransportMismatch`] before any state changes); an empty
+//! or cleared buffer accepts either. Output bytes, frame boundaries, and
+//! failure semantics are identical to `push`/`flush` on both
+//! psychoacoustic engines; the existing `push`/`flush`/`AdtsFrame` surface
+//! is unchanged.
 //!
 //! Additive `f32` input: [`Encoder::push_f32`] /
 //! [`Encoder::push_f32_into`] / [`Encoder::push_f32_into_buffer`] accept
@@ -182,15 +186,29 @@ impl AdtsFrame {
 /// allocation in steady state. Slices handed out by [`frames`](Self::frames)
 /// are complete ADTS frames; [`raw_payloads`](Self::raw_payloads) strips the
 /// 7-byte header, giving a muxer the bare AAC access units directly.
+///
+/// Every frame buffered since the last [`clear`](Self::clear) shares one
+/// transport — the one reported by [`transport`](Self::transport) and applied
+/// by [`raw_payloads`](Self::raw_payloads) to every frame. An empty buffer
+/// (new, or after `clear`) accepts either transport; appending from an
+/// encoder whose transport differs from a nonempty buffer's is rejected
+/// with [`EncodeError::TransportMismatch`] before any bytes, lengths,
+/// transport, or encoder state change, so the call can be retried after
+/// draining or into an empty buffer. To switch transports, use a separate
+/// buffer or drain and clear this one first. Callers that previously
+/// appended both transports to one buffer and consumed the output via
+/// [`frames`](Self::frames) now receive that error instead.
 #[derive(Debug, Clone)]
 pub struct AdtsBuffer {
     bytes: Vec<u8>,
     frame_lengths: Vec<usize>,
-    /// Transport of the encoder that last appended to this buffer
+    /// Transport of the buffered frames: the transport of the encoder that
+    /// last appended frames to this buffer
     /// ([`TransportType::Adts`] until the first append); the
     /// `push_into_buffer`/`flush_into_buffer` forms keep it in sync so
     /// [`raw_payloads`](Self::raw_payloads) interprets frames correctly
-    /// under either transport.
+    /// under either transport. Nonempty appends must match it (see the
+    /// type documentation), so it describes every buffered frame.
     transport: TransportType,
 }
 
@@ -220,13 +238,17 @@ impl AdtsBuffer {
         }
     }
 
-    /// Transport of the encoder that last appended to this buffer
-    /// ([`TransportType::Adts`] until the first append).
+    /// Transport of the buffered frames (the transport of the encoder that
+    /// last appended frames; [`TransportType::Adts`] until the first
+    /// append). A nonempty buffer only accepts appends of this transport.
     pub fn transport(&self) -> TransportType {
         self.transport
     }
 
-    /// Drop all buffered frames while retaining capacity for reuse.
+    /// Drop all buffered frames while retaining capacity for reuse. The
+    /// recorded transport is retained until the next append that adds
+    /// frames, but an empty buffer accepts appends of either transport:
+    /// the retained label alone does not restrict reuse.
     pub fn clear(&mut self) {
         self.bytes.clear();
         self.frame_lengths.clear();
@@ -295,8 +317,10 @@ impl AdtsBuffer {
     }
 }
 
-/// Terminal failure of one encoding step. Every variant poisons the encoder;
-/// no variant permits continuation.
+/// Failure of one encoding step. Terminal encoding failures poison the
+/// encoder; the recoverable variants ([`UnalignedInput`](Self::UnalignedInput),
+/// [`TransportMismatch`](Self::TransportMismatch)) and `AlreadyFinished`
+/// change no encoder state and permit continuation (retry).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum EncodeError {
@@ -315,12 +339,26 @@ pub enum EncodeError {
     Config(ConfigError),
     /// Input length is not a multiple of the channel count. Rejected before
     /// buffering; the encoder is NOT poisoned and the call may be retried
-    /// with aligned input. The only recoverable error.
+    /// with aligned input. One of the two recoverable errors (the other is
+    /// [`TransportMismatch`](Self::TransportMismatch)).
     UnalignedInput {
         /// Length of the rejected input slice.
         len: usize,
         /// Channel count the length was not a multiple of.
         channels: u32,
+    },
+    /// An [`AdtsBuffer`] append whose transport differs from the transport
+    /// of the frames already buffered since the last
+    /// [`clear`](AdtsBuffer::clear). Rejected before any samples are
+    /// consumed: the buffer (bytes, frame lengths, and recorded transport)
+    /// is unchanged, the encoder is NOT poisoned or finished, and the same
+    /// input may be retried after draining/clearing the buffer or into an
+    /// empty buffer. The other recoverable error.
+    TransportMismatch {
+        /// Transport of the frames already in the buffer.
+        buffer_transport: TransportType,
+        /// Transport the attempting encoder emits under.
+        encoder_transport: TransportType,
     },
     /// Push or flush after successful completion. No state change.
     AlreadyFinished,
@@ -383,6 +421,15 @@ impl std::fmt::Display for EncodeError {
                 write!(
                     f,
                     "input length {len} is not a multiple of {channels} channels"
+                )
+            }
+            EncodeError::TransportMismatch {
+                buffer_transport,
+                encoder_transport,
+            } => {
+                write!(
+                    f,
+                    "transport mismatch: buffer holds {buffer_transport:?} frames, encoder emits {encoder_transport:?}; clear the buffer or use a matching encoder"
                 )
             }
             EncodeError::AlreadyFinished => write!(f, "encoder already finished"),
@@ -467,7 +514,10 @@ enum Lifecycle {
 /// alongside [`audio_specific_config`](Self::audio_specific_config).
 /// Each Raw frame is byte-identical to the payload of the corresponding
 /// ADTS frame (`adts_frame[7..]`), frame lengths record the raw lengths,
-/// and failure/rollback semantics are unchanged.
+/// and failure/rollback semantics are unchanged. The [`AdtsBuffer`] forms
+/// additionally reject an append (or flush) whose transport differs from a
+/// nonempty buffer's — [`EncodeError::TransportMismatch`], before any state
+/// changes; clear the buffer to switch transports.
 /// [`TransportType::Adts`] remains the default and is byte-unchanged.
 ///
 /// # Examples
@@ -760,6 +810,17 @@ impl Encoder {
     /// boundaries, and failure semantics, with the buffer invariant
     /// (`sum(frame_lengths) == bytes.len()`) maintained by the type.
     ///
+    /// The buffer must be empty or already hold frames of this encoder's
+    /// transport: appending samples to a nonempty buffer of the other
+    /// transport is rejected with [`EncodeError::TransportMismatch`] before
+    /// any samples are consumed — bytes, frame lengths, and the recorded
+    /// transport are unchanged, the encoder is not poisoned or finished,
+    /// and the same samples may be retried after [`AdtsBuffer::clear`] (or
+    /// draining) or into an empty buffer. Empty input is a successful
+    /// no-op returning `0` that leaves the buffer, including its recorded
+    /// transport, untouched. A nonempty opposite-transport push is rejected
+    /// even if it would only prime the encoder (emit no frame yet).
+    ///
     /// # Examples
     ///
     /// ```
@@ -782,11 +843,23 @@ impl Encoder {
         samples: &[i16],
         buf: &mut AdtsBuffer,
     ) -> Result<usize, EncodeError> {
+        // Lifecycle precedence mirrors `push_into` (a finished/poisoned
+        // encoder rejects even empty input); empty input is then a no-op
+        // that must not relabel a nonempty buffer's transport.
+        self.ensure_open()?;
+        if samples.is_empty() {
+            return Ok(0);
+        }
+        self.ensure_buffer_transport(buf)?;
         let n = self.push_into(samples, &mut buf.bytes, &mut buf.frame_lengths)?;
-        // Record the writing encoder's transport so `AdtsBuffer` payload
-        // slicing interprets the appended frames correctly (bare access
-        // units under Raw, header-stripped under ADTS).
-        buf.transport = self.config.transport();
+        if n > 0 {
+            // Record the writing encoder's transport so `AdtsBuffer`
+            // payload slicing interprets the appended frames correctly
+            // (bare access units under Raw, header-stripped under ADTS).
+            // A zero-frame call appends no frames, so it must not relabel
+            // the buffer either.
+            buf.transport = self.config.transport();
+        }
         Ok(n)
     }
 
@@ -879,7 +952,9 @@ impl Encoder {
 
     /// Feed interleaved normalized `f32` PCM into an [`AdtsBuffer`] — the
     /// `f32` twin of [`push_into_buffer`](Self::push_into_buffer): same
-    /// bytes, boundaries, and failure semantics, with the buffer invariant
+    /// bytes, boundaries, and failure semantics (including the
+    /// nonempty-buffer [`EncodeError::TransportMismatch`] rejection and the
+    /// empty-input no-op), with the buffer invariant
     /// (`sum(frame_lengths) == bytes.len()`) maintained by the type.
     /// Termination is the usual [`flush_into_buffer`](Self::flush_into_buffer)
     /// (or the owned [`flush`](Self::flush)); there is no `f32`-specific
@@ -931,8 +1006,17 @@ impl Encoder {
         pcm: &[f32],
         out: &mut AdtsBuffer,
     ) -> Result<usize, EncodeError> {
+        // Same gate order as `push_into_buffer`: lifecycle, empty no-op,
+        // then the transport check — all before any samples are consumed.
+        self.ensure_open()?;
+        if pcm.is_empty() {
+            return Ok(0);
+        }
+        self.ensure_buffer_transport(out)?;
         let n = self.push_f32_into(pcm, &mut out.bytes, &mut out.frame_lengths)?;
-        out.transport = self.config.transport();
+        if n > 0 {
+            out.transport = self.config.transport();
+        }
         Ok(n)
     }
 
@@ -987,11 +1071,37 @@ impl Encoder {
     }
 
     /// [`flush_into`](Self::flush_into) for an [`AdtsBuffer`]; see
-    /// [`push_into_buffer`](Self::push_into_buffer).
+    /// [`push_into_buffer`](Self::push_into_buffer). A nonempty buffer of
+    /// the other transport is rejected with
+    /// [`EncodeError::TransportMismatch`] before the feeder is finished, so
+    /// the encoder is neither finished nor poisoned and the flush may be
+    /// retried after [`AdtsBuffer::clear`] or into an empty buffer.
     pub fn flush_into_buffer(&mut self, buf: &mut AdtsBuffer) -> Result<usize, EncodeError> {
+        self.ensure_open()?;
+        self.ensure_buffer_transport(buf)?;
         let n = self.flush_into(&mut buf.bytes, &mut buf.frame_lengths)?;
-        buf.transport = self.config.transport();
+        if n > 0 {
+            buf.transport = self.config.transport();
+        }
         Ok(n)
+    }
+
+    /// `AdtsBuffer` transport gate: a nonempty buffer holds frames of one
+    /// transport (reported by [`AdtsBuffer::transport`] and applied by
+    /// [`AdtsBuffer::raw_payloads`] to every frame), so an encoder emitting
+    /// under the other transport cannot append to it. Checked before any
+    /// samples are fed or the feeder is finished, so rejection leaves the
+    /// buffer and this encoder unchanged and the call retryable. An empty
+    /// buffer (new or cleared) accepts either transport.
+    fn ensure_buffer_transport(&self, buf: &AdtsBuffer) -> Result<(), EncodeError> {
+        let encoder_transport = self.config.transport();
+        if !buf.is_empty() && buf.transport != encoder_transport {
+            return Err(EncodeError::TransportMismatch {
+                buffer_transport: buf.transport,
+                encoder_transport,
+            });
+        }
+        Ok(())
     }
 
     /// Lifecycle gate shared by `push`/`flush` and their `_into` twins:
@@ -3417,5 +3527,467 @@ mod tests {
             buf.clear();
             shadow_buf.clear();
         }
+    }
+
+    // ---- Mixed-transport `AdtsBuffer` append contract ----
+    //
+    // A buffer records one transport for every frame buffered since the
+    // last clear, and `raw_payloads` applies it uniformly. A nonempty
+    // buffer therefore accepts only appends of its own transport; the
+    // opposite transport is rejected before any state changes (see
+    // `TransportMismatch`). These tests pin both mixed directions, the
+    // same-transport controls, clear/reuse in both directions, and that a
+    // rejected encoder is untouched (retry matches a fresh equivalent).
+
+    type BufferSnapshot = (Vec<u8>, Vec<usize>, TransportType, Vec<Vec<u8>>);
+
+    fn buffer_snapshot(buf: &AdtsBuffer) -> BufferSnapshot {
+        (
+            buf.bytes().to_vec(),
+            buf.frame_lengths().to_vec(),
+            buf.transport(),
+            buf.raw_payloads().map(|p| p.to_vec()).collect(),
+        )
+    }
+
+    fn assert_adts_slice(frame: &[u8]) {
+        assert!(
+            frame.len() > ADTS_HEADER_BYTES,
+            "shorter than an ADTS header"
+        );
+        assert_eq!(frame[0], 0xFF, "syncword high byte");
+        assert_eq!(frame[1] & 0xF0, 0xF0, "syncword low nibble");
+        let declared = ((usize::from(frame[3] & 0x03)) << 11)
+            | (usize::from(frame[4]) << 3)
+            | (usize::from(frame[5]) >> 5);
+        assert_eq!(
+            declared,
+            frame.len(),
+            "declared length must match the slice"
+        );
+    }
+
+    /// Every buffered frame must be interpretable under the buffer's single
+    /// recorded transport: ADTS frames carry a valid header (and payloads
+    /// strip it), Raw frames are yielded whole as payloads.
+    fn assert_buffer_frames_valid(buf: &AdtsBuffer) {
+        assert_eq!(
+            buf.frame_lengths().iter().sum::<usize>(),
+            buf.bytes().len(),
+            "frame lengths must tile the buffer"
+        );
+        for (i, frame) in buf.frames().enumerate() {
+            assert_eq!(frame.len(), buf.frame_lengths()[i], "frame {i} length");
+            if buf.transport() == TransportType::Adts {
+                assert_adts_slice(frame);
+                assert_eq!(
+                    buf.raw_payloads().nth(i).unwrap(),
+                    &frame[ADTS_HEADER_BYTES..],
+                    "frame {i}: ADTS payload"
+                );
+            } else {
+                assert_eq!(
+                    buf.raw_payloads().nth(i).unwrap(),
+                    frame,
+                    "frame {i}: Raw payload is the frame"
+                );
+            }
+        }
+    }
+
+    fn assert_transport_mismatch(
+        result: &Result<usize, EncodeError>,
+        buffer_transport: TransportType,
+        encoder_transport: TransportType,
+    ) {
+        assert!(
+            matches!(
+                result,
+                Err(EncodeError::TransportMismatch {
+                    buffer_transport: bt,
+                    encoder_transport: et,
+                }) if *bt == buffer_transport && *et == encoder_transport
+            ),
+            "expected TransportMismatch {{ buffer: {buffer_transport:?}, encoder: {encoder_transport:?} }}, got {result:?}"
+        );
+    }
+
+    fn assert_mixed_append_rejected(
+        first_transport: TransportType,
+        second_transport: TransportType,
+    ) {
+        assert_ne!(first_transport, second_transport);
+        let pcm = pattern_pcm(4096, 1);
+        let (pcm_first, pcm_second) = pcm.split_at(2048);
+
+        // First append: a real, nonempty buffer in the first transport.
+        let mut buf = AdtsBuffer::new();
+        let mut first_enc = Encoder::new(mono48().with_transport(first_transport)).unwrap();
+        assert_eq!(first_enc.push_into_buffer(pcm_first, &mut buf).unwrap(), 2);
+        assert!(!buf.is_empty() && !buf.bytes().is_empty() && buf.frame_count() == 2);
+        assert_eq!(buf.transport(), first_transport);
+        assert_buffer_frames_valid(&buf);
+        let snapshot = buffer_snapshot(&buf);
+
+        // The second encoder would emit into a fresh buffer (and a sub-frame
+        // priming push there emits nothing — neither is the mixed attempt).
+        let mut equiv_enc = Encoder::new(mono48().with_transport(second_transport)).unwrap();
+        let mut equiv_buf = AdtsBuffer::new();
+        let would_n = equiv_enc
+            .push_into_buffer(pcm_second, &mut equiv_buf)
+            .unwrap();
+        assert!(would_n >= 1, "second segment must emit into a fresh buffer");
+        assert_eq!(equiv_buf.transport(), second_transport);
+        let mut priming_probe = Encoder::new(mono48().with_transport(second_transport)).unwrap();
+        let mut priming_fresh = AdtsBuffer::new();
+        assert_eq!(
+            priming_probe
+                .push_into_buffer(&pcm_second[..500], &mut priming_fresh)
+                .unwrap(),
+            0,
+            "priming segment emits no frame into a fresh buffer"
+        );
+        let equiv_push_snapshot = buffer_snapshot(&equiv_buf);
+
+        // The mixed attempts: priming (zero frames), empty, and emitting.
+        let mut second_enc = Encoder::new(mono48().with_transport(second_transport)).unwrap();
+        let priming = second_enc.push_into_buffer(&pcm_second[..500], &mut buf);
+        assert_transport_mismatch(&priming, first_transport, second_transport);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "rejected priming append must change nothing"
+        );
+        assert!(
+            !second_enc.is_finished(),
+            "rejection must not poison or finish"
+        );
+
+        assert_eq!(second_enc.push_into_buffer(&[], &mut buf).unwrap(), 0);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "empty append must be a no-op (no transport relabel)"
+        );
+
+        let attempt = second_enc.push_into_buffer(pcm_second, &mut buf);
+        assert_transport_mismatch(&attempt, first_transport, second_transport);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "rejected mixed append must change no bytes, lengths, transport, or payloads"
+        );
+        assert!(
+            !second_enc.is_finished(),
+            "rejection must not poison or finish"
+        );
+
+        // The buffer still accepts a valid same-transport append afterward.
+        let mut same_enc = Encoder::new(mono48().with_transport(first_transport)).unwrap();
+        let same_n = same_enc.push_into_buffer(pcm_second, &mut buf).unwrap();
+        assert!(same_n >= 1);
+        assert_eq!(buf.transport(), first_transport);
+        assert_eq!(
+            &buf.bytes()[..snapshot.0.len()],
+            &snapshot.0[..],
+            "prefix bytes"
+        );
+        assert_eq!(
+            &buf.frame_lengths()[..snapshot.1.len()],
+            &snapshot.1[..],
+            "prefix lengths"
+        );
+        let mut same_fresh = Encoder::new(mono48().with_transport(first_transport)).unwrap();
+        let mut same_fresh_buf = AdtsBuffer::new();
+        assert_eq!(
+            same_fresh
+                .push_into_buffer(pcm_second, &mut same_fresh_buf)
+                .unwrap(),
+            same_n
+        );
+        assert_eq!(
+            &buf.bytes()[snapshot.0.len()..],
+            same_fresh_buf.bytes(),
+            "appended segment bytes match a fresh encode"
+        );
+        assert_eq!(
+            &buf.frame_lengths()[snapshot.1.len()..],
+            same_fresh_buf.frame_lengths(),
+            "appended segment lengths match a fresh encode"
+        );
+        let mut want_payloads = snapshot.3.clone();
+        want_payloads.extend(same_fresh_buf.raw_payloads().map(|p| p.to_vec()));
+        assert_eq!(
+            buf.raw_payloads().map(|p| p.to_vec()).collect::<Vec<_>>(),
+            want_payloads,
+            "payloads of the whole buffer"
+        );
+        assert_buffer_frames_valid(&buf);
+
+        // The rejected encoder is untouched: retrying the same samples into
+        // a compatible empty buffer, then flushing, matches an equivalent
+        // encoder that never encountered the rejection (push and flush).
+        let mut retry_buf = AdtsBuffer::new();
+        assert_eq!(
+            second_enc
+                .push_into_buffer(pcm_second, &mut retry_buf)
+                .unwrap(),
+            would_n
+        );
+        assert_eq!(
+            buffer_snapshot(&retry_buf),
+            equiv_push_snapshot,
+            "retry push must match the equivalent encoder"
+        );
+        equiv_enc.flush_into_buffer(&mut equiv_buf).unwrap();
+        second_enc.flush_into_buffer(&mut retry_buf).unwrap();
+        assert!(second_enc.is_finished() && equiv_enc.is_finished());
+        assert_eq!(
+            buffer_snapshot(&retry_buf),
+            buffer_snapshot(&equiv_buf),
+            "retry through flush must match the equivalent encoder"
+        );
+        assert_buffer_frames_valid(&retry_buf);
+    }
+
+    #[test]
+    fn adts_then_raw_mixed_append_rejected_and_retryable() {
+        assert_mixed_append_rejected(TransportType::Adts, TransportType::Raw);
+    }
+
+    #[test]
+    fn raw_then_adts_mixed_append_rejected_and_retryable() {
+        assert_mixed_append_rejected(TransportType::Raw, TransportType::Adts);
+    }
+
+    // Same-transport controls: a second, separate encoder of the buffer's
+    // transport appends successfully in both transports, as the exact
+    // concatenation of the two fresh-buffer segment encodes.
+    #[test]
+    fn same_transport_second_encoder_appends_accepted() {
+        for tp in [TransportType::Adts, TransportType::Raw] {
+            let ctx = format!("{tp:?}");
+            let pcm = pattern_pcm(4096, 1);
+            let (pcm_first, pcm_second) = pcm.split_at(2048);
+
+            let mut buf = AdtsBuffer::new();
+            let mut first_enc = Encoder::new(mono48().with_transport(tp)).unwrap();
+            assert_eq!(
+                first_enc.push_into_buffer(pcm_first, &mut buf).unwrap(),
+                2,
+                "{ctx}"
+            );
+            let first_snapshot = buffer_snapshot(&buf);
+
+            let mut second_enc = Encoder::new(mono48().with_transport(tp)).unwrap();
+            let second_n = second_enc.push_into_buffer(pcm_second, &mut buf).unwrap();
+            assert!(second_n >= 1, "{ctx}: second append emits");
+            assert_eq!(buf.transport(), tp, "{ctx}: transport");
+            assert_eq!(
+                buf.frame_count(),
+                first_snapshot.1.len() + second_n,
+                "{ctx}"
+            );
+            assert_buffer_frames_valid(&buf);
+
+            // Suffix and payloads match a fresh encode of the second segment.
+            let mut fresh = Encoder::new(mono48().with_transport(tp)).unwrap();
+            let mut fresh_buf = AdtsBuffer::new();
+            assert_eq!(
+                fresh.push_into_buffer(pcm_second, &mut fresh_buf).unwrap(),
+                second_n,
+                "{ctx}"
+            );
+            assert_eq!(
+                &buf.bytes()[..first_snapshot.0.len()],
+                &first_snapshot.0[..],
+                "{ctx}: prefix"
+            );
+            assert_eq!(
+                &buf.bytes()[first_snapshot.0.len()..],
+                fresh_buf.bytes(),
+                "{ctx}: suffix bytes"
+            );
+            assert_eq!(
+                &buf.frame_lengths()[first_snapshot.1.len()..],
+                fresh_buf.frame_lengths(),
+                "{ctx}: suffix lengths"
+            );
+            let mut want_payloads = first_snapshot.3.clone();
+            want_payloads.extend(fresh_buf.raw_payloads().map(|p| p.to_vec()));
+            assert_eq!(
+                buf.raw_payloads().map(|p| p.to_vec()).collect::<Vec<_>>(),
+                want_payloads,
+                "{ctx}: payloads"
+            );
+        }
+    }
+
+    // Clear/reuse: after `clear`, the opposite transport is accepted and
+    // the result (bytes, boundaries, payloads) is exactly a fresh-buffer
+    // encode of the new segment; no old bytes or boundaries remain.
+    #[test]
+    fn clear_and_reuse_opposite_transport_matches_fresh_encode() {
+        for (first_transport, second_transport) in [
+            (TransportType::Adts, TransportType::Raw),
+            (TransportType::Raw, TransportType::Adts),
+        ] {
+            let ctx = format!("{first_transport:?} -> {second_transport:?}");
+            let pcm = pattern_pcm(4096, 1);
+            let (pcm_first, pcm_second) = pcm.split_at(2048);
+
+            let mut buf = AdtsBuffer::with_capacity(4096, 16);
+            let mut first_enc = Encoder::new(mono48().with_transport(first_transport)).unwrap();
+            assert_eq!(
+                first_enc.push_into_buffer(pcm_first, &mut buf).unwrap(),
+                2,
+                "{ctx}"
+            );
+            assert_eq!(buf.transport(), first_transport, "{ctx}");
+            let old_snapshot = buffer_snapshot(&buf);
+            let (bytes_cap, frames_cap) = (buf.byte_capacity(), buf.frame_capacity());
+            assert!(bytes_cap >= 4096 && frames_cap >= 16, "{ctx}: pre-sized");
+
+            buf.clear();
+            assert!(buf.is_empty() && buf.frame_count() == 0, "{ctx}: cleared");
+            assert!(
+                buf.bytes().is_empty() && buf.frame_lengths().is_empty(),
+                "{ctx}: cleared"
+            );
+            assert_eq!(
+                buf.byte_capacity(),
+                bytes_cap,
+                "{ctx}: clear retains byte capacity"
+            );
+            assert_eq!(
+                buf.frame_capacity(),
+                frames_cap,
+                "{ctx}: clear retains frame capacity"
+            );
+            assert_eq!(
+                buf.transport(),
+                first_transport,
+                "{ctx}: clear retains the recorded transport until frames are appended"
+            );
+
+            let mut second_enc = Encoder::new(mono48().with_transport(second_transport)).unwrap();
+            let pushed = second_enc.push_into_buffer(pcm_second, &mut buf).unwrap();
+            assert!(
+                pushed >= 1,
+                "{ctx}: opposite transport accepted after clear"
+            );
+            assert!(
+                second_enc.flush_into_buffer(&mut buf).unwrap() > 0,
+                "{ctx}: flush"
+            );
+            assert_eq!(
+                buf.transport(),
+                second_transport,
+                "{ctx}: transport after reuse"
+            );
+            assert_buffer_frames_valid(&buf);
+
+            // Exactly the fresh-buffer encode of the second segment.
+            let mut equiv_enc = Encoder::new(mono48().with_transport(second_transport)).unwrap();
+            let mut equiv_buf = AdtsBuffer::new();
+            assert_eq!(
+                equiv_enc
+                    .push_into_buffer(pcm_second, &mut equiv_buf)
+                    .unwrap(),
+                pushed,
+                "{ctx}: fresh push count"
+            );
+            equiv_enc.flush_into_buffer(&mut equiv_buf).unwrap();
+            assert_eq!(
+                buffer_snapshot(&buf),
+                buffer_snapshot(&equiv_buf),
+                "{ctx}: cleared reuse must reproduce the fresh-buffer stream"
+            );
+            assert_ne!(
+                buf.frame_lengths(),
+                old_snapshot.1.as_slice(),
+                "{ctx}: old frame boundaries are gone"
+            );
+        }
+    }
+
+    // The flush and `f32` buffer forms apply the same gate, before the
+    // feeder is finished or any samples are consumed.
+    #[test]
+    fn mixed_flush_and_f32_buffer_appends_rejected_without_consuming_encoder() {
+        let pcm = pattern_pcm(4096, 1);
+        let (pcm_first, pcm_second) = pcm.split_at(2048);
+
+        // Nonempty ADTS buffer.
+        let mut buf = AdtsBuffer::new();
+        let mut adts_enc = Encoder::new(mono48()).unwrap();
+        assert_eq!(adts_enc.push_into_buffer(pcm_first, &mut buf).unwrap(), 2);
+        let snapshot = buffer_snapshot(&buf);
+
+        // Raw flush into the ADTS buffer: rejected, encoder not finished.
+        let mut raw_enc = Encoder::new(mono48().with_transport(TransportType::Raw)).unwrap();
+        let flush_attempt = raw_enc.flush_into_buffer(&mut buf);
+        assert_transport_mismatch(&flush_attempt, TransportType::Adts, TransportType::Raw);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "rejected flush changes nothing"
+        );
+        assert!(
+            !raw_enc.is_finished(),
+            "rejected flush must not finish the encoder"
+        );
+
+        // Retry through flush into an empty buffer matches an equivalent
+        // flush-only encoder.
+        let mut equiv_enc = Encoder::new(mono48().with_transport(TransportType::Raw)).unwrap();
+        let mut equiv_buf = AdtsBuffer::new();
+        let equiv_n = equiv_enc.flush_into_buffer(&mut equiv_buf).unwrap();
+        assert!(equiv_n > 0);
+        let mut retry_buf = AdtsBuffer::new();
+        assert_eq!(raw_enc.flush_into_buffer(&mut retry_buf).unwrap(), equiv_n);
+        assert!(raw_enc.is_finished() && equiv_enc.is_finished());
+        assert_eq!(buffer_snapshot(&retry_buf), buffer_snapshot(&equiv_buf));
+
+        // Raw `f32` append into the same (still ADTS) buffer: rejected.
+        let second_f32 = to_f32_pcm(pcm_second);
+        let mut raw_f32_enc = Encoder::new(mono48().with_transport(TransportType::Raw)).unwrap();
+        let f32_attempt = raw_f32_enc.push_f32_into_buffer(&second_f32, &mut buf);
+        assert_transport_mismatch(&f32_attempt, TransportType::Adts, TransportType::Raw);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "rejected f32 append changes nothing"
+        );
+        assert!(!raw_f32_enc.is_finished());
+        assert_eq!(raw_f32_enc.push_f32_into_buffer(&[], &mut buf).unwrap(), 0);
+        assert_eq!(
+            buffer_snapshot(&buf),
+            snapshot,
+            "empty f32 append is a no-op"
+        );
+
+        // Retry the `f32` samples into an empty buffer through flush.
+        let mut equiv_f32_enc = Encoder::new(mono48().with_transport(TransportType::Raw)).unwrap();
+        let mut equiv_f32_buf = AdtsBuffer::new();
+        let equiv_f32_n = equiv_f32_enc
+            .push_f32_into_buffer(&second_f32, &mut equiv_f32_buf)
+            .unwrap();
+        assert!(equiv_f32_n >= 1);
+        let mut retry_f32_buf = AdtsBuffer::new();
+        assert_eq!(
+            raw_f32_enc
+                .push_f32_into_buffer(&second_f32, &mut retry_f32_buf)
+                .unwrap(),
+            equiv_f32_n
+        );
+        equiv_f32_enc.flush_into_buffer(&mut equiv_f32_buf).unwrap();
+        raw_f32_enc.flush_into_buffer(&mut retry_f32_buf).unwrap();
+        assert_eq!(
+            buffer_snapshot(&retry_f32_buf),
+            buffer_snapshot(&equiv_f32_buf),
+            "f32 retry must match the equivalent encoder"
+        );
+        assert_buffer_frames_valid(&retry_f32_buf);
     }
 }
