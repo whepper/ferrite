@@ -447,6 +447,27 @@ retention); values below are from `tests.log` and the driver stdout.
 
 **Lane B remains not verified end to end after §3.7** (driver exit 1 on the two failures above). No PR is reopened; no bounds, tolerances, pins, production code, workflows, defaults, or gates change; no acceptance is claimed.
 
+### 3.8 S2 parity probe (2026-12-13, `diag/s2-parity-probe`, x86-64 Linux — diagnostic, not for merge)
+
+Scratch probe authorized to test whether the recorded S2 `band-0`
+failure is the OD-38 defaults showing up in the comparison. Branch
+`diag/s2-parity-probe @ 36334c78a3cb8f4ea57306f5194c505f41b20465`
+(from `5902cfe`) adds an S2-only helper `run_fpe_to_frame_s2_parity`
+(tonality 0 / ATH off, S1-parity equivalent, S2 test only) with no
+bounds, pins, production-code, or workflow change. Hosted
+`reference-validation` run `49170465724` on that branch
+(`ubuntu-26.04`, reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
+
+| Item | Result (this probe) |
+|---|---|
+| `run-reference-validation.sh --validate` | **exit 1 — Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** (same counts as §3.7) |
+| ↳ S1, reported separately | **`tierb_fpe_s1_frontend_agreement_sine_f5` PASS** (unchanged) |
+| ↳ S2 next assertion, verbatim | `ch0 S1 threshold Ld (PTHLD) band 9: \|20.000 - 81.000\| = 61.000 > tol_C_FPE 41.889` at `m9_tierb_fpe.rs:499` (line shifted by the probe helper). Previous `main` assertion was `band 0: \|10871.004 - 0.250\| = 10870.754 > tol_C_FPE 33.501` — parity clears band 0 and moves the first failure to band 9, still `PTHLD` under `tol_C_FPE` |
+| ↳ Other failure / skips | `phase1i_multitone_f5_tier_b` unchanged (band-31 region); 2 IS-probe skips unchanged |
+| `THREXP` band-12 claim | **Still not observed** in §3.6, §3.7, `49147647169`, `49168886638`, or this probe. Do not carry forward |
+
+**Lane B remains not verified end to end after §3.8.** This probe decides nothing about band 9 (genuine divergence vs envelope vs oracle-platform needs separate triage) and authorizes nothing. A narrow S2-parity PR, if authorized, is a separate test-only change requiring its own focused Linux verification before merge.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
