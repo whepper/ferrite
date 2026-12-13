@@ -414,11 +414,38 @@ reference-build `aac-dec` `a2d6d342cf18f43542dc43dd12ee166cbe956bcb67a4a424e2cc8
    the S1 test comparison without changing the acceptance bounds.
    Focused post-fix Linux S1 verification has not been run. S2 remains
    unresolved under the existing THREXP bound.
+   *(Updated 2026-12-13 by §3.7: focused Linux S1 has now been run on
+   merged `main` via the hosted workflow and passes; S2 remains
+   unresolved at the recorded `PTHLD` band-0 assertion with identical
+   values — no `THREXP` band-12 failure was observed in §3.6, §3.7, or
+   the hosted logs, and the "band 12" locator has no tracked source.)*
 2. `IS_PROBE_WAV` retained probe is not provisionable from this
    repository (§1.4 gap 5). Provisioning it would address the two
    retained-probe skips. In the recorded pre-#147 run, those skips
-   were separate from the two m9_tierb_fpe failures.
+   were separate from the two m9_tierb_fpe failures. §3.7 confirms the
+   same separation on hosted Linux (2 skips vs 2 failures).
 3. ffmpeg/cmake/`c++`/`python3` versions are unpinned (§3.1 gaps).
+
+### 3.7 Post-#147 hosted verification (2026-12-13, `ce300de`, x86-64 Linux)
+
+Hosted `reference-validation` (`workflow_dispatch`, existing workflow,
+no workflow change), run `49168886638` on `main @
+ce300de42fb480c3bd9bd1c7a90d03b226e1847d` (merged #146/#147).
+Runner image `ubuntu-26.04` (`ubuntu26/20261129.15`); reference checkout
+`f14ad40a574a4132df947d15e9fb14bee91cc8a5` (`check-reference.sh` exit 0);
+15 fixtures generated in scratch; driver `--out-dir` under runner temp.
+Logs retained as the run artifact (`reference-validation-logs`, 3-day
+retention); values below are from `tests.log` and the driver stdout.
+
+| Item | Result (this run) |
+|---|---|
+| `run-reference-validation.sh --validate` | **exit 1 — Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** |
+| ↳ Linux S1, reported separately | **`tierb_fpe_s1_frontend_agreement_sine_f5` PASS** (`1 passed; 0 failed`) — the #147 exponent-alignment fix holds on native x86-64 Linux at merged `main`. Passing tests print no `rel`; the `4.217e-5 vs 1e-4` figure remains the macOS focused-run value from #147 |
+| ↳ Failed | `phase1i_multitone_f5_tier_b` (MS mask mismatch, same band-31 region as run `49147647169`); `tierb_fpe_s2_threshold_adjustment_sine_f5` at `m9_tierb_fpe.rs:462`: `ch0 S1 threshold Ld (PTHLD) band 0: \|10871.004 - 0.250\| = 10870.754 > tol_C_FPE 33.501` (identical values to §3.6 and to pre-fix Linux run `49147647169`; line number shifted from `:425` by the S1 fix) |
+| ↳ Skipped (driver-classified) | `intensity_probe_c_oracle_parity` (`missing_env=IS_PROBE_WAV,IS_C_ORACLE`), `intensity_probe_wav_parity` (`missing_env=IS_PROBE_WAV`) — retained probes still unprovisioned (§1.4 gap 5) |
+| `THREXP` band-12 claim | **Not observed.** No `THREXP` band-12 failure appears in §3.6, in this run, or in `49147647169`. The only `band 12` hit at `ce300de` is an unrelated decision-space example; S3 `band 12` log hits are 1-LSB `fMult` divergences, not S2 `THREXP`. Do not carry "band 12" forward without a new tracked source |
+
+**Lane B remains not verified end to end after §3.7** (driver exit 1 on the two failures above). No PR is reopened; no bounds, tolerances, pins, production code, workflows, defaults, or gates change; no acceptance is claimed.
 
 ## 4. Release evidence checklist (reusable)
 
