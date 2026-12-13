@@ -505,6 +505,26 @@ reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
 
 **Lane B remains not verified end to end after §3.10.** No acceptance, gate, or default change. `THREXP band 9` needs its own domain rule (`thr>>2` + `CalcInvLdData` amplification) as a separate step.
 
+### 3.11 THREXP thr>>2-domain baseline (2026-12-13, `950fe71`, x86-64 Linux)
+
+PR #154 merged as `950fe71` (`PTHLD`/`MINSNR1`/`THRV`/spreads keep #152
+alignment; `THREXP` uses `thr>>2`-domain alignment: `D = -delta·67108864`
+Ld, `D_threxp = InvLd((thr_C+D)>>2) − InvLd(thr_C>>2)` via production
+`calc_inv_ld_data`, FPE `threxp − D_threxp`; floor bands skip adjustment).
+Hosted `reference-validation` run `49176273503` on
+`main @ 950fe71324535df8e2f0e34d44cfd480afaca78f` (`ubuntu-26.04`,
+reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
+
+| Item | Result (this run) |
+|---|---|
+| `run-reference-validation.sh --validate` | **exit 1 — Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** |
+| ↳ Linux S1, reported separately | **`tierb_fpe_s1_frontend_agreement_sine_f5` PASS** |
+| ↳ S2, verbatim | `ch0 S2 thrExp (THREXP) band 12: \|2888191689.653 - 2922528797.012\| = 34337107.359 > tol_C_FPE 5845091.097` at `m9_tierb_fpe.rs:579` — `PTHLD` green, `THREXP band 9` green with `thr>>2` alignment (`d≈7.6M < tol 7.97M`); first red is now `THREXP band 12`, honestly measured |
+| ↳ Other failure / skips | `phase1i_multitone_f5_tier_b` unchanged (band-31 region); 2 IS-probe skips unchanged |
+| `THREXP` band-12 claim | **Now observed on `main`.** The pre-§3.11 “band-12” locator with no tracked source is superseded by this run; do not cite the old unsourced claim |
+
+**Lane B remains not verified end to end after §3.11.** No acceptance, gate, or default change. `THREXP band 12` needs its own triage (law residual vs envelope vs oracle-platform) as a separate step.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
