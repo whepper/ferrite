@@ -409,18 +409,15 @@ reference-build `aac-dec` `a2d6d342cf18f43542dc43dd12ee166cbe956bcb67a4a424e2cc8
 
 **Lane B is therefore not verified end to end.** Unresolved blockers:
 
-1. Two `m9_tierb_fpe` failures persist under the documented setup
-   (identical at #143 and at base). Cause is **not established here**:
-   genuine FPE-vs-C S1/S2 divergence at these SHAs, or a platform
-   floating-point difference in the locally built C oracle. The Q31
-   control (`tierb_q31_s2_control_sine_f5`) and all `stream_driver`
-   Phase-1 tests pass. Resolution needs an x86_64 Linux run via the
-   hosted workflow/diagnostic — do not reclassify as environmental,
-   and do not change tolerances/pins to obtain green.
+1. The documented pre-#147 runs reproduced both `m9_tierb_fpe` failures
+   at #143 and at the recorded base. PR #147 (merge `60973d8`) corrected
+   the S1 test comparison without changing the acceptance bounds.
+   Focused post-fix Linux S1 verification has not been run. S2 remains
+   unresolved under the existing THREXP bound.
 2. `IS_PROBE_WAV` retained probe is not provisionable from this
-   repository (§1.4 gap 5). Provisioning it would clear only the two
-   skips; with the two failures above present the driver would still
-   exit 1, not 0.
+   repository (§1.4 gap 5). Provisioning it would address the two
+   retained-probe skips. In the recorded pre-#147 run, those skips
+   were separate from the two m9_tierb_fpe failures.
 3. ffmpeg/cmake/`c++`/`python3` versions are unpinned (§3.1 gaps).
 
 ## 4. Release evidence checklist (reusable)
