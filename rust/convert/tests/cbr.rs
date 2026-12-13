@@ -269,6 +269,64 @@ fn cli_bitrate_forms_convert_and_report_cbr() {
     }
 }
 
+/// Walk an ADTS stream, asserting sync and exact termination; returns the
+/// frame count.
+fn adts_walk(bytes: &[u8]) -> usize {
+    let (mut i, mut n) = (0usize, 0usize);
+    while i + 7 <= bytes.len() {
+        assert_eq!(bytes[i], 0xFF, "ADTS sync at {i}");
+        assert_eq!(bytes[i + 1] & 0xF0, 0xF0, "ADTS sync at {i}");
+        let flen = (((bytes[i + 3] & 0x03) as usize) << 11)
+            | ((bytes[i + 4] as usize) << 3)
+            | ((bytes[i + 5] as usize) >> 5);
+        assert!(flen >= 7, "ADTS frame length {flen} at {i}");
+        i += flen;
+        n += 1;
+    }
+    assert_eq!(i, bytes.len(), "ADTS walk must end exactly at EOF");
+    n
+}
+
+#[test]
+fn cbr_low_stereo_tiers_encode_dense_fixture() {
+    // Regression (cbr32-wipeout diagnosis, 2026-12-13): on 456ce95 the
+    // committed m7-music fixture failed mid-stream at CBR-32 (frame 25)
+    // and CBR-40 (frame 377) with a static-scaffolding mismatch after
+    // quantizer crash-recovery wipeout. Stereo 32/40 kbit/s is a
+    // supported configuration, so encoding must succeed, publish output,
+    // walk as clean ADTS, and deliver within 5% of target.
+    let directory = TempDir::new("cbr32-wipeout");
+    let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../src/aac_enc/testdata/m7-music-stereo-48k.wav");
+    for target in [32_000u32, 40_000] {
+        let output = directory.join(&format!("m7-{target}.aac"));
+        let (summary, _, _) = convert_file_with_options(
+            &input,
+            &output,
+            &ConvertOptions {
+                format: OutputFormat::Adts,
+                target_bitrate_bps: Some(target),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(output.is_file(), "{target}: output must be published");
+        let bytes = fs::read(&output).unwrap();
+        assert!(!bytes.is_empty(), "{target}: output must be nonempty");
+        let frames = adts_walk(&bytes);
+        assert_eq!(frames as u64, summary.encoded_frames, "{target}: frames");
+        assert_within_5pct(
+            delivered(
+                summary.output_bytes,
+                summary.encoded_frames,
+                summary.properties.sample_rate,
+            ),
+            target,
+            "m7-music low-tier CBR",
+        );
+    }
+}
+
 #[test]
 fn cli_default_without_bitrate_still_reports_vbr() {
     // The VBR summary shape is unchanged when --bitrate is absent.
