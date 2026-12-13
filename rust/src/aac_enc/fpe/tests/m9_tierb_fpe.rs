@@ -385,6 +385,61 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
     let s1 = snap.s1_cap.as_ref().expect("s1 capture");
     let o = s2_oracle_frame(&dump, 5);
 
+    // Exponent alignment (S1-style, #147): the FPE arm derives `mdct_scale`
+    // from the element peak (P2.2), so its stored spectrum/energies — and
+    // the thresholds/spreads derived from them — can sit one or more
+    // exponent steps from the C oracle's `mdctScale` domain. The offset is
+    // exact (a power of two): linear energies, thresholds and spreads scale
+    // as `2^(2*delta)`, Ld energies likewise (`ld_to_e(ld) * 2^(2*delta)`).
+    // Derive `delta` from the two scale fields; never fit it to the fixture.
+    // Bounds and the compared C side are unchanged.
+    let energy_factor = {
+        let cfg_fe = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
+            .expect("config")
+            .with_vbr_mode(VbrMode::Vbr5)
+            .with_psy_engine(PsyEngineKind::Fpe)
+            .with_tonality_strength(0.0)
+            .with_ath(false);
+        let mut enc_fe = StreamEncoder::with_config(cfg_fe);
+        let pcm_fe = testdata::fixture_samples("sine-stereo");
+        let mut fe_opt = None;
+        for f in 0..=5u32 {
+            let fresh: Vec<[i16; 1024]> = pcm_fe
+                .iter()
+                .map(|ch| {
+                    let mut b = [0i16; 1024];
+                    for (i, v) in b.iter_mut().enumerate() {
+                        let t = f as usize * 1024 + i;
+                        *v = if t < ch.len() { ch[t] } else { 0 };
+                    }
+                    b
+                })
+                .collect();
+            fe_opt = Some(enc_fe.frontend(f, &fresh).expect("frontend ok"));
+        }
+        let fe = fe_opt.expect("frontend output");
+        let fpe_mdct_scale = fe.live[0].mdct_scale();
+        let c_mdct_scale = {
+            let mut in_frame = false;
+            let mut found = None;
+            for ln in dump.lines() {
+                let t = ln.trim();
+                if t.starts_with("FRAME 5 CH 0") {
+                    in_frame = true;
+                } else if in_frame && t.starts_with("PSY mdctScale=") {
+                    found = t
+                        .split_whitespace()
+                        .find_map(|w| w.strip_prefix("mdctScale=").and_then(|v| v.parse::<i32>().ok()));
+                    break;
+                }
+            }
+            found.expect("C mdctScale in FRAME 5 CH 0 PSY block")
+        };
+        let delta = fpe_mdct_scale - c_mdct_scale;
+        let spec_factor = 2f64.powi(delta);
+        spec_factor * spec_factor
+    };
+
     assert_eq!(o.final_shift.len(), 2, "two PSY channels");
     assert_eq!(o.max_scale.len(), 2, "two MAXSCALE vectors");
 
@@ -449,7 +504,17 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
 
         let mut cmp_ld = |rust: &[i32], cref: &[i32], idx: usize, label: &'static str| {
             for b in 0..cnt {
-                let er = ld_to_e(rust[b]);
+                // Exponent-aligned (see above) for PTHLD/MINSNR/THRV only:
+                // FPE linear energy × energy_factor. THREXP (idx==1) is
+                // excluded — floor bands prove the same scaling is wrong
+                // there (identical threxp_ld becomes a 4× linear gap), and
+                // band-9 THREXP needs its own domain rule (thr>>2 +
+                // CalcInvLdData amplification). Bounds unchanged.
+                let er = if idx == 1 {
+                    ld_to_e(rust[b])
+                } else {
+                    ld_to_e(rust[b]) * energy_factor
+                };
                 let ec = ld_to_e(cref[b]);
                 let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], ec, &mut unsupported) else {
                     continue;
@@ -508,6 +573,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         cmp_ld(&r22.s2.threshold_ld[c], &o.thrv[c], 3, "S2 threshold Ld (THRV)");
 
         // Linear stored vectors: spread energy in and out of S2.
+        // Exponent-aligned like the Ld vectors above.
         for (rust, cref, idx, label) in [
             (&r22.s2.ch[c].spread0, &o.spread0[c], 4usize, "S2 spread0"),
             (&r22.s2.spread[c], &o.spread1[c], 4, "S2 spread1"),
@@ -517,7 +583,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], rc, &mut unsupported) else {
                     continue;
                 };
-                let d = (rust[b] as f64 - rc).abs();
+                let d = (rust[b] as f64 * energy_factor - rc).abs();
                 let util = d / tol;
                 if util > worst_util {
                     worst_util = util;
@@ -529,7 +595,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 assert!(
                     util <= 1.0,
                     "ch{c} {label} band {b}: |{} - {rc}| = {d:.3} > tol_C_FPE {tol:.3}",
-                    rust[b]
+                    rust[b] as f64 * energy_factor
                 );
             }
         }
