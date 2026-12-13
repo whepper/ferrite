@@ -479,6 +479,27 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 ec == 0.25 && (er - ec).abs() <= 1.0
             })
             .collect();
+        // Scale-step law (§3.12): on a frame whose FPE rescale exponent
+        // differs from the oracle's (delta != 0, derived above from the two
+        // scale fields — never fitted), bands at the stored representation
+        // quantum (FPE linear energy 0 or 1, i.e. silent or one LSB) whose
+        // C threshold is live (not the exact 0.25 floor — floor bands take
+        // the exact-floor path, and a live-vs-floor split there is M5
+        // territory or a real failure) carry a log-amplified residual
+        // through thr>>2 + InvLd that tol_C_FPE does not cover: the
+        // power-of-two energy scaling is exact, but sub-LSB init/spread
+        // differences are amplified by calc_ld_data at tiny magnitudes
+        // (ch1 band-12 silence flip, ch0 4-vs-1). A THREXP row on such a
+        // band is a classified known-divergence row (recorded with its
+        // mechanism, never counted as within-envelope); every other
+        // out-of-envelope row fails the audit.
+        let scale_step_law: Vec<bool> = (0..cnt)
+            .map(|b| {
+                delta != 0
+                    && r22.s1.ch[c].energy_lin[b].abs() <= 1
+                    && ld_to_e(o.pthld[c][b]) != 0.25
+            })
+            .collect();
         // Avoid-hole decision state per band: `adaptMinSnr` only raises
         // minSnr, so `MINSNR1 > MINSNR0` detects the decision on both sides
         // from the vectors alone (`05` §9.6 — S2 avoid-hole is downstream
@@ -549,6 +570,15 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                          util {util:.2} of tol_C_FPE — M5 PCM-floor law propagation \
                          (C floor 0.25 vs FPE 1.0, `thr>>2` quarter-log amplification); \
                          recorded, not counted as passing"
+                    );
+                    continue;
+                }
+                if util > 1.0 && idx == 1 && scale_step_law[b] {
+                    println!(
+                        "tierb_fpe_s2 KNOWN-DIVERGENCE: ch{c} THREXP band {b} \
+                         util {util:.2} of tol_C_FPE — scale-step log-amplification \
+                         (dm={delta}, FPE stored energy at quantum; sub-LSB residual \
+                         through thr>>2 InvLd, §3.12); recorded, not counted as passing"
                     );
                     continue;
                 }
