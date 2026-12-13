@@ -3786,6 +3786,19 @@ impl StreamEncoder {
         // `Vec` twice. On mono the second slot duplicates channel 0
         // (never read: only `..channels` is passed).
         let ch_second = if self.channels == 2 { 1 } else { 0 };
+        // Full wipeout (crash recovery surviving at maxSfbPerGroup 0): the
+        // S6 static recount clears TNS/MS exactly then (`rate.rs`
+        // crash_recovery recount closure, mirroring C `crashRecovery`
+        // `:1470-1473`), so the writer must use the same cleared inputs or
+        // the static agreement below fails on live TNS payload. Predicate
+        // is the final-pass crash outcome tied to the emitted geometry:
+        // `snap.crash` (max over passes) alone would miss a decreasing
+        // crash sequence ending in wipeout, and `final_max_sfb` alone
+        // would not distinguish crash wipeout from a zero-geometry frame.
+        let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
+            && qc_out.passes.last().is_some_and(|p| p.crash == 0);
+        let tns_cleared = [TnsChannel::default(), TnsChannel::default()];
+        let write_digest = if wipeout { 0 } else { digest };
         let make_channel_input = |ch: usize| ChannelFrameInput {
             block_type: seqs[ch] as i32,
             window_shape: self.scratch.shapes[ch],
@@ -3799,7 +3812,7 @@ impl StreamEncoder {
             sfb_offsets: &live[ch].offsets,
             noise_nrg: noise,
             is_scale: &self.scratch.scales[ch],
-            tns: &live[ch].tns,
+            tns: if wipeout { &tns_cleared[ch] } else { &live[ch].tns },
             mdct_scale: live[ch].mdct_scale,
         };
         let channels_arr = [make_channel_input(0), make_channel_input(ch_second)];
@@ -3808,7 +3821,7 @@ impl StreamEncoder {
                 el_type,
                 instance_tag: 0,
                 common_window: true,
-                ms_digest: digest,
+                ms_digest: write_digest,
                 ms_mask: ms_mask_ref,
                 channels: &channels_arr[..self.channels],
             };
@@ -3838,7 +3851,7 @@ impl StreamEncoder {
             el_type,
             instance_tag: 0,
             common_window: true,
-            ms_digest: digest,
+            ms_digest: write_digest,
             ms_mask: ms_mask_ref,
             channels: &channels_arr[..self.channels],
         };
