@@ -45,6 +45,41 @@ fn run_fpe_to_frame(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_drive
     snaps
 }
 
+// Parity-arm comparison: `EncoderConfig::new` defaults enable the
+// perceptual models (OD-38), which legitimately diverge from the C
+// oracle (no tonality/ATH upstream). This Tier-B envelope is the
+// parity arm's, so pin both models off explicitly. S2-only helper;
+// other stages keep using `run_fpe_to_frame`.
+fn run_fpe_to_frame_s2_parity(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_driver::FrameSnapshot> {
+    let pcm = testdata::fixture_samples(short);
+    let channels = pcm.len();
+    let samples = pcm[0].len();
+    let cfg = EncoderConfig::new(48000, channels as u32, FRAME_LENGTH, TransportType::Adts)
+        .expect("cfg")
+        .with_vbr_mode(VbrMode::Vbr5)
+        .with_psy_engine(PsyEngineKind::Fpe)
+        .with_tonality_strength(0.0)
+        .with_ath(false);
+    assert_eq!(cfg.tonality_strength(), 0.0, "S2 parity arm: tonality off");
+    assert!(!cfg.ath_enabled(), "S2 parity arm: ATH off");
+    let mut feeder = PcmFeeder::new(cfg);
+    let mut interleaved = Vec::with_capacity(samples * channels);
+    for i in 0..samples {
+        for c in 0..channels {
+            interleaved.push(pcm[c][i]);
+        }
+    }
+    let mut frames = feeder.push_interleaved(&interleaved).expect("push");
+    frames.extend(feeder.finish().expect("finish"));
+    let mut enc = StreamEncoder::with_config(cfg);
+    let mut snaps = Vec::new();
+    for f in 0..=frame as usize {
+        let (_bytes, snap) = enc.step_frame(f as u32, frames[f].channels());
+        snaps.push(snap);
+    }
+    snaps
+}
+
 fn dump_ints(text: &str, frame: u32, tag: &str) -> Vec<i32> {
     let lines: Vec<&str> = text.split('\n').collect();
     let start = lines
@@ -341,7 +376,9 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         }
     };
 
-    let snaps = run_fpe_to_frame("sine-stereo", 5);
+    // S2 parity arm (S1-style): same tonality/ATH-off pin as the S1 test,
+    // scoped to this comparison only. Bounds unchanged.
+    let snaps = run_fpe_to_frame_s2_parity("sine-stereo", 5);
     let snap = &snaps[5];
     assert_eq!(snap.seq, 0, "f5 is LONG");
     let r22 = snap.r22_cap.as_ref().expect("r22 capture");
