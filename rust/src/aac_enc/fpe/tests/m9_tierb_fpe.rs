@@ -16,6 +16,7 @@
 
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
 use crate::aac_enc::pcm::PcmFeeder;
+use crate::aac_enc::q31::calc_inv_ld_data;
 use crate::aac_enc::stream_driver::StreamEncoder;
 use crate::aac_enc::testdata;
 
@@ -393,7 +394,9 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
     // as `2^(2*delta)`, Ld energies likewise (`ld_to_e(ld) * 2^(2*delta)`).
     // Derive `delta` from the two scale fields; never fit it to the fixture.
     // Bounds and the compared C side are unchanged.
-    let energy_factor = {
+    // THREXP uses the thr>>2 domain below (see cmp_ld): same `delta`,
+    // expressed as an Ld offset `D = -delta * 2 * 2^31/64`.
+    let (delta, energy_factor) = {
         let cfg_fe = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
             .expect("config")
             .with_vbr_mode(VbrMode::Vbr5)
@@ -437,7 +440,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         };
         let delta = fpe_mdct_scale - c_mdct_scale;
         let spec_factor = 2f64.powi(delta);
-        spec_factor * spec_factor
+        (delta, spec_factor * spec_factor)
     };
 
     assert_eq!(o.final_shift.len(), 2, "two PSY channels");
@@ -504,14 +507,26 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
 
         let mut cmp_ld = |rust: &[i32], cref: &[i32], idx: usize, label: &'static str| {
             for b in 0..cnt {
-                // Exponent-aligned (see above) for PTHLD/MINSNR/THRV only:
-                // FPE linear energy × energy_factor. THREXP (idx==1) is
-                // excluded — floor bands prove the same scaling is wrong
-                // there (identical threxp_ld becomes a 4× linear gap), and
-                // band-9 THREXP needs its own domain rule (thr>>2 +
-                // CalcInvLdData amplification). Bounds unchanged.
+                // Exponent alignment (see above).
+                // PTHLD/MINSNR/THRV: FPE linear × energy_factor.
+                // THREXP: thr>>2-domain alignment. The exponent offset in
+                // PTHLD Ld is D = -delta * 2 * 2^31/64 (one mdct_scale step
+                // = factor 4 in linear = 2 bits). Floor bands have no offset
+                // (both sides clamped to 0.25); active bands remove D before
+                // InvLd so only the law residual is compared. Bounds unchanged.
+                // One exponent step = 67108864 Ld units (2/64 * 2^31).
                 let er = if idx == 1 {
-                    ld_to_e(rust[b])
+                    let thr_c = o.pthld[c][b];
+                    let thr_fpe = r22.s1.thresholds[c][b];
+                    let floor = ld_to_e(thr_fpe) == 0.25 && ld_to_e(thr_c) == 0.25;
+                    if floor {
+                        ld_to_e(rust[b])
+                    } else {
+                        let d_ld = -(delta as i64 * 67108864) as i32;
+                        let d_threxp = calc_inv_ld_data((thr_c.wrapping_add(d_ld)) >> 2)
+                            .wrapping_sub(calc_inv_ld_data(thr_c >> 2));
+                        ld_to_e(rust[b].wrapping_sub(d_threxp))
+                    }
                 } else {
                     ld_to_e(rust[b]) * energy_factor
                 };
