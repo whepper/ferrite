@@ -211,13 +211,22 @@ Run the following commands from the `rust/` Cargo workspace root:
 cargo build --locked -p aac-convert
 cargo test --locked -p aac-convert
 cargo build --locked -p ferrite-aac
-cargo test --locked -p ferrite-aac --lib
 cargo fmt --all -- --check
 ```
 
+For the full self-contained contributor suite, use the copy-paste procedure
+in the [validation lanes document](docs/validation-lanes.md): the plain
+`cargo test -p ferrite-aac --lib` command there is replaced by a filtered
+command, because fifteen library tests need external C-oracle/decoder
+artifacts that a fresh checkout does not have. That document also describes
+the oracle-backed release-validation lane (pinned FDK AAC reference,
+`rust/tools/run-reference-validation.sh`) for maintainers.
+
 CI runs the default and no-default-feature configurations, encoder library tests, documentation tests, package validation, and a separate decoder-backed validation job. Formatting and Clippy are informational jobs.
 
-See [CI configuration](.github/workflows/ci.yml) and [workspace documentation](rust/README.md).
+See [CI configuration](.github/workflows/ci.yml), the
+[validation lanes](docs/validation-lanes.md), and
+[workspace documentation](rust/README.md).
 
 ## Architecture and relationship to FDK AAC
 

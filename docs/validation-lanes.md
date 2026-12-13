@@ -1,0 +1,500 @@
+# Validation lanes
+
+**Purpose:** one canonical description of how this repository is validated, in
+two lanes:
+
+- **Lane A — self-contained.** What a contributor runs from a fresh checkout
+  with no external artifacts, oracles, decoders, or pre-populated fixture
+  outputs. This is the Tier-A command CI gates on.
+- **Lane B — oracle-backed release validation.** What a release maintainer
+  runs after provisioning the pinned FDK AAC reference checkout, its built
+  encoder/decoder/oracle binaries, and the generated oracle dumps. This is
+  manual-only; no push/PR CI job runs it.
+
+This document describes and links existing commands, scripts, and workflows.
+It changes no test policy, skip list, tolerance, golden, dependency pin, or
+CI gate. Where the existing procedures disagree with each other, both are
+recorded (§1.4) rather than merged into an invented single procedure.
+
+**Verification record in this document:** §2.5 and §3.6 record fresh runs on
+a clean disposable worktree at base `808c7f1fccbee3a78feda766b8ab95cc8b42292b`
+(`origin/main` after PRs #144 and #145), 2026-12-13, macOS arm64, Rust
+1.99.1. Counts there describe those runs only; they are not pass criteria
+for future runs.
+
+## 1. Inventory: what the repository already runs
+
+### 1.1 Workflows, scripts, and owning lane
+
+| Source | What it runs | Lane |
+|---|---|---|
+| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command with 21 `--skip` filters, `production_api`/`cbr`/`alloc_budget` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
+| `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
+| `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via apt, runs the five `#[ignore]`d `independent_decode` tests with `--ignored` | B (ffmpeg decode; gating in CI) |
+| `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), runs 3 decoder-backed tests, checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
+| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating |
+| `.github/workflows/avx2-native-validation.yml` | Native x86-64 AVX2 correctness on a release build, plus a full-suite `--release` run with its own skip list | A-variant (release profile, x86-64 only; its skip list differs from `ci.yml` — §1.4) |
+| `.github/workflows/publish.yml` — `validate` job | Tag-triggered release validation before crates.io publication | A-variant (its own, older skip list; omits the baseline monitor and the `cbr`/`alloc_budget` integration tests — §1.4) |
+| `.github/workflows/semver-checks.yml` | `cargo-semver-checks` for both published crates against crates.io | Neither lane (API-surface check) |
+| `.github/workflows/reference-validation.yml` | Manual-only (`workflow_dispatch`) Tier-B run against the private reference checkout; calls `rust/tools/run-reference-validation.sh --validate` | **B** (informational, never on push/PR) |
+| `.github/workflows/oracle-repeatability-diagnostic.yml` | Manual-only diagnostic: runs the C oracle three times on one fixture and byte-compares dumps | Diagnostic only; answers same-target repeatability, proves nothing about cross-target causality |
+| `rust/tools/run-reference-validation.sh` | Local Tier-B driver: checkout check → reference build → `enc_oracle` build → fixtures/dumps → C-encoded outputs → preflight → 23 Tier-B tests (one `--exact` invocation each) → 4 config-snapshot byte comparisons | **B** (canonical local procedure) |
+| `rust/tools/preflight-validation.sh` | Checks requested Tier-B inputs exist; exit 0 = not requested / inputs OK, exit 1 = requested but missing | B gate check |
+| `rust/tools/check-reference.sh` | Validates a reference checkout against the pin in `docs/reference/fdk-aac-reference-revision.txt` | B identity check |
+| `rust/tools/tierb-report.sh` | Classifies per-test PASS/SKIP/FAIL from `TIERB_SKIP` markers; summary exit 0/1/2 | B reporting |
+| `.github/scripts/ci-baseline-monitor.sh` | Runs the seven re-recorded R2.2 baseline tests individually; drift or execution error fails | A (part of the `ci.yml` job, `if: always()`) |
+
+### 1.2 Test categories and which lane owns them
+
+| Category | How it behaves without prerequisites | Lane |
+|---|---|---|
+| Ordinary unit/integration/doctests using committed fixtures/vectors | Run and pass in Lane A | A |
+| 15 external-artifact tests filtered by the Lane A command (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests, `m511_profile_loop`) | Excluded by `--skip` filters in Lane A; **B** owns them (driver inventory §3) | B |
+| 6 `r21b_p0b_*` gate tests filtered by the Lane A command | Excluded from the batch command deliberately; the baseline monitor runs each individually and gates on drift (OD-35). `probe_envelope::g1_probe_corpus_aggregate` is **not** filtered: it runs in the batch command (OD-33) and is also monitor test #7 | A (via monitor) |
+| 8 `m9_tierb_fpe` tests, `crash_recovered_stream_decodes` | **Not** filtered in Lane A. Without `PHASE1_ORACLE_DIR`/`AAC_DEC_BIN` they print a `TIERB_SKIP …` marker and return normally, so libtest reports `ok` having validated nothing. Only the Tier-B driver (which passes `--nocapture` and classifies markers) makes the skip visible | A by execution, B by meaning — treat Lane A `ok` here as "not run" |
+| `wp_a` decode traces (2 tests) and `rust/tests/fpe_decode.rs` (3 tests) | Same pass-on-skip shape with `WP_A_SKIP`/printed skip markers; not in the Tier-B driver inventory and not in any CI job. Manual runs with `AAC_DEC_BIN` set | B (manual) |
+| Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
+| `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
+| `independent_decode` tests (5 `#[ignore]`d) | Run in CI's `independent-m4a-verify` job and manually with `--ignored` | B |
+
+### 1.3 Environment variables (actual names)
+
+Requested-validation variables (see `rust/tools/preflight-validation.sh`):
+`FDK_REF_DIR`, `PHASE1_ORACLE_DIR`, `PHASE1_C_DIR`, `M55_C_DIR`,
+`AAC_DEC_BIN`, `IS_PROBE_WAV`, `IS_C_ORACLE`, `M511_PROFILE` (plus
+`M511_FIXTURE`, `M511_ITERS`, and `IS_PROBE_OUT` read by individual tests).
+
+Two behaviours matter for both lanes:
+
+- Tests in the panic class fall back to a literal stale scratch path
+  (`/private/var/folders/*/T/opencode/phase0-20261015/oracle`, likewise for
+  `PHASE1_C_DIR`/`M55_C_DIR` defaults) when the variable is unset. The `*`
+  is literal Rust-side; the path never resolves. Always set the variables
+  explicitly in Lane B, and unset them in Lane A (§2.2).
+- The marker class (`TIERB_SKIP`/`WP_A_SKIP`) passes silently under a plain
+  `cargo test` because captured stdout is hidden. Run with `--nocapture`,
+  or through the driver, to see markers.
+
+All commands use `--locked` (the committed `Cargo.lock`). Neither crate
+defines Cargo features in 1.x, so default and `--no-default-features`
+builds have identical public surface (the CI no-default-features build is
+a guardrail, not a distinct configuration). Toolchain is pinned to Rust
+1.99.1 (`rust-version` in both manifests and CI).
+
+### 1.4 Where existing procedures differ (recorded, not harmonised here)
+
+1. **`publish.yml` validate job ≠ `ci.yml` Tier-A.** The release job uses
+   the older 15-test skip list without the six `r21b_p0b_*` monitor skips
+   and without a baseline-monitor step, does not run the `cbr` or
+   `alloc_budget` integration tests, and additionally runs
+   `cargo test -p aac-convert` and both `cargo package` steps. A green
+   publish-validate run is therefore not the same evidence as a green
+   `ci.yml` run.
+2. **`avx2-native-validation.yml` full-suite step** skips one extra test
+   (`probe_envelope::g1_probe_corpus_aggregate`, 22 filters total) under a
+   comment describing the monitor tests as known divergences. Since OD-33/
+   OD-35, `ci.yml` enforces `g1_…` in the batch command and the monitor
+   gates all seven baselines. The AVX2 workflow's comment and filter list
+   predate that change.
+3. **Root `README.md` "Build and test"** shows an unfiltered
+   `cargo test --locked -p ferrite-aac --lib`, which fails without
+   external artifacts (the panic-class tests of §1.2). §2 is the supported
+   contributor command; the README now points here.
+4. **Tier-B driver inventory (23 selected) ≠ Lane A filter list (15).**
+   The driver adds `crash_recovered_stream_decodes` and the eight
+   `m9_tierb_fpe` tests, and includes `m511_profile_loop` only when
+   `M511_PROFILE` is set. 15 − 1 (`m511`) + 9 = 23.
+5. **The Tier-B driver cannot exit 0 as shipped without maintainer-supplied
+   IS-probe inputs.** `intensity_probe_wav_parity` and
+   `intensity_probe_c_oracle_parity` need `IS_PROBE_WAV` (a retained WAV
+   outside the repository, not generated by the driver) and
+   `IS_C_ORACLE` (the built `enc_oracle` binary). Unsupplied, they are
+   classified SKIP and the driver ends INCOMPLETE (exit 2) even when every
+   executed test passes. Supplying the retained probe would remove only
+   those two skips; it would not address any executed test's failure (in
+   the §3.6 run the driver exited 1, not 2, because two tests failed).
+   See §3.2.
+
+## 2. Lane A — self-contained (contributor)
+
+### 2.1 Prerequisites
+
+- Rust/Cargo **1.99.1** (the workspace `rust-version`, pinned in CI).
+- A clean checkout; no reference checkout, decoder, ffmpeg, or fixture
+  outputs are needed or read.
+- Optional: `rustup target add wasm32-unknown-unknown` for the wasm32
+  library check (CI installs it in-step).
+
+### 2.2 Copy-paste procedure
+
+Run from the repository root. The `unset` line is load-bearing: oracle
+variables exported by an earlier Lane B run in the same shell would
+otherwise be inherited, and the panic-class tests would read stale
+artifacts instead of being filtered.
+
+```sh
+cd rust
+unset FDK_REF_DIR PHASE1_ORACLE_DIR PHASE1_C_DIR M55_C_DIR AAC_DEC_BIN \
+      IS_PROBE_WAV IS_C_ORACLE IS_PROBE_OUT M511_PROFILE M511_FIXTURE M511_ITERS
+
+cargo build --locked
+cargo build --locked --no-default-features
+rustup target add wasm32-unknown-unknown
+cargo check --locked --target wasm32-unknown-unknown --lib
+
+cargo test --locked --lib -- \
+  --skip m5a_decode_check \
+  --skip m55_streams_match_c_reference \
+  --skip phase1_frontend_agreement_sine_f5 \
+  --skip phase1e_sine_f5_band16_residue \
+  --skip phase1e_onset_f24_bands_causality \
+  --skip phase1f_multitone_f1_no_live_divergence \
+  --skip phase1f_stepdown_f1_no_live_divergence \
+  --skip phase1g_long_flips_residue \
+  --skip phase1i_sine44_f5_tier_b \
+  --skip phase1i_multitone_f5_tier_b \
+  --skip phase1_full_stream_parity \
+  --skip intensity_probe_c_oracle_parity \
+  --skip intensity_probe_wav_parity \
+  --skip intensity_probe_adts_decodes \
+  --skip m511_profile_loop \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic \
+  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit
+
+cargo test --locked --test production_api
+cargo test --locked --test cbr
+cargo test --locked --test alloc_budget
+cargo test --locked --doc
+
+cargo build --locked -p aac-convert
+cargo test --locked -p aac-convert
+
+bash ../.github/scripts/ci-baseline-monitor.sh
+cargo package --locked -p ferrite-aac --list
+```
+
+This is the `ci.yml` `build-and-test` + `aac-convert` jobs' command set,
+with the working directory (`rust/`) stated. To keep build output separate
+from a concurrent Lane B run, add `CARGO_TARGET_DIR=<scratch-dir>` to the
+environment. CI's baseline-monitor step runs `if: always()`; in a manual
+sequence it runs only if earlier steps pass — run it explicitly (as above)
+after a failure to still get per-baseline verdicts.
+
+### 2.3 What Lane A covers
+
+- Default and no-default-features builds; wasm32 library check.
+- The `ferrite-aac` lib suite over committed test vectors, minus the
+  21 filters below, including `g1_probe_corpus_aggregate`.
+- The seven re-recorded R2.2 baselines, each individually, via the monitor
+  (drift gates).
+- `production_api`, `cbr`, and `alloc_budget` integration tests; doctests.
+- The full `aac-convert` test suites (its `#[ignore]`d ffmpeg tests stay
+  ignored in a plain run).
+- Package-content listing for `ferrite-aac`.
+
+### 2.4 What Lane A does not cover, and why tests are filtered/ignored
+
+- **15 filtered external-artifact tests** (listed in §1.2): they need the
+  Lane B oracle dumps, C-encoded reference streams, a reference decoder,
+  retained IS-probe inputs, or the opt-in `M511_PROFILE` workload. They
+  are not "skipped forever" — Lane B (§3) owns them. Filtering (rather
+  than `#[ignore]`) is the existing mechanism because several are
+  panic-class: excluded, they cannot fail a contributor run for missing
+  artifacts.
+- **6 filtered `r21b_p0b_*` tests**: excluded from the batch only so the
+  baseline monitor can gate each one individually (OD-35); they run in
+  this lane, just not in the batch command.
+- **Marker-class tests that execute but validate nothing** (the eight
+  `m9_tierb_fpe` tests, `crash_recovered_stream_decodes`, two `wp_a`
+  traces): counted in Lane A totals as passed. Their real verdicts belong
+  to Lane B. Do not quote Lane A totals as Tier-B evidence.
+- **`#[ignore]`d tests** never run here: OD-2 quarantine pins (historical
+  baselines preserved verbatim), report-only matrices, opt-in
+  benchmark/performance matrices, and ffmpeg/ffprobe tests. Each carries
+  its reason and its exact `--ignored` invocation in its attribute.
+- **Not in Lane A at all:** Tier-B C-oracle parity, independent decode
+  (ffmpeg job; `aac-dec` job), AVX2 native execution, semver checks,
+  formatting/Clippy (informational in CI; `cargo fmt --all -- --check`
+  currently reports pre-existing drift and does not gate).
+
+### 2.5 Fresh verification run (2026-12-13, clean worktree)
+
+Base `808c7f1fccbee3a78feda766b8ab95cc8b42292b`; disposable detached
+worktree with `CARGO_TARGET_DIR` in scratch outside the checkout; all
+§2.2 variables unset; macOS `Darwin 27.0.0 arm64` (macOS 27.0.1, build
+26A434); `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1`. The
+worktree was still clean (`git status` empty) after the run.
+
+| Step | Exit | Result (this run) |
+|---|---|---|
+| `cargo build --locked` | 0 | — |
+| `cargo build --locked --no-default-features` | 0 | — |
+| wasm32 `--lib` check | 0 | — |
+| `--lib` with §2.2 skip list | 0 | **895 passed, 0 failed, 16 ignored, 21 filtered out** |
+| `production_api` | 0 | 7 passed, 0 failed, 0 ignored |
+| `cbr` | 0 | 4 passed, 0 failed, 1 ignored (ffmpeg test) |
+| `alloc_budget` | 0 | 2 passed, 0 failed, 0 ignored |
+| `--doc` | 0 | 15 passed, 0 failed, 16 ignored |
+| `cargo test -p aac-convert` | 0 | **423 passed, 0 failed, 7 ignored** (sum over its suites/binaries) |
+| Baseline monitor | 0 | 7/7 `EXPECTED RE-RECORDED BASELINE PASS` |
+| `cargo package --locked -p ferrite-aac --list` | 0 | 155 files listed |
+| `cargo fmt --all -- --check` (informational) | 1 | Pre-existing drift reported (161 diff hunks); non-gating per `ci.yml` |
+
+## 3. Lane B — oracle-backed release validation (maintainer)
+
+### 3.1 Prerequisite table
+
+| Artifact / tool | Tests it enables | Source / provenance | Pin | Acquisition / build | Checksum / identity check | Expected path / env var |
+|---|---|---|---|---|---|---|
+| Private reference checkout `whepper/fdk-aac-reference` | All Tier-B C-oracle tests; fixture/oracle generation | Legacy FDK AAC C/C++ tree + `tools/enc-oracle/`; sole oracle source | `f14ad40a574a4132df947d15e9fb14bee91cc8a5` (`docs/reference/fdk-aac-reference-revision.txt`; parent `da00af1ca9624a213fb53c9ac52f6fec55e9b2af`) | Clone (owner credentials; CI uses secret `FDK_REF_READ_TOKEN`, `workflow_dispatch` only) and checkout the pin — driver does not fetch it | `rust/tools/check-reference.sh` compares `git rev-parse HEAD` to the pin and checks key sources; FAILS on any other revision. No substitute tree is accepted | `--ref-dir` / `FDK_REF_DIR` |
+| Reference build (`libfdk-aac`, `aac-enc`, `aac-dec`) | `m55_…`, Phase-1 full-stream parity, all decode-backed Tier-B tests | Built from the checkout above | — (build output; platform/compiler-specific) | Driver Stage 1: `cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_PROGRAMS=ON` (CI decode job adds `-DBUILD_SHARED_LIBS=OFF`) | Driver stamps `reference-build-info.txt` (ref dir/rev/cmake args/build dir) and refuses stale reuse under `--skip-build`. No expected binary SHA-256 exists in the repo — **gap**: record per-run hashes (§4) | `<ref-build>/aac-enc`, `<ref-build>/aac-dec`; `AAC_DEC_BIN` |
+| `enc_oracle` binary | Phase-1/m9 Tier-B dumps; IS C-oracle parity when supplied as `IS_C_ORACLE` | `tools/enc-oracle/enc_oracle.cpp` in the reference checkout | Source rides the checkout pin | Driver Stage 2 (exact `c++ -std=c++11 -O2 … -lfdk-aac` line in the script; reference root as CWD) | Build success + driver use; per-run SHA-256 recorded in §3.6. Determinism caveat: full dumps can wobble in inactive-band scratch (`GSPEC`/`SPEC`); only cfg snapshots are byte-gated | `<ref-build>/enc_oracle`; `IS_C_ORACLE` (binary path) |
+| Oracle dumps (15 fixtures × `.s1.txt`) | 9 `stream_driver` Phase-1 tests; 8 `m9_tierb_fpe` tests | `make_fixtures.py` (in reference tree) + `enc_oracle` | Fixture stems fixed in driver Stage 3 | Driver Stages 3–4 generate into scratch; never into a tracked tree | Preflight checks the directory; tests fail loudly per-file if a dump is missing. Per-fixture hashes are run outputs — **gap**: no committed expected hashes | `PHASE1_ORACLE_DIR` |
+| C-encoded reference streams (15 + 4) | `phase1_full_stream_parity`; `m55_streams_match_c_reference` (4 committed WAV stems) | Reference `aac-enc` over driver-generated fixtures and committed `rust/src/aac_enc/testdata/*.wav` | Encoded at run time from the pin | Driver Stage 4 | Same as dumps | `PHASE1_C_DIR`, `M55_C_DIR` |
+| Retained IS-probe WAV (+ `enc_oracle` as `IS_C_ORACLE`) | `intensity_probe_wav_parity`, `intensity_probe_c_oracle_parity` | Retained probe(s) outside the repository; stem must match the signatures embedded in the test | **Gap**: no pin, hash, or provisioning path in the repo; driver does not create it | Maintainer supplies paths out-of-band | None in repo | `IS_PROBE_WAV`, `IS_C_ORACLE` (optional `IS_PROBE_OUT`) |
+| `M511_PROFILE` workload | `m511_profile_loop` (profiling, not correctness) | In-repo fixtures | — | Set `M511_PROFILE=1` (+ optional `M511_FIXTURE`/`M511_ITERS`) | Driver adds the test only when set | env vars only |
+| Public-history decoder (`aac-dec` from Ferrite @ `da00af1…`) | CI `decode-validation` job's 3 tests; manual `fpe_decode` | Ferrite's own git history (public); CI checks out that revision into `.decoder/reference` | `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (parent of the reference pin) | `git worktree add --detach <dir> da00af1…`, verify HEAD, cmake build `--target aac-dec` (§3.4) | HEAD equality check in CI script; SHA-256 recorded per run in job summary | `AAC_DEC_BIN` |
+| `ffmpeg` / `ffprobe` | `independent_decode` (5 ignored tests), 2 ignored convert tests, ignored `cbr_adts_decodes_with_ffmpeg` | System/CI apt package | **Gap**: unpinned (CI: `apt-get install -y ffmpeg`; no version or digest recorded) | Install locally; record `ffmpeg -version` output in evidence (§4) | None — record the observed version | `PATH` |
+| `git`, `c++`, `python3`, `cmake` | Driver build/staging stages | Host toolchain | **Gap**: presence-checked only; versions unpinned (driver records none; the repeatability diagnostic records its own) | Host defaults | Driver preflight fails naming the missing tool | `PATH` |
+
+Out of scope for both lanes' gates: ViSQOL/objective-quality harnesses.
+They are separate evidence with their own pinned tool
+(`jonashaag/visqol:v3` image digest and binary SHA-256 in
+`rust/docs/benchmarks/visqol-vbr-sweep.md`, driven by
+`rust/tools/visqol-sweep.py`) and are reported under §4's separate
+metrics heading, never merged into Tier-B counts. Listening tests remain
+unrun (OD-11 protocol outstanding).
+
+### 3.2 Setup and run (canonical local procedure)
+
+From the Ferrite repository root, with scratch directories **outside**
+both checkouts (the driver refuses output/build dirs inside either tree):
+
+```sh
+# 1. Provision the pinned reference checkout (owner credentials required;
+#    a public-tree stand-in fails check-reference.sh by design).
+export FDK_REF_DIR=/path/to/fdk-aac-reference   # HEAD must be f14ad40a574a4132df947d15e9fb14bee91cc8a5
+rust/tools/check-reference.sh --ref-dir "$FDK_REF_DIR"
+
+# 2. Preflight: identifies missing/wrong prerequisites before any suite run.
+#    Before provisioning builds exist this fails naming the first missing
+#    input; the driver performs this check itself at Stage 5.
+rust/tools/preflight-validation.sh --require
+
+# 3. Run the Tier-B driver (builds reference + oracle, generates fixtures,
+#    dumps and C streams into scratch, preflights, runs 23 selected tests
+#    individually, then byte-compares the 4 cfg snapshots).
+mkdir -p /path/to/refval-out
+rust/tools/run-reference-validation.sh --validate \
+  --ref-dir "$FDK_REF_DIR" \
+  --out-dir /path/to/refval-out
+```
+
+Driver exit codes: `0` = all selected Tier-B tests passed and cfg 4/4;
+`1` = at least one failure (or setup/build failure at any stage);
+`2` = INCOMPLETE (skips, no failures — see gap 5 in §1.4: without
+maintainer-supplied `IS_PROBE_WAV`/`IS_C_ORACLE` the two intensity-probe
+tests skip and the run ends `2` by design). A SKIP is never counted as
+passed, and an absent oracle can never produce a "full lane passed"
+result: the panic-class tests fail loudly, the marker-class tests are
+reclassified by the driver, and preflight fails before the suite starts.
+
+The hosted equivalent is `.github/workflows/reference-validation.yml`
+(manual dispatch; secret `FDK_REF_READ_TOKEN`; logs-only artifacts,
+3-day retention). The `oracle-repeatability-diagnostic.yml` workflow is a
+diagnostic, not a gate.
+
+### 3.3 First check: Phase-1 C-oracle tests distinguish setup from failure
+
+Run this before trusting any Tier-B verdict:
+
+1. **Missing setup** — one Phase-1 test with no oracle env set:
+
+   ```sh
+   cd rust
+   cargo test --locked --lib -- --exact \
+     aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5 --nocapture
+   ```
+
+   Observed behaviour: libtest FAILED (exit 101) with
+   `reference validation artifact missing: …/m2-sine-stereo-48k.s1.txt (from $PHASE1_ORACLE_DIR); generate oracle dumps per tools/enc-oracle/README.md …`.
+   The message names the artifact, the variable, and the remedy; the exit
+   code alone does not distinguish this from an assertion failure.
+   `preflight-validation.sh --require` without `FDK_REF_DIR` exits 1 with
+   the missing-variable diagnostic before any test runs.
+2. **Provisioned** — with `PHASE1_ORACLE_DIR`/`PHASE1_C_DIR` pointing at
+   driver-generated scratch (or through the full driver), the nine
+   `stream_driver` Phase-1 tests must be judged individually: they are
+   accounted in §3.6. A failure there, with preflight green and the
+   dumps freshly generated from the pin, is a test failure, not a setup
+   artefact — record it as such. Do not assume historical Tier-B failures
+   were environmental without evidence of this kind.
+
+### 3.4 Independent-decode sub-lanes (no private access needed)
+
+Public-history decoder, replicating CI's `decode-validation` job:
+
+```sh
+git worktree add --detach /path/to/decoder-src da00af1ca9624a213fb53c9ac52f6fec55e9b2af
+cmake -S /path/to/decoder-src -B /path/to/decoder-build \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_PROGRAMS=ON -DBUILD_SHARED_LIBS=OFF
+cmake --build /path/to/decoder-build --target aac-dec -j 2
+sha256sum /path/to/decoder-build/aac-dec   # record in evidence
+
+cd rust
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
+  --exact aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes --nocapture
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
+  --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --nocapture
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
+  --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes --nocapture
+bash tools/check-decode-evidence.sh <crash-log> <m5a-log> <adts-log>
+```
+
+ffmpeg independent decode (CI installs ffmpeg via apt; version unpinned):
+
+```sh
+cd rust
+cargo test --locked -p aac-convert --test independent_decode -- --ignored --nocapture
+```
+
+`fpe_decode` (`rust/tests/fpe_decode.rs`, manual only, no CI job):
+`AAC_DEC_BIN=<aac-dec> cargo test --locked --test fpe_decode -- --nocapture`.
+
+### 3.5 What Lane B does not prove
+
+- Tier-B parity is against the pinned C reference on the host that built
+  it. C floating-point/codegen can differ across targets (the retained
+  repeatability diagnostic exists precisely because an x86_64 Linux
+  hosted run once diverged from committed vectors in one MS-mask band).
+  A macOS-arm64 Tier-B result does not certify the x86_64 result, or
+  vice versa.
+- Full oracle re-extraction is not byte-reproducible (inactive-band
+  scratch wobble); only the four cfg snapshots are byte-gated.
+- Decode cleanliness (`aac-dec`/ffmpeg accept the streams) is validity
+  evidence, not quality evidence. See the carried limits in §4.
+
+### 3.6 Fresh verification runs (2026-12-13, same base/platform as §2.5)
+
+Reference provisioned into scratch at the pin
+(`check-reference.sh` exit 0); driver run from the clean verify worktree
+with its own `CARGO_TARGET_DIR` and scratch `--out-dir`.
+
+| Run | Exit | Result (this run) |
+|---|---|---|
+| Phase-1 test, oracle env unset (§3.3 step 1) | 101 | Panic naming missing artifact/variable/remedy (setup error in failure form) |
+| `preflight-validation.sh --require`, `FDK_REF_DIR` unset | 1 | Names missing `FDK_REF_DIR` and pin file |
+| `preflight-validation.sh`, no Tier-B vars | 0 | "not requested; skipping" |
+| `run-reference-validation.sh --validate` | **1** | **Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** (23 = 15 CI-filtered − `m511` + `crash_…` + 8 `m9_tierb_fpe`). Driver stopped at Stage 6; Stage 7 not reached by the driver |
+| ↳ 9 `stream_driver` Phase-1 C-oracle tests | — | **9/9 passed** (`phase1_frontend_agreement_sine_f5`, `phase1e_sine_f5_band16_residue`, `phase1e_onset_f24_bands_causality`, `phase1f_multitone_f1_no_live_divergence`, `phase1f_stepdown_f1_no_live_divergence`, `phase1g_long_flips_residue`, `phase1i_sine44_f5_tier_b`, `phase1i_multitone_f5_tier_b`, `phase1_full_stream_parity`) |
+| ↳ Skipped (driver-classified) | — | `intensity_probe_c_oracle_parity` (`missing_env=IS_PROBE_WAV,IS_C_ORACLE`), `intensity_probe_wav_parity` (`missing_env=IS_PROBE_WAV`) — retained probe not provisionable from the repo (§1.4 gap 5) |
+| ↳ Failed | — | `tierb_fpe_s1_frontend_agreement_sine_f5`: `FPE spec rel 4.189e0 (maxd 746859648 peak 178281152)`; `tierb_fpe_s2_threshold_adjustment_sine_f5`: `ch0 S1 threshold Ld (PTHLD) band 0: \|10871.004 - 0.250\| = 10870.754 > tol_C_FPE 33.501` |
+| Baseline comparison: same 2 tests + Phase-1 control at `456ce95` (#143, pre-#144/#145), separate clean worktree, identical prerequisites | 101 / 101 / 0 | **Identical failures, identical values**; Phase-1 control passed. The two failures predate #144/#145 and persist under the documented setup on this platform |
+| Stage 7 cfg byte-compare, replicated manually (driver was stopped) | 0 | `cfg_44100_96000`, `cfg_44100_112000`, `cfg_48000_96000`, `cfg_48000_112000` — **4/4 byte-identical** to committed testdata |
+| Public-history decoder build (`da00af1…`, `-j2`) | 0 | `aac-dec` SHA-256 `762394b0f58bec402f6efaa00723b63a510523d4325ff39a497fd0ebb6f0fa5c` (this host/build) |
+| 3 decode-backed tests + `check-decode-evidence.sh` | 0 / 0 / 0 / 0 | All passed; `decode evidence OK: crash, m5a, adts` |
+| `fpe_decode` with same decoder (manual) | 0 | 3/3 passed |
+| ffmpeg `independent_decode --ignored` (ffmpeg 9.0.2, local) | 0 | 5/5 passed |
+
+Oracle build identity for this run (recorded per §4; these are outputs,
+not pins): Apple clang 21.0.0, cmake 4.4.4, Python 3.15.0;
+`enc_oracle` SHA-256 `63e9d18b50be0da48a7f7fa052dd0381ed8af390c94749dbb8a22344faaa5ed8`,
+reference-build `aac-dec` `a2d6d342cf18f43542dc43dd12ee166cbe956bcb67a4a424e2cc8e5cf7ae7815`,
+`aac-enc` `1c85f0c1d571584fb8bb21af5ee20d21166e7fee38c3ba0c89117daa05491c7a`;
+15 fixtures, 15 C streams, 4 M55 streams generated in scratch.
+
+**Lane B is therefore not verified end to end.** Unresolved blockers:
+
+1. Two `m9_tierb_fpe` failures persist under the documented setup
+   (identical at #143 and at base). Cause is **not established here**:
+   genuine FPE-vs-C S1/S2 divergence at these SHAs, or a platform
+   floating-point difference in the locally built C oracle. The Q31
+   control (`tierb_q31_s2_control_sine_f5`) and all `stream_driver`
+   Phase-1 tests pass. Resolution needs an x86_64 Linux run via the
+   hosted workflow/diagnostic — do not reclassify as environmental,
+   and do not change tolerances/pins to obtain green.
+2. `IS_PROBE_WAV` retained probe is not provisionable from this
+   repository (§1.4 gap 5). Provisioning it would clear only the two
+   skips; with the two failures above present the driver would still
+   exit 1, not 0.
+3. ffmpeg/cmake/`c++`/`python3` versions are unpinned (§3.1 gaps).
+
+## 4. Release evidence checklist (reusable)
+
+Copy this block into a release/validation record and fill every field.
+Keep the three evidence kinds strictly separate: decode validity,
+objective metrics, and listening results are never merged into one count
+or one verdict.
+
+```text
+Validation evidence — <lane A / lane B / both> — <date>
+
+Source
+  Ferrite SHA: <full 40-hex>            (branch/worktree if not a tag)
+  Platform: <uname -a; OS version>       Toolchain: <rustc/cargo --version>
+  Commands/settings: <exact commands; --locked; features/profile;
+                      CARGO_TARGET_DIR; working directories>
+  Env vars set/unset: <oracle vars actually present, by name>
+
+Lane A result (if run)
+  Per suite: <passed / failed / ignored / filtered-out> and exit code
+  Baseline monitor: <n/7 verdicts>       Package list: <file count>
+
+Oracles and artifacts (Lane B only)
+  Reference checkout: whepper/fdk-aac-reference @ <SHA> (pin file checked: yes/no)
+  Reference build: <cmake args>          enc_oracle SHA-256: <…>
+  aac-enc SHA-256: <…>                   aac-dec SHA-256: <…> (source: ref build / da00af1)
+  Corpus provenance: <fixtures generated by make_fixtures.py @ pin;
+                      committed testdata stems; IS probe: provisioned? hash?>
+  Tool versions: <cmake/c++/python3/ffmpeg as observed>
+
+Lane B result (if run)
+  Preflight: <exit + first missing item if any>
+  Tier-B: <passed / skipped (named, with missing_env) / failed (named,
+           with assertion message) of selected>   Driver exit: <0/1/2>
+  Phase-1 subset: <passed/failed of 9, named>
+  Cfg snapshots: <n/4 byte-identical>    Baseline comparison (if run): <SHA, outcome>
+
+Independent decode (separate)
+  Decoder(s): <aac-dec @ source/SHA; ffmpeg <version>>
+  Result: <tests passed/failed; evidence-check verdict>
+
+Objective metrics (separate; not a gate in either lane)
+  Harness/tool pin: <e.g. ViSQOL image digest + binary SHA-256>
+  Result: <per-report link; do not fold into Tier-B counts>
+
+Listening evidence (separate)
+  Status: <not run / protocol + record link>   (never inferred from metrics)
+
+Carried limits (state verbatim; this run does not reopen them)
+  - Low-rate CBR attack attenuation was measured; audibility was not tested.
+  - ADR-0006 D-6 remains open (decoder-backed quality validation
+    outstanding; decode-validity checks above do not close it).
+  - The OD-36 narrowband bitrate exception remains unchanged
+    (probe-narrow-48k +3.063% vs the declared ±3.0% band).
+
+Disposition
+  Lane verified end to end? <yes/no — if no, name the exact blocker,
+  the portions actually run, and the remaining verification step>
+  Policy/tooling improvements proposed separately: <none / list>
+```
+
+## 5. Related documents
+
+- Contributor entry point: root `README.md` ("Build and test") and
+  `rust/README.md` ("Testing and build") link here.
+- Reference checkout handling: `docs/reference/using-the-fdk-aac-reference.md`
+  and the pin `docs/reference/fdk-aac-reference-revision.txt`.
+- Oracle tooling detail: `tools/enc-oracle/README.md` (build flags,
+  fixture/stem lists, regenerability limits).
+- FPE validation strategy and status: `docs/fpe/07-validation-strategy.md`,
+  `docs/fpe/INDEX.md`, `docs/fpe/STATUS.md`; perceptual-model decisions in
+  `docs/fpe/adr/0006-fpe-perceptual-upgrades.md` (D-6, §8/§11.3).
+- Historical release records (evidence as recorded then, counts not
+  rewritten): `docs/aac-enc-m6-release-gate.md`,
+  `docs/aac-enc-m8-release-preparation.md`,
+  `docs/aac-enc-m9-release-execution.md`.

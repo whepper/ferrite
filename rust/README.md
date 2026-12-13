@@ -43,10 +43,15 @@ cargo run --release --example aac_encode_adts > example.aac
 
 All commands run from this directory (the Cargo workspace root).
 
-See the root `../README.md` (“Build and test”) and
-`../.github/workflows/ci.yml` for the normal validation workflow, and
+See the root `../README.md` (“Build and test”),
+[`../docs/validation-lanes.md`](../docs/validation-lanes.md) (the
+self-contained contributor command and the oracle-backed release lane),
+and `../.github/workflows/ci.yml` for the normal validation workflow, and
 `convert/README.md` for the detailed `aac-convert` reference and
-`docs/user-manual.md` for the end-user walkthrough.
+`docs/user-manual.md` for the end-user walkthrough. Note: a plain
+`cargo test --locked --lib` is **not** the contributor command — fifteen
+library tests need external artifacts and are filtered in the documented
+procedure.
 
 ### Prerequisites
 
