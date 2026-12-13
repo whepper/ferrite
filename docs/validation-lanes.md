@@ -468,6 +468,24 @@ bounds, pins, production-code, or workflow change. Hosted
 
 **Lane B remains not verified end to end after §3.8.** This probe decides nothing about band 9 (genuine divergence vs envelope vs oracle-platform needs separate triage) and authorizes nothing. A narrow S2-parity PR, if authorized, is a separate test-only change requiring its own focused Linux verification before merge.
 
+### 3.9 Parity-merged baseline (2026-12-13, `b1de2e8`, x86-64 Linux)
+
+PR #150 squash-merged as `b1de2e8` (parity only; the exponent-alignment
+commit `4182a51` pushed to `fix/tierb-s2-parity` after the merge point was
+not included — see §3.10). Hosted `reference-validation` run `49173382300`
+on `main @ b1de2e857509b2cd4c54d368f547b5dead6c2c12` (`ubuntu-26.04`,
+reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
+
+| Item | Result (this run) |
+|---|---|
+| `run-reference-validation.sh --validate` | **exit 1 — Tier-B: 19 passed, 2 skipped, 2 failed of 23 selected** |
+| ↳ Linux S1, reported separately | **`tierb_fpe_s1_frontend_agreement_sine_f5` PASS** |
+| ↳ S2, verbatim | `ch0 S1 threshold Ld (PTHLD) band 9: \|20.000 - 81.000\| = 61.000 > tol_C_FPE 41.889` at `m9_tierb_fpe.rs:499` — parity clears the recorded band-0 failure to band 9 on `main`; no exponent alignment on `main` yet |
+| ↳ Other failure / skips | `phase1i_multitone_f5_tier_b` unchanged (band-31 region); 2 IS-probe skips unchanged |
+| `THREXP` band-12 claim | **Still not observed** on `main` or any hosted run to date |
+
+**Lane B remains not verified end to end after §3.9.** No acceptance, gate, or default change.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
