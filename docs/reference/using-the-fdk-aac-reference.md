@@ -56,3 +56,10 @@ skipping silently.
 `cargo test`: with no Tier-B variables set it reports “not requested”
 and exits 0; otherwise it requires `FDK_REF_DIR`, validates the checkout
 with `check-reference.sh`, and verifies each requested artifact exists.
+
+For the full two-lane procedure — the self-contained contributor command,
+this lane's prerequisite table and driver runbook, the Phase-1
+missing-oracle check, and the release evidence checklist — see
+[`../validation-lanes.md`](../validation-lanes.md), the canonical
+validation document. This file remains the checkout-identity reference
+only.

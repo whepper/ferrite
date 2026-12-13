@@ -24,6 +24,16 @@ decisions were reached, not as current normative guidance.
   `rayon` batch worker-pool execution model, `--jobs` semantics, ordering and
   publication guarantees, and measured throughput.
 
+### Validation
+
+- [Validation lanes](validation-lanes.md) — canonical description of the
+  self-contained contributor lane (Tier-A, no external artifacts) and the
+  oracle-backed release lane (pinned FDK AAC reference via
+  `rust/tools/run-reference-validation.sh`), including the fresh
+  verification record at its stated base SHA and a reusable release
+  evidence checklist. Historical release records below keep their
+  as-recorded counts.
+
 ### Encoder
 
 - [Migration specification](aac-enc-migration-spec.md) — float-native
