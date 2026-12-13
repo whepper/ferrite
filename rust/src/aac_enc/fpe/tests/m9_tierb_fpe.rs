@@ -98,10 +98,18 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
         }
     };
 
+    // Parity-arm comparison: `EncoderConfig::new` defaults enable the
+    // perceptual models (OD-38), which legitimately diverge from the C
+    // oracle (no tonality/ATH upstream). This Tier-B envelope is the
+    // parity arm's, so pin both models off explicitly.
     let cfg = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
         .expect("config")
         .with_vbr_mode(VbrMode::Vbr5)
-        .with_psy_engine(PsyEngineKind::Fpe);
+        .with_psy_engine(PsyEngineKind::Fpe)
+        .with_tonality_strength(0.0)
+        .with_ath(false);
+    assert_eq!(cfg.tonality_strength(), 0.0, "S1 parity arm: tonality off");
+    assert!(!cfg.ath_enabled(), "S1 parity arm: ATH off");
     let mut enc = StreamEncoder::with_config(cfg);
     let pcm = testdata::fixture_samples("sine-stereo");
     let mut fe_opt = None;
@@ -126,37 +134,66 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
     let o_spec = dump_ints(&dump, 5, "SPEC ch=0");
     let o_senl = dump_ints(&dump, 5, "SENL");
     let o_penld = dump_ints(&dump, 5, "PENLD");
+    // Exponent alignment: the FPE arm derives `mdct_scale` from the element
+    // peak (P2.2), so its stored spectrum/energies can sit one or more
+    // exponent steps from the C oracle's `mdctScale`/`finalShift` domain.
+    // The offset is exact (a power of two): spectral values scale as
+    // `2^delta`, linear energies as `2^(2*delta)`, and an Ld energy
+    // likewise (`ld_to_e(ld) * 2^(2*delta)`, with the `ld_to_e` sentinel
+    // `i32::MIN -> 0` preserved). Derive `delta` from the two scale
+    // fields; never fit it to the fixture.
+    let c_mdct_scale = {
+        let mut in_frame = false;
+        let mut found = None;
+        for ln in dump.lines() {
+            let t = ln.trim();
+            if t.starts_with("FRAME 5 CH 0") {
+                in_frame = true;
+            } else if in_frame && t.starts_with("PSY mdctScale=") {
+                found = t
+                    .split_whitespace()
+                    .find_map(|w| w.strip_prefix("mdctScale=").and_then(|v| v.parse::<i32>().ok()));
+                break;
+            }
+        }
+        found.expect("C mdctScale in FRAME 5 CH 0 PSY block")
+    };
+    let delta = c.mdct_scale() - c_mdct_scale;
+    let spec_factor = 2f64.powi(delta);
+    let energy_factor = spec_factor * spec_factor;
     assert_eq!(o_spec.len(), 1024);
     assert_eq!(o_senl.len(), c.e_stored().len());
 
     // Spectrum: structural agreement (wrong domain/scale diverges ~1e9).
-    let mut maxd: i64 = 0;
+    // `peak` keeps its original signed-max definition; only the compared
+    // difference is exponent-aligned.
+    let mut maxd = 0.0f64;
     let mut peak: i64 = 0;
     for (a, b) in c.spec_q31().iter().zip(o_spec.iter()) {
-        let d = (*a as i64 - *b as i64).abs();
+        let d = (*a as f64 * spec_factor - *b as f64).abs();
         maxd = maxd.max(d);
         peak = peak.max(*a as i64).max(*b as i64);
     }
-    let rel = maxd as f64 / peak as f64;
+    let rel = maxd / peak as f64;
     assert!(
         rel <= 1e-4,
-        "FPE spec rel {rel:.3e} (maxd {maxd} peak {peak})"
+        "FPE spec rel {rel:.3e} (aligned maxd {maxd:.0} peak {peak})"
     );
 
     // Stored energies: `tol_C_FPE = q31_tol + Q_b + T_b + 1.5`-style envelope
     // (structural bound here; the full per-band derivation lands with the
     // remaining stages).
-    let mut maxde: i64 = 0;
+    let mut maxde = 0.0f64;
     for (a, b) in c.e_stored().iter().zip(o_senl.iter()) {
-        maxde = maxde.max((*a as i64 - *b as i64).abs());
+        maxde = maxde.max((*a as f64 * energy_factor - *b as f64).abs());
     }
-    assert!(maxde <= 8192, "FPE stored maxdiff {maxde}");
+    assert!(maxde <= 8192.0, "FPE stored maxdiff {maxde:.0}");
 
     // Energy Ld: energy-domain equivalence (sentinel-vs-tiny flips invert to
     // sub-tolerance gaps; large-energy agreement is strict).
     let mut worst = 0.0f64;
     for (a, b) in c.e_ld().iter().zip(o_penld.iter()) {
-        let eg = ld_to_e(*a);
+        let eg = ld_to_e(*a) * energy_factor;
         let ew = ld_to_e(*b);
         let tol = 32.0 + ew / 500.0;
         let d = (eg - ew).abs();
