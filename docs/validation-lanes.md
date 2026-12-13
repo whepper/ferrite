@@ -525,6 +525,32 @@ reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`).
 
 **Lane B remains not verified end to end after §3.11.** No acceptance, gate, or default change. `THREXP band 12` needs its own triage (law residual vs envelope vs oracle-platform) as a separate step.
 
+### 3.12 THREXP band-12 root cause: one-step `mdct_scale` divergence (2026-12-14, local probes, no oracle — diagnostic, not for merge)
+
+Sequencing note: this section follows the §3.11 `THREXP thr>>2`-domain baseline record (merged as `a0b080c`, PR #155) above. It does not duplicate §3.11; it triages the residual §3.11 leaves red.
+
+Seven local-only scratch probes (all `diag/*`, none for merge; FPE parity vs Q31, sine-stereo f5, `Vbr5`, tonality 0 / ATH off) isolate the band-12 `THREXP` residual to the rescale exponent, one stage at a time. Every law downstream of the stored energies is clean with identical inputs; only the `mdct_scale` itself differs.
+
+| Probe (branch @ hash) | Result |
+|---|---|
+| `diag/r22-thr-f-capture @ b2f8fb7` | Existing `R22S2Cap.threshold_f` float lane vs `R22S1Cap.thresholds` mirror vs Q31, bands 9–13: `dl_mirror_vs_f = 0.000e0` on all five bands; FPE-vs-Q31 `dl` 67–77M (`band 12: -1040183479 vs -962276304, dl 77907175`) already present in `threshold_f` itself — not the mirror/boundary |
+| `diag/pe-law-isolated @ c4c4da1` | `pe_calculation_f64` vs `pe_calculation` on identical Q31 inputs + identical ATS-init: bands 9–13 `dl 0` |
+| `diag/ats-carrier-compare @ 113b163` | `ats_pre` differs only in `chaos_measure_old` (`263355011 vs 263307264, dl 47747`); respective-ATS single-channel PE still `dl 0` (mono harness cannot reproduce stereo thresholds — inconclusive alone, closed by the next row) |
+| `diag/pe-stereo-element @ 07c61e0` | Full 2-channel element PE, same inputs + same `ms_mask`: identical-ATS **and** respective-ATS both `dl 0` on ch0/ch1 bands 9–13; identical-ATS `ats_post` converges (`263307264 / 263307264`). Stereo PE law + ATS history both innocent |
+| `diag/pe-inputs-compare @ 178408a` | Frame-5 PE seeds already diverge: ch0 `e_ld dl ~D (67108864)`, `e_lin` 4x (`64432 vs 16108`), `ff dl ~D/4`, `t_init dl` 67–77M; `ff_nat` vs mirror `dl` 1e-10…1e-12 (mirror clean). ch1 silent bands 9–11: energies identical (sentinel/`0`) yet `t_init dl` identical to ch0 — spreading carries the exponent into bands whose local energy matches |
+| `diag/init-threshold-isolated @ 38fefc4` | `init_threshold(e)` vs `fraction_to_stored(init_threshold_f(lane(e)))` on identical `e`: `dl` 0/+1 stored LSB (M4.1 holds on frame-5 values). Real 4x pair (`64432 vs 16108`) through `calc_ld_data`: `Ld dl 67146200 ≈ D` — the 67M `t_init` Ld divergence is log amplification of a 4x stored-energy difference, not an init-law defect |
+| `diag/mdct-scale-compare @ 0a6f03e` | Per-channel `mdct_scale` via temporary test-only capture (`S1CapChannel`/`R22S1Channel`, scratch only): f0–f4 `dm 0` (f1 `e` 61 vs 62, f4 3 vs 4 — 1-LSB rounding only); **f5 `dm +1` both channels (Q31 9, FPE 10; ch0 band-12 `e_lin` 4 vs 1, ratio 4.0000)** |
+
+Triangle: oracle 9 = Q31 9 ≠ FPE 10. Q31's 9 is the oracle value exactly: `psy_end_to_end_matches_oracle` covers `("sine-stereo", &[5, 6])` (psy.rs:3346–3361) and asserts `out.mdct_scale == want.mdct_scale` exactly (psy.rs:2105). FPE's 10 is the documented native-rule regime: `fpe/energy.rs` `peak_exponent` "reproduces the integer value in `73 %` of frames and moves by `±1` step in most of the rest" (decision record §4.4); since `E ~ 2^(−2·m)`, one step is exactly the 4x / +D signature. Frame 5 is a ±1 frame.
+
+Causal chain, downstream of the scale: **`mdct_scale` +1 → stored energies ÷4 → init thresholds ÷4 → Ld +D → PE inherits → advance −1 LSB `PTHLD` → S2 `thr>>2 + InvLd` amplifies to the 34M `THREXP` band-12 residual** (`|2888191687 − 2922528797| = 34337107 > 5845091`, post-#154 alignment; band 9 clears at `d≈7.6M < 7.97M`).
+
+Disposition (recommended; owner decision required): **test-only conditional classification, not a production scale-rule change.** The scale rule is decision-record §4.4 behavior with stated headroom rationale (peak at 2²⁹…2³⁰ by construction; without the margin, 21.6% of frames clamp a band at `MAXVAL_F`), and scale differences are absorbed by `global_gain`/scalefactors in the bitstream — a bit-allocation divergence in ~27% of frames, which is the class Tier-B's bounded-divergence philosophy (S1 1e-4, per-band S2 bounds; M5 carve-out precedent) already classifies. A production rewrite of the headroom/energy-limited C rule would move every energy, threshold, and bit-allocation decision in ±1 frames (largest blast radius in this triage chain) and needs its own OD with A/B + decode + ViSQOL; that route is deferred, with triggers being a quality finding or a conformance need — not Tier-B bit-identity, which Tier-B never promised.
+
+The carve-out must be **gated on scale-difference evidence, not a blanket band-12 tolerance**: `dm≠0` (permanent minimal test-only `mdct_scale` capture, `cfg(test)`-only, precedented — or equivalently the ~4x `SENL`-ratio signature in existing captures) classifies the near-silent-band log residual; the ~73% of frames where scales agree keep full assertion sensitivity. Unconditional band tolerance would desensitize all frames and could mask future regressions.
+
+**Lane B remains not verified end to end after §3.12.** No bounds, tolerances, pins, production code, workflows, defaults, or gates change in this record; no acceptance is claimed; no merged PR is reopened.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
