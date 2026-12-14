@@ -31,6 +31,7 @@ exclude = [
     "examples/m7_audit_sweep.rs",
     # Developer tooling and local configuration.
     "tools/",
+    "fuzz/",
     ".cargo/",
     "rustfmt.toml",
     "Android.bp",
