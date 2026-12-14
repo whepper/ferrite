@@ -68,7 +68,9 @@ use super::pcm::{FeederError, PcmFeeder, PcmFrame};
 pub use super::rate::QcError;
 use super::stream_driver::{StepError, StreamEncoder};
 
-use super::adts::{ADTS_HEADER_BYTES, ADTS_PROFILE_AAC_LC};
+use super::adts::{
+    crc16_adts, crc16_adts_update, ADTS_HEADER_BYTES, ADTS_HEADER_BYTES_CRC, ADTS_PROFILE_AAC_LC,
+};
 
 /// One complete frame as emitted by the encoder: an ADTS frame (7-byte
 /// header plus raw-data block) under [`TransportType::Adts`], or a bare
@@ -109,10 +111,13 @@ impl AdtsFrame {
     /// It is a view into [`bytes`](Self::bytes); nothing is copied or
     /// re-encoded. Because the ADTS frame bytes are exposed to callers, this
     /// accessor re-checks
-    /// the framing invariant before returning: MPEG-4 ADTS, layer 0, no CRC,
-    /// AAC-LC profile, a declared frame length equal to the buffer length, and
-    /// exactly one raw data block. A mutated or truncated frame is rejected
-    /// with [`AdtsError::MalformedFrame`] instead of returning arbitrary bytes.
+    /// the framing invariant before returning: MPEG-4 ADTS, layer 0, AAC-LC
+    /// profile, a declared frame length equal to the buffer length, and
+    /// exactly one raw data block. The header is 7 bytes, or 9 when
+    /// `protection_absent = 0`, in which case the `crc_check` is verified
+    /// over the header and payload before returning. A mutated or truncated
+    /// frame is rejected with [`AdtsError::MalformedFrame`] instead of
+    /// returning arbitrary bytes.
     ///
     /// # Examples
     ///
@@ -136,7 +141,7 @@ impl AdtsFrame {
             return Ok(&self.bytes);
         }
         let bytes = &self.bytes;
-        if bytes.len() <= ADTS_HEADER_BYTES {
+        if bytes.len() < ADTS_HEADER_BYTES {
             return Err(AdtsError::MalformedFrame(
                 "frame contains no AAC payload after the header",
             ));
@@ -150,8 +155,25 @@ impl AdtsFrame {
         if bytes[1] & 0x06 != 0 {
             return Err(AdtsError::MalformedFrame("nonzero ADTS layer"));
         }
-        if bytes[1] & 0x01 != 1 {
-            return Err(AdtsError::MalformedFrame("CRC-protected ADTS frame"));
+        let header_bytes = if bytes[1] & 0x01 == 1 {
+            ADTS_HEADER_BYTES
+        } else {
+            // CRC-protected frame: 9-byte header, verify crc_check over the
+            // first 7 header bytes plus the raw data block.
+            ADTS_HEADER_BYTES_CRC
+        };
+        if bytes.len() <= header_bytes {
+            return Err(AdtsError::MalformedFrame(
+                "frame contains no AAC payload after the header",
+            ));
+        }
+        if header_bytes == ADTS_HEADER_BYTES_CRC {
+            let payload = &bytes[header_bytes..];
+            let want = ((u16::from(bytes[7]) << 8) | u16::from(bytes[8])) as u16;
+            let got = crc16_adts_update(crc16_adts(&bytes[..7]), payload);
+            if got != want {
+                return Err(AdtsError::MalformedFrame("ADTS crc_check mismatch"));
+            }
         }
         if (bytes[2] >> 6) & 0x03 != ADTS_PROFILE_AAC_LC {
             return Err(AdtsError::MalformedFrame("not AAC-LC profile"));
@@ -169,7 +191,7 @@ impl AdtsFrame {
                 "multiple raw data blocks in one ADTS frame",
             ));
         }
-        Ok(&bytes[ADTS_HEADER_BYTES..])
+        Ok(&bytes[header_bytes..])
     }
 }
 
@@ -311,7 +333,13 @@ impl AdtsBuffer {
             if transport == TransportType::Raw {
                 frame
             } else {
-                frame.get(ADTS_HEADER_BYTES..).unwrap_or(&[])
+                // 7-byte header, or 9 with a CRC (protection_absent = 0).
+                let header = if frame.len() > 1 && frame[1] & 0x01 == 0 {
+                    ADTS_HEADER_BYTES_CRC
+                } else {
+                    ADTS_HEADER_BYTES
+                };
+                frame.get(header..).unwrap_or(&[])
             }
         })
     }
@@ -643,6 +671,13 @@ impl Encoder {
         .with_ath(config.ath_enabled())
         .with_ath_level_reference(config.ath_level_reference())
         .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
+        // Carried like the engine selection above: dropping it would make
+        // `with_adts_crc(true)` a silent no-op emitting the default 7-byte
+        // header. The builder rejects CRC+Raw, so a Raw config cannot
+        // reach this point with the flag set.
+        let cfg = cfg
+            .with_adts_crc(config.adts_crc())
+            .map_err(EncodeError::Config)?;
         Ok(Self {
             config: cfg,
             feeder: PcmFeeder::new(cfg),
@@ -1845,9 +1880,11 @@ mod tests {
 
         let mut crc = valid.clone();
         crc.bytes[1] &= !0x01;
+        // Claiming protection_absent = 0 without a valid crc_check (the old
+        // payload bytes are not a CRC) must be rejected.
         assert!(matches!(
             crc.raw_payload(),
-            Err(AdtsError::MalformedFrame("CRC-protected ADTS frame"))
+            Err(AdtsError::MalformedFrame("ADTS crc_check mismatch"))
         ));
 
         let mut profile = valid.clone();

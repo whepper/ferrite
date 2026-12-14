@@ -114,6 +114,12 @@ use core::fmt;
 pub const ADTS_HEADER_BYTES: usize = 7;
 /// ADTS header length in bits for the configuration above.
 pub const ADTS_HEADER_BITS: u32 = 56;
+/// ADTS header length in bytes with CRC (`protection_absent = 0`,
+/// `tpenc_adts.cpp:129-153`): 72 bits (56 header + 16 `crc_check`), single
+/// block.
+pub const ADTS_HEADER_BYTES_CRC: usize = 9;
+/// ADTS header length in bits with CRC.
+pub const ADTS_HEADER_BITS_CRC: u32 = 72;
 /// Maximum frame length encodable in the 13-bit length field, in bytes;
 /// the field counts the header itself (`tpenc_adts.cpp:198,235`).
 pub const ADTS_MAX_FRAME_BYTES: usize = (1 << 13) - 1;
@@ -209,10 +215,94 @@ pub fn encode_header(
     Ok(out)
 }
 
+/// CRC-16 over byte-aligned ADTS data: polynomial 0x8005, init 0xFFFF,
+/// MSB-first, no reflection, no final XOR (`FDKcrcInit(&crcInfo, 0x8005,
+/// 0xFFFF, 16)`, `tpenc_adts.cpp:185`). For byte-aligned regions this equals
+/// the bit-wise FDK CRC; the check value for `b"123456789"` is 0xFEE8
+/// (CRC-16/UMTS parameters).
+pub fn crc16_adts(data: &[u8]) -> u16 {
+    crc16_adts_update(0xFFFF, data)
+}
+
+/// Incremental form of [`crc16_adts`]: fold `data` into a running CRC.
+pub fn crc16_adts_update(mut crc: u16, data: &[u8]) -> u16 {
+    for &byte in data {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x8005
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+/// Encode a 9-byte CRC-protected ADTS header (`protection_absent = 0`) for
+/// `raw_data_bytes` of payload, with the `crc_check` field zeroed. The
+/// caller patches bytes 7..9 with [`crc16_adts`] over the first 7 header
+/// bytes followed by the raw data block, matching the FDK region layout
+/// (`tpenc_adts.cpp:216,245,268`: CRC covers header bits [0..56) plus the
+/// single raw data block).
+///
+/// `frame_length` counts the 9-byte header itself, as in [`encode_header`].
+pub fn encode_header_crc(
+    channel_mode: ChannelMode,
+    sample_rate: u32,
+    raw_data_bytes: usize,
+) -> Result<[u8; ADTS_HEADER_BYTES_CRC], AdtsError> {
+    let freq_idx = sample_rate_index(sample_rate)?;
+    let chan_cfg = channel_mode.channel_config();
+    if chan_cfg == 0 || chan_cfg > 7 {
+        return Err(AdtsError::InvalidChannelConfig(channel_mode));
+    }
+    let frame_len = raw_data_bytes
+        .checked_add(ADTS_HEADER_BYTES_CRC)
+        .ok_or(AdtsError::FrameTooLarge(usize::MAX))?;
+    if frame_len > ADTS_MAX_FRAME_BYTES {
+        return Err(AdtsError::FrameTooLarge(frame_len));
+    }
+    let frame_len = frame_len as u16;
+    let fullness = ADTS_VBR_BUFFER_FULLNESS;
+
+    let mut out = [0u8; ADTS_HEADER_BYTES_CRC];
+    out[0] = 0xFF;
+    // Sync tail (4b) | MPEG-4 ID (1b) | layer 0 (2b) | protection absent 0.
+    out[1] = 0xF0;
+    out[2] = (ADTS_PROFILE_AAC_LC << 6) | (freq_idx << 2) | ((chan_cfg >> 2) as u8);
+    out[3] = (((chan_cfg & 0x3) as u8) << 6) | (((frame_len >> 11) & 0x3) as u8);
+    out[4] = ((frame_len >> 3) & 0xFF) as u8;
+    out[5] = (((frame_len & 0x7) << 5) | (fullness >> 6)) as u8;
+    out[6] = ((fullness & 0x3F) << 2) as u8;
+    // out[7..9]: crc_check placeholder, patched by the caller.
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::aac_enc::channel_map::ChannelMode;
+
+    #[test]
+    fn crc16_adts_matches_fdk_crc_parameters() {
+        // FDK ADTS CRC parameters (`FDKcrcInit(0x8005, 0xFFFF, 16)`,
+        // `tpenc_adts.cpp:185`): poly 0x8005, init 0xFFFF, MSB-first, no
+        // xorout. Check value for "123456789" under those parameters.
+        assert_eq!(crc16_adts(b"123456789"), 0xAEE7);
+        assert_eq!(crc16_adts(b""), 0xFFFF);
+    }
+
+    #[test]
+    fn crc_header_has_protection_absent_clear_and_counts_nine_bytes() {
+        let hdr = encode_header_crc(ChannelMode::Stereo, 48000, 8).unwrap();
+        assert_eq!(hdr[0], 0xFF);
+        assert_eq!(hdr[1] & 0xF1, 0xF0, "protection_absent = 0");
+        assert_eq!(hdr[2], 0x4C);
+        let frame_len = ((hdr[3] as usize & 0x03) << 11) | ((hdr[4] as usize) << 3) | (hdr[5] as usize >> 5);
+        assert_eq!(frame_len, 8 + 9);
+        assert_eq!(&hdr[7..9], &[0, 0], "crc placeholder zeroed");
+    }
 
     #[test]
     fn stereo_48k_header_matches_reference_encoder() {
