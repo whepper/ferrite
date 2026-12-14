@@ -548,7 +548,9 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         let mut cmp_ld = |rust: &[i32], cref: &[i32], idx: usize, label: &'static str| {
             for b in 0..cnt {
                 // Exponent alignment (see above).
-                // PTHLD/MINSNR/THRV: FPE linear × energy_factor.
+                // PTHLD/MINSNR/THRV: FPE linear × energy_factor, except
+                // raw-identical rows, which are scale-invariant clamps
+                // compared unscaled (see below).
                 // THREXP: thr>>2-domain alignment. The exponent offset in
                 // PTHLD Ld is D = -delta * 2 * 2^31/64 (one mdct_scale step
                 // = factor 4 in linear = 2 bits). Floor bands have no offset
@@ -567,6 +569,17 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                             .wrapping_sub(calc_inv_ld_data(thr_c >> 2));
                         ld_to_e(rust[b].wrapping_sub(d_threxp))
                     }
+                } else if rust[b] == cref[b] {
+                    // Scale-invariant row: bit-identical raw on a dm≠0 frame
+                    // means the stage ignored the scaled energies (MINSNR
+                    // no-op/clamp rows where output == config input on both
+                    // arms, §3.13; diag/minsnr-noop-probe proves dl 0 on
+                    // ch1 band 0). The ×4 domain shift does not apply;
+                    // compare raw. d == 0 passes trivially, and identical
+                    // rows carry no divergence signal under any bound, so
+                    // nothing is masked. (On dm==0 frames the factor is 1
+                    // and both paths coincide.)
+                    ld_to_e(rust[b])
                 } else {
                     ld_to_e(rust[b]) * energy_factor
                 };
