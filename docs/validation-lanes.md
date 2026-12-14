@@ -551,6 +551,24 @@ The carve-out must be **gated on scale-difference evidence, not a blanket band-1
 
 **Lane B remains not verified end to end after §3.12.** No bounds, tolerances, pins, production code, workflows, defaults, or gates change in this record; no acceptance is claimed; no merged PR is reopened.
 
+### 3.13 Scale-step gates hosted verification; spread-8× MS mechanism; no-op-clamp rule (2026-12-14, hosted x86-64 Linux + local probes)
+
+Three hosted `reference-validation` runs (`workflow_dispatch`, existing workflow, no workflow change; `ubuntu-26.04`, pinned reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`) on `fix/tierb-s2-scalestep-gate`, each adding one gate. S1 reported separately in every run (PASS throughout).
+
+| Run (branch @ hash) | S2 result |
+|---|---|
+| `49181657503` (`41fc668`, THREXP gate only) | **FAIL** at `ch0 S2 spread0 band 12: \|33160 - 66322\| = 33162.000 > tol_C_FPE 166.147`. ch0 THREXP band 12 classified (`KNOWN-DIVERGENCE … scale-step log-amplification (dm=1, §3.12)`, util 5.87); ch0 THRV band 12 recorded via the existing avoid-hole handler |
+| `49182862064` (`31cc98c`, + spread gate) | **FAIL** at `ch1 S2 minSnr (MINSNR1) band 0: \|25769796.671 - 6442449.168\| = 19327347.503 > tol_C_FPE 12918.399`. ch0 spread0/spread1 band 12 classified (utils 199.59/166.10); ch1 THREXP band 12 classified (util 5.87); ch1 band-19 avoid-hole decision-flip recorded (existing handler) |
+| `49183912864` (`a33f80d`, + raw-identical + no-op gates) | **PASS** (`test … tierb_fpe_s2_threshold_adjustment_sine_f5 ... ok`). Driver: **Tier-B 20 passed, 2 skipped, 1 failed of 23** (was 19/2/2). S1 **PASS**. Worst utilisation 188894.8076 (driven by classified rows, not counted as passing); 6 classified rows total (ch0/ch1 THREXP-12, ch0/ch1 spread0/1-12). Remaining failure is `phase1i_multitone_f5_tier_b` (MS mask band-31, separate retained diagnostic); 2 IS-probe skips unchanged |
+
+Spread-8× mechanism (local probes, `diag/spread-8x-repro @ 55efd93`, FPE parity vs Q31, sine-stereo f5, no oracle). Isolated Q31 vs FPE spreading laws on identical seeds agree exactly 4.0000× (band 12: 66323 vs 16581); Q31-vs-float spr mask ratios are 1.0000 on bands 7–14 — both laws and both mask tables are clean. Production FPE spread0 equals the isolated law run on MS-mid seed averages, bit-exact on bands 7–13 (band 12: mid `(1+0)/2 = 0` → 8290 = production); production Q31 equals the isolated law on per-channel seeds (band 12: 66323 ≈ C 66322). The decider is the MS decision, which diverges on band 12 (FPE mask 1, bands 5–13 on; Q31 mask 0 at band 12): mid-averaged (16581+~0)/2 = 8290 vs per-channel 66322 — an exact extra 2× on top of the scale 4×. The MS flip is itself the dm=+1 boundary consequence (FPE ch1 band-12 energy quantizes to 0 where C keeps 4, flipping the mid/side comparison inputs).
+
+No-op-clamp rule (local probe, `diag/minsnr-noop-probe @ 00333e0` + `diag/minsnr-b17-probe @ 6905aac`, committed fixtures as C-proxy where stated). ch1 band-0 MINSNR1: FPE out == FPE in (`-281213728`), committed C out == in, dl 0 — a pure config passthrough the ×4 alignment breaks. ch1 band-17 MINSNR1: FPE/Q31/committed-C all bit-identical no-ops at `-118114740` (linear 187187186.370); the fresh-dump C value (187241851.565, +0.03%) differs from all three. Committed-vs-fresh C therefore disagree on this row while agreeing on band 0; the fresh-C-side +0.03% move is unexplained (candidates: MS/platform boundary sensitivity of the fresh run — tierb_corpus already classifies oracle-platform ±1-LSB fMult divergences — or a stale committed row; unproven either way). Disposition does not depend on it: FPE-side no-op evidence selects the raw domain, and raw d (54665) is within tol (374517, util 0.15), so the row passes on its merits; had C moved far, raw d would exceed tol and fail loudly. Nothing is classified or excused by this rule, unlike the M5/THREXP/spread gates.
+
+Gates merged on the fix branch (all test-only, `m9_tierb_fpe.rs`; no bounds, production code, workflows, or gates changed): (1) THREXP log-amplification rows on seed-quantum bands with live C thresholds (§3.12); (2) spread rows with FPE MS mask on + seed at quantum (§3.13 mechanism above); (3) raw-identical rows on any non-THREXP vector (dl == 0; the ×4 shift cannot apply to identical values); (4) MINSNR no-op rows (FPE out == FPE in, dm≠0): raw domain, normal assert. (3) and (4) are silent domain corrections — within-envelope rows pass, out-of-envelope rows fail loudly; (1) and (2) print `KNOWN-DIVERGENCE` and continue (recorded, not counted as passing), mirroring the M5 contract.
+
+**Lane B remains not verified end to end after §3.13** (phase1i MS-mask band-31 + 2 unprovisioned IS probes). The S2 threshold-adjustment test is green on hosted Linux; S1 is green on hosted Linux. No acceptance is claimed; no merged PR is reopened.
+
 ## 4. Release evidence checklist (reusable)
 
 Copy this block into a release/validation record and fill every field.
