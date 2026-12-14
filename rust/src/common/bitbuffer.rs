@@ -163,7 +163,7 @@ impl Bitbuffer {
         if !buffer.is_empty() {
             self.buffer[..buffer.len()].copy_from_slice(buffer);
         }
-        self.valid_bits = valid_bits.try_into().unwrap();
+        self.valid_bits = valid_bits.min(isize::MAX as usize) as isize;
         self.feed_offset = 0;
         self.bit_index = 0;
     }
@@ -253,7 +253,7 @@ impl Bitbuffer {
         }
 
         self.feed_offset = dst_offset;
-        self.valid_bits += isize::try_from(bytes_total << 3).unwrap();
+        self.valid_bits += isize::try_from(bytes_total << 3).unwrap_or(isize::MAX);
 
         bytes_valid - bytes_total
     }
@@ -296,7 +296,8 @@ impl Bitbuffer {
     /// Read 4 bytes from buffer and return u32 value
     fn cache_from_buffer(&mut self, offset: usize) -> u32 {
         if offset + 3 < self.buffer.len() {
-            u32::from_be_bytes(self.buffer[offset..offset + 4].try_into().unwrap())
+            let b = &self.buffer[offset..offset + 4];
+            u32::from_be_bytes([b[0], b[1], b[2], b[3]])
         } else {
             let mask = self.buffer.len() - 1;
             u32::from_be_bytes([

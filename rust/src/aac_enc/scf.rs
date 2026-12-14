@@ -642,6 +642,7 @@ pub(crate) trait ScfLd: Copy + PartialOrd + Default {
     /// `fMult` of two lanes.
     fn mul(self, o: Self) -> Self;
     /// `CalcLdData(x)`, `x` a Q31 fraction.
+    #[allow(dead_code)]
     fn ld_of_q31(x: i32) -> Self;
     /// `CalcInvLdData(self) >> k`.
     fn inv_ld_shr(self, k: u32) -> Self;
@@ -820,6 +821,7 @@ pub struct ScfChannelInput<'a, L = i32> {
 
 /// S4 channel outputs (`scf`/`dist` have `sfb_cnt` entries;
 /// `quant_spec`/`mutated_spectrum` have 1024).
+#[allow(dead_code)]
 pub struct ScfChannelOutput {
     pub scf: Vec<i32>,
     pub global_gain: i32,
@@ -837,6 +839,7 @@ pub struct ScfChannelOutputBorrow<'ws> {
     pub quant_spec: &'ws [i16],
     pub mutated_spectrum: &'ws [i32],
     /// Owned snapshot lengths (the lanes themselves are borrowed).
+    #[allow(dead_code)]
     pub scf_len: usize,
 }
 
@@ -2429,7 +2432,7 @@ fn estimate_channel_with_inv_ws_borrowed<'ws, L: ScfLd>(
     let tmp = &mut ws.tmp[..];
     let mut scf = &mut ws.out_scf[..cnt];
     let mut dist = &mut ws.out_dist[..cnt];
-    let mut spec = &mut ws.out_spec[..];
+    let spec = &mut ws.out_spec[..];
     let mut quant = &mut ws.out_quant[..];
     let min_scf_calc = &mut ws.min_scf_calc[..];
     let min_max_quant = &mut ws.min_max_quant[..];

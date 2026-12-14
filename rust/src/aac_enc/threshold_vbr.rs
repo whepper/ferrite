@@ -415,6 +415,7 @@ pub fn init_avoid_hole_flag_mono_into(
                 #[cfg(test)]
                 let before = min_snr[s];
                 let peak = en > avg_en;
+                #[cfg(test)]
                 let mut peak_floor = 0i32;
                 if peak {
                     // Local peak: raise the minSnr floor (tighter for
@@ -425,11 +426,15 @@ pub fn init_avoid_hole_flag_mono_into(
                         SNR_LD_FAC + (avg_ld - en_ld).max(SNR_LD_MIN3 - SNR_LD_FAC)
                     };
                     min_snr[s] = min_snr[s].min(floor);
-                    peak_floor = floor;
+                    #[cfg(test)]
+                    {
+                        peak_floor = floor;
+                    }
                 }
                 #[cfg(test)]
                 let after_peak = min_snr[s];
                 let valley = en_ld.wrapping_add(SNR_LD_MIN4) < avg_ld && en > 0;
+                #[cfg(test)]
                 let mut valley_tmp = 0i32;
                 if valley {
                     // Valley: relax minSnr, bounded above and by drift.
@@ -437,7 +442,10 @@ pub fn init_avoid_hole_flag_mono_into(
                         .wrapping_sub(en_ld)
                         .wrapping_sub(SNR_LD_MIN4)
                         .wrapping_add(min_snr[s]);
-                    valley_tmp = tmp;
+                    #[cfg(test)]
+                    {
+                        valley_tmp = tmp;
+                    }
                     let tmp = tmp.min(SNR_LD_FAC);
                     min_snr[s] = tmp.min(min_snr[s].wrapping_add(SNR_LD_MIN2));
                 }

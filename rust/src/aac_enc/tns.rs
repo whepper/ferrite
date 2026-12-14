@@ -838,24 +838,28 @@ fn analyze_filter(
 /// Absolute floor of the prediction-gain comparison (gain x1000 ints).
 /// Same-input float-Schur residuals on small gains stay within 1 unit
 /// across the corpus, so 8 keeps 8x headroom there.
+#[allow(dead_code)]
 pub(crate) const GAIN_TOL_FLOOR: i64 = 8;
 /// Relative slope of the prediction-gain comparison (per 1000 gain units).
 /// Same-input residuals reach 11 units at gain 22154 (5e-4 relative:
 /// onset f25, bit-identical rxx inputs); the slope admits that class with
 /// 2x headroom while every input-driven divergence on record (smallest
 /// Δ29 at gain ~1000) still fails loudly.
+#[allow(dead_code)]
 pub(crate) const GAIN_TOL_PER_MILLE: i64 = 1;
 
 /// Prediction-gain agreement policy: `|got - want| <= 8 + |want|/1000`.
 /// Governs VALUES only; the threshOn DECISION stays exact via the
 /// separately-compared active flags, and order/coefficient asserts stay
 /// exact — a decision flip can never hide behind this gate.
+#[allow(dead_code)]
 pub(crate) fn gain_tolerance(want: i32) -> i64 {
     GAIN_TOL_FLOOR + (want as i64).abs() / 1000
 }
 
 /// Whether a computed prediction gain agrees with the reference under
 /// [`gain_tolerance`].
+#[allow(dead_code)]
 pub(crate) fn gain_within_tolerance(got: i32, want: i32) -> bool {
     (got as i64 - want as i64).abs() <= gain_tolerance(want)
 }

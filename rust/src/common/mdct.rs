@@ -188,7 +188,7 @@ impl Mdct {
             use_current = true;
         }
 
-        let prev_fr = self.prev_wrs.unwrap().len() * 2;
+        let prev_fr = self.prev_wrs.unwrap_or(wls).len() * 2;
         let window_diff = (prev_fr as i16 - fl as i16) >> 1;
 
         // Check if the previous window slope can be adjusted to match the current window slope.
@@ -313,7 +313,7 @@ impl Mdct {
         let nr: usize = (tl - fr) >> 1;
 
         // Detect FRprevious / FL mismatches and override parameters accordingly
-        if self.prev_wrs.is_none() || self.prev_wrs.unwrap().len() * 2 != fl {
+        if self.prev_wrs.map_or(true, |w| w.len() * 2 != fl) {
             self.adapt_parameters(&mut nl, wls, &mut fl, n_samples_to_write);
         }
 
@@ -337,7 +337,7 @@ impl Mdct {
 
         for spectrum_current in spectrum.chunks_exact_mut(tl).take(n_spec) {
             // Detect FRprevious / FL mismatches and override parameters accordingly
-            if self.prev_wrs.is_none() || self.prev_wrs.unwrap().len() * 2 != fl {
+            if self.prev_wrs.map_or(true, |w| w.len() * 2 != fl) {
                 self.adapt_parameters(&mut nl, wls, &mut fl, n_samples_to_write);
             }
             let fl_half = fl / 2;
@@ -402,7 +402,7 @@ impl Mdct {
                     }
                 } else {
                     // For ACELP -> TCX20 -> FD short, add FAC ZIR on NR signal part.
-                    let fac_zir_this = (*fac_zir).unwrap();
+                    let fac_zir_this = (*fac_zir).unwrap_or(&[]);
                     for (out_data, in_data, fac_data) in izip!(
                         output_this.iter_mut(),
                         input_that[..self.prev_nr].iter().rev(),
@@ -455,7 +455,7 @@ impl Mdct {
                     n_samples_written += fl;
                 }
 
-                let window = self.prev_wrs.unwrap();
+                let window = self.prev_wrs.unwrap_or(wls);
 
                 for i in 0..fl_half {
                     let x = Complex {
@@ -484,7 +484,7 @@ impl Mdct {
 
                 for (out_data, fac_data) in output_this
                     .iter_mut()
-                    .zip((*fac_zir).unwrap().iter())
+                    .zip((*fac_zir).unwrap_or(&[]).iter())
                     .take(fl_half)
                 {
                     *out_data += *fac_data;
@@ -682,7 +682,7 @@ impl Mdct {
             input.windows(2 * tl).step_by(tl).take(n_spec),
             mdct_data.chunks_exact_mut(tl).take(n_spec)
         ) {
-            let wls = self.prev_wrs.unwrap();
+            let wls = self.prev_wrs.unwrap_or(wrs);
             let fl = prev_fr;
             let nl = (tl - fl) >> 1;
 

@@ -178,6 +178,7 @@ impl PsyChannel {
     }
 
     /// Pre-echo previous thresholds (test inspection).
+    #[allow(dead_code)]
     pub fn preecho_prev(&self) -> &[i32] {
         self.preecho.prev()
     }

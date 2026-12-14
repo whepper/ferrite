@@ -58,7 +58,6 @@ bitflags = "2.5.0"
 itertools = "0.15.0"
 num-complex = "0.4.6"
 paste = "1.0.15"
-zerocopy = "0.8.20"
 
 # Cargo build profiles
 ## Build profile to be used by developers when testing their code.

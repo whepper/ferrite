@@ -113,6 +113,7 @@ pub(crate) mod is_probe {
 
 /// Result of the stereo intensity decision. `is_book`/`is_scale` are the
 /// right-channel vectors; the left channel remains all-zero by C design.
+#[allow(dead_code)]
 pub(crate) struct IntensityResult {
     pub is_book: Vec<i32>,
     pub is_scale: Vec<i32>,

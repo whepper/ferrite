@@ -102,6 +102,7 @@ pub(crate) fn inv_ld_f(ld: f64) -> f64 {
 
 /// Q31 Ld (`i32`) → real Ld (`f64`). Exact: Q31 Ld is `log2/64` scaled by `2^31`.
 #[inline]
+#[allow(dead_code)]
 pub(crate) fn ld_f_of_q31(q: i32) -> f64 {
     q as f64 / 2_147_483_648.0
 }

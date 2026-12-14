@@ -280,6 +280,7 @@ impl PcmFeeder {
     }
 
     /// Frames emitted so far (by `push_interleaved` and `finish`).
+    #[allow(dead_code)]
     pub fn emitted_frames(&self) -> u64 {
         self.emitted_frames
     }
