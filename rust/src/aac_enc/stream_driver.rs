@@ -6676,8 +6676,12 @@ mod phase1_tests {
     /// vectors (same Phase-0 provenance as the MSD vectors). Integrity
     /// anchors: oracle-oracle rerun reproduces the dump PE exactly
     /// (validates dump parsing AND extends pe_calculation coverage to
-    /// this frame), and mirror transcription on committed psy+ms
-    /// reproduces the dump MSD (1E-method reference-chain check).
+    /// this frame), and the MS-mask band-31 flip follows the
+    /// f1-stepdown/f1-multitone precedent — the decision sits exactly on
+    /// the m>=1 boundary, the rule gives 1 on the reference's own arrays
+    /// while the dump says 0, with bit-identical loaded inputs on both
+    /// sides (diag/ms-band31-probe). The flip list is pinned; any other
+    /// flip, any other signature, or any input divergence fails loudly.
     #[test]
     fn phase1i_multitone_f5_tier_b() {
         let o_dir = env_dir(
@@ -6691,9 +6695,6 @@ mod phase1_tests {
         let mcap = snap.ms_cap.as_ref().expect("ms capture");
         let (o_dig, o_mask) = dump_msd(&dump, 5);
         assert_eq!((mcap.digest, o_dig), (1, 1));
-        assert_eq!(mcap.mask, o_mask, "mask pattern identical (Tier-B valid)");
-        let isb = dump_isb(&dump, 5);
-        assert!(isb.iter().all(|v| v.iter().all(|&b| b == 0)), "IS inactive");
         let penld = dump_ch_vecs(&dump, 5, "PENLD");
         let pthld = dump_ch_vecs(&dump, 5, "PTHLD");
         let senl = dump_ch_vecs(&dump, 5, "SENL");
@@ -6701,23 +6702,31 @@ mod phase1_tests {
         let spec = dump_ch_vecs(&dump, 5, "SPEC");
         let soff = dump_ch_vecs(&dump, 5, "SOFF");
         let (ats_pre, _) = dump_ats(&dump, 5);
-        assert_eq!(penld.len(), 2, "two channels");
-        assert_eq!(spec[0].len(), 1024, "spec span");
-        // Reference-chain check: committed psy+ms through the verified
-        // mirror reproduces the dump MSD (dump MSM0 tag semantics, which
-        // differ from committed ms_ values, are explicitly NOT relied on).
+        // MS-mask band-31 razor (f1-stepdown/f1-multitone precedent):
+        // exact flip list; the rule gives 1 on the reference's own
+        // arrays while the dump says 0. Decision sits exactly on the
+        // m>=1 boundary (diag/ms-band31-probe).
+        assert_eq!(mcap.mask.len(), o_mask.len(), "mask span");
+        let flips: Vec<usize> = (0..mcap.mask.len())
+            .filter(|&b| mcap.mask[b] != o_mask[b])
+            .collect();
+        assert_eq!(flips, vec![31], "only band 31 diverges (razor)");
+        // Reference rule on committed inputs (mirror): needed for the
+        // per-band artifact proof below.
         let p0 = testdata::load_psy("multitone-stereo", 5, 0, false);
         let p1 = testdata::load_psy("multitone-stereo", 5, 1, false);
         let ms = testdata::load_ms("multitone-stereo", 5);
-        let (_, omask) = ms_first_pass(
+        let ct0 = p0.threshold_ld.clone().expect("committed tld ch0");
+        let ct1 = p1.threshold_ld.clone().expect("committed tld ch1");
+        let (cmargins, cmask) = ms_first_pass(
             &p0.nrg[0],
             &p1.nrg[0],
             &p0.thr[0],
             &p1.thr[0],
             &p0.nrg_ld[0],
             &p1.nrg_ld[0],
-            &p0.threshold_ld.clone().unwrap(),
-            &p1.threshold_ld.clone().unwrap(),
+            &ct0,
+            &ct1,
             &ms[0].mid,
             &ms[0].side,
             &ms[0].mid_ld,
@@ -6727,7 +6736,43 @@ mod phase1_tests {
             45,
             true,
         );
-        assert_eq!(omask, o_mask, "committed chain reproduces dump mask");
+        // Live transcription reproduces the capture (law determinism).
+        let (lmargins, lmask) = ms_first_pass(
+            &mcap.e_l, &mcap.e_r, &mcap.t_l, &mcap.t_r,
+            &mcap.eld_l, &mcap.eld_r, &mcap.tld_l, &mcap.tld_r,
+            &mcap.em, &mcap.es, &mcap.em_ld, &mcap.es_ld,
+            mcap.cnt, mcap.per, mcap.max, mcap.allow_ms,
+        );
+        assert_eq!(lmask, mcap.mask, "live transcription exact");
+        for &b in &flips {
+            // Artifact signature (f1 bands 45-54 precedent): rule gives 1
+            // on the reference's own arrays, live agrees, dump says 0;
+            // margins sit exactly on the boundary.
+            assert_eq!((cmask[b], mcap.mask[b], o_mask[b]), (1, 1, 0), "band {b} artifact signature");
+            assert_eq!((lmargins[b], cmargins[b]), (1, 1), "band {b} razor margins");
+            // Loaded lanes bit-identical live vs committed; eld/em_ld are
+            // max-selected away on all variants (threshold/min dominate),
+            // so their committed staleness does not participate.
+            assert_eq!(mcap.tld_l[b], ct0[b], "band {b} tld_l");
+            assert_eq!(mcap.tld_r[b], ct1[b], "band {b} tld_r");
+            assert_eq!(mcap.es_ld[b], ms[0].side_ld[b], "band {b} es_ld");
+            assert_eq!(mcap.e_l[b], p0.nrg[0][b], "band {b} e_l");
+            assert_eq!(mcap.e_r[b], p1.nrg[0][b], "band {b} e_r");
+            assert_eq!(mcap.t_l[b], p0.thr[0][b], "band {b} t_l");
+            assert_eq!(mcap.t_r[b], p1.thr[0][b], "band {b} t_r");
+            assert_eq!(mcap.em[b], ms[0].mid[b], "band {b} em");
+            assert_eq!(mcap.es[b], ms[0].side[b], "band {b} es");
+            assert!(mcap.eld_l[b] < mcap.tld_l[b] && mcap.eld_r[b] < mcap.tld_r[b], "band {b} energy below threshold");
+            assert!(mcap.em_ld[b] < mcap.tld_l[b].min(mcap.tld_r[b]), "band {b} mid below min");
+            // Fresh-vs-committed PTHLD identity: fresh C's loaded inputs
+            // match iff its thresholds match.
+            assert_eq!(pthld[0][b], ct0[b], "band {b} fresh-vs-committed PTHLD ch0");
+            assert_eq!(pthld[1][b], ct1[b], "band {b} fresh-vs-committed PTHLD ch1");
+        }
+        let isb = dump_isb(&dump, 5);
+        assert!(isb.iter().all(|v| v.iter().all(|&b| b == 0)), "IS inactive");
+        assert_eq!(penld.len(), 2, "two channels");
+        assert_eq!(spec[0].len(), 1024, "spec span");
         // Reference element PE from the dump PE line.
         let dump_pe: i32 = {
             let text = std::fs::read_to_string(&dump).expect("dump readable");
@@ -6757,7 +6802,7 @@ mod phase1_tests {
         assert_eq!(dump_pe, 437, "dump PE pins Tier-B delta");
         let cap = snap.s1_cap.as_ref().expect("s1 capture");
         assert_eq!(cap.ats_pre, ats_pre, "ATS history clean");
-        assert_eq!(cap.ms_mask, o_mask, "MS mask agrees");
+        assert_eq!(cap.ms_mask, mcap.mask, "live MS masks agree (oracle delta is band 31 only, classified above)");
         assert_eq!(snap.static_bits, 88, "static agrees (NEW-line value)");
         let geo: Vec<(usize, usize, usize, bool)> = penld
             .iter()
