@@ -97,6 +97,9 @@ jobs:
       - name: Run allocation budget tests
         run: cargo test --locked --test alloc_budget
 
+      - name: Run randomized API stress tests
+        run: cargo test --locked --test stress_api
+
       - name: Run encoder doctests
         run: cargo test --locked --doc
 

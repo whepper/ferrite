@@ -1,0 +1,19 @@
+[package]
+name = "ferrite-aac-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ferrite-aac = { path = ".." }
+
+# Prevent this crate from being pulled into the parent workspace.
+[workspace]
+
+[[bin]]
+name = "encode_api"
+path = "fuzz_targets/encode_api.rs"
