@@ -571,20 +571,6 @@ Gates merged on the fix branch (all test-only, `m9_tierb_fpe.rs`; no bounds, pro
 
 ### 3.14 Multitone f5 MS-mask band-31 razor: reference artifact + residue envelope (2026-12-14, hosted x86-64 Linux + local probes)
 
-Three hosted `reference-validation` runs (`workflow_dispatch`, existing workflow, no workflow change; `ubuntu-26.04`, pinned reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`) on `fix/phase1i-f5-ms-artifact-gate`, each narrowing the failure. S1 reported separately in every run (PASS throughout); S2 passes throughout (§3.13 gates).
-
-| Run (branch @ hash) | phase1i f5 result |
-|---|---|
-| `49283437938` (`58bd90e`, f1-style flip gate) | **FAIL** at fresh-vs-committed PTHLD identity (`band 31 ch0: fresh -685394674 vs committed -685426449`, dl 31775). Mask gate itself passed (flip list exactly `[31]`; artifact signature `(1, 1, 0)`; razor margins `(1, 1)`) |
-| `49286267472` (`dc64e19`, + fresh-vs-live MSBDIAG census) | **FAIL** at `tier_b_core` exact PTHLD: live-vs-fresh differ on exactly 7 bands per channel (`1, 2, 15`: 1 LSB; `16`: 11951; `29`: 1 LSB; `31`: 31775; `32`: 116788), while SENL agrees everywhere within `q31_tol` (no over-tol band). Sub-tolerance linear wobble, log-amplified at quiet bands; no input divergence |
-| `49287293604` (`63c820b`, + per-band PTHLD residue exemptions) | **PASS** (`test … phase1i_multitone_f5_tier_b ... ok`). Worst residue band 32 within envelope (util ≈ 0.03). `tier_b_core` runs end-to-end including the pinned (429, 437) PE pair and `static_bits == 88` |
-
-Razor evidence (local probes, `diag/ms-band31-probe @ d9e8e69`, Q31 + FPE parity runs vs committed psy/ms, no oracle). Q31-live == committed-mirror on **all 45 bands**; FPE is the odd one out on 11 bands (dm=+1 on multitone f5 too: Q31 scale 8 vs FPE 9). Band-31 margins sit exactly on the `m>=1` boundary (Q31/committed: 1, FPE/dump: 0); targeted ±1 LSB flips only band 31, killing the rule-difference hypothesis (bands 28/32/34/35 agree at margin exactly 1 on both arms). Loaded lanes bit-identical live-vs-committed (`e/t/tld/em/es/es_ld`); `eld`/`em_ld` differ (committed staleness) but are max-selected away on all variants with exactly equal margins, so they do not participate. Fixture bytes reproduce the CI-generated fixture bit-exactly (locally synthesized WAV sha256 matches the diagnostic's `386e2887…`), ruling out input divergence at the PCM level. Fresh C deterministic across repeat runs (band 31 stable 0/0/0 per retained oracle-repeatability diagnostic run `49147901354`).
-
-Disposition (f1-stepdown/f1-multitone precedent): pin the exact flip list `[31]`; classify the `(1, 1, 0)` rows with the mechanism recorded, never counted as passing; compare the 7 residue PTHLD bands under the f1 `ld_energy_tol` envelope instead of exact equality; everything else stays bit-exact, so any new divergence still fails loudly. No production code, bounds, workflows, or gates changed.
-
-### 3.14 Multitone f5 MS-mask band-31 razor: reference artifact + residue envelope (2026-12-14, hosted x86-64 Linux + local probes)
-
 Three hosted `reference-validation` runs (`workflow_dispatch`, existing workflow, no workflow change; `ubuntu-26.04`, pinned reference `f14ad40a574a4132df947d15e9fb14bee91cc8a5`) on `fix/phase1i-f5-ms-artifact-gate`, each narrowing the failure. S1 reported separately in every run (PASS throughout); S2 passes throughout (gates from §3.13).
 
 | Run (branch @ hash) | phase1i f5 result |
