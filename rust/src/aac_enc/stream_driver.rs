@@ -6822,6 +6822,29 @@ mod phase1_tests {
             .map(|v| (v.len(), v.len(), v.len(), false))
             .collect();
         let spech = dump_ch_vecs(&dump, 5, "SPECH");
+        // Diagnostic census (no oracle-independent verdict here): fresh-vs-live
+        // per-band diffs for the S1 input lanes, so a single hosted run
+        // inventories every divergence tier_b_core is about to assert on.
+        // Prints only; the assertions below decide.
+        for c in 0..2 {
+            let mut nd = Vec::new();
+            for b in 0..cap.ch[c].threshold_ld.len() {
+                let d = (cap.ch[c].threshold_ld[b] as i64 - pthld[c][b] as i64).abs();
+                if d != 0 {
+                    nd.push((b, d));
+                }
+            }
+            println!("MSBDIAG ch{c} PTHLD bands differing live-vs-fresh: {nd:?}");
+            let mut sd = Vec::new();
+            for b in 0..cap.ch[c].energy_lin.len() {
+                let d = (cap.ch[c].energy_lin[b] as i64 - senl[c][b] as i64).abs();
+                let tol = 32.0 + (senl[c][b] as f64).abs() / 500.0;
+                if d as f64 > tol {
+                    sd.push((b, d));
+                }
+            }
+            println!("MSBDIAG ch{c} SENL bands over q31_tol vs fresh: {sd:?}");
+        }
         let (ll, oo, nbands) = tier_b_core(
             "multitone f5",
             cap,
