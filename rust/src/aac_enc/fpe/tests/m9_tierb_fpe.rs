@@ -519,6 +519,15 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                     && r22.s1.ch[c].energy_lin[b].abs() <= 1
             })
             .collect();
+        // No-op adaptation rows (§3.14): FPE MINSNR1 == FPE MINSNR0 means the
+        // adaptation ignored the scaled energies on this band (config
+        // passthrough; ch1 silent bands, diag/minsnr-b17-probe). The ×4
+        // domain shift does not apply — compare raw below. Flows through
+        // the normal envelope assert: if C moved far, raw d exceeds tol
+        // and the row still fails. Nothing is classified or excused.
+        let noop_min_snr: Vec<bool> = (0..cnt)
+            .map(|b| delta != 0 && r22.s2.min_snr_ld[c][b] == r22.s2.ch[c].min_snr0[b])
+            .collect();
         // Avoid-hole decision state per band: `adaptMinSnr` only raises
         // minSnr, so `MINSNR1 > MINSNR0` detects the decision on both sides
         // from the vectors alone (`05` §9.6 — S2 avoid-hole is downstream
@@ -549,8 +558,9 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
             for b in 0..cnt {
                 // Exponent alignment (see above).
                 // PTHLD/MINSNR/THRV: FPE linear × energy_factor, except
-                // raw-identical rows, which are scale-invariant clamps
-                // compared unscaled (see below).
+                // raw-identical rows (scale-invariant clamps) and MINSNR
+                // no-op rows (adaptation ignored scaled inputs), which
+                // compare unscaled (see below).
                 // THREXP: thr>>2-domain alignment. The exponent offset in
                 // PTHLD Ld is D = -delta * 2 * 2^31/64 (one mdct_scale step
                 // = factor 4 in linear = 2 bits). Floor bands have no offset
@@ -579,6 +589,11 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                     // rows carry no divergence signal under any bound, so
                     // nothing is masked. (On dm==0 frames the factor is 1
                     // and both paths coincide.)
+                    ld_to_e(rust[b])
+                } else if idx == 2 && noop_min_snr[b] {
+                    // No-op adaptation row (see above): the ×4 shift does
+                    // not apply; raw d flows into the normal envelope
+                    // assert below. d == 0 passes trivially.
                     ld_to_e(rust[b])
                 } else {
                     ld_to_e(rust[b]) * energy_factor
