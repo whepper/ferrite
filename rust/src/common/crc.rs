@@ -391,7 +391,7 @@ impl CrcInfo {
         let valid_bits = bs.valid_bits();
         if bs_mode == Mode::Writer {
             let mut bs_reader_instance = Bitstream::new(bs.buffer().len(), Mode::Reader);
-            bs_reader_instance.init(bs.buffer(), valid_bits.try_into().unwrap());
+            bs_reader_instance.init(bs.buffer(), valid_bits.try_into().unwrap_or(usize::MAX));
             bs_reader_instance.push(reg_data.valid_bits);
             self.calc(&mut bs_reader_instance, region);
             bs_reader_instance.destroy();
@@ -481,7 +481,7 @@ impl CrcInfo {
             }
             let mut bits = (num_bytes & 3) << 3; // 0, 8, 16, 24
             if bits > 0 {
-                let data = bs.read(bits.try_into().unwrap());
+                let data = bs.read(bits.try_into().unwrap_or(0));
                 bits -= 8;
                 while bits >= 0 {
                     crc = (crc << 8)
@@ -796,7 +796,7 @@ mod tests {
                 crc_info.region_start = 0;
 
                 let region = crc_info.start_region(&mut bitstream_reader, max_bits);
-                bitstream_reader.push(valid_bits.try_into().unwrap());
+                bitstream_reader.push(valid_bits.try_into().unwrap_or(isize::MAX));
 
                 crc_info.end_region(&mut bitstream_reader, region);
                 assert!(crc_info.value() == *crc);

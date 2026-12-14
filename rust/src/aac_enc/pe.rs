@@ -221,7 +221,9 @@ pub struct AtsElement {
     /// rates (`chBitrate >= 20000`).
     pub ah_modify_min_snr: i32,
     /// `ahParam.startSfbL/S` (`adj_thr.cpp:2561-2562`): 15/3 at VBR-5.
+    #[allow(dead_code)]
     pub ah_start_sfb_l: i32,
+    #[allow(dead_code)]
     pub ah_start_sfb_s: i32,
     /// `minSnrAdaptParam` (`adj_thr.cpp:2570-2581`): `maxRed`,
     /// `startRatio`, `redRatioFac`, `redOffs` as Q31.
@@ -269,6 +271,7 @@ impl AtsElement {
     ///
     /// This constructor preserves the historical VBR-5/VBR-6 defaults;
     /// use [`AtsElement::for_vbr_mode`] for an explicit profile.
+    #[allow(dead_code)]
     pub fn new(pe_offset: i32) -> Self {
         Self::for_vbr_mode(crate::aac_enc::config::VbrMode::Vbr6, pe_offset)
     }

@@ -325,6 +325,7 @@ pub struct BitWriter {
 impl BitWriter {
     /// Writer over a zeroed buffer of `capacity_bytes` (C requires a 2^n
     /// buffer; any capacity works here since bounds are checked).
+    #[allow(dead_code)]
     pub fn new(capacity_bytes: usize) -> Self {
         Self {
             buf: vec![0u8; capacity_bytes],

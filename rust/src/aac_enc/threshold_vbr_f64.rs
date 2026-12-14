@@ -279,6 +279,7 @@ pub fn init_avoid_hole_flag_mono_f64_into(
                 #[cfg(test)]
                 let before = min_snr[s];
                 let peak = en > avg_en;
+                #[cfg(test)]
                 let mut peak_floor = 0.0f64;
                 if peak {
                     let floor = if geo.seq == SEQ_LONG {
@@ -289,7 +290,10 @@ pub fn init_avoid_hole_flag_mono_f64_into(
                         lane(SNR_LD_FAC) + (avg_ld - en_ld).max(hi)
                     };
                     min_snr[s] = min_snr[s].min(floor);
-                    peak_floor = floor;
+                    #[cfg(test)]
+                    {
+                        peak_floor = floor;
+                    }
                 }
                 #[cfg(test)]
                 let after_peak = min_snr[s];

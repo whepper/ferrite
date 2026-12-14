@@ -1297,6 +1297,7 @@ pub(crate) const MAX_CHANNELS: usize = 2;
 pub(crate) const FLOAT_LANE_SEGS: usize = 5;
 
 #[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
 struct LaneMeta {
     bands: usize,
     short: bool,
@@ -1323,11 +1324,13 @@ impl FloatLanes {
         }
     }
 
+    #[allow(dead_code)]
     fn seg_range(&self, ch: usize, seg: usize) -> std::ops::Range<usize> {
         let base = (ch * FLOAT_LANE_SEGS + seg) * self.cap;
         base..base + self.meta[ch].bands
     }
 
+    #[allow(dead_code)]
     pub(crate) fn seg(&self, ch: usize, seg: usize) -> &[f64] {
         let r = self.seg_range(ch, seg);
         &self.buf[r]
@@ -1351,32 +1354,40 @@ impl FloatLanes {
         self.meta[ch] = LaneMeta::default();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn bands(&self, ch: usize) -> usize {
         self.meta[ch].bands
     }
 
+    #[allow(dead_code)]
     pub(crate) fn is_short(&self, ch: usize) -> bool {
         self.meta[ch].short
     }
 
+    #[allow(dead_code)]
     pub(crate) fn populated(&self, ch: usize) -> bool {
         self.meta[ch].populated
     }
 
     /// Post-TNS fraction-domain band energies (`E_f`).
+    #[allow(dead_code)]
     pub(crate) fn energies(&self, ch: usize) -> &[f64] {
         self.seg(ch, 0)
     }
+    #[allow(dead_code)]
     pub(crate) fn thresholds(&self, ch: usize) -> &[f64] {
         self.seg(ch, 1)
     }
+    #[allow(dead_code)]
     pub(crate) fn spread(&self, ch: usize) -> &[f64] {
         self.seg(ch, 2)
     }
     /// `log2(E_f)/64` (decision record §4.2).
+    #[allow(dead_code)]
     pub(crate) fn energy_ld(&self, ch: usize) -> &[f64] {
         self.seg(ch, 3)
     }
+    #[allow(dead_code)]
     pub(crate) fn threshold_ld(&self, ch: usize) -> &[f64] {
         self.seg(ch, 4)
     }
@@ -1745,6 +1756,7 @@ pub(crate) struct StreamEncoder {
 
 impl StreamEncoder {
     /// Test/gated streaming encoder with the default profile (VBR-6).
+    #[allow(dead_code)]
     pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
         Self::with_mode(sample_rate, channels, VbrMode::Vbr6)
     }
@@ -1757,6 +1769,7 @@ impl StreamEncoder {
     /// into an FPE arm. Production selection goes through
     /// [`Encoder`](crate::aac_enc::encoder::Encoder), which honours
     /// [`EncoderConfig`] and therefore defaults to FPE.
+    #[allow(dead_code)]
     pub(crate) fn with_mode(sample_rate: u32, channels: usize, vbr_mode: VbrMode) -> Self {
         let cfg = EncoderConfig::new_with_mode(
             sample_rate,

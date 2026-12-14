@@ -1993,6 +1993,7 @@ pub struct PassTrace {
 /// S6 frame outputs (oracle `S6GRANT`/`S6FINAL` + final artifacts for the
 /// future writer: sections, gains, live `maxSfbPerGroup`).
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct QcFrameOutput {
     pub granted_dyn_bits: i32,
     pub max_dyn_bits: i32,

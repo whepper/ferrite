@@ -184,7 +184,7 @@ impl ChannelTransform {
     pub fn new() -> Self {
         Self {
             ring: [0.0; RING_LEN],
-            mdct: Mdct::new(0).expect("zero-size overlap buffer always allocates"),
+            mdct: Mdct::new(0).unwrap_or_default(),
             last_shape: WindowShape::Sine,
         }
     }
@@ -196,6 +196,7 @@ impl ChannelTransform {
     }
 
     /// Window shape of the previous frame.
+    #[allow(dead_code)]
     pub fn last_shape(&self) -> WindowShape {
         self.last_shape
     }

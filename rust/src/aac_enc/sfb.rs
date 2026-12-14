@@ -196,6 +196,7 @@ pub fn ld_data(value: f64) -> f64 {
 
 /// Per-rate, per-block-kind psychoacoustic band configuration.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct SfbConfig {
     sample_rate: u32,
     kind: BlockKind,
@@ -399,16 +400,19 @@ impl SfbConfig {
     }
 
     /// Sample rate in Hz.
+    #[allow(dead_code)]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
     /// Block kind.
+    #[allow(dead_code)]
     pub fn kind(&self) -> BlockKind {
         self.kind
     }
 
     /// Transform lines covered.
+    #[allow(dead_code)]
     pub fn lines(&self) -> usize {
         self.lines
     }
@@ -472,6 +476,7 @@ impl SfbConfig {
     }
 
     /// Bark value per band.
+    #[allow(dead_code)]
     pub fn bark(&self) -> &[f64] {
         &self.bark
     }
@@ -502,6 +507,7 @@ impl SfbConfig {
     }
 
     /// Mid/side stereo allowed.
+    #[allow(dead_code)]
     pub fn allow_ms(&self) -> bool {
         self.allow_ms
     }

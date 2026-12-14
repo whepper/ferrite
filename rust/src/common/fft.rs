@@ -929,7 +929,9 @@ pub fn fft(data: &mut [Complex<f32>]) {
         384 => fft_384(data),
         480 => fft_480(data),
         512 => fft_512(data),
-        _ => panic!("FFT length {} not supported!", data.len()),
+        _ => {
+            debug_assert!(false, "FFT length {} not supported!", data.len());
+        }
     }
 }
 

@@ -540,7 +540,9 @@ pub fn calc_sfb_dist(spec: &[i32], gain: i32, dzone_quant_enable: bool, quant: &
         quant.len(),
         "calc_sfb_dist: spec and quant lengths differ"
     );
+    #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(unused_variables))]
     let quantizer_shift = (gain.wrapping_neg() >> 2) + 1;
+    #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(unused_variables))]
     let k = if dzone_quant_enable {
         QUANT_K1
     } else {
