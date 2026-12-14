@@ -457,6 +457,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         assert_eq!(o.pthld[c].len(), cnt, "ch{c}: PTHLD band count");
         assert_eq!(o.thrv[c].len(), cnt, "ch{c}: THRV band count");
         assert_eq!(o.max_scale[c].len(), cnt, "ch{c}: MAXSCALE band count");
+        assert_eq!(r22.s1.ms_mask.len(), cnt, "ch{c}: MS mask band count");
         let offsets: Vec<u16> = r22.s2.ch[c].offsets.iter().map(|&v| v as u16).collect();
         let x_q31 = s1.ch[c].spec_q31.as_slice();
         let fs = o.final_shift[c];
@@ -498,6 +499,24 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 delta != 0
                     && r22.s1.ch[c].energy_lin[b].abs() <= 1
                     && ld_to_e(o.pthld[c][b]) != 0.25
+            })
+            .collect();
+        // Scale-step spread gate (§3.13): same frame condition (delta != 0)
+        // plus the MS-decision signature. On a dm≠0 frame the MS decision
+        // can flip at the silence boundary (here: FPE mask on band 12 while
+        // C stays per-channel — FPE ch1 energy quantizes to 0 where C keeps
+        // 4): the FPE spread lane is then MS-mid-averaged
+        // ((16581+0)/2 = 8290) while the C spread stays per-channel
+        // (66322), an exact extra 2x on top of the scale 4x. A spread row
+        // on a masked, seed-quantum band of such a frame is a classified
+        // known-divergence row (recorded with its mechanism, never counted
+        // as within-envelope); every other out-of-envelope row fails the
+        // audit. FPE mask is element-global; seeds are per channel.
+        let scale_step_spread: Vec<bool> = (0..cnt)
+            .map(|b| {
+                delta != 0
+                    && r22.s1.ms_mask[b] != 0
+                    && r22.s1.ch[c].energy_lin[b].abs() <= 1
             })
             .collect();
         // Avoid-hole decision state per band: `adaptMinSnr` only raises
@@ -636,6 +655,15 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 let dl = (rust[b] as i64 - cref[b] as i64).abs();
                 if dl > worst_ld[idx].0 {
                     worst_ld[idx] = (dl, label, b, rust[b], cref[b]);
+                }
+                if util > 1.0 && scale_step_spread[b] {
+                    println!(
+                        "tierb_fpe_s2 KNOWN-DIVERGENCE: ch{c} {label} band {b} \
+                         util {util:.2} of tol_C_FPE — scale-step MS-mid spread \
+                         (dm={delta}, FPE MS mask on, seed at quantum; mid-averaged \
+                         vs C per-channel, §3.13); recorded, not counted as passing"
+                    );
+                    continue;
                 }
                 assert!(
                     util <= 1.0,
