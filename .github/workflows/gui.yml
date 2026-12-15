@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,10 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: GUI frontend tests and build
+  linux:
+    name: GUI tests and desktop build (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: gui
@@ -28,6 +29,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -45,8 +51,29 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            patchelf
+
+      - name: Test desktop shell logic
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Build desktop app without bundling
+        run: npm run tauri build -- --debug --no-bundle
+
   macos:
-    name: GUI desktop build and shell tests (macOS)
+    name: GUI macOS bundle (manual)
+    # macOS-hosted runners can sit queued for long periods. Keep the app
+    # bundle check manual so PR checks are not blocked on runner availability.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

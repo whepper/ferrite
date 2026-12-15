@@ -136,6 +136,18 @@ cargo test --locked -p aac-convert --test gui_settings_parity
 cargo test --locked -p aac-convert
 ```
 
+### CI workflow
+
+`.github/workflows/gui.yml` runs the frontend tests/build, the desktop shell
+tests, and a non-bundled Tauri build on `ubuntu-latest` for pull requests and
+pushes to `main`. GitHub-hosted macOS runners can sit queued for long periods,
+so the macOS app-bundle job is manual-only (`workflow_dispatch`) and does not
+hold up PR checks. Run it on demand with:
+
+```sh
+gh workflow run gui.yml --ref <branch>
+```
+
 ## CLI-to-GUI mapping
 
 | `aac-convert` | GUI control | Default |
