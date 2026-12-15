@@ -54,7 +54,7 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | Channels | Mono and stereo |
 | PCM input | 16-bit signed PCM |
 | Conversion input | FLAC, WAV, AIFF, or ALAC-in-M4A file or directory tree; 16-bit used as-is, 24-bit integer / 32-bit integer / 32-bit float reduced to 16-bit (deterministic TPDF dither by default; `--dither none` truncates) with a per-file warning |
-| Output transports | ADTS AAC and audio-only M4A |
+| Output transports | ADTS AAC (optionally CRC-protected via `EncoderConfig::with_adts_crc`) and audio-only M4A |
 | Resampling | None in the encoder; the converter offers opt-in `--resample off\|auto\|44100\|48000` (default `off`) |
 
 The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with the default `--resample off` — sample rates other than 44.1/48 kHz. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.

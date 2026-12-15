@@ -1203,6 +1203,33 @@ pub fn build_adts_frame_into(
     Ok(out.len() - start)
 }
 
+/// CRC-protected variant of [`build_adts_frame_into`]: writes the 9-byte
+/// header (`protection_absent = 0`, `adts::encode_header_crc`) plus the raw
+/// data block, then patches the `crc_check` field (bytes 7..9) with
+/// `adts::crc16_adts` over the first 7 header bytes followed by the raw
+/// block — the FDK CRC region layout (`tpenc_adts.cpp:216,245,268`).
+/// Returns `raw.len() + 9` on success; appends nothing on failure.
+pub fn build_adts_frame_crc_into(
+    channel_mode: ChannelMode,
+    sample_rate: u32,
+    raw: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<usize, FrameError> {
+    if raw.is_empty() {
+        return Err(FrameError::BadFrameLength("empty raw block"));
+    }
+    let hdr = adts::encode_header_crc(channel_mode, sample_rate, raw.len())?;
+    let start = out.len();
+    out.extend_from_slice(&hdr);
+    out.extend_from_slice(raw);
+    // CRC region: header bits [0..56) plus the raw data block, excluding the
+    // crc_check field itself (placeholder zeros at this point).
+    let crc = adts::crc16_adts_update(adts::crc16_adts(&out[start..start + 7]), raw);
+    out[start + 7] = (crc >> 8) as u8;
+    out[start + 8] = (crc & 0xFF) as u8;
+    Ok(out.len() - start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

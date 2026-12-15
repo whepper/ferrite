@@ -63,7 +63,7 @@
 //!   retry and crash recovery are supported: both emit the gain loop's
 //!   converged final pass per FDK (`crash` with reduced bandwidth).
 
-use super::adts::ADTS_HEADER_BITS;
+use super::adts::{ADTS_HEADER_BITS, ADTS_HEADER_BITS_CRC};
 use super::bitcount::NO_NOISE_PNS;
 use super::bitenc::BitWriter;
 use super::block_switch::{BlockSwitch, WindowSequence};
@@ -74,7 +74,8 @@ use super::config::{
 use super::energy;
 use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
-    build_adts_frame_into, build_raw_block_into, channel_element_write, check_static_agreement,
+    build_adts_frame_crc_into, build_adts_frame_into, build_raw_block_into, channel_element_write,
+    check_static_agreement,
     ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput, ID_CPE, ID_SCE,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
@@ -1708,6 +1709,10 @@ pub(crate) struct StreamEncoder {
     /// modes — is transport-independent, so a Raw frame is byte-identical
     /// to the corresponding ADTS frame's payload.
     transport: TransportType,
+    /// ADTS CRC opt-in from the `EncoderConfig`: when set, the S8 transport
+    /// write emits the 9-byte CRC-protected header and the rate-control
+    /// budgets account 72 header bits instead of 56.
+    adts_crc: bool,
     tables: PsyTables,
     min_snr_long: Vec<i32>,
     min_snr_short: Vec<i32>,
@@ -1755,6 +1760,16 @@ pub(crate) struct StreamEncoder {
 }
 
 impl StreamEncoder {
+    /// Transport header bits accounted in the rate-control budgets: 72
+    /// with an ADTS CRC header, 56 without.
+    fn header_bits(&self) -> i32 {
+        if self.adts_crc {
+            ADTS_HEADER_BITS_CRC as i32
+        } else {
+            ADTS_HEADER_BITS as i32
+        }
+    }
+
     /// Test/gated streaming encoder with the default profile (VBR-6).
     #[allow(dead_code)]
     pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
@@ -1935,6 +1950,7 @@ impl StreamEncoder {
             bitrate_mode,
             cbr_reservoir_bits,
             transport: cfg.transport(),
+            adts_crc: cfg.adts_crc(),
             mode: if channels == 1 {
                 ChannelMode::Mono
             } else {
@@ -3522,7 +3538,7 @@ impl StreamEncoder {
             raw_max_bits,
         ) = if let BitrateMode::Cbr(_) = self.bitrate_mode {
             let reservoir_before = self.qc.bit_res_tot.clamp(0, self.cbr_reservoir_bits);
-            let avg_raw_bits = avg_frame_bits - ADTS_HEADER_BITS as i32;
+            let avg_raw_bits = avg_frame_bits - self.header_bits();
             let max_raw_bits = avg_raw_bits + reservoir_before;
             let min_raw_bits = (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
             (
@@ -3554,6 +3570,7 @@ impl StreamEncoder {
         // aborts the run (frame in the harness log) and the encoder is
         // discarded, so no later frame can observe the partially mutated
         // `qc`/`dist` state. Expected `QcError`s stay structured skips.
+        let hdr_bits = self.header_bits();
         let mut qc_out = match super::rate::qc_main_frame_slice(
             &mut self.qc,
             &mut self.dist,
@@ -3561,7 +3578,7 @@ impl StreamEncoder {
             pe.data.pe,
             s1static,
             ms_digest,
-            ADTS_HEADER_BITS as i32,
+            hdr_bits,
             qc_max_bits,
             qc_avg_bits_arg,
             qc_max_bits_el,
@@ -3605,7 +3622,7 @@ impl StreamEncoder {
             qc_out.static_bits_used,
             0,
             GLOBAL_EXT_BITS,
-            ADTS_HEADER_BITS as i32,
+            self.header_bits(),
         );
         snap.el_granted = qc_out.el_granted;
         snap.max_dyn = qc_out.max_dyn_bits;
@@ -3649,7 +3666,7 @@ impl StreamEncoder {
                     no_red_pe: pe.data.pe,
                     static_bits: s1static,
                     ms_digest: digest,
-                    glob_hdr: ADTS_HEADER_BITS as i32,
+                    glob_hdr: self.header_bits(),
                     max_bits_frame: qc_max_bits,
                     max_bits_el: qc_max_bits_el,
                     relative: MAXVAL_DBL,
@@ -3911,7 +3928,16 @@ impl StreamEncoder {
         // The empty-raw rejection mirrors `build_adts_frame_into` exactly.
         let frame_result = match self.transport {
             TransportType::Adts => {
-                build_adts_frame_into(self.mode, self.sample_rate, &self.scratch.raw_bytes, out)
+                if self.adts_crc {
+                    build_adts_frame_crc_into(
+                        self.mode,
+                        self.sample_rate,
+                        &self.scratch.raw_bytes,
+                        out,
+                    )
+                } else {
+                    build_adts_frame_into(self.mode, self.sample_rate, &self.scratch.raw_bytes, out)
+                }
             }
             TransportType::Raw => {
                 if self.scratch.raw_bytes.is_empty() {

@@ -185,6 +185,10 @@ pub enum ConfigError {
     UnsupportedChannelCount(u32),
     /// Not 1024 (`aacenc_lib.cpp:611-613`, `aacenc.cpp:496-514`).
     UnsupportedFrameLength(usize),
+    /// ADTS CRC was requested for a non-ADTS transport; the CRC only exists
+    /// in the ADTS header, so the combination is rejected rather than
+    /// silently ignored.
+    AdtsCrcRequiresAdts,
     /// CBR target bitrate outside the supported range for the channel
     /// count. Carries the requested bitrate, the channel count it was
     /// requested for, and the inclusive supported range, so the rejection
@@ -212,6 +216,9 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::UnsupportedFrameLength(fl) => {
                 write!(f, "unsupported frame length: {fl}")
+            }
+            ConfigError::AdtsCrcRequiresAdts => {
+                write!(f, "ADTS CRC requires ADTS transport (got Raw)")
             }
             ConfigError::UnsupportedBitrate {
                 bitrate_bps,
@@ -771,6 +778,11 @@ pub struct EncoderConfig {
     /// [`PsyEngineKind::default`], FPE since the OD-12 promotion). Both lanes
     /// remain explicitly selectable through [`Self::with_psy_engine`].
     psy_engine: PsyEngineKind,
+    /// ADTS CRC opt-in (`protection_absent = 0`, 9-byte header). Only
+    /// meaningful under [`TransportType::Adts`]; rejected with
+    /// [`ConfigError::AdtsCrcRequiresAdts`] under Raw. Default off, keeping
+    /// the historical 7-byte header.
+    adts_crc: bool,
     /// Phase 3 P3.1 tonality-corrected masking strength (ADR-0006). `1.0` — the
     /// library default since OD-38 — applies the full Johnston masking
     /// deviation; `0.0` disables the model, skips its measurement entirely, and
@@ -911,6 +923,7 @@ impl EncoderConfig {
             vbr_mode,
             bitrate_mode,
             psy_engine: PsyEngineKind::default(),
+            adts_crc: false,
         })
     }
 
@@ -930,6 +943,7 @@ impl EncoderConfig {
             vbr_mode: VbrMode::Vbr6,
             bitrate_mode: BitrateMode::Vbr(VbrMode::Vbr6),
             psy_engine: PsyEngineKind::default(),
+            adts_crc: false,
         }
     }
 
@@ -1006,6 +1020,34 @@ impl EncoderConfig {
     /// ```
     pub fn with_transport(self, transport: TransportType) -> Self {
         Self { transport, ..self }
+    }
+
+    /// Builder: opt into CRC-protected ADTS frames (`protection_absent = 0`,
+    /// 9-byte header with a 16-bit `crc_check` over the header and raw data
+    /// block). Default is off, keeping the 7-byte header.
+    ///
+    /// Fails with [`ConfigError::AdtsCrcRequiresAdts`] when the transport
+    /// is [`TransportType::Raw`], where no ADTS header exists to carry the
+    /// CRC.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ferrite_aac::aac_enc::config::{EncoderConfig, TransportType};
+    ///
+    /// let cfg = EncoderConfig::stereo_48k_adts().with_adts_crc(true).unwrap();
+    /// assert!(cfg.adts_crc());
+    /// let raw = EncoderConfig::stereo_48k_adts().with_transport(TransportType::Raw);
+    /// assert!(raw.with_adts_crc(true).is_err());
+    /// ```
+    pub fn with_adts_crc(self, enable: bool) -> Result<Self, ConfigError> {
+        if enable && self.transport != TransportType::Adts {
+            return Err(ConfigError::AdtsCrcRequiresAdts);
+        }
+        Ok(Self {
+            adts_crc: enable,
+            ..self
+        })
     }
 
     /// Builder: return a copy with an explicit Phase 3 tonality strength
@@ -1147,6 +1189,11 @@ impl EncoderConfig {
     /// Output transport.
     pub fn transport(self) -> TransportType {
         self.transport
+    }
+
+    /// Whether ADTS frames carry a CRC (`protection_absent = 0`).
+    pub fn adts_crc(self) -> bool {
+        self.adts_crc
     }
 
     /// Channel mode derived from the channel count
