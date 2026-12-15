@@ -143,6 +143,22 @@ pub fn batch_extension(format: OutputFormat) -> &'static str {
     }
 }
 
+/// Output path for one standalone input file written into `output_root`.
+///
+/// The file name keeps its stem byte-for-byte and receives the canonical batch
+/// extension for `format`. This is the single-file counterpart of the batch
+/// mapping used by directory plans.
+pub fn standalone_output_path(input: &Path, output_root: &Path, format: OutputFormat) -> PathBuf {
+    let relative = map_relative_output(Path::new(input.file_name().unwrap_or_default()), format);
+    output_root.join(relative)
+}
+
+/// True when `path` names a file the converter admits as an input
+/// (`.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`, or `.alac`, case-insensitive).
+pub fn is_supported_input(path: &Path) -> bool {
+    path.file_name().is_some_and(is_supported_input_name)
+}
+
 /// Stable per-file failure category for a [`ConvertError`].
 ///
 /// The category reuses the variant name so user-facing output stays stable
@@ -318,6 +334,10 @@ pub struct BatchPlan {
     /// Discovery failures in byte-sorted relative-path order.
     pub discovery_failures: Vec<DiscoveryFailure>,
 }
+
+/// Stable [`BatchFileOutcome::Failed`] category for a file left unconverted
+/// because cooperative cancellation was requested before it started.
+pub const CANCELED_CATEGORY: &str = "Canceled";
 
 /// Outcome of one work item.
 #[derive(Debug, Clone)]
@@ -708,10 +728,35 @@ pub fn execute_plan_with_options_and_events<F>(
     plan: &BatchPlan,
     format: OutputFormat,
     options: &BatchOptions,
+    progress: F,
+) -> Result<BatchExecution, BatchError>
+where
+    F: FnMut(ProgressEvent),
+{
+    execute_plan_with_options_events_cancel(plan, format, options, || false, progress)
+}
+
+/// Execute a plan with explicit options, a structured progress observer, and
+/// cooperative file-boundary cancellation.
+///
+/// Identical to [`execute_plan_with_options_and_events`] except that
+/// `canceled` is polled before each work item starts. Items already in flight
+/// finish and publish normally; items that have not started when cancellation
+/// is observed are reported as [`BatchFileOutcome::Failed`] with category
+/// [`CANCELED_CATEGORY`] and write nothing. Preparation stages
+/// (artwork discovery and loudness analysis) are not interruptible; the first
+/// cancellation checks happen when encoding starts. External cover-art
+/// publication still runs for the files that did convert.
+pub fn execute_plan_with_options_events_cancel<F, C>(
+    plan: &BatchPlan,
+    format: OutputFormat,
+    options: &BatchOptions,
+    canceled: C,
     mut progress: F,
 ) -> Result<BatchExecution, BatchError>
 where
     F: FnMut(ProgressEvent),
+    C: Fn() -> bool + Sync,
 {
     let output_root = if options.dry_run {
         plan.output_root.clone()
@@ -873,8 +918,13 @@ where
     let results = parallel::map_indexed_with_events(
         work.len(),
         jobs,
-        |index| !options.dry_run && !is_known_skip(&work[index].1, &output_root, options),
         |index| {
+            !options.dry_run && !is_known_skip(&work[index].1, &output_root, options) && !canceled()
+        },
+        |index| {
+            if !options.dry_run && canceled() {
+                return canceled_work_item(&work[index].1);
+            }
             execute_work_item(
                 &work[index].1,
                 &output_root,
@@ -961,6 +1011,26 @@ fn is_entry_known_skip(entry: &BatchPlanEntry, output_root: &Path, options: &Bat
     !options.dry_run
         && options.skip_existing
         && fs::symlink_metadata(output_root.join(&entry.relative_output)).is_ok()
+}
+
+/// Result for a work item that never started because cancellation was
+/// observed first.
+fn canceled_work_item(item: &WorkItem<'_>) -> BatchFileResult {
+    let (relative_input, relative_output) = match item {
+        WorkItem::Entry(entry) => (
+            entry.relative_input.clone(),
+            Some(entry.relative_output.clone()),
+        ),
+        WorkItem::Discovery(failure) => (failure.relative.clone(), None),
+    };
+    BatchFileResult {
+        relative_input,
+        relative_output,
+        outcome: BatchFileOutcome::Failed {
+            category: CANCELED_CATEGORY,
+            message: "canceled before this file started".to_string(),
+        },
+    }
 }
 
 /// Execute one work item through the unchanged per-file pipeline.

@@ -8,6 +8,9 @@ decisions were reached, not as current normative guidance.
 
 ### Converter
 
+- [Desktop GUI proof of concept](../gui/README.md) — separate Tauri app under
+  `gui/`, shared CLI defaults/planning in `rust/convert`, build/test steps, and
+  current POC limits (macOS-first, not part of a tagged release).
 - [L0 loudness decisions](aac-convert-l0-loudness-decisions.md) — frozen
   owner-approved loudness decisions D1–D7.
 - [L2 loudness integration design](aac-convert-l2-loudness-integration-design.md) —

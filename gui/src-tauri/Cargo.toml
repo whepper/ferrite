@@ -1,0 +1,36 @@
+[package]
+name = "ferrite-gui"
+version = "0.1.0"
+description = "Desktop GUI for the Ferrite AAC converter"
+authors = ["Ferrite contributors"]
+edition = "2021"
+rust-version = "1.99.1"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "ferrite_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+aac-convert = { path = "../../rust/convert" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+# Tauri's dev profile compiles dependencies unoptimized by default, which makes
+# AAC encoding dramatically slower than the release CLI. Keep the desktop shell
+# debuggable, but compile the converter and encoder with release-like settings
+# for `tauri dev` and debug bundles too.
+[profile.dev.package.aac-convert]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.ferrite-aac]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
