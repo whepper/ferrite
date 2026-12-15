@@ -6,7 +6,7 @@ Ferrite is an audio encoding project built around a native Rust implementation o
 
 The project is designed as a complete encoding pipeline: from PCM input and AAC-LC encoding through metadata, cover-art handling, loudness analysis, and safe single-file or parallel batch conversion.
 
-> **Current interface:** Ferrite is currently used through its command-line application and Rust library. A desktop GUI is a possible future interface, not part of the current release.
+> **Current interface:** Ferrite is used through its command-line application and Rust library. A macOS-first desktop GUI proof of concept lives in [`gui/`](gui/README.md); it is not yet part of a tagged release or a signed/cross-platform app bundle.
 
 ## What Ferrite provides
 
@@ -224,6 +224,16 @@ the oracle-backed release-validation lane (pinned FDK AAC reference,
 
 CI runs the default and no-default-feature configurations, encoder library tests, documentation tests, package validation, and a separate decoder-backed validation job. Formatting and Clippy are informational jobs.
 
+The desktop GUI proof of concept is built separately from the `gui/` directory. It uses Tauri, so its build needs Node.js and the Tauri CLI (installed as a local npm dev dependency); the normal Rust workspace does not build it:
+
+```sh
+cd gui
+npm ci
+npm run tauri dev
+```
+
+See [`gui/README.md`](gui/README.md) for build, test, default-parity, and POC scope notes.
+
 See [CI configuration](.github/workflows/ci.yml), the
 [validation lanes](docs/validation-lanes.md), and
 [workspace documentation](rust/README.md).
@@ -254,7 +264,7 @@ The encoder and converter have a deliberately bounded initial scope:
 - SIMD quantization acceleration ships on ARM64 (NEON) and x86-64 (AVX2) with
   runtime feature detection and a scalar fallback; AVX2 is correctness-validated
   only, with its end-to-end performance campaign still outstanding.
-- A desktop GUI is not yet implemented.
+- A desktop GUI proof of concept exists in [`gui/`](gui/README.md). It is macOS-first and is not yet a tagged release, signed/notarized app, or verified Windows/Linux package.
 
 Perceptual equivalence claims are limited to the evidence documented in the project's quality and divergence reports. Ferrite does not claim bit-exact output equivalence with FDK AAC.
 
@@ -266,6 +276,7 @@ Start with [`docs/README.md`](docs/README.md) for the maintained documentation i
 |---|---|
 | [Ferrite user manual](rust/docs/user-manual.md) | Build, install, and use `aac-convert` |
 | [Converter reference](rust/convert/README.md) | CLI options, conversion pipeline, metadata, artwork, and progress |
+| [Desktop GUI (proof of concept)](gui/README.md) | Build, options mapping, architecture, and POC limits |
 | [Encoder integration](rust/docs/encoder-integration.md) | Public Rust encoder API and integration guidance |
 | [VBR profiles](rust/docs/vbr-profiles.md) | Authoritative VBR-1 through VBR-6 profile reference |
 | [Encoder migration specification](docs/aac-enc-migration-spec.md) | Porting goals and float-native design |
@@ -280,8 +291,8 @@ Ferrite-derived encoder sources retain the applicable FDK AAC license notices. T
 
 The FDK-AAC license requires preservation of license text and prominent modified-version notices. The license grants **no patent license**. Any patent authorization required for AAC encoding or decoding must be assessed separately before use or distribution.
 
-The repository includes the applicable license and notice materials. Review the root `NOTICE`, `rust/NOTICE`, `rust/LICENSE-FDK-AAC`, `rust/convert/LICENSE-MIT`, `rust/convert/LICENSE-APACHE`, and `rust/convert/THIRD-PARTY-NOTICES.md` before redistributing source or binaries. This documentation is not legal advice, and no legal or patent clearance is claimed.
+The repository includes the applicable license and notice materials. Review the root `NOTICE`, `rust/NOTICE`, `rust/LICENSE-FDK-AAC`, `rust/convert/LICENSE-MIT`, `rust/convert/LICENSE-APACHE`, `rust/convert/THIRD-PARTY-NOTICES.md`, and (for the GUI proof of concept) `gui/THIRD-PARTY-NOTICES.md` before redistributing source or binaries. This documentation is not legal advice, and no legal or patent clearance is claimed.
 
 ---
 
-**Ferrite is a native Rust AAC-LC encoder and conversion application.** The CLI is the current application interface; the encoder library is the foundation for integrations and future interfaces.
+**Ferrite is a native Rust AAC-LC encoder and conversion application.** The CLI is the current released application interface; the encoder library is the foundation for integrations, and the desktop GUI proof of concept builds on the same converting and settings paths.

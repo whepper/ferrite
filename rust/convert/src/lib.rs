@@ -105,6 +105,7 @@ mod output;
 mod parallel;
 pub mod progress;
 mod resample;
+pub mod settings;
 
 pub use dither::DitherMode;
 pub use resample::ResampleMode;

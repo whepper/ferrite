@@ -9,6 +9,11 @@ use aac_convert::batch::{
     default_jobs, execute_plan_with_options_and_events, plan_batch, BatchFileOutcome, BatchOptions,
 };
 use aac_convert::progress::ProgressEvent;
+use aac_convert::settings::{
+    resolve_encoding, validate_ath_level_reference, validate_bitrate_kbps, validate_jobs,
+    validate_tonality, EncodingRequest, PerceptualRequest, RateControl, BITRATE_MAX_KBPS,
+    BITRATE_MIN_KBPS,
+};
 use aac_convert::{
     convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, CoverArtReport,
     DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
@@ -311,10 +316,10 @@ fn parse_bitrate(value: &OsStr) -> Result<u32, CliError> {
             "invalid --bitrate value: {text} (expected a target bitrate in kbit/s, e.g. 128)"
         ))
     })?;
-    if !(16..=320).contains(&kbps) {
+    if validate_bitrate_kbps(kbps).is_err() {
         return Err(CliError::Usage(format!(
-            "invalid --bitrate value: {text} (expected 16..=320 kbit/s overall; \
-             mono supports 16..=256 and stereo 32..=320)"
+            "invalid --bitrate value: {text} (expected {BITRATE_MIN_KBPS}..={BITRATE_MAX_KBPS} \
+             kbit/s overall; mono supports 16..=256 and stereo 32..=320)"
         )));
     }
     Ok(kbps * 1000)
@@ -365,7 +370,7 @@ fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
             "invalid --jobs value: {text} (expected a positive integer)"
         ))
     })?;
-    if jobs == 0 {
+    if validate_jobs(jobs).is_err() {
         return Err(CliError::Usage(
             "invalid --jobs value: 0 (expected a positive integer)".into(),
         ));
@@ -384,7 +389,7 @@ fn parse_tonality(value: &OsStr) -> Result<f64, CliError> {
             "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
         ))
     })?;
-    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+    if validate_tonality(parsed).is_err() {
         return Err(CliError::Usage(format!(
             "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
         )));
@@ -405,7 +410,7 @@ fn parse_ath_lref(value: &OsStr) -> Result<f64, CliError> {
             "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
         ))
     })?;
-    if !parsed.is_finite() {
+    if validate_ath_level_reference(parsed).is_err() {
         return Err(CliError::Usage(format!(
             "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
         )));
@@ -860,72 +865,35 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
             "--ath and --no-ath conflict; choose one".to_string(),
         ));
     }
-    if no_perceptual
-        && (tonality_strength.is_some()
-            || ath_enable
-            || ath_disable
-            || ath_level_reference.is_some())
-    {
-        return Err(CliError::Usage(
-            "--no-perceptual conflicts with --tonality, --ath, --no-ath, and --ath-lref: it is \
-             already the full opt-out"
-                .to_string(),
-        ));
-    }
-    // Both models change the FPE threshold lane only, and the Q31 arm ignores
-    // them. Refusing an *explicit* request is deliberate: accepting it would
-    // silently produce output that looks like an A/B arm but is identical to
-    // the reference. The engine-aware default below is not an explicit request,
-    // so plain `--engine q31` is untouched.
-    if engine == PsyEngineKind::Q31
-        && (tonality_strength.is_some_and(|strength| strength > 0.0)
-            || ath_enable
-            || ath_level_reference.is_some())
-    {
-        return Err(CliError::Usage(
-            "--tonality and --ath are FPE-only and cannot be combined with --engine q31 \
-             (the Q31 reference engine ignores both models)"
-                .to_string(),
-        ));
-    }
-
-    // Engine-aware defaults. FPE — the production lane — runs both models;
-    // Q31 stays exactly as the reference engine always did. `--no-perceptual`,
-    // `--tonality`, `--ath` and `--no-ath` then override, in that order of
-    // specificity.
-    let (mut resolved_tonality, mut resolved_ath) = match engine {
-        PsyEngineKind::Fpe => (1.0, true),
-        PsyEngineKind::Q31 => (0.0, false),
-        // A future engine lane defaults to perceptual-off until the CLI
-        // grows explicit defaults for it.
-        _ => (0.0, false),
+    // Every perceptual default, opt-out, engine-aware rule, and conflict is
+    // resolved by the shared settings layer so the CLI and GUI apply the same
+    // rules. Flag-presence conflicts (--vbr/--bitrate, --ath/--no-ath) stay
+    // here because only a command line can express both.
+    let rate_control = match target_bitrate_bps {
+        Some(target_bitrate_bps) => RateControl::Cbr { target_bitrate_bps },
+        None => RateControl::Vbr(vbr_mode),
     };
-    if no_perceptual {
-        resolved_tonality = 0.0;
-        resolved_ath = false;
-    }
-    if let Some(strength) = tonality_strength {
-        resolved_tonality = strength;
-    }
-    if ath_enable {
-        resolved_ath = true;
-    }
-    if ath_disable {
-        resolved_ath = false;
-    }
-    if ath_level_reference.is_some() && !resolved_ath {
-        return Err(CliError::Usage(
-            "--ath-lref requires the ATH to be on: it is disabled by --no-ath, \
-             --no-perceptual, or --engine q31"
-                .to_string(),
-        ));
-    }
-    let perceptual = PerceptualOptions {
-        tonality_strength: resolved_tonality,
-        absolute_threshold: resolved_ath,
-        ath_level_reference: ath_level_reference
-            .unwrap_or(PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE),
+    let absolute_threshold = if ath_enable {
+        Some(true)
+    } else if ath_disable {
+        Some(false)
+    } else {
+        None
     };
+    let resolved = resolve_encoding(EncodingRequest {
+        rate_control,
+        engine,
+        perceptual: PerceptualRequest {
+            disabled: no_perceptual,
+            tonality_strength,
+            absolute_threshold,
+            ath_level_reference,
+        },
+        dither,
+        resample,
+    })
+    .map_err(|err| CliError::Usage(err.to_string()))?;
+    let perceptual = resolved.perceptual;
 
     Ok(Some(Cli {
         explicit_format,
