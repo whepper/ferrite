@@ -17,7 +17,7 @@ use std::sync::Arc;
 use aac_convert::batch::default_jobs;
 use tauri::{AppHandle, Manager, State};
 
-use crate::jobs::{run_job, ActiveJob, JobRegistry};
+use crate::jobs::{emit_unexpected_failure, run_job, ActiveJob, JobRegistry};
 use crate::model::GuiSettings;
 use crate::planner::{build_plan, build_resolved_plan, PlanResponse};
 use crate::prefs::{load_preferences, save_preferences as persist_preferences};
@@ -144,14 +144,20 @@ async fn start_job(
     let spawned = std::thread::Builder::new()
         .name("ferrite-conversion".to_string())
         .spawn(move || {
-            run_job(
-                &worker_app,
-                &worker_registry,
-                &worker_job_id,
-                &plan,
-                &resolved,
-                &cancel,
-            );
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_job(
+                    &worker_app,
+                    &worker_registry,
+                    &worker_job_id,
+                    &plan,
+                    &resolved,
+                    &cancel,
+                );
+            }));
+            if outcome.is_err() {
+                worker_registry.release(&worker_job_id);
+                emit_unexpected_failure(&worker_app, &worker_job_id);
+            }
         });
     if let Err(err) = spawned {
         registry.release(&job_id);

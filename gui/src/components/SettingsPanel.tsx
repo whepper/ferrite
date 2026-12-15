@@ -1,4 +1,5 @@
 import { Lock, RotateCcw } from "lucide-react";
+import { memo } from "react";
 import type { GuiSettings } from "../types";
 import { NumberField, Segmented, SelectField, Switch } from "./Controls";
 
@@ -17,7 +18,7 @@ const VBR_OPTIONS = [1, 2, 3, 4, 5, 6].map((value) => ({
   title: value === 6 ? "VBR-6 — Ferrite default" : `VBR-${value}`,
 }));
 
-export function SettingsPanel({
+export const SettingsPanel = memo(function SettingsPanel({
   settings,
   defaults,
   defaultJobs,
@@ -416,4 +417,4 @@ export function SettingsPanel({
       </div>
     </aside>
   );
-}
+});

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { describeSettings, filterLogs, formatBytes, summarizePlan } from "./lib";
+import {
+  describeSettings,
+  filterLogs,
+  formatBytes,
+  planInputsKey,
+  summarizePlan,
+} from "./lib";
 import type { GuiSettings, LogEntry, PlanResponse } from "./types";
 
 const defaults: GuiSettings = {
@@ -47,6 +53,35 @@ describe("describeSettings", () => {
         engine: "q31",
       }),
     ).toBe("ADTS · 192 kbps CBR · Q31");
+  });
+});
+
+describe("planInputsKey", () => {
+  it("changes only for mapping, discovery, and existing-output settings", () => {
+    const base = planInputsKey(defaults);
+    expect(
+      planInputsKey({
+        ...defaults,
+        vbrProfile: 2,
+        rateMode: "bitrate",
+        bitrateKbps: 192,
+        engine: "q31",
+        usePerceptual: false,
+        tonality: 0.25,
+        ath: false,
+        athLref: 84,
+        writeTags: false,
+        coverArt: "both",
+        dither: "none",
+        resample: "auto",
+        jobsMode: "custom",
+        jobs: 2,
+        logDetail: "detailed",
+      }),
+    ).toBe(base);
+    expect(planInputsKey({ ...defaults, format: "adts" })).not.toBe(base);
+    expect(planInputsKey({ ...defaults, recursive: false })).not.toBe(base);
+    expect(planInputsKey({ ...defaults, skipExisting: true })).not.toBe(base);
   });
 });
 

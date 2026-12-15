@@ -15,14 +15,9 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { memo, useMemo } from "react";
 import { formatBytes, rowLabel } from "../lib";
-import type {
-  PlanEntry,
-  PlanResponse,
-  PlanSource,
-  RowResult,
-  RowState,
-} from "../types";
+import type { PlanEntry, PlanResponse, PlanSource, RowResult } from "../types";
 
 interface SourcesPaneProps {
   sources: string[];
@@ -109,7 +104,70 @@ function groupSubtitle(source: PlanSource, hasPlan: boolean, planning: boolean, 
   return `${kind} · ${parts.join(" · ")}`;
 }
 
-export function SourcesPane({
+
+const EMPTY_ENTRIES: PlanEntry[] = [];
+
+interface QueueRowProps {
+  entry: PlanEntry;
+  result: RowResult | undefined;
+  jobActive: boolean;
+  jobFinished: boolean;
+}
+
+/** One queue row, memoized so a progress event only re-renders its own file. */
+const QueueRow = memo(function QueueRow({
+  entry,
+  result,
+  jobActive,
+  jobFinished,
+}: QueueRowProps) {
+  const state = result?.state ?? entry.status;
+  const label = rowLabel(state, {
+    jobActive,
+    jobFinished,
+    skippedPlan: entry.status === "skipped",
+  });
+  let secondary = entry.directory;
+  let secondaryTone = "";
+  if (result?.message) {
+    secondary = result.message;
+    secondaryTone = state === "failed" ? " is-error" : state === "blocked" ? " is-warning" : "";
+  } else if (entry.status === "blocked" && entry.message) {
+    secondary = entry.message;
+    secondaryTone = " is-warning";
+  } else if (entry.status === "skipped" && entry.message) {
+    secondary = entry.message;
+  } else if (state === "converted" && result?.outputBytes != null) {
+    secondary = [formatBytes(result.outputBytes), entry.directory].filter(Boolean).join(" · ");
+  }
+  const output = entry.relativeOutput || "—";
+  return (
+    <div className={`queue-row row-grid state-${state}`} role="row">
+      <div className="row-status-icon" role="cell">
+        <StatusIcon state={state} />
+      </div>
+      <div className="row-source" role="cell" title={entry.relativeInput}>
+        <div className="row-primary">{entry.name}</div>
+        {secondary ? (
+          <div className={`row-secondary ${secondaryTone}`} title={secondary}>
+            {secondary}
+          </div>
+        ) : null}
+      </div>
+      <span className="row-arrow" aria-hidden="true">
+        <ArrowRight size={13} strokeWidth={1.8} />
+      </span>
+      <div className="row-output" role="cell" title={entry.outputPath || entry.relativeOutput}>
+        <div className="row-primary is-output">{output}</div>
+      </div>
+      <div className="row-state" role="cell">
+        <span className={`status-text status-${state}`}>{label}</span>
+      </div>
+    </div>
+  );
+});
+
+export const SourcesPane = memo(function SourcesPane({
   sources,
   destination,
   plan,
@@ -128,55 +186,22 @@ export function SourcesPane({
 }: SourcesPaneProps) {
   const hasSources = sources.length > 0;
   const hasDestination = Boolean(destination);
-  const groups = hasSources ? (plan?.sources ?? fallbackSources(sources)) : [];
+  const fallback = useMemo(() => fallbackSources(sources), [sources]);
+  const groups = hasSources ? (plan?.sources ?? fallback) : [];
+  const entriesBySource = useMemo(() => {
+    const map = new Map<number, PlanEntry[]>();
+    if (!plan) return map;
+    for (const entry of plan.entries) {
+      const list = map.get(entry.sourceIndex);
+      if (list) list.push(entry);
+      else map.set(entry.sourceIndex, [entry]);
+    }
+    return map;
+  }, [plan]);
   const totalIssues = plan
     ? plan.counts.blocked + plan.sources.filter((source) => source.error).length
     : 0;
   const destParts = destination ? splitDestination(destination) : null;
-
-  const renderEntry = (entry: PlanEntry) => {
-    const result = rowResults[entry.id];
-    const state = (result?.state ?? entry.status) as RowState | "planned";
-    const label = rowLabel(state, { jobActive, jobFinished, skippedPlan: entry.status === "skipped" });
-    let secondary = entry.directory;
-    let secondaryTone = "";
-    if (result?.message) {
-      secondary = result.message;
-      secondaryTone = state === "failed" ? " is-error" : state === "blocked" ? " is-warning" : "";
-    } else if (entry.status === "blocked" && entry.message) {
-      secondary = entry.message;
-      secondaryTone = " is-warning";
-    } else if (entry.status === "skipped" && entry.message) {
-      secondary = entry.message;
-    } else if (state === "converted" && result?.outputBytes != null) {
-      secondary = [formatBytes(result.outputBytes), entry.directory].filter(Boolean).join(" · ");
-    }
-    const output = entry.relativeOutput || "—";
-    return (
-      <div className={`queue-row row-grid state-${state}`} key={entry.id} role="row">
-        <div className="row-status-icon" role="cell">
-          <StatusIcon state={state} />
-        </div>
-        <div className="row-source" role="cell" title={entry.relativeInput}>
-          <div className="row-primary">{entry.name}</div>
-          {secondary ? (
-            <div className={`row-secondary ${secondaryTone}`} title={secondary}>
-              {secondary}
-            </div>
-          ) : null}
-        </div>
-        <span className="row-arrow" aria-hidden="true">
-          <ArrowRight size={13} strokeWidth={1.8} />
-        </span>
-        <div className="row-output" role="cell" title={entry.outputPath || entry.relativeOutput}>
-          <div className="row-primary is-output">{output}</div>
-        </div>
-        <div className="row-state" role="cell">
-          <span className={`status-text status-${state}`}>{label}</span>
-        </div>
-      </div>
-    );
-  };
 
   return (
     <section className={`sources-pane ${dragActive ? "is-dragging" : ""}`} aria-label="Sources and plan">
@@ -328,9 +353,7 @@ export function SourcesPane({
         ) : (
           <div className={`queue-scroll ${planning && hasDestination ? "is-updating" : ""}`}>
             {groups.map((group) => {
-              const entries = plan
-                ? plan.entries.filter((entry) => entry.sourceIndex === group.index)
-                : [];
+              const entries = entriesBySource.get(group.index) ?? EMPTY_ENTRIES;
               const isFolder = group.kind === "folder";
               return (
                 <div className="source-group" key={`${group.index}:${group.path}`}>
@@ -375,7 +398,17 @@ export function SourcesPane({
                   ) : null}
 
                   {entries.length > 0 ? (
-                    <div role="rowgroup">{entries.map(renderEntry)}</div>
+                    <div role="rowgroup">
+                      {entries.map((entry) => (
+                        <QueueRow
+                          key={entry.id}
+                          entry={entry}
+                          result={rowResults[entry.id]}
+                          jobActive={jobActive}
+                          jobFinished={jobFinished}
+                        />
+                      ))}
+                    </div>
                   ) : null}
                 </div>
               );
@@ -394,4 +427,4 @@ export function SourcesPane({
       </div>
     </section>
   );
-}
+});

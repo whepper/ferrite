@@ -11,6 +11,15 @@ export function describeSettings(settings: GuiSettings): string {
   return `${format} · ${quality} · ${engine}`;
 }
 
+/**
+ * Settings that actually change the planned rows (file mapping, discovery, and
+ * existing-output handling). Encoding-only settings must not trigger a new
+ * filesystem scan when edited.
+ */
+export function planInputsKey(settings: GuiSettings): string {
+  return `${settings.format}|${settings.recursive}|${settings.skipExisting}`;
+}
+
 /** Filter activity-log lines by the saved log-detail choice. */
 export function filterLogs(logs: LogEntry[], detail: LogDetail): LogEntry[] {
   switch (detail) {

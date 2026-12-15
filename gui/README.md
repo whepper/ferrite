@@ -21,6 +21,8 @@ CLI as a subprocess.
   skip-existing, worker count, and activity-log detail.
 - Background conversion with structured progress, cooperative cancellation,
   per-file results, warnings/errors in the activity log, and Finder reveal.
+  Standalone files queued together run concurrently up to the worker limit;
+  folder sources use the converter's batch worker pool.
 - Last-used settings and destination remembered across launches, with
   **Reset to Defaults** restoring the CLI conversion defaults.
 - Light and dark appearance, keyboard-operable native controls, and reduced
@@ -81,6 +83,35 @@ overrides `[profile.dev.package.aac-convert]` and
 or overflow checks. `tauri dev` and `--debug` bundles therefore keep the
 desktop shell debuggable while encoding near release speed.
 
+The release profile adds thin LTO, a single codegen unit, and symbol stripping
+for the distributed app.
+
+### Performance and hardening details
+
+- **Queued standalone files:** consecutive file sources run on a bounded
+  worker pool of `min(worker limit, queued files)`, so dragging a folder's
+  worth of loose tracks no longer converts them one at a time. Folder sources
+  keep using the converter's existing batch pool. On 8 × 30 s stereo FLAC
+  files, the worker pool measured `7.90 s` with one worker versus `1.37 s`
+  with eight workers (about 5.8× faster).
+- **No redundant planning:** the plan is rebuilt only when sources,
+  destination, format, recursion, or skip-existing change. Quality, engine,
+  perceptual, dither, resampling, and log settings do not trigger filesystem
+  scans.
+- **Batched UI work:** file progress events are committed once per animation
+  frame, activity logs no longer live in React state while the log sheet is
+  closed, and the settings panel, source pane, source entries, and queue rows
+  are memoized. Grouping is computed once per plan instead of filtering every
+  source on each render.
+- **Webview hardening:** the app uses a Content Security Policy in production
+  (and a Vite-compatible dev CSP) plus Tauri's prototype-freeze initialization.
+- **Failure containment:** a panic in the conversion worker is converted into
+  a terminal failure event so the UI cannot remain stuck in a running state;
+  worker-spawn failures fall through to the missing-result guard.
+- **Tests:** the standalone worker pool has unit coverage for complete
+  conversion and pre-canceled queues, in addition to the CLI byte-parity and
+  batch-cancellation tests.
+
 ## Tests
 
 Frontend helpers and UI state math:
@@ -122,7 +153,7 @@ cargo test --locked -p aac-convert
 | `--resample off\|auto\|44100\|48000` | Sample handling → Resample Hi-Res audio | Off |
 | `--recursive`, `--no-recursive` | Batch → Include subfolders | On |
 | `--skip-existing` | Batch → Skip existing outputs | Off |
-| `--jobs N` | Batch → Parallel conversions: Auto/Custom | Auto (logical CPUs) |
+| `--jobs N` | Batch → Parallel conversions: Auto/Custom (folder batches and queued standalone files) | Auto (logical CPUs) |
 | `--dry-run` | Automatic live plan + Plan details | Always on before Convert |
 | `-v`, `-q` | Activity log → Log detail | Normal |
 

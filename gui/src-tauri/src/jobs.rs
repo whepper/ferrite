@@ -2,13 +2,13 @@
 //! file-boundary cancellation.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 use aac_convert::batch::{execute_plan_with_options_events_cancel, CANCELED_CATEGORY};
-use aac_convert::convert_file_with_options;
 use aac_convert::progress::ProgressEvent;
+use aac_convert::{convert_file_with_options, ConvertOptions};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -227,6 +227,113 @@ fn emit_warnings(app: &AppHandle, job_id: &str, warnings: &[String]) {
     }
 }
 
+/// Last-resort terminal event if the job thread panics. Without this the UI
+/// would stay in its running state forever because no `Finished` event would
+/// ever arrive.
+pub(crate) fn emit_unexpected_failure(app: &AppHandle, job_id: &str) {
+    let message = "The conversion worker stopped unexpectedly.";
+    log(app, job_id, LogLevel::Error, message);
+    emit(
+        app,
+        &JobEvent::Finished {
+            job_id: job_id.to_string(),
+            status: JobStatus::Failed,
+            converted: 0,
+            skipped: 0,
+            failed: 0,
+            canceled: 0,
+            output_paths: Vec::new(),
+            duration_ms: 0,
+            error: Some(message.to_string()),
+        },
+    );
+}
+
+/// Result of one standalone file converted by the GUI worker pool.
+#[derive(Debug)]
+struct FileSuccess {
+    output_bytes: u64,
+    encoded_frames: u64,
+    warnings: Vec<String>,
+}
+
+/// Events delivered on the calling thread by [`convert_file_entries`].
+#[derive(Debug)]
+enum FileBatchEvent {
+    Started {
+        index: usize,
+    },
+    Finished {
+        index: usize,
+        result: Result<FileSuccess, String>,
+    },
+}
+
+/// Convert a run of standalone queued files on at most `jobs` worker threads.
+///
+/// Events are emitted on the calling thread in completion order. The caller
+/// owns all UI/counter state, matching the batch executor's renderer-agnostic
+/// contract. Cancellation is checked before each file starts; files already
+/// converting finish normally and unstarted files produce no event (the job
+/// summary reports them as canceled).
+fn convert_file_entries<F>(
+    entries: &[&PlanEntry],
+    options: ConvertOptions,
+    jobs: usize,
+    cancel: &AtomicBool,
+    mut on_event: F,
+) where
+    F: FnMut(FileBatchEvent),
+{
+    if entries.is_empty() || cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    let workers = jobs.max(1).min(entries.len());
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel::<FileBatchEvent>();
+    std::thread::scope(|scope| {
+        for worker in 0..workers {
+            let sender = sender.clone();
+            let next = &next;
+            let spawn = std::thread::Builder::new()
+                .name(format!("ferrite-file-{worker}"))
+                .spawn_scoped(scope, move || loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::AcqRel);
+                    if index >= entries.len() {
+                        break;
+                    }
+                    let entry = entries[index];
+                    if sender.send(FileBatchEvent::Started { index }).is_err() {
+                        break;
+                    }
+                    let result = convert_file_with_options(&entry.input, &entry.output, &options)
+                        .map(|(summary, diagnostics, _covers)| FileSuccess {
+                            output_bytes: summary.output_bytes,
+                            encoded_frames: summary.encoded_frames,
+                            warnings: diagnostics.warnings,
+                        })
+                        .map_err(|err| err.to_string());
+                    if sender
+                        .send(FileBatchEvent::Finished { index, result })
+                        .is_err()
+                    {
+                        break;
+                    }
+                });
+            // If the OS refuses a worker thread, the remaining workers (or the
+            // final missing-result guard in run_job) still complete the job.
+            let _ = spawn;
+        }
+        drop(sender);
+        for event in receiver {
+            on_event(event);
+        }
+    });
+}
+
 /// Run one planned job synchronously on its worker thread. Emits every state
 /// transition through [`JOB_EVENT`] and always releases the registry slot when
 /// it returns.
@@ -262,26 +369,43 @@ pub fn run_job(
         format!("Starting conversion of {total} queued file(s)"),
     );
 
-    'sources: for (source_index, source) in plan.sources.iter().enumerate() {
+    let mut source_index = 0usize;
+    'sources: while source_index < plan.sources.len() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        let source = &plan.sources[source_index];
         if source.error.is_some() {
+            source_index += 1;
             continue;
         }
         match source.kind {
             SourceKind::File => {
-                let Some(entry) = plan
-                    .entries
-                    .iter()
-                    .find(|entry| entry.source_index == source_index)
-                else {
-                    continue;
-                };
-                if entry.status == PlanStatus::Blocked {
-                    continue;
+                // Consecutive standalone files share one bounded worker pool.
+                // Folder sources keep using the converter's own batch pool.
+                let run_start = source_index;
+                while source_index < plan.sources.len()
+                    && plan.sources[source_index].kind == SourceKind::File
+                    && plan.sources[source_index].error.is_none()
+                {
+                    source_index += 1;
                 }
-                if entry.status == PlanStatus::Skipped {
+                let mut skipped_entries: Vec<&PlanEntry> = Vec::new();
+                let mut planned_entries: Vec<&PlanEntry> = Vec::new();
+                for index in run_start..source_index {
+                    if let Some(entry) = plan
+                        .entries
+                        .iter()
+                        .find(|entry| entry.source_index == index)
+                    {
+                        match entry.status {
+                            PlanStatus::Skipped => skipped_entries.push(entry),
+                            PlanStatus::Planned => planned_entries.push(entry),
+                            PlanStatus::Blocked => {}
+                        }
+                    }
+                }
+                for entry in skipped_entries {
                     file_finished(
                         app,
                         job_id,
@@ -292,68 +416,82 @@ pub fn run_job(
                     );
                     terminal.insert(entry.id.clone());
                     skipped += 1;
+                }
+                if planned_entries.is_empty() {
                     continue;
                 }
-                if cancel.load(Ordering::Relaxed) {
-                    break 'sources;
-                }
+                let options = resolved.convert_options();
+                let stage_message = if planned_entries.len() == 1 {
+                    format!("Encoding {}", planned_entries[0].name)
+                } else {
+                    "Encoding files".to_string()
+                };
                 stage(
                     app,
                     job_id,
                     Stage::Encoding,
-                    format!("Encoding {}", entry.name),
+                    stage_message,
                     None,
-                    None,
+                    Some(planned_entries.len()),
                 );
-                file_started(app, job_id, &entry.id);
-                let options = resolved.convert_options();
-                match convert_file_with_options(&entry.input, &entry.output, &options) {
-                    Ok((summary, diagnostics, _cover_art)) => {
-                        file_finished(
-                            app,
-                            job_id,
-                            &entry.id,
-                            FileResultStatus::Converted,
-                            None,
-                            Some(summary.output_bytes),
-                        );
-                        terminal.insert(entry.id.clone());
-                        converted += 1;
-                        output_paths.push(display(&entry.output));
-                        emit_warnings(app, job_id, &diagnostics.warnings);
-                        log(
-                            app,
-                            job_id,
-                            LogLevel::Detail,
-                            format!(
-                                "Converted {} → {} ({} bytes, {} frames)",
-                                display(&entry.input),
-                                display(&entry.output),
-                                summary.output_bytes,
-                                summary.encoded_frames
-                            ),
-                        );
+                convert_file_entries(&planned_entries, options, resolved.jobs, cancel, |event| {
+                    match event {
+                        FileBatchEvent::Started { index } => {
+                            let entry = planned_entries[index];
+                            file_started(app, job_id, &entry.id);
+                        }
+                        FileBatchEvent::Finished { index, result } => {
+                            let entry = planned_entries[index];
+                            match result {
+                                Ok(success) => {
+                                    file_finished(
+                                        app,
+                                        job_id,
+                                        &entry.id,
+                                        FileResultStatus::Converted,
+                                        None,
+                                        Some(success.output_bytes),
+                                    );
+                                    terminal.insert(entry.id.clone());
+                                    converted += 1;
+                                    output_paths.push(display(&entry.output));
+                                    emit_warnings(app, job_id, &success.warnings);
+                                    log(
+                                        app,
+                                        job_id,
+                                        LogLevel::Detail,
+                                        format!(
+                                            "Converted {} → {} ({} bytes, {} frames)",
+                                            display(&entry.input),
+                                            display(&entry.output),
+                                            success.output_bytes,
+                                            success.encoded_frames
+                                        ),
+                                    );
+                                }
+                                Err(message) => {
+                                    file_finished(
+                                        app,
+                                        job_id,
+                                        &entry.id,
+                                        FileResultStatus::Failed,
+                                        Some(message.clone()),
+                                        None,
+                                    );
+                                    terminal.insert(entry.id.clone());
+                                    failed += 1;
+                                    log(
+                                        app,
+                                        job_id,
+                                        LogLevel::Error,
+                                        format!("Failed {}: {message}", entry.name),
+                                    );
+                                }
+                            }
+                        }
                     }
-                    Err(err) => {
-                        let message = err.to_string();
-                        file_finished(
-                            app,
-                            job_id,
-                            &entry.id,
-                            FileResultStatus::Failed,
-                            Some(message.clone()),
-                            None,
-                        );
-                        terminal.insert(entry.id.clone());
-                        failed += 1;
-                        log(
-                            app,
-                            job_id,
-                            LogLevel::Error,
-                            format!("Failed {}: {message}", entry.name),
-                        );
-                    }
-                }
+                });
+                continue;
             }
             SourceKind::Folder => {
                 let Some(batch_plan) = plan.batch_plans.get(source_index).and_then(Option::as_ref)
@@ -607,6 +745,7 @@ pub fn run_job(
                 }
             }
         }
+        source_index += 1;
     }
 
     // A fatal batch error stops the job; every row that never reached a state
@@ -688,4 +827,117 @@ pub fn run_job(
             error: fatal_error,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use crate::model::GuiSettings;
+
+    fn scratch(name: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ferrite-gui-jobs-{name}-{nonce}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rust/convert/tests/fixtures")
+            .join(name)
+    }
+
+    fn entry(index: usize, input: PathBuf, output: PathBuf) -> PlanEntry {
+        let name = input.file_name().unwrap().to_string_lossy().into_owned();
+        PlanEntry {
+            id: format!("0:{index}:{name}"),
+            source_index: index,
+            name: name.clone(),
+            directory: String::new(),
+            relative_input: name.clone(),
+            relative_output: output.file_name().unwrap().to_string_lossy().into_owned(),
+            output_path: output.to_string_lossy().into_owned(),
+            status: PlanStatus::Planned,
+            message: None,
+            input,
+            output,
+        }
+    }
+
+    #[test]
+    fn standalone_worker_pool_converts_every_queued_file() {
+        let root = scratch("pool");
+        let outputs = root.join("out");
+        fs::create_dir_all(&outputs).unwrap();
+        let entries = vec![
+            entry(0, fixture("stereo-48k-16.flac"), outputs.join("one.m4a")),
+            entry(1, fixture("mono-441k-16.flac"), outputs.join("two.m4a")),
+            entry(2, fixture("stereo-48k-24.flac"), outputs.join("three.m4a")),
+        ];
+        let refs: Vec<&PlanEntry> = entries.iter().collect();
+        let options = GuiSettings::default().resolve().unwrap().convert_options();
+        let cancel = AtomicBool::new(false);
+        let mut started = HashSet::new();
+        let mut started_events = 0usize;
+        let mut finished = 0usize;
+
+        convert_file_entries(&refs, options, 2, &cancel, |event| match event {
+            FileBatchEvent::Started { index } => {
+                assert!(started.insert(index), "duplicate start for entry {index}");
+                started_events += 1;
+            }
+            FileBatchEvent::Finished { index, result } => {
+                assert!(
+                    started.contains(&index),
+                    "finished before start for {index}"
+                );
+                let success = result.expect("fixture conversion should succeed");
+                assert!(success.output_bytes > 0);
+                assert!(success.encoded_frames > 0);
+                finished += 1;
+            }
+        });
+
+        assert_eq!(started_events, 3);
+        assert_eq!(finished, 3);
+        for entry in &entries {
+            let bytes = fs::metadata(&entry.output).unwrap().len();
+            assert!(
+                bytes > 0,
+                "{} should have been written",
+                entry.output.display()
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn standalone_worker_pool_does_not_start_when_already_canceled() {
+        let root = scratch("canceled");
+        let outputs = root.join("out");
+        fs::create_dir_all(&outputs).unwrap();
+        let entries = vec![
+            entry(0, fixture("stereo-48k-16.flac"), outputs.join("one.m4a")),
+            entry(1, fixture("mono-441k-16.flac"), outputs.join("two.m4a")),
+        ];
+        let refs: Vec<&PlanEntry> = entries.iter().collect();
+        let options = GuiSettings::default().resolve().unwrap().convert_options();
+        let cancel = AtomicBool::new(true);
+        let mut events = 0usize;
+
+        convert_file_entries(&refs, options, 2, &cancel, |_| events += 1);
+
+        assert_eq!(events, 0);
+        for entry in &entries {
+            assert!(!entry.output.exists());
+        }
+        let _ = fs::remove_dir_all(root);
+    }
 }
