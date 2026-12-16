@@ -212,18 +212,25 @@ Run the following commands from the `rust/` Cargo workspace root:
 cargo build --locked -p aac-convert
 cargo test --locked -p aac-convert
 cargo build --locked -p ferrite-aac
-cargo fmt --all -- --check
 ```
 
 For the full self-contained contributor suite, use the copy-paste procedure
 in the [validation lanes document](docs/validation-lanes.md): the plain
-`cargo test -p ferrite-aac --lib` command there is replaced by a filtered
-command, because fifteen library tests need external C-oracle/decoder
-artifacts that a fresh checkout does not have. That document also describes
-the oracle-backed release-validation lane (pinned FDK AAC reference,
-`rust/tools/run-reference-validation.sh`) for maintainers.
+`cargo test -p ferrite-aac --lib` command there is replaced by
+`.github/scripts/run-self-contained-lib-tests.sh`, because external
+C-oracle/decoder tests are filtered or `#[ignore]`d on a fresh checkout.
+That document also describes the oracle-backed reference-validation lane
+(pinned FDK AAC reference, `rust/tools/run-reference-validation.sh`) for
+maintainers.
 
-CI runs the default and no-default-feature configurations, encoder library tests, documentation tests, package validation, and a separate decoder-backed validation job. Formatting and Clippy are informational jobs.
+CI runs the default and no-default-feature configurations, the encoder
+library suite, integration tests, documentation tests, package validation,
+converter tests, independent FFmpeg and decoder-backed validation jobs, and
+an arm64 macOS reference-platform job that enforces the platform-specific
+exact-output hash pins. Formatting and Clippy are deliberately
+informational, non-gating jobs: the repository has known pre-existing
+formatting and lint drift, so `cargo fmt --all -- --check` is not a
+required contributor command and is not part of the procedure above.
 
 The desktop GUI is built separately from the `gui/` directory. It uses Tauri, so its build needs Node.js and the Tauri CLI (installed as a local npm dev dependency); the normal Rust workspace does not build it:
 

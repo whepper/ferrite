@@ -1,6 +1,9 @@
 name: ci
 
 on:
+  # Reusable entry point for publish.yml so tag-triggered release validation
+  # runs the exact same job graph as pull-request/main CI.
+  workflow_call:
   push:
     branches:
       - main
@@ -46,45 +49,14 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown --lib
 
-      # These 15 tests require external C artifacts, an external decoder, or
-      # opt-in environment variables. The other phase1 tests use committed
-      # vectors and remain in the self-contained Tier A set.
-      #
-      # The six r21b_p0b gate tests at the end of the skip list used to be the
-      # known R2.2 baseline divergences. OD-35 (2026-12-13) re-recorded every
-      # one of them onto the current tree, so they now pass; they stay out of
-      # this command because the baseline monitor below runs each of them
-      # individually and now *gates* on drift instead of merely reporting it.
-      # Keep this list in sync with .github/scripts/ci-baseline-monitor.sh.
+      # The shared script owns the Lane A skip list (14 external-artifact
+      # Tier-B tests plus the six r21b_p0b tests the baseline monitor runs
+      # individually below) so ci.yml, avx2-native-validation.yml, and the
+      # macOS reference-platform job cannot drift.
+      # `probe_envelope::g1_probe_corpus_aggregate` is deliberately NOT
+      # skipped (OD-33): drift is enforced in this batch.
       - name: Run self-contained encoder tests
-        run: |
-          cargo test --locked --lib -- \
-            --skip m5a_decode_check \
-            --skip m55_streams_match_c_reference \
-            --skip phase1_frontend_agreement_sine_f5 \
-            --skip phase1e_sine_f5_band16_residue \
-            --skip phase1e_onset_f24_bands_causality \
-            --skip phase1f_multitone_f1_no_live_divergence \
-            --skip phase1f_stepdown_f1_no_live_divergence \
-            --skip phase1g_long_flips_residue \
-            --skip phase1i_sine44_f5_tier_b \
-            --skip phase1i_multitone_f5_tier_b \
-            --skip phase1_full_stream_parity \
-            --skip intensity_probe_c_oracle_parity \
-            --skip intensity_probe_wav_parity \
-            --skip intensity_probe_adts_decodes \
-            --skip m511_profile_loop \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit
-            # `probe_envelope::g1_probe_corpus_aggregate` is deliberately NOT
-            # skipped (OD-33). It was skipped from de26328 onward, which hid
-            # three stale sentinel-count pins until the release workflow (which
-            # never skipped it) first ran on a commit containing the drift. Its
-            # pins are re-recorded and it is enforced here so drift is loud in CI.
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-self-contained-lib-tests.sh"
 
       - name: Run public encoder API integration tests
         run: cargo test --locked --test production_api
@@ -155,43 +127,8 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
 
-      # Runner images occasionally come up with only third-party APT lists
-      # configured (for example packages.microsoft.com) and no Ubuntu archive
-      # sources, so `ffmpeg` installs on most runners and fails with
-      # "E: Unable to locate package ffmpeg" on others. The first attempt is the
-      # unchanged `apt-get` pair; if it fails, the archive sources are restored
-      # from the image's own mirrorlist/codename and the install is retried once.
-      # The job still fails loudly when ffmpeg cannot be installed, so the
-      # verification below never silently degrades into a skip.
       - name: Install ffmpeg
-        run: |
-          set -uo pipefail
-          install_ffmpeg() {
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          }
-          if install_ffmpeg; then
-            ffmpeg -version | head -1
-            exit 0
-          fi
-          . /etc/os-release
-          codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
-          if [ -z "$codename" ]; then
-            echo 'error: cannot determine the Ubuntu codename for the archive sources' >&2
-            exit 1
-          fi
-          if [ -r /etc/apt/apt-mirrors.txt ]; then
-            archive='mirror+file:/etc/apt/apt-mirrors.txt'
-          else
-            archive='http://azure.archive.ubuntu.com/ubuntu'
-          fi
-          {
-            printf 'deb %s %s main restricted universe multiverse\n' "$archive" "$codename"
-            printf 'deb %s %s-updates main restricted universe multiverse\n' "$archive" "$codename"
-            printf 'deb %s %s-security main restricted universe multiverse\n' "$archive" "$codename"
-          } | sudo tee /etc/apt/sources.list.d/00-ubuntu-archive.list >/dev/null
-          install_ffmpeg
-          ffmpeg -version | head -1
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
 
       - name: Run independent decoder tests
         run: cargo test --locked -p aac-convert --test independent_decode -- --ignored --nocapture
@@ -269,7 +206,7 @@ jobs:
   decode-validation:
     name: Independent AAC decode validation
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -326,6 +263,9 @@ jobs:
             printf -- '- aac-dec SHA-256: %s\n' "$decoder_sha"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Install ffmpeg
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
+
       - name: Run decoder-backed tests
         working-directory: rust
         shell: bash
@@ -343,8 +283,10 @@ jobs:
           run_test() {
             local test_path=$1
             local log=$2
+            # --include-ignored ensures default-ignored decoder-backed tests
+            # actually execute; a missing decoder would still fail via env checks.
             if ! cargo test --locked --lib -- \
-              --exact "$test_path" --nocapture >"$log" 2>&1; then
+              --exact "$test_path" --include-ignored --nocapture >"$log" 2>&1; then
               printf 'error: test failed: %s\n' "$test_path" >&2
               cat "$log" >&2
               return 1
@@ -369,6 +311,64 @@ jobs:
           fi
           grep -hE '^CRASH_RECOVERY_DECODE |^M5\.a ' \
             "$LOG_DIR/crash.log" "$LOG_DIR/m5a.log" || true
+
+      - name: Run fpe_decode integration tests
+        working-directory: rust
+        env:
+          AAC_DEC_BIN: ${{ github.workspace }}/.decoder/build/aac-dec
+        run: cargo test --locked --test fpe_decode -- --ignored --nocapture
+
+      - name: Run WP-A decoder-backed traces
+        working-directory: rust
+        env:
+          AAC_DEC_BIN: ${{ github.workspace }}/.decoder/build/aac-dec
+          FFMPEG_BIN: /usr/bin/ffmpeg
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib -- \
+            --exact aac_enc::wp_a::wp_a_tests::wp_a_pre_onset_decoded_error \
+            --include-ignored --nocapture
+          cargo test --locked --lib -- \
+            --exact aac_enc::wp_a::wp_a_tests::wp_a_c1_nonfdk_decode_comparison \
+            --include-ignored --nocapture
+
+  reference-platform-baselines:
+    name: Reference-platform hashes and NEON suite (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify arm64 reference platform
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          printf 'runner arch: %s\n' "$arch"
+          if [ "$arch" != "arm64" ]; then
+            printf 'error: expected arm64 macOS reference platform, got %s\n' "$arch" >&2
+            exit 1
+          fi
+
+      # The exact-output hash pins in production_baseline, the FPE corpus
+      # tests, and tests/cbr are asserted only on aarch64 macOS. This job
+      # runs them on that reference platform, so Linux CI's report-only
+      # branch is not the only coverage the repository gets.
+      - name: Run self-contained library suite with exact hash pins
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-self-contained-lib-tests.sh"
+
+      - name: Run gated R2.2 baseline tests with exact hash pins
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baseline-monitor.sh"
+
+      - name: Run CBR exact-hash baseline
+        run: cargo test --locked --test cbr vbr_1_to_6_outputs_are_byte_identical_to_pre_cbr_baseline
 
   cargo-audit:
     name: cargo audit (RustSec advisories)

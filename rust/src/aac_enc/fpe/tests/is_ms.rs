@@ -5637,23 +5637,12 @@ mod gate_tests {
     }
 
     #[test]
+    #[ignore = "BLOCKED: pinned C reference and R2.1-B IS/MS oracle dumps are unavailable"]
     fn r21b_tier_b_pinned_c_parity_blocked() {
-        match std::env::var("PINNED_C_REF") {
-            Err(_) => {
-                println!(
-                    "TIERB_SKIP r21b_tier_b_pinned_c_parity_blocked \
-                     missing_env=PINNED_C_REF BLOCKED: pinned C reference unavailable; \
-                     Tier-B C parity INCOMPLETE (needs pinned C ref + R2.1-B IS/MS oracle dumps)"
-                );
-            }
-            Ok(dir) => {
-                println!(
-                    "TIERB_SKIP r21b_tier_b_pinned_c_parity_blocked \
-                     present_env=PINNED_C_REF({dir}) BLOCKED: oracle dumps for R2.1-B \
-                     IS/MS decisions unavailable; Tier-B C parity INCOMPLETE"
-                );
-            }
-        }
+        panic!(
+            "r21b_tier_b_pinned_c_parity_blocked: Tier-B C parity is blocked until the \
+             pinned C reference and the R2.1-B IS/MS oracle dumps are available"
+        );
     }
 }
 

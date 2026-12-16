@@ -54,13 +54,9 @@ fn encode(engine: PsyEngineKind, channels: usize) -> Vec<u8> {
 }
 
 fn decode_with_reference(adts: &[u8], tag: &str) {
-    let bin = match std::env::var("AAC_DEC_BIN") {
-        Ok(v) => v,
-        Err(_) => {
-            println!("{tag}: skipped (AAC_DEC_BIN unset)");
-            return;
-        }
-    };
+    let bin = std::env::var("AAC_DEC_BIN").expect(
+        "fpe_decode requires AAC_DEC_BIN; run it in decode-validation CI or provide the public-history aac-dec binary",
+    );
     assert!(!adts.is_empty(), "{tag}: no ADTS bytes");
     assert_eq!(adts[0], 0xFF, "{tag}: syncword high");
     let dir = std::env::temp_dir();
@@ -95,16 +91,19 @@ fn decode_with_reference(adts: &[u8], tag: &str) {
 }
 
 #[test]
+#[ignore = "requires AAC_DEC_BIN; run in decode-validation CI with --ignored"]
 fn fpe_float_s1_s2_stream_decodes_with_the_reference_decoder() {
     decode_with_reference(&encode(PsyEngineKind::Fpe, 2), "fpe_stereo");
 }
 
 #[test]
+#[ignore = "requires AAC_DEC_BIN; run in decode-validation CI with --ignored"]
 fn fpe_float_s1_s2_mono_stream_decodes_with_the_reference_decoder() {
     decode_with_reference(&encode(PsyEngineKind::Fpe, 1), "fpe_mono");
 }
 
 #[test]
+#[ignore = "requires AAC_DEC_BIN; run in decode-validation CI with --ignored"]
 fn q31_reference_lane_still_decodes_with_the_reference_decoder() {
     decode_with_reference(&encode(PsyEngineKind::Q31, 2), "q31_stereo");
 }

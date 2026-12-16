@@ -701,17 +701,17 @@ fn arm_policy_stream(mode: VbrMode, policy: ms_probe::Policy, pcm: &[i16]) -> Ve
 /// distance or perceptual score is computed here (alignment is the open D-6
 /// item and `visqol` is not provisioned in this environment).
 ///
-/// Skipped loudly when `AAC_DEC_BIN` is unset, per the M5.a convention.
+/// Ignored by default and fails explicitly when run without `AAC_DEC_BIN`
+/// (the M5.a decode discipline).
 #[test]
 #[ignore = "needs AAC_DEC_BIN; run with `cargo test --locked -p ferrite-aac --lib ms_ath_candidates_decode_cleanly -- --ignored --nocapture`"]
 fn ms_ath_candidates_decode_cleanly() {
     use crate::aac_enc::m5a_decode::m5a_tests::{dec_bin, parse_wav, run_decode};
     use std::path::PathBuf;
 
-    let Ok(bin) = std::env::var("AAC_DEC_BIN").map(PathBuf::from) else {
-        println!("MSDEC\tskipped\treason=AAC_DEC_BIN not set");
-        return;
-    };
+    let bin = std::env::var("AAC_DEC_BIN").map(PathBuf::from).expect(
+        "ms_ath_candidates_decode_cleanly requires AAC_DEC_BIN",
+    );
     let binary = dec_bin();
     assert!(binary.is_file(), "AAC_DEC_BIN={binary:?} is not a file");
     let dir = std::env::temp_dir().join("ms-ath-decode");

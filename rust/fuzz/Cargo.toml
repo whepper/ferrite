@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 ferrite-aac = { path = ".." }
+aac-convert = { path = "../convert" }
 
 # Prevent this crate from being pulled into the parent workspace.
 [workspace]
@@ -17,3 +18,7 @@ ferrite-aac = { path = ".." }
 [[bin]]
 name = "encode_api"
 path = "fuzz_targets/encode_api.rs"
+
+[[bin]]
+name = "convert_input"
+path = "fuzz_targets/convert_input.rs"

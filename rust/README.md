@@ -49,9 +49,9 @@ self-contained contributor command and the oracle-backed release lane),
 and `../.github/workflows/ci.yml` for the normal validation workflow, and
 `convert/README.md` for the detailed `aac-convert` reference and
 `docs/user-manual.md` for the end-user walkthrough. Note: a plain
-`cargo test --locked --lib` is **not** the contributor command — fifteen
-library tests need external artifacts and are filtered in the documented
-procedure.
+`cargo test --locked --lib` is **not** the contributor command — external
+artifact tests are filtered, decoder/oracle Tier-B tests are `#[ignore]`d
+by default, and the shared Lane A script owns the canonical filter list.
 
 ### Prerequisites
 

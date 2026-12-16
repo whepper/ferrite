@@ -952,7 +952,12 @@ comparison for 44.1/48 kHz sources under both `off` and `auto`. Ignored
 independent-decoder tests for ADTS and M4A (including an ffprobe/ffmpeg tag,
 cover-art SHA-256, gapless decoded-sample counts for full-length and
 two-frame streams, and the edit-list `start_time=0` check) can be run when
-`ffmpeg` is available; CI runs them in the `independent-m4a-verify` job:
+`ffmpeg` is available; CI runs them in the `independent-m4a-verify` job.
+The malformed-input fuzz regression suite (`tests/input_fuzz.rs`) runs in the
+normal converter suite and mirrors the libFuzzer target
+`rust/fuzz/fuzz_targets/convert_input.rs`: 96 deterministic mutations across
+FLAC, WAV, AIFF, and ALAC-M4A inputs must return typed errors or convert
+without panicking.
 
 ```sh
 cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
