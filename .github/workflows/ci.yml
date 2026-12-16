@@ -382,7 +382,10 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Audit dependencies against RustSec advisories
-        uses: actions-rs/audit-check@v1
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # taiki-e/install-action v2.90.19
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-audit
+
+      - name: Audit dependencies against RustSec advisories
+        run: cargo audit
