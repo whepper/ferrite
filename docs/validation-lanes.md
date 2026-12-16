@@ -638,8 +638,9 @@ Listening evidence (separate)
 
 Carried limits (state verbatim; this run does not reopen them)
   - Low-rate CBR attack attenuation was measured; audibility was not tested.
-  - ADR-0006 D-6 remains open (decoder-backed quality validation
-    outstanding; decode-validity checks above do not close it).
+  - ADR-0006 D-6 is dispositioned as satisfied in its decoder-backed form
+    (OD-41, 2026-12-16; ADR-0006 §11.5). The OD-11 listening confirmation
+    remains outstanding and is not closed by that disposition.
   - The OD-36 narrowband bitrate exception remains unchanged
     (probe-narrow-48k +3.063% vs the declared ±3.0% band).
 
@@ -659,7 +660,7 @@ Disposition
   fixture/stem lists, regenerability limits).
 - FPE validation strategy and status: `docs/fpe/07-validation-strategy.md`,
   `docs/fpe/INDEX.md`, `docs/fpe/STATUS.md`; perceptual-model decisions in
-  `docs/fpe/adr/0006-fpe-perceptual-upgrades.md` (D-6, §8/§11.3).
+  `docs/fpe/adr/0006-fpe-perceptual-upgrades.md` (D-6 dispositioned by OD-41, §11.5).
 - Historical release records (evidence as recorded then, counts not
   rewritten): `docs/aac-enc-m6-release-gate.md`,
   `docs/aac-enc-m8-release-preparation.md`,
