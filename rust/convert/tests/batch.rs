@@ -15,7 +15,7 @@ use aac_convert::batch::{
     default_jobs, execute_plan, execute_plan_with_options_and_events, plan_batch, BatchError,
     BatchFileOutcome, BatchOptions, BatchPlan,
 };
-use aac_convert::progress::ProgressEvent;
+use aac_convert::progress::{LoudnessOutcome, ProgressEvent};
 use aac_convert::{ConvertOptions, OutputFormat};
 use common::{
     fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, TempDir,
@@ -2000,6 +2000,158 @@ fn skip_existing_mixes_skips_and_conversions() {
     assert_eq!(outcome.summary.skipped, 1);
     assert_eq!(fs::read(output.join("old.m4a")).unwrap(), b"sentinel");
     parse_mp4(&fs::read(output.join("new.m4a")).unwrap());
+    assert_no_temp_files_anywhere(&output);
+}
+
+#[test]
+fn skip_existing_fully_skipped_album_skips_loudness_analysis() {
+    // Both destinations exist: the album is never analyzed, so even a
+    // corrupt source behind an existing destination costs no decode and
+    // produces no loudness failure. A completed library therefore reruns
+    // as a metadata-only no-op.
+    let workspace = TempDir::new("skip-fully-skipped-album");
+    let input = workspace.join("in");
+    seed_file(&input, "broken.flac", "truncated-stereo-48k-16.flac");
+    seed_file(&input, "good.flac", "stereo-48k-16.flac");
+    let output = workspace.join("out");
+    fs::create_dir_all(&output).unwrap();
+    fs::write(output.join("broken.m4a"), b"sentinel-broken").unwrap();
+    fs::write(output.join("good.m4a"), b"sentinel-good").unwrap();
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    let mut events = Vec::new();
+    let execution = execute_plan_with_options_and_events(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            skip_existing: true,
+            jobs: 1,
+            ..BatchOptions::default()
+        },
+        |event| events.push(event),
+    )
+    .unwrap();
+    assert_eq!(execution.outcome.summary.converted, 0);
+    assert_eq!(execution.outcome.summary.failed, 0);
+    assert_eq!(execution.outcome.summary.skipped, 2);
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, ProgressEvent::LoudnessFinished { .. })),
+        "fully skipped album must not be analyzed: {events:?}"
+    );
+    let preparation = events.iter().find_map(|event| match event {
+        ProgressEvent::PreparationFinished {
+            prepared,
+            failed,
+            skipped,
+            loudness_completed,
+            loudness_total,
+            ..
+        } => Some((
+            *prepared,
+            *failed,
+            *skipped,
+            *loudness_completed,
+            *loudness_total,
+        )),
+        _ => None,
+    });
+    assert_eq!(
+        preparation,
+        Some((0, 0, 2, 0, 0)),
+        "(prepared, failed, skipped, loudness_completed, loudness_total): {events:?}"
+    );
+    assert_eq!(
+        fs::read(output.join("broken.m4a")).unwrap(),
+        b"sentinel-broken"
+    );
+    assert_eq!(fs::read(output.join("good.m4a")).unwrap(), b"sentinel-good");
+    assert_no_temp_files_anywhere(&output);
+}
+
+#[test]
+fn skip_existing_mixed_album_still_analyzes_skipped_members() {
+    // One destination exists, one converts: the album is mixed, so skipped
+    // members still participate in loudness analysis (album gains are
+    // never subset results). The corrupt skipped source fails analysis —
+    // proving it was read — without failing the run or touching the
+    // sentinel; the good file converts.
+    let workspace = TempDir::new("skip-mixed-album");
+    let input = workspace.join("in");
+    seed_file(&input, "broken.flac", "truncated-stereo-48k-16.flac");
+    seed_file(&input, "good.flac", "stereo-48k-16.flac");
+    let output = workspace.join("out");
+    fs::create_dir_all(&output).unwrap();
+    fs::write(output.join("broken.m4a"), b"sentinel-broken").unwrap();
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    let mut events = Vec::new();
+    let execution = execute_plan_with_options_and_events(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            skip_existing: true,
+            jobs: 1,
+            ..BatchOptions::default()
+        },
+        |event| events.push(event),
+    )
+    .unwrap();
+    assert_eq!(execution.outcome.summary.converted, 1);
+    assert_eq!(execution.outcome.summary.failed, 0);
+    assert_eq!(execution.outcome.summary.skipped, 1);
+    let loudness_events: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProgressEvent::LoudnessFinished {
+                relative_input,
+                outcome,
+                ..
+            } => Some((relative_input.clone(), *outcome)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        loudness_events.len(),
+        2,
+        "both members analyzed: {events:?}"
+    );
+    assert!(
+        loudness_events.iter().any(|(relative, outcome)| {
+            relative == Path::new("broken.flac") && *outcome == LoudnessOutcome::Failed
+        }),
+        "corrupt skipped member must fail analysis: {loudness_events:?}"
+    );
+    let preparation = events.iter().find_map(|event| match event {
+        ProgressEvent::PreparationFinished {
+            prepared,
+            failed,
+            skipped,
+            loudness_completed,
+            loudness_total,
+            ..
+        } => Some((
+            *prepared,
+            *failed,
+            *skipped,
+            *loudness_completed,
+            *loudness_total,
+        )),
+        _ => None,
+    });
+    // `failed` counts only converting files whose analysis failed; the
+    // corrupt member is accounted under `skipped` (checked first).
+    assert_eq!(
+        preparation,
+        Some((1, 0, 1, 2, 2)),
+        "(prepared, failed, skipped, loudness_completed, loudness_total): {events:?}"
+    );
+    assert_eq!(
+        fs::read(output.join("broken.m4a")).unwrap(),
+        b"sentinel-broken"
+    );
+    parse_mp4(&fs::read(output.join("good.m4a")).unwrap());
     assert_no_temp_files_anywhere(&output);
 }
 
