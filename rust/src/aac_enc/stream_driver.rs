@@ -8411,19 +8411,15 @@ mod m52_tests {
     /// failure — deterministic repeat decode, WAV structure and
     /// frame/sample accounting).
     ///
-    /// Without `AAC_DEC_BIN` the test reports TIERB_SKIP and validates
-    /// nothing (Tier-B always provisions the decoder; ordinary CI has no
-    /// decoder and must not require one).
+    /// Requires `AAC_DEC_BIN`. Ignored by default so a plain `cargo test`
+    /// reports it as ignored rather than a pass; the decode-validation CI
+    /// job and the Tier-B driver run it with `--include-ignored`. A missing
+    /// decoder fails explicitly through `dec_bin()`.
     #[test]
+    #[ignore = "requires AAC_DEC_BIN; run in decode-validation CI or Tier-B with --include-ignored"]
     fn crash_recovered_stream_decodes() {
         use crate::aac_enc::encoder::Encoder;
         use crate::aac_enc::m5a_decode::m5a_tests::{dec_bin, parse_wav, run_decode};
-        if std::env::var("AAC_DEC_BIN").is_err() {
-            // Tier-B status marker (see rust/tools/tierb-report.sh): this
-            // probe performed no validation. Visible with `--nocapture`.
-            println!("TIERB_SKIP crash_recovered_stream_decodes missing_env=AAC_DEC_BIN");
-            return;
-        }
         const STEM: &str = "crash-synth-mono-48k";
         let mono = crash_synth_mono_48k();
         // Driver leg: prove recovery was entered on this PCM.
@@ -9768,13 +9764,9 @@ mod is_integration_tests {
 
     #[test]
     fn intensity_probe_adts_decodes() {
-        let Ok(dec) = std::env::var("AAC_DEC_BIN") else {
-            // Tier-B status marker (see rust/tools/tierb-report.sh): the
-            // reporter relies on this marker to distinguish skipped
-            // validation from a successful test. Visible with `--nocapture`.
-            println!("TIERB_SKIP intensity_probe_adts_decodes missing_env=AAC_DEC_BIN");
-            return;
-        };
+        let dec = std::env::var("AAC_DEC_BIN").expect(
+            "intensity_probe_adts_decodes requires AAC_DEC_BIN (decode-validation CI / Tier-B)",
+        );
         let pcm = probe_pcm(true, false, false, false);
         let (snaps, adts) = run_with_bytes(&pcm, 2);
         assert!(snaps.iter().any(|s| s.is_bands > 0));
@@ -9811,22 +9803,21 @@ mod m511_tests {
     use super::*;
 
     /// M5.11 profiling workload (profiling-only, NOT a benchmark).
-    /// Opt-in via `M511_PROFILE=1` so normal suites stay fast. Repeats
-    /// fresh-state encoder-only encodes of one fixture; output is
-    /// checksummed and black-boxed so no work is eliminated. The M5.10
-    /// timing boundaries are unchanged (`m58_run_once`, measure=false).
+    /// Opt-in via `M511_PROFILE=1` so normal suites stay fast. Ignored by
+    /// default; the Tier-B driver includes it only when `M511_PROFILE` is
+    /// set and runs it with `--include-ignored`. Repeats fresh-state
+    /// encoder-only encodes of one fixture; output is checksummed and
+    /// black-boxed so no work is eliminated. The M5.10 timing boundaries
+    /// are unchanged (`m58_run_once`, measure=false).
     /// Env: `M511_FIXTURE`=short name (default `music-stereo`),
     /// `M511_ITERS`=N (default 60).
     #[test]
+    #[ignore = "opt-in profiling workload; set M511_PROFILE=1 and run with --include-ignored"]
     fn m511_profile_loop() {
-        if std::env::var("M511_PROFILE").is_err() {
-            // Tier-B status marker (see rust/tools/tierb-report.sh): this
-            // probe performed no validation. Visible with `--nocapture`.
-            // (Normally this workload is not selected at all; the marker
-            // covers direct invocations without the opt-in variable.)
-            println!("TIERB_SKIP m511_profile_loop missing_env=M511_PROFILE");
-            return;
-        }
+        assert!(
+            std::env::var("M511_PROFILE").is_ok(),
+            "m511_profile_loop requires M511_PROFILE=1"
+        );
         let want = std::env::var("M511_FIXTURE").unwrap_or_else(|_| "music-stereo".to_string());
         let iters: usize = std::env::var("M511_ITERS")
             .ok()

@@ -10,9 +10,10 @@
 //! not a full Tier-B: it covers one fixture and one stage. G1/G2 remains
 //! BLOCKED until every §4 stage on the full §6 corpus is compared.
 //!
-//! Opt-in: set `PHASE1_ORACLE_DIR` to the oracle dump directory. Without it
-//! the test prints `TIERB_SKIP` and returns; the Tier-B driver classifies a
-//! skip as INCOMPLETE (never as a pass).
+//! Requires `PHASE1_ORACLE_DIR` (the oracle dump directory). Every test is
+//! `#[ignore]`d by default so plain `cargo test` reports it as ignored, not
+//! passed; the Tier-B driver runs selected tests with `--include-ignored`.
+//! A missing prerequisite fails explicitly instead of self-skipping.
 
 use crate::aac_enc::config::{EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
 use crate::aac_enc::pcm::PcmFeeder;
@@ -115,24 +116,28 @@ fn ld_to_e(ld: i32) -> f64 {
     }
 }
 
+fn oracle_dir(test: &str) -> String {
+    std::env::var("PHASE1_ORACLE_DIR").unwrap_or_else(|_| {
+        panic!(
+            "{test}: PHASE1_ORACLE_DIR is not set; run through \
+             rust/tools/run-reference-validation.sh --validate"
+        )
+    })
+}
+
+fn oracle_dump(test: &str, stem: &str) -> String {
+    let path = format!("{}/{stem}.s1.txt", oracle_dir(test));
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{test}: cannot read oracle dump {path}: {e}"))
+}
+
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_fpe_s1_frontend_agreement_sine_f5() {
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_fpe_s1_frontend_agreement_sine_f5 missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!(
-                "TIERB_SKIP tierb_fpe_s1_frontend_agreement_sine_f5 missing_dump={path} ({e})"
-            );
-            return;
-        }
-    };
+    let dump = oracle_dump(
+        "tierb_fpe_s1_frontend_agreement_sine_f5",
+        "m2-sine-stereo-48k",
+    );
 
     // Parity-arm comparison: `EncoderConfig::new` defaults enable the
     // perceptual models (OD-38), which legitimately diverge from the C
@@ -355,27 +360,15 @@ fn tol_c_fpe(
 }
 
 /// C↔FPE S2 (VBR threshold adjustment), `m2-sine-stereo-48k` frame 5, full
-/// `tol_C_FPE` per-band envelope. Opt-in via `PHASE1_ORACLE_DIR`; without
-/// the dump this prints `TIERB_SKIP` and validates nothing (the Tier-B
-/// driver classifies a skip as INCOMPLETE, never as a pass).
+/// `tol_C_FPE` per-band envelope. Requires `PHASE1_ORACLE_DIR` (ignored by
+/// default; run by the Tier-B driver with `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_fpe_s2_threshold_adjustment_sine_f5 missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!(
-                "TIERB_SKIP tierb_fpe_s2_threshold_adjustment_sine_f5 missing_dump={path} ({e})"
-            );
-            return;
-        }
-    };
+    let dump = oracle_dump(
+        "tierb_fpe_s2_threshold_adjustment_sine_f5",
+        "m2-sine-stereo-48k",
+    );
 
     // S2 parity arm (S1-style): same tonality/ATH-off pin as the S1 test,
     // scoped to this comparison only. Bounds unchanged.
@@ -720,19 +713,13 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
 /// against the oracle (band 8's THREXP divergence is therefore FPE-specific
 /// — the documented M5 PCM-floor law), while the ch1 band-16 avoid-hole
 /// decision flip is engine-independent (a C↔Ferrite difference present
-/// identically in both engines, not an FPE regression). Opt-in via
-/// `PHASE1_ORACLE_DIR`; a skip is INCOMPLETE, never a pass.
+/// identically in both engines, not an FPE regression). Requires
+/// `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B driver with
+/// `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_q31_s2_control_sine_f5() {
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!("TIERB_SKIP tierb_q31_s2_control_sine_f5 missing_env=PHASE1_ORACLE_DIR");
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let Ok(dump) = std::fs::read_to_string(&path) else {
-        println!("TIERB_SKIP tierb_q31_s2_control_sine_f5 missing_dump={path}");
-        return;
-    };
+    let dump = oracle_dump("tierb_q31_s2_control_sine_f5", "m2-sine-stereo-48k");
     let cfg = crate::aac_enc::config::EncoderConfig::new(
         48000,
         2,
@@ -895,27 +882,17 @@ fn s3_oracle_frame(dump: &str, frame: u32, ch: usize) -> S3Oracle {
 /// C↔FPE S3 kernel parity: the shared quantizer kernels reproduce the oracle
 /// S3 block bit-exactly on the C spectrum, and the FPE-input census records
 /// the quantized-value flips induced by the S1-bounded spectrum difference.
-/// Opt-in via `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+/// Requires `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B
+/// driver with `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_s3_quantizer_kernel_parity_sine_f5() {
     use crate::aac_enc::quant::{calc_sfb_dist, calc_sfb_quant_energy_and_dist, quantize_spectrum};
 
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_s3_quantizer_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!(
-                "TIERB_SKIP tierb_s3_quantizer_kernel_parity_sine_f5 missing_dump={path} ({e})"
-            );
-            return;
-        }
-    };
+    let dump = oracle_dump(
+        "tierb_s3_quantizer_kernel_parity_sine_f5",
+        "m2-sine-stereo-48k",
+    );
 
     // The FPE live frame (engine-input census; the kernels are shared).
     let snaps = run_fpe_to_frame("sine-stereo", 5);
@@ -1109,28 +1086,18 @@ fn s4_oracle_frame(dump: &str, frame: u32, ch: usize) -> S4Oracle {
 }
 
 /// C↔FPE S4 kernel parity at inv = 0/1/2 on the C inputs, plus an
-/// informational FPE-input census at inv = 2. Opt-in via
-/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+/// informational FPE-input census at inv = 2. Requires
+/// `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B driver with
+/// `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
     use crate::aac_enc::scf::{estimate_channel_with_inv, ScfChannelInput, ScfGeometry};
 
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_s4_scalefactor_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!(
-                "TIERB_SKIP tierb_s4_scalefactor_kernel_parity_sine_f5 missing_dump={path} ({e})"
-            );
-            return;
-        }
-    };
+    let dump = oracle_dump(
+        "tierb_s4_scalefactor_kernel_parity_sine_f5",
+        "m2-sine-stereo-48k",
+    );
 
     let snaps = run_fpe_to_frame("sine-stereo", 5);
     let snap = &snaps[5];
@@ -1379,28 +1346,18 @@ fn s5_oracle_frame(dump: &str, frame: u32, ch: usize) -> S5Oracle {
 }
 
 /// C↔FPE S5 kernel parity (sectioning + noiseless bit count) on the C
-/// inputs, plus an informational FPE-input census. Opt-in via
-/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+/// inputs, plus an informational FPE-input census. Requires
+/// `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B driver with
+/// `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_s5_bitcount_kernel_parity_sine_f5() {
     use crate::aac_enc::bitcount::{dyn_bit_count, BitCountInput};
 
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_s5_bitcount_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!(
-                "TIERB_SKIP tierb_s5_bitcount_kernel_parity_sine_f5 missing_dump={path} ({e})"
-            );
-            return;
-        }
-    };
+    let dump = oracle_dump(
+        "tierb_s5_bitcount_kernel_parity_sine_f5",
+        "m2-sine-stereo-48k",
+    );
 
     for c in 0..2 {
         let o = s5_oracle_frame(&dump, 5, c);
@@ -1600,25 +1557,16 @@ fn s1_element_pe(dump: &str, frame: u32) -> i32 {
 
 /// C↔FPE S6 kernel parity (grant calculation + finalize path) with the
 /// forged pre-frame grant state, plus the FPE stream accounting census.
-/// Opt-in via `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+/// Requires `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B
+/// driver with `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_s6_qc_kernel_parity_sine_f5() {
     use crate::aac_enc::rate::{
         distribute_bits, fill_extension_bits, update_fill_bits, BitResMode, DistributeState,
     };
 
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!("TIERB_SKIP tierb_s6_qc_kernel_parity_sine_f5 missing_env=PHASE1_ORACLE_DIR");
-        return;
-    };
-    let path = format!("{o_dir}/m2-sine-stereo-48k.s1.txt");
-    let dump = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            println!("TIERB_SKIP tierb_s6_qc_kernel_parity_sine_f5 missing_dump={path} ({e})");
-            return;
-        }
-    };
+    let dump = oracle_dump("tierb_s6_qc_kernel_parity_sine_f5", "m2-sine-stereo-48k");
 
     let snaps = run_fpe_to_frame("sine-stereo", 5);
     let snap = &snaps[5];
@@ -2044,24 +1992,20 @@ fn in_oracle_fmult_signature(row: &str) -> bool {
 
 /// Full §6-corpus sweep of the S3/S4/S5 kernel parity and the S6 finalize
 /// path. Collects every finding; rows inside the pinned oracle-platform
-/// signature are classified, everything else fails. Opt-in via
-/// `PHASE1_ORACLE_DIR`; SKIP ≠ PASS.
+/// signature are classified, everything else fails. Requires
+/// `PHASE1_ORACLE_DIR` (ignored by default; run by the Tier-B driver with
+/// `--include-ignored`).
 #[test]
+#[ignore = "requires PHASE1_ORACLE_DIR (Tier-B reference validation)"]
 fn tierb_s345s6_kernel_parity_corpus() {
-    let Ok(o_dir) = std::env::var("PHASE1_ORACLE_DIR") else {
-        println!(
-            "TIERB_SKIP tierb_s345s6_kernel_parity_corpus missing_env=PHASE1_ORACLE_DIR"
-        );
-        return;
-    };
+    let o_dir = oracle_dir("tierb_s345s6_kernel_parity_corpus");
     let mut findings: Vec<String> = Vec::new();
     let mut compared = 0usize;
     for (fx, _sr, ch) in TIERB_CORPUS {
         let path = format!("{o_dir}/{fx}.s1.txt");
-        let Ok(dump) = std::fs::read_to_string(&path) else {
-            println!("tierb_corpus SKIP {fx}: missing dump {path}");
-            continue;
-        };
+        let dump = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("tierb_s345s6_kernel_parity_corpus: cannot read oracle dump {path}: {e}")
+        });
         let nframes = dump_frames(&dump);
         let last = nframes.min(8);
         let mut fx_rows = 0usize;

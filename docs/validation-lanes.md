@@ -28,13 +28,15 @@ for future runs.
 
 | Source | What it runs | Lane |
 |---|---|---|
-| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command with 21 `--skip` filters, `production_api`/`cbr`/`alloc_budget` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
+| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (20 `--skip` filters: 14 external-artifact Tier-B tests + six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
 | `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
-| `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via apt, runs the five `#[ignore]`d `independent_decode` tests with `--ignored` | B (ffmpeg decode; gating in CI) |
-| `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), runs 3 decoder-backed tests, checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
-| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating |
-| `.github/workflows/avx2-native-validation.yml` | Native x86-64 AVX2 correctness on a release build, plus a full-suite `--release` run with its own skip list | A-variant (release profile, x86-64 only; its skip list differs from `ci.yml` — §1.4) |
-| `.github/workflows/publish.yml` — `validate` job | Tag-triggered release validation before crates.io publication | A-variant (its own, older skip list; omits the baseline monitor and the `cbr`/`alloc_budget` integration tests — §1.4) |
+| `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via `.github/scripts/install-ffmpeg.sh`, runs the `#[ignore]`d `independent_decode` tests and `decoded_fidelity` waveform/property tests with `--ignored` | B (ffmpeg decode; gating in CI) |
+| `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
+| `.github/workflows/ci.yml` — `reference-platform-baselines` job | `macos-15` (arm64) runs the shared Lane A lib suite, the gated R2.2 baseline monitor, and the CBR exact-hash baseline; verifies `uname -m = arm64` so the `cfg!(macos, aarch64)` exact-hash pins are actually asserted in CI | A-reference-platform (gating in CI) |
+| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating; root README does not make `cargo fmt` a required contributor step |
+| `.github/workflows/avx2-native-validation.yml` | Native x86-64 AVX2 correctness on a release build, plus the shared Lane A full `--release` suite and the gating baseline monitor | A-variant (release profile, x86-64 only; skip list now shared with `ci.yml`) |
+| `.github/workflows/publish.yml` — `ci` job (reusable `ci.yml`) | Tag-triggered release validation calls the entire `ci.yml` workflow graph (same jobs as PR/main CI) | **A + B** (gating in CI; no drift from `ci.yml`) |
+| `.github/workflows/publish.yml` — `validate` job | Release-specific tag/version check, `cargo package`, crates.io publication-state classification, and publication plan; does not duplicate code-validation steps | Release packaging/plan |
 | `.github/workflows/semver-checks.yml` | `cargo-semver-checks` for both published crates against crates.io | Neither lane (API-surface check) |
 | `.github/workflows/reference-validation.yml` | Manual-only (`workflow_dispatch`) Tier-B run against the private reference checkout; calls `rust/tools/run-reference-validation.sh --validate` | **B** (informational, never on push/PR) |
 | `.github/workflows/oracle-repeatability-diagnostic.yml` | Manual-only diagnostic: runs the C oracle three times on one fixture and byte-compares dumps | Diagnostic only; answers same-target repeatability, proves nothing about cross-target causality |
@@ -49,10 +51,11 @@ for future runs.
 | Category | How it behaves without prerequisites | Lane |
 |---|---|---|
 | Ordinary unit/integration/doctests using committed fixtures/vectors | Run and pass in Lane A | A |
-| 15 external-artifact tests filtered by the Lane A command (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests, `m511_profile_loop`) | Excluded by `--skip` filters in Lane A; **B** owns them (driver inventory §3) | B |
+| 14 external-artifact tests filtered by the shared Lane A script (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests) | Excluded by `--skip` filters in Lane A; **B** owns them (driver inventory §3) | B |
+| `m511_profile_loop` | `#[ignore]`d by default (opt-in `M511_PROFILE` profiling workload); Lane B driver adds it only when `M511_PROFILE` is set and runs it with `--include-ignored` | B (optional profiling) |
 | 6 `r21b_p0b_*` gate tests filtered by the Lane A command | Excluded from the batch command deliberately; the baseline monitor runs each individually and gates on drift (OD-35). `probe_envelope::g1_probe_corpus_aggregate` is **not** filtered: it runs in the batch command (OD-33) and is also monitor test #7 | A (via monitor) |
-| 8 `m9_tierb_fpe` tests, `crash_recovered_stream_decodes` | **Not** filtered in Lane A. Without `PHASE1_ORACLE_DIR`/`AAC_DEC_BIN` they print a `TIERB_SKIP …` marker and return normally, so libtest reports `ok` having validated nothing. Only the Tier-B driver (which passes `--nocapture` and classifies markers) makes the skip visible | A by execution, B by meaning — treat Lane A `ok` here as "not run" |
-| `wp_a` decode traces (2 tests) and `rust/tests/fpe_decode.rs` (3 tests) | Same pass-on-skip shape with `WP_A_SKIP`/printed skip markers; not in the Tier-B driver inventory and not in any CI job. Manual runs with `AAC_DEC_BIN` set | B (manual) |
+| 8 `m9_tierb_fpe` tests, `crash_recovered_stream_decodes` | `#[ignore]`d by default with explicit `PHASE1_ORACLE_DIR`/`AAC_DEC_BIN` reasons, so plain Lane A reports them ignored, not passed. Running them with `--include-ignored` without prerequisites fails explicitly. CI decode-validation runs crash; Tier-B driver runs all of them with `--include-ignored` | B (ignored in Lane A; gating in respective jobs) |
+| `wp_a` decode traces (2 tests), `rust/tests/fpe_decode.rs` (3 tests), and the blocked `r21b_tier_b_pinned_c_parity_blocked` placeholder | `#[ignore]`d by default and fail explicitly without prerequisites; no pass-on-skip return. CI decode-validation runs both WP-A traces (with `AAC_DEC_BIN` + `FFMPEG_BIN`) and `fpe_decode` (with `AAC_DEC_BIN`) | B (ignored in Lane A; gating in decode-validation) |
 | Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
 | `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
 | `independent_decode` tests (5 `#[ignore]`d) | Run in CI's `independent-m4a-verify` job and manually with `--ignored` | B |
@@ -71,9 +74,13 @@ Two behaviours matter for both lanes:
   `PHASE1_C_DIR`/`M55_C_DIR` defaults) when the variable is unset. The `*`
   is literal Rust-side; the path never resolves. Always set the variables
   explicitly in Lane B, and unset them in Lane A (§2.2).
-- The marker class (`TIERB_SKIP`/`WP_A_SKIP`) passes silently under a plain
-  `cargo test` because captured stdout is hidden. Run with `--nocapture`,
-  or through the driver, to see markers.
+- The remaining marker class is confined to the two optional IS-probe
+  tests (`intensity_probe_wav_parity`, `intensity_probe_c_oracle_parity`):
+  they are filtered in Lane A and the Tier-B driver classifies their
+  `TIERB_SKIP` markers as SKIP (INCOMPLETE), never PASS. The former
+  `crash_recovered_stream_decodes` / `m9_tierb_fpe` / `wp_a` / `fpe_decode`
+  pass-on-skip paths are now `#[ignore]`d with explicit failure when run
+  without prerequisites; `WP_A_SKIP` is gone.
 
 All commands use `--locked` (the committed `Cargo.lock`). Neither crate
 defines Cargo features in 1.x, so default and `--no-default-features`
@@ -81,39 +88,36 @@ builds have identical public surface (the CI no-default-features build is
 a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 1.99.1 (`rust-version` in both manifests and CI).
 
-### 1.4 Where existing procedures differ (recorded, not harmonised here)
+### 1.4 Where existing procedures differed (resolved 2026-12-16; historical §1.4 kept in file history)
 
-1. **`publish.yml` validate job ≠ `ci.yml` Tier-A.** The release job uses
-   the older 15-test skip list without the six `r21b_p0b_*` monitor skips
-   and without a baseline-monitor step, does not run the `cbr` or
-   `alloc_budget` integration tests, and additionally runs
-   `cargo test -p aac-convert` and both `cargo package` steps. A green
-   publish-validate run is therefore not the same evidence as a green
-   `ci.yml` run.
-2. **`avx2-native-validation.yml` full-suite step** skips one extra test
-   (`probe_envelope::g1_probe_corpus_aggregate`, 22 filters total) under a
-   comment describing the monitor tests as known divergences. Since OD-33/
-   OD-35, `ci.yml` enforces `g1_…` in the batch command and the monitor
-   gates all seven baselines. The AVX2 workflow's comment and filter list
-   predate that change.
-3. **Root `README.md` "Build and test"** shows an unfiltered
-   `cargo test --locked -p ferrite-aac --lib`, which fails without
-   external artifacts (the panic-class tests of §1.2). §2 is the supported
-   contributor command; the README now points here.
-4. **Tier-B driver inventory (23 selected) ≠ Lane A filter list (15).**
-   The driver adds `crash_recovered_stream_decodes` and the eight
-   `m9_tierb_fpe` tests, and includes `m511_profile_loop` only when
-   `M511_PROFILE` is set. 15 − 1 (`m511`) + 9 = 23.
+1. **Resolved:** `publish.yml` no longer carries a copy of the CI steps or
+   skip list. Its `ci` job calls the reusable `ci.yml` workflow, and its
+   `validate` job only checks the tag/versions, packages, and classifies
+   crates.io state. Release validation therefore runs the same job graph as
+   PR/main CI (including baseline monitor, integration tests, wasm32,
+   independent decode/ffmpeg, and the macOS reference-platform hashes).
+2. **Resolved:** `avx2-native-validation.yml` uses the shared
+   `.github/scripts/run-self-contained-lib-tests.sh`; it no longer skips
+   `g1_probe_corpus_aggregate`, and the baseline monitor step is documented
+   and enforced as gating (OD-35).
+3. **Resolved:** root `README.md` no longer lists `cargo fmt` as a required
+   contributor command; formatting and Clippy are explicitly documented as
+   informational, non-gating baselines in README and CI.
+4. **Tier-B driver inventory (23 selected) vs Lane A filter list (14).**
+   The driver adds `crash_recovered_stream_decodes` (default-ignored) and
+   the eight `m9_tierb_fpe` tests (default-ignored), and includes
+   `m511_profile_loop` (default-ignored) only when `M511_PROFILE` is set.
+   The driver invokes every selected test with `--include-ignored`. 14 + 9
+   = 23; m511 is optional beyond those.
 5. **The Tier-B driver cannot exit 0 as shipped without maintainer-supplied
    IS-probe inputs.** `intensity_probe_wav_parity` and
    `intensity_probe_c_oracle_parity` need `IS_PROBE_WAV` (a retained WAV
    outside the repository, not generated by the driver) and
-   `IS_C_ORACLE` (the built `enc_oracle` binary). Unsupplied, they are
-   classified SKIP and the driver ends INCOMPLETE (exit 2) even when every
-   executed test passes. Supplying the retained probe would remove only
-   those two skips; it would not address any executed test's failure (in
-   the §3.6 run the driver exited 1, not 2, because two tests failed).
-   See §3.2.
+   `IS_C_ORACLE` (the built `enc_oracle` binary). Unsupplied, they emit the
+   remaining `TIERB_SKIP` markers, are classified SKIP, and the driver ends
+   INCOMPLETE (exit 2) even when every executed test passes. Supplying the
+   retained probe removes those two skips; it does not address any executed
+   test's failure. See §3.2.
 
 ## 2. Lane A — self-contained (contributor)
 
@@ -135,39 +139,21 @@ artifacts instead of being filtered.
 ```sh
 cd rust
 unset FDK_REF_DIR PHASE1_ORACLE_DIR PHASE1_C_DIR M55_C_DIR AAC_DEC_BIN \
-      IS_PROBE_WAV IS_C_ORACLE IS_PROBE_OUT M511_PROFILE M511_FIXTURE M511_ITERS
+      IS_PROBE_WAV IS_C_ORACLE IS_PROBE_OUT M511_PROFILE M511_FIXTURE M511_ITERS \
+      FFMPEG_BIN
 
 cargo build --locked
 cargo build --locked --no-default-features
 rustup target add wasm32-unknown-unknown
 cargo check --locked --target wasm32-unknown-unknown --lib
 
-cargo test --locked --lib -- \
-  --skip m5a_decode_check \
-  --skip m55_streams_match_c_reference \
-  --skip phase1_frontend_agreement_sine_f5 \
-  --skip phase1e_sine_f5_band16_residue \
-  --skip phase1e_onset_f24_bands_causality \
-  --skip phase1f_multitone_f1_no_live_divergence \
-  --skip phase1f_stepdown_f1_no_live_divergence \
-  --skip phase1g_long_flips_residue \
-  --skip phase1i_sine44_f5_tier_b \
-  --skip phase1i_multitone_f5_tier_b \
-  --skip phase1_full_stream_parity \
-  --skip intensity_probe_c_oracle_parity \
-  --skip intensity_probe_wav_parity \
-  --skip intensity_probe_adts_decodes \
-  --skip m511_profile_loop \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic \
-  --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit
+bash ../.github/scripts/run-self-contained-lib-tests.sh
 
 cargo test --locked --test production_api
 cargo test --locked --test cbr
 cargo test --locked --test alloc_budget
+cargo test --locked --test stress_api
+cargo test --locked --test adts_crc
 cargo test --locked --doc
 
 cargo build --locked -p aac-convert
@@ -187,31 +173,38 @@ after a failure to still get per-baseline verdicts.
 ### 2.3 What Lane A covers
 
 - Default and no-default-features builds; wasm32 library check.
-- The `ferrite-aac` lib suite over committed test vectors, minus the
-  21 filters below, including `g1_probe_corpus_aggregate`.
+- The `ferrite-aac` lib suite over committed test vectors through the
+  shared script: 20 filters (14 external-artifact + six monitor-only
+  `r21b_p0b`), including `g1_probe_corpus_aggregate`.
 - The seven re-recorded R2.2 baselines, each individually, via the monitor
   (drift gates).
-- `production_api`, `cbr`, and `alloc_budget` integration tests; doctests.
+- `production_api`, `cbr`, `alloc_budget`, `stress_api`, and `adts_crc`
+  integration tests; doctests.
 - The full `aac-convert` test suites (its `#[ignore]`d ffmpeg tests stay
-  ignored in a plain run).
+  ignored in a plain run; `input_fuzz` runs in the normal suite).
 - Package-content listing for `ferrite-aac`.
 
 ### 2.4 What Lane A does not cover, and why tests are filtered/ignored
 
-- **15 filtered external-artifact tests** (listed in §1.2): they need the
+- **14 filtered external-artifact tests** (listed in §1.2): they need the
   Lane B oracle dumps, C-encoded reference streams, a reference decoder,
-  retained IS-probe inputs, or the opt-in `M511_PROFILE` workload. They
-  are not "skipped forever" — Lane B (§3) owns them. Filtering (rather
-  than `#[ignore]`) is the existing mechanism because several are
-  panic-class: excluded, they cannot fail a contributor run for missing
-  artifacts.
+  or retained IS-probe inputs. They are not "skipped forever" — Lane B
+  (§3) owns them. Filtering (rather than `#[ignore]`) is the existing
+  mechanism because several are panic-class: excluded, they cannot fail a
+  contributor run for missing artifacts. `m511_profile_loop` is now
+  `#[ignore]`d instead of filtered.
 - **6 filtered `r21b_p0b_*` tests**: excluded from the batch only so the
   baseline monitor can gate each one individually (OD-35); they run in
   this lane, just not in the batch command.
-- **Marker-class tests that execute but validate nothing** (the eight
-  `m9_tierb_fpe` tests, `crash_recovered_stream_decodes`, two `wp_a`
-  traces): counted in Lane A totals as passed. Their real verdicts belong
-  to Lane B. Do not quote Lane A totals as Tier-B evidence.
+- **Ignored Tier-B/decode validation tests** (eight `m9_tierb_fpe` tests,
+  `crash_recovered_stream_decodes`, two `wp_a` traces,
+  `r21b_tier_b_pinned_c_parity_blocked`, `m511_profile_loop`, and the three
+  `fpe_decode` integration tests): `#[ignore]`d by default so Lane A
+  reports them ignored, never passed; running one with
+  `--include-ignored`/`--ignored` without prerequisites fails loudly.
+  CI's decode-validation job runs crash, `fpe_decode`, and both WP-A
+  traces; Tier-B driver runs the m9 suite and crash with
+  `--include-ignored`.
 - **`#[ignore]`d tests** never run here: OD-2 quarantine pins (historical
   baselines preserved verbatim), report-only matrices, opt-in
   benchmark/performance matrices, and ffmpeg/ffprobe tests. Each carries
@@ -219,7 +212,9 @@ after a failure to still get per-baseline verdicts.
 - **Not in Lane A at all:** Tier-B C-oracle parity, independent decode
   (ffmpeg job; `aac-dec` job), AVX2 native execution, semver checks,
   formatting/Clippy (informational in CI; `cargo fmt --all -- --check`
-  currently reports pre-existing drift and does not gate).
+  reports pre-existing drift and does not gate; root README documents it
+  as non-required), and the arm64 macOS reference-platform hash job
+  (runs the same Lane A lib suite on macOS).
 
 ### 2.5 Fresh verification run (2026-12-13, clean worktree)
 
@@ -257,8 +252,8 @@ worktree was still clean (`git status` empty) after the run.
 | C-encoded reference streams (15 + 4) | `phase1_full_stream_parity`; `m55_streams_match_c_reference` (4 committed WAV stems) | Reference `aac-enc` over driver-generated fixtures and committed `rust/src/aac_enc/testdata/*.wav` | Encoded at run time from the pin | Driver Stage 4 | Same as dumps | `PHASE1_C_DIR`, `M55_C_DIR` |
 | Retained IS-probe WAV (+ `enc_oracle` as `IS_C_ORACLE`) | `intensity_probe_wav_parity`, `intensity_probe_c_oracle_parity` | Retained probe(s) outside the repository; stem must match the signatures embedded in the test | **Gap**: no pin, hash, or provisioning path in the repo; driver does not create it | Maintainer supplies paths out-of-band | None in repo | `IS_PROBE_WAV`, `IS_C_ORACLE` (optional `IS_PROBE_OUT`) |
 | `M511_PROFILE` workload | `m511_profile_loop` (profiling, not correctness) | In-repo fixtures | — | Set `M511_PROFILE=1` (+ optional `M511_FIXTURE`/`M511_ITERS`) | Driver adds the test only when set | env vars only |
-| Public-history decoder (`aac-dec` from Ferrite @ `da00af1…`) | CI `decode-validation` job's 3 tests; manual `fpe_decode` | Ferrite's own git history (public); CI checks out that revision into `.decoder/reference` | `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (parent of the reference pin) | `git worktree add --detach <dir> da00af1…`, verify HEAD, cmake build `--target aac-dec` (§3.4) | HEAD equality check in CI script; SHA-256 recorded per run in job summary | `AAC_DEC_BIN` |
-| `ffmpeg` / `ffprobe` | `independent_decode` (5 ignored tests), 2 ignored convert tests, ignored `cbr_adts_decodes_with_ffmpeg` | System/CI apt package | **Gap**: unpinned (CI: `apt-get install -y ffmpeg`; no version or digest recorded) | Install locally; record `ffmpeg -version` output in evidence (§4) | None — record the observed version | `PATH` |
+| Public-history decoder (`aac-dec` from Ferrite @ `da00af1…`) | CI `decode-validation` job's 3 lib tests + `fpe_decode` + both WP-A traces | Ferrite's own git history (public); CI checks out that revision into `.decoder/reference` | `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (parent of the reference pin) | `git worktree add --detach <dir> da00af1…`, verify HEAD, cmake build `--target aac-dec` (§3.4) | HEAD equality check in CI script; SHA-256 recorded per run in job summary | `AAC_DEC_BIN` |
+| `ffmpeg` / `ffprobe` | `independent_decode` + `decoded_fidelity` ignored tests, ignored convert tests, `cbr_adts_decodes_with_ffmpeg`, WP-A C1 trace | System/CI apt package | **Gap**: unpinned (CI: `.github/scripts/install-ffmpeg.sh`; no version or digest recorded) | Install locally; record `ffmpeg -version` output in evidence (§4) | None — record the observed version | `PATH`, `FFMPEG_BIN` |
 | `git`, `c++`, `python3`, `cmake` | Driver build/staging stages | Host toolchain | **Gap**: presence-checked only; versions unpinned (driver records none; the repeatability diagnostic records its own) | Host defaults | Driver preflight fails naming the missing tool | `PATH` |
 
 Out of scope for both lanes' gates: ViSQOL/objective-quality harnesses.
@@ -347,23 +342,31 @@ sha256sum /path/to/decoder-build/aac-dec   # record in evidence
 
 cd rust
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
-  --exact aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes --nocapture
+  --exact aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes \
+  --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
   --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
   --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes --nocapture
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --test fpe_decode -- --ignored --nocapture
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec FFMPEG_BIN=/path/to/ffmpeg cargo test --locked --lib -- \
+  --exact aac_enc::wp_a::wp_a_tests::wp_a_pre_onset_decoded_error --include-ignored --nocapture
+AAC_DEC_BIN=/path/to/decoder-build/aac-dec FFMPEG_BIN=/path/to/ffmpeg cargo test --locked --lib -- \
+  --exact aac_enc::wp_a::wp_a_tests::wp_a_c1_nonfdk_decode_comparison --include-ignored --nocapture
 bash tools/check-decode-evidence.sh <crash-log> <m5a-log> <adts-log>
 ```
 
-ffmpeg independent decode (CI installs ffmpeg via apt; version unpinned):
+ffmpeg independent decode (CI installs ffmpeg via
+`.github/scripts/install-ffmpeg.sh`; version unpinned):
 
 ```sh
 cd rust
 cargo test --locked -p aac-convert --test independent_decode -- --ignored --nocapture
+cargo test --locked --test decoded_fidelity -- --ignored --nocapture
 ```
 
-`fpe_decode` (`rust/tests/fpe_decode.rs`, manual only, no CI job):
-`AAC_DEC_BIN=<aac-dec> cargo test --locked --test fpe_decode -- --nocapture`.
+CI's `decode-validation` job runs the `fpe_decode` and WP-A commands above
+with the public-history `aac-dec` binary and `/usr/bin/ffmpeg`.
 
 ### 3.5 What Lane B does not prove
 
@@ -605,6 +608,7 @@ Source
 Lane A result (if run)
   Per suite: <passed / failed / ignored / filtered-out> and exit code
   Baseline monitor: <n/7 verdicts>       Package list: <file count>
+  Reference-platform hashes (macOS arm64 job, if run): <pass, exact pins asserted>
 
 Oracles and artifacts (Lane B only)
   Reference checkout: whepper/fdk-aac-reference @ <SHA> (pin file checked: yes/no)
@@ -660,3 +664,68 @@ Disposition
   rewritten): `docs/aac-enc-m6-release-gate.md`,
   `docs/aac-enc-m8-release-preparation.md`,
   `docs/aac-enc-m9-release-execution.md`.
+
+## 6. Release/CI hardening verification (2026-12-16)
+
+This section records the post-review hardening change. Earlier §2.5 and
+§3.x verification snapshots are retained verbatim as dated records; the
+current workflow/command inventory is §1 and §2.2 above.
+
+Changes applied:
+
+- `ci.yml` gained `workflow_call`; `publish.yml` now calls the entire
+  reusable `ci.yml` workflow from its `ci` job, so tag validation runs the
+  same job graph as PR/main CI (builds, wasm32, Lane A suite, integration
+  tests, doctests, package validation, baseline monitor, converter tests,
+  independent FFmpeg/decode jobs, cargo audit, and macOS reference-platform
+  hashes). The `validate` job is release-packaging/classification only and
+  `publish` needs both `ci` and `validate`.
+- `.github/scripts/run-self-contained-lib-tests.sh` is the single Lane A
+  skip-list source, used by `ci.yml`, `avx2-native-validation.yml`, and the
+  new `reference-platform-baselines` job (`macos-15`, arm64 assert). That
+  job runs the Lane A lib suite and the CBR exact-hash baseline so the
+  `cfg!(macos, aarch64)` pins are actually enforced in CI.
+- Pass-on-skip validation tests now have honest outcomes:
+  `crash_recovered_stream_decodes`, eight `m9_tierb_fpe` tests, both `wp_a`
+  traces, `m511_profile_loop`, `ms_ath_candidates_decode_cleanly`, and the
+  three `fpe_decode` integration tests are `#[ignore]`d with explicit
+  prerequisites and fail when run without them; the blocked R2.1-B parity
+  placeholder is ignored and panics if forced. `decode-validation` runs
+  crash, `fpe_decode`, and both WP-A traces with `AAC_DEC_BIN` (and
+  `FFMPEG_BIN` for C1); the Tier-B driver invokes selected tests with
+  `--include-ignored`. Optional IS probes retain `TIERB_SKIP` markers for
+  the driver's SKIP (exit 2) classification.
+- Root README removes `cargo fmt --all -- --check` from the contributor
+  command block and documents fmt/Clippy as intentionally informational,
+  non-gating baselines.
+- `tests/decoded_fidelity.rs` adds `decoder_in_the_loop_property_matrix`
+  (24 deterministic FFmpeg-decoded cases varying engine, rate, channels,
+  VBR/CBR mode, length, and pseudo-random transient programme; 3/3 ignored
+  decoded-fidelity tests pass locally on FFmpeg 9.0.2 in ~3.3 s).
+- `rust/fuzz/fuzz_targets/convert_input.rs` adds converter input-side
+  fuzzing (all four input containers, format sniffing, metadata, and
+  conversion); stable-toolchain counterpart `rust/convert/tests/input_fuzz.rs`
+  runs 96 deterministic mutations (24 each FLAC/WAV/AIFF/ALAC-M4A, 0.6 s)
+  in the normal converter suite.
+
+Fresh local verification (macOS arm64, Rust 1.99.1, FFmpeg 9.0.2):
+
+| Check | Result |
+|---|---|
+| `bash ../.github/scripts/run-self-contained-lib-tests.sh` | **886 passed, 0 failed, 29 ignored, 20 filtered out** |
+| `cargo test --locked --test decoded_fidelity -- --ignored` | **3 passed, 0 failed** |
+| `cargo test --locked -p aac-convert --test input_fuzz` | **1 passed, 0 failed** |
+| `cargo check --manifest-path rust/fuzz/Cargo.toml --bin convert_input` | PASS (stable toolchain) |
+| `cargo test --locked --lib -- --exact <ignored m9 test>` | ignored (not passed); with `--include-ignored` and no env: FAILED naming `PHASE1_ORACLE_DIR` |
+| decode-validation-equivalent commands with locally built public-history `aac-dec` (`da00af1`) | `check-decode-evidence.sh` OK (crash/m5a/adts); `fpe_decode` 3/3; both WP-A traces passed (C1 ~62 s, pre-onset ~25 s) |
+| bash syntax (`install-ffmpeg.sh`, `run-self-contained-lib-tests.sh`, `run-reference-validation.sh`) | PASS |
+| `rust/tools/check-licensing.sh` / scoped `git diff --check` | PASS (see PR validation) |
+
+Known remaining limits: FFmpeg `ffmpeg -version` is still unpinned in CI
+(installs via `.github/scripts/install-ffmpeg.sh` and records the version in
+the job log); the two optional IS-probe tests still require out-of-band
+retained inputs; and the full Tier-B driver was not executed in this local
+environment (no private reference checkout). The macOS reference-platform
+job and the reusable `publish.yml -> ci.yml` call are validated by CI on the
+PR; local checks cover the shell scripts' syntax and the same commands on
+macOS arm64.

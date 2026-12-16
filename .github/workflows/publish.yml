@@ -6,8 +6,11 @@ name: publish
 # - No long-lived CARGO_REGISTRY_TOKEN secret exists. The publish job exchanges
 #   a short-lived GitHub OIDC ID token for a ~30-minute crates.io token via
 #   rust-lang/crates-io-auth-action, and the token is revoked when the job ends.
-# - The publish job runs only after the `validate` job (same tag, same source)
-#   passes the repository's release validation suite.
+# - The publish job runs only after the reusable `ci.yml` validation workflow
+#   (called below as the `ci` job, same tag, same source) passes, and after
+#   the `validate` job completes tag/version checks and packaging-state
+#   classification. Release validation therefore runs the same job graph as
+#   pull-request/main CI instead of a drifting copy of its steps.
 # - Least privilege: the publish job holds exactly `contents: read` and
 #   `id-token: write`; every other job is `contents: read` only.
 # - The job targets the GitHub environment `crates-io`, which must match the
@@ -62,8 +65,19 @@ defaults:
     working-directory: rust
 
 jobs:
+  # Same reusable workflow as push/PR CI: builds, wasm32 check, Lane A tests,
+  # baseline monitor, integration tests, aac-convert, independent M4A verify,
+  # decoder-backed tests, cargo audit, and the macOS reference-platform hashes.
+  ci:
+    name: CI validation (ci.yml)
+    uses: ./.github/workflows/ci.yml
+
+  # Release-specific planning only: tag/version check, packaging, and
+  # crates.io publication-state classification. All code validation lives in
+  # the reusable `ci` job above so release evidence cannot drift from CI.
   validate:
-    name: Release validation (pinned Rust)
+    name: Release packaging and publication plan (pinned Rust)
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -92,41 +106,6 @@ jobs:
               "$tag" "$lib_version" "$app_version" >&2
             exit 1
           fi
-
-      - name: Build default configuration
-        run: cargo build --locked
-
-      - name: Build no-default-features configuration
-        run: cargo build --locked --no-default-features
-
-      - name: Run self-contained encoder tests
-        # Same external-artifact skip set as ci.yml.
-        run: |
-          cargo test --locked --lib -- \
-            --skip m5a_decode_check \
-            --skip m55_streams_match_c_reference \
-            --skip phase1_frontend_agreement_sine_f5 \
-            --skip phase1e_sine_f5_band16_residue \
-            --skip phase1e_onset_f24_bands_causality \
-            --skip phase1f_multitone_f1_no_live_divergence \
-            --skip phase1f_stepdown_f1_no_live_divergence \
-            --skip phase1g_long_flips_residue \
-            --skip phase1i_sine44_f5_tier_b \
-            --skip phase1i_multitone_f5_tier_b \
-            --skip phase1_full_stream_parity \
-            --skip intensity_probe_c_oracle_parity \
-            --skip intensity_probe_wav_parity \
-            --skip intensity_probe_adts_decodes \
-            --skip m511_profile_loop
-
-      - name: Run public encoder API integration tests
-        run: cargo test --locked --test production_api
-
-      - name: Run encoder doctests
-        run: cargo test --locked --doc
-
-      - name: Test conversion app
-        run: cargo test --locked -p aac-convert
 
       - name: Package ferrite-aac
         run: cargo package --locked -p ferrite-aac
@@ -253,7 +232,7 @@ jobs:
 
   publish:
     name: Publish to crates.io (Trusted Publishing)
-    needs: validate
+    needs: [ci, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Must match the environment name configured in the crates.io Trusted

@@ -351,11 +351,11 @@ cat "$LOGDIR/preflight.log"
 # ---- Stage 6: Tier-B tests, one exact invocation each ----
 # Inventory mirrors the CI Tier-A skip list; --exact full paths avoid any
 # reliance on multi-filter OR semantics. The per-test cargo invocation
-# passes --nocapture so TIERB_SKIP markers (probes whose opt-in inputs are
-# absent) reach the log; tierb_classify maps each test to PASS, SKIP, or
-# FAIL, and a SKIP never counts as passed. M511_* stays genuinely
-# optional: the profiling workload joins the inventory only when
-# M511_PROFILE is set.
+# passes --include-ignored so default-ignored Tier-B tests still execute,
+# and --nocapture so TIERB_SKIP markers (optional IS-probe inputs absent)
+# reach the log; tierb_classify maps each test to PASS, SKIP, or FAIL, and
+# a SKIP never counts as passed. M511_* stays genuinely optional: the
+# profiling workload joins the inventory only when M511_PROFILE is set.
 TIER_B="aac_enc::m5a_decode::m5a_tests::m5a_decode_check
 aac_enc::stream_driver::m52_tests::m55_streams_match_c_reference
 aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5
@@ -403,7 +403,7 @@ for t in $TIER_B; do
         PHASE1_C_DIR="$OUT_DIR/cref" \
         M55_C_DIR="$OUT_DIR/m55" \
         AAC_DEC_BIN="$REF_BUILD/aac-dec" \
-        cargo test --locked --lib -- --exact "$t" --nocapture \
+        cargo test --locked --lib -- --exact "$t" --include-ignored --nocapture \
             >>"$LOGDIR/tests.log" 2>&1
     ); then
         cargo_rc=1

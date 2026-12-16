@@ -593,10 +593,11 @@ mod wp_a_tests {
     }
 
     // ------------------------------------------------------------------
-    // Path-(a) pre-onset decoded error (D2 selection). Opt-in via
-    // AAC_DEC_BIN (the M5.a decode discipline); without it the test
-    // prints WP_A_SKIP and returns — a skip is never a pass, and every
-    // WP-A report records this run as skipped when it occurs.
+    // Path-(a) pre-onset decoded error (D2 selection). Requires
+    // AAC_DEC_BIN (the M5.a decode discipline). The test is `#[ignore]`d by
+    // default so it is reported as ignored, not passed; running it without
+    // prerequisites fails explicitly. CI's decode-validation job runs it
+    // with `--include-ignored`.
     // ------------------------------------------------------------------
 
     fn pre_onset_trace(bin: &std::path::Path, fixture: &str, sr: u32, ch: usize) {
@@ -726,11 +727,11 @@ mod wp_a_tests {
     }
 
     #[test]
+    #[ignore = "requires AAC_DEC_BIN; run in decode-validation CI or with --include-ignored"]
     fn wp_a_pre_onset_decoded_error() {
-        let Ok(bin) = std::env::var("AAC_DEC_BIN") else {
-            println!("WP_A_SKIP wp_a_pre_onset_decoded_error missing_env=AAC_DEC_BIN");
-            return;
-        };
+        let bin = std::env::var("AAC_DEC_BIN").expect(
+            "wp_a_pre_onset_decoded_error requires AAC_DEC_BIN (decode-validation CI / --include-ignored)",
+        );
         let bin = std::path::PathBuf::from(bin);
         assert!(bin.is_file(), "WP-A: AAC_DEC_BIN={bin:?} is not a file");
         // The traced fixture (transient click) plus every committed
@@ -746,11 +747,12 @@ mod wp_a_tests {
         pre_onset_trace(&bin, "music-eroica-stereo", 48_000, 2);
     }
     // ------------------------------------------------------------------
-    // C1 (OD-30): non-FDK decoder coverage. Opt-in via FFMPEG_BIN (the
+    // C1 (OD-30): non-FDK decoder coverage. Requires FFMPEG_BIN (the
     // source-built FFmpeg native AAC decoder; a separately implemented,
     // non-FDK-lineage decoder) plus AAC_DEC_BIN (the FDK-lineage check).
-    // Without either env the test prints WP_A_SKIP and returns — a skip
-    // is never a pass, and every report records it.
+    // The test is `#[ignore]`d by default and fails explicitly when run
+    // without its prerequisites; CI's decode-validation job runs it with
+    // `--include-ignored`.
     // ------------------------------------------------------------------
 
     /// Chunk-walking 16-bit PCM WAV parser (FFmpeg emits LIST chunks, so
@@ -885,15 +887,14 @@ mod wp_a_tests {
     }
 
     #[test]
+    #[ignore = "requires AAC_DEC_BIN and FFMPEG_BIN; run in decode-validation CI or with --include-ignored"]
     fn wp_a_c1_nonfdk_decode_comparison() {
-        let Ok(ff_bin) = std::env::var("FFMPEG_BIN") else {
-            println!("WP_A_SKIP wp_a_c1_nonfdk_decode_comparison missing_env=FFMPEG_BIN");
-            return;
-        };
-        let Ok(fdk_bin) = std::env::var("AAC_DEC_BIN") else {
-            println!("WP_A_SKIP wp_a_c1_nonfdk_decode_comparison missing_env=AAC_DEC_BIN");
-            return;
-        };
+        let ff_bin = std::env::var("FFMPEG_BIN").expect(
+            "wp_a_c1_nonfdk_decode_comparison requires FFMPEG_BIN (decode-validation CI / --include-ignored)",
+        );
+        let fdk_bin = std::env::var("AAC_DEC_BIN").expect(
+            "wp_a_c1_nonfdk_decode_comparison requires AAC_DEC_BIN (decode-validation CI / --include-ignored)",
+        );
         let ff_bin = std::path::PathBuf::from(ff_bin);
         let fdk_bin = std::path::PathBuf::from(fdk_bin);
         assert!(ff_bin.is_file(), "WP-A C1: FFMPEG_BIN={ff_bin:?} is not a file");

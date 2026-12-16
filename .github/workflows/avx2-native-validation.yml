@@ -141,41 +141,17 @@ jobs:
           echo "AVX2 debug: no skips, dispatch confirmed Avx2"
           grep "test result:" "$LOG_DIR/avx2-debug.txt"
 
-      # Full self-contained suite (same artifact-dependent skips as ci.yml).
-      # Includes the VBR-5 corpus and VBR-6 music goldens (production_baseline)
-      # and all scalar/NEON-independent regression tests.
-      #
-      # The seven r21b_p0b/g1 skips are the known, documented R2.2 baseline
-      # divergences. They are kept visible by the informational baseline
-      # monitor below; dedicated AVX2 tests remain strict and unfiltered.
-      # Keep this list in sync with .github/scripts/ci-baseline-monitor.sh.
+      # Full self-contained suite with the shared Lane A skip list
+      # (.github/scripts/run-self-contained-lib-tests.sh), including the
+      # VBR-5 corpus/VBR-6 goldens (production_baseline) and all
+      # scalar/NEON-independent regression tests. The six r21b_p0b monitor
+      # tests are enforced individually by the baseline monitor below;
+      # g1_probe_corpus_aggregate runs in this batch and is monitor test #7.
       - name: Full self-contained suite (release)
         run: |
           set -euo pipefail
-          cargo test --locked --release -p ferrite-aac --lib -- \
-            --skip m5a_decode_check \
-            --skip m55_streams_match_c_reference \
-            --skip phase1_frontend_agreement_sine_f5 \
-            --skip phase1e_sine_f5_band16_residue \
-            --skip phase1e_onset_f24_bands_causality \
-            --skip phase1f_multitone_f1_no_live_divergence \
-            --skip phase1f_stepdown_f1_no_live_divergence \
-            --skip phase1g_long_flips_residue \
-            --skip phase1i_sine44_f5_tier_b \
-            --skip phase1i_multitone_f5_tier_b \
-            --skip phase1_full_stream_parity \
-            --skip intensity_probe_c_oracle_parity \
-            --skip intensity_probe_wav_parity \
-            --skip intensity_probe_adts_decodes \
-            --skip m511_profile_loop \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_aggregates_are_pinned \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_canonical_evidence_is_emitted \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_byte_baseline_is_pinned \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_per_finding_evidence_is_complete_and_traceable \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_stable_identifiers_are_unique_and_deterministic \
-            --skip aac_enc::fpe::tests::is_ms::gate_tests::r21b_p0b_unsupported_frame_is_explicit \
-            --skip aac_enc::fpe::tests::probe_envelope::g1_probe_corpus_aggregate \
-            2>&1 | tee "$LOG_DIR/full-suite-release.txt"
+          bash "$GITHUB_WORKSPACE/.github/scripts/run-self-contained-lib-tests.sh" \
+            --release -p ferrite-aac 2>&1 | tee "$LOG_DIR/full-suite-release.txt"
           grep "test result:" "$LOG_DIR/full-suite-release.txt"
 
       - name: VBR-5 / VBR-6 goldens (explicit)
@@ -192,16 +168,17 @@ jobs:
             2>&1 | tee "$LOG_DIR/production-api.txt"
           grep "test result:" "$LOG_DIR/production-api.txt"
 
-      # Runs even if an earlier gating step failed, so the known divergences
-      # stay visible. Expected failures are informational; build/execution
-      # errors still fail this step.
-      - name: Baseline monitor (informational) — known R2.2 divergences
+      # Runs even if an earlier gating step failed, so each re-recorded R2.2
+      # baseline is still checked individually. Drift, a build error, or a
+      # renamed test fails this step (OD-35).
+      - name: Baseline monitor — re-recorded R2.2 baselines (gating)
         if: always()
         run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baseline-monitor.sh" --release -p ferrite-aac
 
-      # Formatting and Clippy are reported, not hidden. The repository has
-      # known pre-existing drift (see ci.yml informational jobs); these steps
-      # capture full output for the record and do not gate AVX2 correctness.
+      # Formatting and Clippy are intentionally informational (see the
+      # non-gating jobs in ci.yml and the note in README.md): the repository
+      # has known pre-existing drift, so these steps capture full output for
+      # the record and do not gate AVX2 correctness.
       # !cancelled() keeps them running after a failed full-suite step.
       - name: Formatting (reported, non-gating)
         if: ${{ !cancelled() }}
