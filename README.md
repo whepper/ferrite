@@ -274,7 +274,11 @@ The encoder and converter have a deliberately bounded initial scope:
 - Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter can resample Hi-Res input to 44.1/48 kHz only with `--resample auto|44100|48000` (default `off` rejects other rates).
 - 16-bit PCM at the encoder API; converter input wider than 16 bits (24-bit integer, 32-bit integer/float) is reduced to 16-bit, TPDF-dithered by default.
 - No metadata-only retagging mode.
-- No true-peak analysis.
+- No true-peak analysis: ReplayGain peaks are source sample peaks
+  (rsgain-Easy-compatible) and clipping protection bounds the predicted
+  source peak only — decoded AAC peaks can overshoot slightly, so
+  full-scale material may clip marginally at the tagged gain. See the
+  converter's loudness documentation.
 - SIMD quantization acceleration ships on ARM64 (NEON) and x86-64 (AVX2) with
   runtime feature detection and a scalar fallback; AVX2 is correctness-validated
   only, with its end-to-end performance campaign still outstanding.

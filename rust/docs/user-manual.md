@@ -479,7 +479,7 @@ External cover publication never overwrites an existing `cover.jpg`, `cover.png`
 
 ### ReplayGain and iTunes Sound Check
 
-For M4A with tags enabled, the converter analyzes the decoded source audio and writes ReplayGain 2.0 track/album information and iTunes `iTunNORM` metadata. The reference level is fixed at −18.0 LUFS. It does not change the AAC samples to apply gain.
+For M4A with tags enabled, the converter analyzes the decoded source audio and writes ReplayGain 2.0 track/album information and iTunes `iTunNORM` metadata. The reference level is fixed at −18.0 LUFS. It does not change the AAC samples to apply gain. Peak values are source sample peaks (no true-peak/inter-sample analysis), and clipping protection is computed from them; decoded AAC peaks can exceed the source peak slightly, so a track whose peak is at full scale may still clip marginally when a player applies the full tagged gain.
 
 For batch conversion, an album is defined by the source parent directory. Album loudness is written only when the album's members can all be analyzed. If a member is silent or otherwise unanalyzable, album-level loudness atoms are omitted with a warning rather than publishing a partial album result. Mixed sample-rate/channel layouts receive track-level loudness only; album-level atoms are omitted with a warning.
 
