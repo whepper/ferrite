@@ -156,7 +156,8 @@ measurement always uses the undithered reduction.
 Hi-Res resampling (optional; off by default):
   --resample off      Reject anything outside 44.1/48 kHz (default, unchanged)
   --resample auto     Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to
-                      44.1 kHz and every other rate (96, 192 kHz, ...) to 48 kHz
+                      44.1 kHz and every other rate above 48 kHz (96, 192
+                      kHz, ...) to 48 kHz; rates below 44.1 kHz are rejected
   --resample 44100    Convert any source not already at 44.1 kHz to 44.1 kHz
   --resample 48000    Convert any source not already at 48 kHz to 48 kHz
 Resampling runs a streaming windowed-sinc converter on the decoded samples at
@@ -517,9 +518,9 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     return Ok(None);
                 }
                 Some("-V" | "--version") => {
-                    // Version reporting is diagnostic output: keep stdout free
-                    // for script-friendly conversion results.
-                    eprintln!("{APP_NAME} {VERSION}");
+                    // Standard CLI behaviour: version goes to stdout (the
+                    // startup banner in `run` stays on stderr).
+                    println!("{APP_NAME} {VERSION}");
                     return Ok(None);
                 }
                 Some("--") => {

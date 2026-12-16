@@ -234,7 +234,7 @@ accepted):
 | Value | Effect |
 |---|---|
 | `off` | Default. Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
-| `auto` | Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate (96, 192 kHz, …) to 48 kHz. |
+| `auto` | Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below 44.1 kHz are rejected under `auto` — pass an explicit `44100`/`48000` to upsample those. |
 | `48000` | Resample anything not already at 48 kHz to 48 kHz. |
 | `44100` | Resample anything not already at 44.1 kHz to 44.1 kHz. |
 
@@ -372,7 +372,7 @@ the batch header names the policy when it is not `off` (see
 
 `--help`, `--version`, and `--` are supported. `--help` prints the
 application name and version in its header. `--version` prints
-`aac-convert <version>` to stderr, and normal execution prints the same
+`aac-convert <version>` to stdout, and normal execution prints the same
 application/version banner to stderr (`--quiet` and `--dry-run` suppress it).
 Stdout stays reserved for script-friendly conversion results. Both identities
 use the Cargo package version (`CARGO_PKG_VERSION`) as their only source.

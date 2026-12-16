@@ -572,7 +572,8 @@ impl fmt::Display for ConvertError {
             Self::UnsupportedSampleRate(rate) => write!(
                 f,
                 "unsupported sample rate {rate} Hz; supported rates are 44100 and 48000 Hz \
-                 (enable --resample to convert Hi-Res input)"
+                 (use --resample auto for input above 48 kHz, or --resample 44100|48000 \
+                 for any rate)"
             ),
             Self::UnsupportedChannels(channels) => write!(
                 f,
@@ -859,7 +860,8 @@ fn convert_file_with_artwork(
 /// supports is a [`ConvertOptions`] field. [`ConvertOptions::resample`]
 /// additionally allows Hi-Res input to be
 /// converted: [`ResampleMode::Auto`] keeps 44.1/48 kHz untouched and maps
-/// 88.2/176.4 kHz to 44.1 kHz and every other rate to 48 kHz, and
+/// 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz to 48 kHz
+/// (rates below 44.1 kHz are rejected under `auto`), and
 /// [`ResampleMode::Fixed`] converts anything not already at the chosen rate.
 /// When the stream is resampled, the encoder, the M4A timescale, the `iTunSMPB`
 /// source-frame count, and [`ConversionSummary::properties`] all use the

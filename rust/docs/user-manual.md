@@ -82,7 +82,7 @@ The input must be a FLAC, WAV, AIFF, or ALAC-in-M4A file, or a directory contain
 | Channels | Mono or stereo |
 | Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
-Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. Sample rates other than 44.1/48 kHz are rejected with the default `--resample off`; `--resample auto`, `--resample 44100`, or `--resample 48000` converts Hi-Res input to the encoder's 44.1/48 kHz envelope instead (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
+Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. Sample rates other than 44.1/48 kHz are rejected with the default `--resample off`; `--resample auto` converts input above 48 kHz (and `--resample 44100`/`48000` convert any rate) to the encoder's 44.1/48 kHz envelope instead; rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
 
 ### Important: 24-bit and 32-bit input
 
@@ -155,7 +155,7 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 | `--cover-art external` | Do not embed; write `cover.jpg`, `cover.png` or `cover.webp` beside the output. |
 | `--cover-art both` | Embed and write the same selected cover art externally. |
 | `-h`, `--help` | Display command help. |
-| `-V`, `--version` | Display the application version (written to stderr). |
+| `-V`, `--version` | Display the application version (written to stdout). |
 | `--` | End option parsing; subsequent arguments are paths. |
 
 Profile examples:
@@ -252,7 +252,7 @@ aac-convert --format adts "music/" "converted-adts/"
 | `-v`, `--verbose` | Show extra per-file audio and metadata details, including ignored-entry reasons. |
 | `-q`, `--quiet` | Print only the final summary on standard output. Failure diagnostics remain on standard error. |
 | `-h`, `--help` | Display command help. |
-| `-V`, `--version` | Display the application version (written to stderr). |
+| `-V`, `--version` | Display the application version (written to stdout). |
 
 If both `--recursive` and `--no-recursive` are present, the last one wins. `--verbose` and `--quiet` conflict and cannot be used together.
 
