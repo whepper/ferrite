@@ -851,6 +851,13 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   Easy-mode-equivalent positive-only clipping protection, applied
   independently and never below `+0.00 dB`; measured peaks are written
   verbatim and AAC samples are never modified.
+- Peaks are **sample peaks of the source**, matching rsgain Easy mode; no
+  true-peak (inter-sample) analysis is performed. Clipping protection
+  therefore bounds the predicted *source* peak: after AAC encoding and
+  decoding, reconstructed peaks can exceed the source peak slightly, so
+  playback at the tagged gain can still clip marginally on material whose
+  peak sits at full scale. The tags only advise the player; the samples
+  themselves are never gained.
 - Silence (or otherwise unmeasurable input) omits loudness atoms with a
   warning; an album with any unanalyzable member omits album-level atoms
   with an album-level warning, never a subset result presented as complete.

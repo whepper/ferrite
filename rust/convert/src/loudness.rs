@@ -1,6 +1,6 @@
 //! Native loudness analysis and ReplayGain 2.0 + Sound Check tagging (L3).
 //!
-//! Analysis runs on source PCM through the validated `ebur128` 0.1.10
+//! Analysis runs on source PCM through the validated `ebur128` 0.1.11
 //! dependency (EBU R128, HISTOGRAM mode). Albums are source-parent
 //! directories; every member is analyzed before any conversion publishes, so
 //! the single-publication/no-rewrite guarantee holds by construction.
@@ -13,6 +13,11 @@
 //!   independently to track gain (vs track peak) and album gain (vs album
 //!   peak); adjusted gains never drop below `+0.00 dB`; AAC samples are never
 //!   modified; `iTunNORM` derives from the clipping-adjusted track gain.
+//! - Peaks are source **sample** peaks (rsgain Easy-mode compatible); no
+//!   true-peak (inter-sample) analysis is performed. Protection therefore
+//!   bounds the predicted *source* peak — decoded AAC peaks can overshoot
+//!   the source peak slightly, so full-scale material may still clip
+//!   marginally when a player applies the full tagged gain.
 //! - `iTunNORM` uses the verified original conversion pipeline with
 //!   round-half-even integer conversion (never Rust's half-away `round`).
 //! - Unmeasurable tracks (silence / below the gating threshold) and analysis
