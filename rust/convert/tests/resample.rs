@@ -386,17 +386,20 @@ fn golden_m4a(input: &str) -> String {
 /// reproduces: VBR-6, FPE with the OD-38 perceptual default, TPDF dither,
 /// embedded cover art, user tags on.
 ///
-/// **Re-recorded for 1.1.0.** The only difference from the 1.0.0 recording is
-/// the crate version inside the `©too` atom (`Ferrite 1.1.0 (…)` instead of
-/// `Ferrite 1.0.0 (…)`): every M4A here has byte-identical length and exactly
-/// one differing byte versus the 1.0.0 output, and substituting `1.1.0` back
-/// to `1.0.0` reproduces the previous digest exactly. Verified against a
-/// 1.0.0 binary built from `origin/main` (`33a4e19`) before the bump: its
-/// four M4A hashes match the previous goldens below, its ADTS outputs are
-/// byte-identical to this tree's, and each M4A differs only at the single
-/// `©too` version character. The ADTS hashes are unchanged because ADTS
-/// carries no version metadata. Previous (1.0.0) M4A hashes retained
-/// verbatim for provenance:
+/// **Re-recorded for 1.2.0.** The only difference from the 1.1.0 recording is
+/// the crate version inside the `©too` atom (`Ferrite 1.2.0 (…)` instead of
+/// `Ferrite 1.1.0 (…)`): every M4A here has byte-identical length and exactly
+/// one differing byte versus the 1.1.0 output, and substituting `1.2.0` back
+/// to `1.1.0` reproduces the previous digest exactly. The ADTS hashes are
+/// unchanged because ADTS carries no version metadata. Previous (1.1.0) M4A
+/// hashes retained verbatim for provenance:
+///
+/// - `stereo-48k-16.flac`: `6185c76bb810ed905bcce2ec82c0da677b5517cba5df52def6cc25cdce102710`
+/// - `mono-441k-16.flac`: `502e396e4fa9f06185deeac1ddec10b0a6aa10bd105ebd1571d8dd554d927574`
+/// - `stereo-48k-24.flac`: `61edb4175b626bf3577f4a225f948a03deffd47636ef9f5cbc6dcb212b8e1e14`
+/// - `tagged-full-48k-16.flac`: `d3fa481f7871a4ba9bf972ca0b439063f217f3cd7115e12dee4ed4bf3a013798`
+///
+/// Earlier (1.0.0) M4A hashes retained verbatim:
 ///
 /// - `stereo-48k-16.flac`: `4f16e55bb35a43786dc85b8d54a5de16e9de27c47fccd0344d8ffae2fbd41c56`
 /// - `mono-441k-16.flac`: `0ca4a1bcd2e01ad514baef2a9a80326b138027bcc2ea26826b47641f258ee15d`
@@ -423,25 +426,25 @@ const GOLDENS: [(&str, u32, &str, &str); 4] = [
         "stereo-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "6185c76bb810ed905bcce2ec82c0da677b5517cba5df52def6cc25cdce102710",
+        "913fc3a97ae7b4acebb0a12b26cdaecd045181dde234bff5ecd5b9c98764ad9a",
     ),
     (
         "mono-441k-16.flac",
         44_100,
         "56b02e5dc8bd8f3309a2c90a2feccb61cb93d927c83533f7b8ee4bb1599c4c00",
-        "502e396e4fa9f06185deeac1ddec10b0a6aa10bd105ebd1571d8dd554d927574",
+        "f1b4eca328373cd39a22175e54244398775f2724d33119137762c4eaea8cfb5a",
     ),
     (
         "stereo-48k-24.flac",
         48_000,
         "2f2e4e5089ac8b574cb5c144ed77fc6ba21561ef40887994c5cf677a5418595c",
-        "61edb4175b626bf3577f4a225f948a03deffd47636ef9f5cbc6dcb212b8e1e14",
+        "174bd7e624428eac9aa3f2a06593a6a3076cc8f66d0a4e8639c9b5369921fff6",
     ),
     (
         "tagged-full-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "d3fa481f7871a4ba9bf972ca0b439063f217f3cd7115e12dee4ed4bf3a013798",
+        "672bd21b0283178005033950ebbffeb722d0c92c63340b0260008d81a778a028",
     ),
 ];
 

@@ -1,11 +1,11 @@
-# Third-party notices — Ferrite desktop GUI (proof of concept)
+# Third-party notices — Ferrite desktop GUI
 
 Inventory for release review. This file records license evidence and open
 packaging work; it is not legal advice and claims no legal or patent clearance.
 Versions are pinned by `gui/package-lock.json` and
 `gui/src-tauri/Cargo.lock`.
 
-This proof of concept is not distribution-ready. The `.app` bundle copies the
+The `.app` bundle copies the
 first-party GUI license texts and the core encoder/converter notice files into
 `Contents/Resources/notices/` (see `bundle.resources` in
 `gui/src-tauri/tauri.conf.json`), but it is unsigned and does not yet collect
@@ -97,6 +97,6 @@ transitive build dependencies.
 2. Make the complete corresponding source available as required for the
    FDK-AAC-licensed encoder and the other bundled components.
 3. Sign and notarize the app, and verify the packaged bundle contains the
-   complete notice set (the current POC `.app` is unsigned).
+   complete notice set (the current `.app` is unsigned).
 4. Re-generate this inventory from the final lockfiles whenever dependencies
    or packaging change.

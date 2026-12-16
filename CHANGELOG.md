@@ -10,6 +10,26 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [1.2.0] - 2026-12-16
+
+- **Opt-in CRC-protected ADTS frames** (`ferrite-aac`, PR #164).
+  ADTS frames can now carry the optional 16-bit CRC check word
+  (`protection_absent = 0`) in addition to the existing unprotected form
+  (`protection_absent = 1`, unchanged and still the default). The new mode
+  is selected explicitly per encoder configuration; no existing API, default,
+  or output changes.
+- **Desktop GUI released** (PR #165). The macOS desktop converter in
+  [`gui/`](gui/README.md) is no longer a proof of concept and ships as
+  `ferrite-gui` 1.0.0 alongside this release. It exposes the same conversion
+  options and defaults as `aac-convert`, links the converter library
+  directly, and supports a conversion queue with automatic plan preview,
+  background conversion with progress and cancellation, persistent
+  settings, and light/dark appearance. Packaging remains macOS-only and the
+  app bundle is unsigned; see `gui/THIRD-PARTY-NOTICES.md`.
+- **Fuzzing and stress coverage** (PR #163). `ferrite-aac` gains a libFuzzer
+  target and a deterministic API stress test, wired into CI. No library or
+  CLI behavior change.
+
 ## [1.1.0] - 2026-12-11
 
 - **Zero-alloc `f32` PCM input** (`ferrite-aac`, PRs #138, #140).

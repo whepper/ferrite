@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-gui"
-version = "0.1.0"
+version = "1.0.0"
 description = "Desktop GUI for the Ferrite AAC converter"
 authors = ["Ferrite contributors"]
 edition = "2021"
