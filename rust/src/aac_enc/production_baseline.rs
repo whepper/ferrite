@@ -286,33 +286,42 @@ fn production_default_profile_vbr6_music_baseline_is_unchanged() {
     }
 }
 
-/// VBR 1–4 FPE tuning invariant (`docs/benchmarks/vbr14-tuning.md`):
+/// VBR 1–4 tuning and engine-isolation pins (`docs/benchmarks/vbr14-tuning.md`):
 /// the tuning is FPE-only at VBR-1..4, so
-/// - Q31 output at every profile is byte-identical to `origin/main`
-///   (pins below recorded from the untuned tree), and
 /// - FPE output at VBR-5/6 is byte-identical to `origin/main`,
-/// while FPE VBR-1..4 pins the tuned output. Any change to the Q31 lane,
-/// to VBR-5/6 on either engine, or to the tuned ladders fails here loudly.
-/// Byte lengths are pinned on every platform; exact hashes follow the
-/// corpus convention above (enforced on Apple Silicon macOS, reported
-/// elsewhere). External SHA-256 verification over all four 48 kHz stereo
-/// fixtures is recorded in the tuning report.
+/// while FPE VBR-1..4 pins the tuned output; and
+/// - Q31 VBR-5/6 pins are unchanged upstream output; Q31 VBR-1..4 were
+///   re-recorded on 2026-12-16 after the low-bandwidth short-block dropout
+///   fix (`stream_driver::zero_inactive_bands` no longer reads zeroed grouped
+///   offset padding). The superseded pre-fix Q31 VBR-1..4 pins are retained
+///   verbatim in the comment on the rows below. Any other change to the Q31
+///   lane, to VBR-5/6 on either engine, or to the tuned ladders fails here
+///   loudly. Byte lengths are pinned on every platform; exact hashes follow
+///   the corpus convention above (enforced on Apple Silicon macOS, reported
+///   elsewhere). External SHA-256 verification over all four 48 kHz stereo
+///   fixtures is recorded in the tuning report.
 #[test]
 fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
     // (engine, mode, expected ADTS bytes, FNV-1a 64) for `music-stereo`.
+    // Superseded Q31 VBR-1..4 pins (pre-2026-12-16 dropout fix):
+    //   VBR-1 116_827 0x1c6c_3c9f_8b8f_5f4b
+    //   VBR-2 112_588 0x008c_3b58_31d6_a782
+    //   VBR-3 126_388 0xc244_fdb6_a07d_7a0e
+    //   VBR-4 161_386 0x58c7_9807_d205_941c
     let rows: &[(PsyEngineKind, VbrMode, usize, u64)] = &[
-        // Q31: untuned upstream pins at every profile.
-        (PsyEngineKind::Q31, VbrMode::Vbr1, 116_827, 0x1c6c_3c9f_8b8f_5f4b),
-        (PsyEngineKind::Q31, VbrMode::Vbr2, 112_588, 0x008c_3b58_31d6_a782),
-        (PsyEngineKind::Q31, VbrMode::Vbr3, 126_388, 0xc244_fdb6_a07d_7a0e),
-        (PsyEngineKind::Q31, VbrMode::Vbr4, 161_386, 0x58c7_9807_d205_941c),
+        // Q31 VBR-1..4: re-recorded after the short-block dropout fix.
+        (PsyEngineKind::Q31, VbrMode::Vbr1, 128_527, 0x6393_4438_77e0_48d9),
+        (PsyEngineKind::Q31, VbrMode::Vbr2, 123_871, 0x9d67_9728_0104_b0b5),
+        (PsyEngineKind::Q31, VbrMode::Vbr3, 138_392, 0xb8d4_63f1_19da_a596),
+        (PsyEngineKind::Q31, VbrMode::Vbr4, 176_404, 0xa7fc_7321_d762_1008),
+        // Q31 VBR-5/6: untuned upstream pins (byte-identical after fix).
         (PsyEngineKind::Q31, VbrMode::Vbr5, 250_926, 0x151e_37b9_67d5_2678),
         (PsyEngineKind::Q31, VbrMode::Vbr6, 256_763, 0xd6fc_9d2c_59cf_5c36),
         // FPE VBR-5/6: untuned upstream pins.
         (PsyEngineKind::Fpe, VbrMode::Vbr5, 235_064, 0x785c_4c52_5d8d_0bbb),
         (PsyEngineKind::Fpe, VbrMode::Vbr6, 236_950, 0xb874_9af2_93a6_f33c),
         // FPE VBR-1..4: tuned pins (bandwidth 18250/18500/18750/19000 Hz,
-        // qual 0.250/0.225/0.200/0.170).
+        // qual 0.250/0.225/0.200/0.170) — byte-identical after the Q31 fix.
         (PsyEngineKind::Fpe, VbrMode::Vbr1, 123_441, 0x22a4_efb3_7336_4ce9),
         (PsyEngineKind::Fpe, VbrMode::Vbr2, 132_681, 0xe028_d520_5023_b37c),
         (PsyEngineKind::Fpe, VbrMode::Vbr3, 143_457, 0x0786_7d84_7d0e_7588),

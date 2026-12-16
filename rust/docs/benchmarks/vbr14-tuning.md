@@ -5,6 +5,20 @@ implemented FPE-only VBR-1..4 parameter tuning. Companion evidence:
 [`visqol-vbr-sweep.md`](visqol-vbr-sweep.md) (updated full-ladder numbers) and
 [`visqol-vbr-sweep.csv`](visqol-vbr-sweep.csv) (raw rows).
 
+> **Post-report addendum (2026-12-16):** the intermittent low-bandwidth
+> attack-frame failures in §1.4 were subsequently root-caused to
+> `stream_driver::zero_inactive_bands`: for short blocks with
+> `active < sfb_count - 1`, it read the zeroed stride-padding entries of the
+> grouped short-block offset table as line ranges (the final group appeared to
+> span `0..1024`) and wiped the entire spectrum before S4/S6. That explains
+> why the failure was bandwidth/active-band dependent and why the FPE VBR-1..4
+> tuning cleared it by making 13 short bands active. The helper now stops at
+> the active-band boundary; Q31 VBR-1..4 and the Q31 CBR targets mapped onto
+> them are fixed at the root, while every FPE profile/rate/channel pin and
+> Q31 VBR-5/6 remain byte-identical. The FPE tuning in this report is
+> unchanged and valid. See `decoded_fidelity` and
+> `m53b_padded_short_offsets_preserve_active_spectrum` for the regressions.
+
 **Baseline:** `origin/main @ f7721ec` (PR #129). Branch:
 `feat/vbr14-perceptual-tuning`. All "before" numbers are the pre-tuning sweep
 in `visqol-vbr-sweep.md` §5 (PR #125/#129 run); all "after" numbers are the
