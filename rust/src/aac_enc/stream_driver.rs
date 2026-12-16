@@ -184,17 +184,33 @@ fn grouping_mask(groups: u8, group_len: &[u8; 4]) -> i32 {
     mask
 }
 
-/// Zero inactive spectral lines per group stride (`max..per` within each
+/// Zero inactive spectral lines per group stride (`max..active` within each
 /// `per`-wide group of the flat `cnt` bands), using the grouped offset
 /// table for line ranges. Mirrors `phase1b.rs::s4_input_spec` (the
 /// `groupShortData` grouped-band contract): for LONG blocks `cnt == per`
 /// so this is identical to flat `max..cnt`; for SHORT blocks the flat
 /// range would erase valid later-group coefficients, so stride iteration
 /// is required.
-fn zero_inactive_bands(spec: &mut [i32], offsets: &[i32], cnt: usize, per: usize, max: usize) {
+///
+/// The `max..active` bound is load-bearing: `group_short_channel_into`
+/// writes grouped offsets only through the last active band boundary and
+/// leaves stride padding entries (`active + 1 .. per`) zeroed. Reading those
+/// padding offsets makes a zero range appear to span the next group base (or
+/// `0..1024` on the final group), wiping active coefficients; low-bandwidth
+/// short blocks have `active < per - 1`, so `max..per` silently destroyed the
+/// entire spectrum before S4/S6.
+fn zero_inactive_bands(
+    spec: &mut [i32],
+    offsets: &[i32],
+    cnt: usize,
+    per: usize,
+    max: usize,
+    active: usize,
+) {
+    debug_assert!(max <= active && active <= per, "active band bound");
     let mut o = 0usize;
     while o < cnt {
-        for b in max..per {
+        for b in max..active {
             let s = offsets[o + b] as usize;
             let e = offsets[o + b + 1] as usize;
             for line in s..e {
@@ -3343,7 +3359,21 @@ impl StreamEncoder {
             let spec = &mut self.scratch.s4_spec[ch];
             // Per-group-stride inactive-band zeroing (S3 contract); a flat
             // `max..cnt` range would erase later groups on short blocks.
-            zero_inactive_bands(spec.as_mut_slice(), &c.offsets, c.cnt, c.per, max_common);
+            // The active bound excludes short-block stride padding, whose
+            // grouped offsets are unset zeros (see `zero_inactive_bands`).
+            let active = if c.short {
+                self.tables.short_cfg.sfb_active()
+            } else {
+                c.cnt
+            };
+            zero_inactive_bands(
+                spec.as_mut_slice(),
+                &c.offsets,
+                c.cnt,
+                c.per,
+                max_common,
+                active,
+            );
             // R2.2 Group A: owned S4 input spectrum (test-only). Cloned
             // after zeroing: this is the exact `&mut` operand below.
             #[cfg(test)]
@@ -7886,7 +7916,7 @@ mod m52_tests {
             offsets.push((i * 8) as i32);
         }
         let mut spec: Vec<i32> = (0..1024).map(|i| (i + 1) as i32).collect();
-        zero_inactive_bands(&mut spec, &offsets, cnt, per, max);
+        zero_inactive_bands(&mut spec, &offsets, cnt, per, max, per);
         for grp in 0..4 {
             for b in 0..max {
                 for j in offsets[grp * per + b] as usize..offsets[grp * per + b + 1] as usize {
@@ -7912,13 +7942,97 @@ mod m52_tests {
         }
         let mut a: Vec<i32> = (0..360).map(|i| (i + 1) as i32).collect();
         let mut b = a.clone();
-        zero_inactive_bands(&mut a, &loff, lcnt, lper, lmax);
+        zero_inactive_bands(&mut a, &loff, lcnt, lper, lmax, lcnt);
         for band in lmax..lcnt {
             for j in loff[band] as usize..loff[band + 1] as usize {
                 b[j] = 0;
             }
         }
         assert_eq!(a, b, "long stride == flat");
+    }
+
+    /// Q31 low-bandwidth dropout regression at the S4 boundary: a 48 kHz
+    /// short-block config with `active < sfb_count - 1` (Q31 VBR-4 uses
+    /// bandwidth 16.5 kHz: 12 active bands of 14) leaves grouped-offset
+    /// padding entries zeroed. `zero_inactive_bands` must stop at the active
+    /// band boundary instead of interpreting those unset offsets as line
+    /// ranges; doing so expanded the final group's range to `0..1024` and
+    /// wiped the whole spectrum before S4/S6 (silent/attenuated short frames).
+    #[test]
+    fn m53b_padded_short_offsets_preserve_active_spectrum() {
+        use crate::aac_enc::psy::group_short_channel_shape_only_into;
+        use crate::aac_enc::sfb::{BlockKind, SfbConfig};
+
+        let conf = SfbConfig::new(48_000, BlockKind::Short, 64_000, 16_500, true, true)
+            .expect("48 kHz short config");
+        let active = conf.sfb_active();
+        let per = conf.sfb_count();
+        assert_eq!(active, 12, "Q31 VBR-4 short active bands");
+        assert_eq!(per, 14, "48 kHz short SFB count");
+
+        let no_groups = 4usize;
+        let lens = [3u8, 1, 3, 1];
+        let source = vec![1.0f64; 1024];
+        let (mut min_snr, mut offsets, mut max_sfb, mut grouped) =
+            (Vec::new(), Vec::new(), 0usize, Vec::new());
+        group_short_channel_shape_only_into(
+            &source,
+            &vec![0i32; active],
+            &conf,
+            no_groups,
+            &lens,
+            &mut min_snr,
+            &mut offsets,
+            &mut max_sfb,
+            &mut grouped,
+        );
+        assert_eq!(max_sfb, active);
+        let cnt = no_groups * per;
+        assert_eq!(offsets.len(), cnt + 1);
+        // Production grouped layout leaves the stride-padding entry unset.
+        assert_eq!(
+            offsets[per - 1],
+            0,
+            "short-block grouped offsets have a zero padding entry"
+        );
+
+        let mut spec: Vec<i32> = grouped
+            .iter()
+            .map(|&v| if v != 0.0 { 1 } else { 0 })
+            .collect();
+        let original = spec.clone();
+        // max == active: no active band is inactive, so no line may be wiped.
+        zero_inactive_bands(&mut spec, &offsets, cnt, per, active, active);
+        assert_eq!(
+            spec, original,
+            "padding offsets must not expand the inactive-band zeroing range"
+        );
+
+        // max == active - 1: only the last active band of each group is
+        // zeroed; every earlier active band (including later groups) survives.
+        let max = active - 1;
+        let mut trimmed = original.clone();
+        zero_inactive_bands(&mut trimmed, &offsets, cnt, per, max, active);
+        for grp in 0..no_groups {
+            let base = grp * per;
+            let group_start = offsets[base] as usize;
+            let keep_end = offsets[base + max] as usize;
+            let zero_end = offsets[base + active] as usize;
+            assert!(keep_end > group_start, "group {grp} has live earlier bands");
+            assert_eq!(
+                &trimmed[group_start..keep_end],
+                &original[group_start..keep_end],
+                "group {grp}: bands below max survive"
+            );
+            assert!(
+                trimmed[group_start..keep_end].iter().any(|&v| v != 0),
+                "group {grp}: active coefficients remain non-zero"
+            );
+            assert!(
+                trimmed[keep_end..zero_end].iter().all(|&v| v == 0),
+                "group {grp}: band max..active is zeroed"
+            );
+        }
     }
 
     /// M5.3B Gate A: transient-bearing coefficients in later groups reach
