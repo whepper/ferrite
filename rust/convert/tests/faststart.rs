@@ -15,8 +15,9 @@ use aac_convert::{
     convert_file, convert_file_with_options, ConvertOptions, CoverArtMode, OutputFormat,
 };
 use common::{
-    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_ilst_cover, mp4_itunsmpb, mp4_mdhd,
-    mp4_sample_sizes, mp4_stts, parse_adts, parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_ilst_cover, mp4_itunsmpb,
+    mp4_mdhd, mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4,
+    temp_output_files, TempDir,
 };
 
 /// Top-level box kinds in file order.
@@ -74,8 +75,16 @@ fn plain_m4a_is_faststart_with_valid_structure() {
     let root = assert_faststart(&bytes);
     let moov = root.require("moov");
 
-    // Container contract unchanged: brands, timeline, sample tables.
+    // Container contract: brands, trimmed presentation timeline plus the
+    // encoded media timeline, and sample tables.
     assert_eq!(&bytes[8..12], b"M4A ");
+    let trak = moov.require("trak");
+    assert_eq!(mp4_mvhd(&bytes, moov.require("mvhd")), (48_000, 12_000));
+    assert_eq!(mp4_tkhd(&bytes, trak.require("tkhd")), (1, 12_000));
+    assert_eq!(
+        mp4_elst(&bytes, trak.require("edts").require("elst")),
+        vec![(12_000, 1600, 0x0001_0000)]
+    );
     assert_eq!(mp4_mdhd(&bytes, moov.require("mdhd")), (48_000, 14 * 1024));
     assert_eq!(
         mp4_stts(&bytes, moov.require("stts")),

@@ -9,8 +9,9 @@ use aac_convert::{
     DitherMode, OutputFormat, PerceptualOptions,
 };
 use common::{
-    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_itunsmpb, mp4_mdhd,
-    mp4_sample_sizes, mp4_stts, parse_adts, parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_itunsmpb, mp4_mdhd,
+    mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4, temp_output_files,
+    TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -720,6 +721,7 @@ fn assert_m4a_structure(
     output_name: &str,
     properties: (u32, u32, u32),
     expected_frames: u64,
+    expected_source_frames: u64,
     expected_asc: [u8; 2],
     expected_smpb: &str,
 ) {
@@ -792,8 +794,8 @@ fn assert_m4a_structure(
     let asc = mp4_audio_specific_config(&bytes, moov.require("esds"));
     assert_eq!(asc, expected_asc);
 
-    // Default M4A carries iTunSMPB gapless signalling with the Apple-style
-    // brand and no edit list. The movie timescale equals the media timescale
+    // Default M4A carries iTunSMPB plus a standard edts/elst edit list with
+    // the Apple-style brand. The movie timescale equals the media timescale
     // for this single-track file.
     assert_eq!(&bytes[8..12], b"M4A ");
     assert_eq!(
@@ -801,9 +803,26 @@ fn assert_m4a_structure(
         b"M4A mp42isom",
         "compatible brands mirror the Apple reference file"
     );
-    assert!(
-        moov.require("trak").find("edts").is_none(),
-        "default output must not contain an edit list"
+    let trak = moov.require("trak");
+    assert_eq!(
+        mp4_mvhd(&bytes, moov.require("mvhd")),
+        (properties.0, expected_source_frames),
+        "mvhd presentation duration is trimmed to the source"
+    );
+    assert_eq!(
+        mp4_mdhd(&bytes, trak.require("mdhd")),
+        (properties.0, expected_frames * 1024),
+        "mdhd keeps the encoded media timeline"
+    );
+    assert_eq!(
+        mp4_tkhd(&bytes, trak.require("tkhd")),
+        (1, expected_source_frames),
+        "tkhd presentation duration is trimmed to the source"
+    );
+    assert_eq!(
+        mp4_elst(&bytes, trak.require("edts").require("elst")),
+        vec![(expected_source_frames, 1600, 0x0001_0000)],
+        "single edit entry trims the 1600-sample priming and tail padding"
     );
     assert_eq!(
         mp4_itunsmpb(&bytes, &root),
@@ -825,6 +844,7 @@ fn converts_supported_stereo_48k_fixture_to_m4a() {
         "stereo.m4a",
         (48_000, 2, 16),
         14,
+        12_000,
         [0x11, 0x90],
         " 00000000 00000640 000002E0 0000000000002EE0 \
          00000000 00000000 00000000 00000000 \
@@ -840,6 +860,7 @@ fn converts_supported_mono_441k_fixture_to_m4a() {
         "mono.m4a",
         (44_100, 1, 16),
         5,
+        3000,
         [0x12, 0x08],
         " 00000000 00000640 00000208 0000000000000BB8 \
          00000000 00000000 00000000 00000000 \
@@ -1006,14 +1027,17 @@ fn concurrent_m4a_publication_never_replaces_the_winner() {
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
-/// Default M4A output carries `iTunSMPB` gapless signalling with the
-/// Apple-style brand and no edit list, whatever the fixture.
+/// Default M4A output carries `iTunSMPB` plus a standard `edts`/`elst` edit
+/// list with the Apple-style brand, whatever the fixture.
 #[test]
-fn m4a_default_output_carries_smpb_without_edit_list() {
-    for (input, output_name, expected_smpb) in [
+fn m4a_default_output_carries_smpb_and_edit_list() {
+    for (input, output_name, sample_rate, source_frames, expected_frames, expected_smpb) in [
         (
             "stereo-48k-16.flac",
             "stereo.m4a",
+            48_000u32,
+            12_000u64,
+            14u64,
             " 00000000 00000640 000002E0 0000000000002EE0 \
              00000000 00000000 00000000 00000000 \
              00000000 00000000 00000000 00000000",
@@ -1021,6 +1045,9 @@ fn m4a_default_output_carries_smpb_without_edit_list() {
         (
             "mono-441k-16.flac",
             "mono.m4a",
+            44_100,
+            3_000,
+            5,
             " 00000000 00000640 00000208 0000000000000BB8 \
              00000000 00000000 00000000 00000000 \
              00000000 00000000 00000000 00000000",
@@ -1041,12 +1068,69 @@ fn m4a_default_output_carries_smpb_without_edit_list() {
         let bytes = fs::read(&output).unwrap();
         let root = parse_mp4(&bytes);
         let moov = root.require("moov");
+        let trak = moov.require("trak");
         assert_eq!(&bytes[8..12], b"M4A ");
-        assert!(
-            moov.require("trak").find("edts").is_none(),
-            "{input}: default output must not contain an edit list"
+        assert_eq!(
+            mp4_mvhd(&bytes, moov.require("mvhd")),
+            (sample_rate, source_frames),
+            "{input}: mvhd presentation duration"
+        );
+        assert_eq!(
+            mp4_mdhd(&bytes, trak.require("mdhd")),
+            (sample_rate, expected_frames * 1024),
+            "{input}: mdhd encoded media duration"
+        );
+        assert_eq!(
+            mp4_tkhd(&bytes, trak.require("tkhd")),
+            (1, source_frames),
+            "{input}: tkhd presentation duration"
+        );
+        assert_eq!(
+            mp4_elst(&bytes, trak.require("edts").require("elst")),
+            vec![(source_frames, 1600, 0x0001_0000)],
+            "{input}: edit list trims delay and padding"
         );
         assert_eq!(mp4_itunsmpb(&bytes, &root), expected_smpb);
         assert!(temp_output_files(directory.path()).is_empty());
     }
+}
+
+/// Two-frame streams (`S <= 448` with `D = 1600`, `L = 1024`) omit the
+/// `edts`/`elst` edit list because FFmpeg 9.0.2 decodes such edit lists as
+/// empty. They rely on `iTunSMPB` only; `mvhd`/`tkhd` still report the
+/// trimmed source presentation duration while `mdhd` keeps `N * 1024`.
+#[test]
+fn m4a_two_frame_stream_omits_edit_list_and_relies_on_smpb() {
+    let directory = TempDir::new("m4a-two-frame");
+    let output = directory.join("boundary.m4a");
+    let summary = convert_file_with_options(
+        &fixture("boundary-48k-24.flac"),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
+    assert_eq!(summary.encoded_frames, 2);
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let moov = root.require("moov");
+    let trak = moov.require("trak");
+    assert_eq!(mp4_mvhd(&bytes, moov.require("mvhd")), (48_000, 72));
+    assert_eq!(mp4_mdhd(&bytes, trak.require("mdhd")), (48_000, 2 * 1024));
+    assert_eq!(mp4_tkhd(&bytes, trak.require("tkhd")), (1, 72));
+    assert!(
+        trak.find("edts").is_none(),
+        "two-frame stream must omit the edit list for FFmpeg compatibility"
+    );
+    assert_eq!(
+        mp4_itunsmpb(&bytes, &root),
+        " 00000000 00000640 00000178 0000000000000048 \
+         00000000 00000000 00000000 00000000 \
+         00000000 00000000 00000000 00000000"
+    );
+    assert!(temp_output_files(directory.path()).is_empty());
 }

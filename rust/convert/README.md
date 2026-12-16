@@ -248,15 +248,17 @@ oversampled sinc points). Fixed properties, not implementation details:
 - **Zero-touch invariant.** Nothing is resampled when the source is already at
   the target rate — under `off`, and under `auto`/`48000` on a 44.1/48 kHz
   source. Those conversions run exactly the pre-resampling pipeline and stay
-  byte-identical (`tests/resample.rs` pins SHA-256 goldens recorded from the
-  pre-resampling converter).
+  byte-identical (`tests/resample.rs` pins SHA-256 goldens; the ADTS goldens
+  are recorded from the pre-resampling converter, and the M4A goldens were
+  re-recorded for the 2026-12-16 edit-list output).
 - **Exact length.** The resampled stream is exactly
   `round(source_frames × target_rate / source_rate)` frames: the last
   resampler chunk is held back while streaming, the filter history is drained
   with silence at end of stream, and the emitted count is clamped to the exact
   length. No end-of-track audio is truncated, and the encoder delay plus the
-  `iTunSMPB` `source_frames` field and the M4A `mdhd` timescale all describe
-  the **target** rate and the resampled frame count.
+  `iTunSMPB` `source_frames` field, the `edts`/`elst` presentation duration,
+  and the M4A `mdhd` timescale all describe the **target** rate and the
+  resampled frame count.
 - **Full source precision.** Resampled input is decoded as normalized `f64`
   straight from the source samples — never quantized to 16 bits at the source
   rate — and is reduced to the encoder's `i16` interface **once**, at the
@@ -573,35 +575,51 @@ output is a raw AAC stream with no container and no fast-start concept.)
 - Media timescale equals the sample rate; every sample has a duration of 1024.
   Sample sizes, offsets, `stts`, `stsz`, `stsc`, and `stco` are written from the
   actual encoded frames.
-- `mdhd` duration is `frame_count * 1024`. The duration fields are left at the
-  encoded-stream timeline: adjusting them to the source duration breaks
-  FFmpeg tail trimming, so they are intentionally not rewritten.
+- `mdhd` duration is `frame_count * 1024` (the encoded media timeline; `stts`
+  sums to the same value). Rewriting `mdhd` to the source duration would break
+  FFmpeg's `iTunSMPB` tail trimming, so it stays on the encoded timeline.
+  `mvhd` and `tkhd` durations are the trimmed source presentation duration in
+  the movie timescale (`source_frames`, since the single-track movie timescale
+  equals the media timescale), so container duration displays match the source
+  audio.
+- `trak.edts.elst` carries one standard ISO-BMFF edit entry:
+  `segment_duration = source_frames` in the movie timescale, `media_time =
+  1600` (skip the encoder delay), media rate 1.0. It is written whenever the
+  stream has at least three encoded frames. Two-frame streams (source frames
+  <= 448 for the 1600-sample delay and 1024-sample frame length) omit the edit
+  list: FFmpeg 9.0.2's MOV edit-list indexer decodes two-frame edit lists as
+  zero samples, so those streams keep `iTunSMPB`-only signalling. Their
+  `mvhd`/`tkhd` presentation durations are still trimmed.
 - `moov.udta.meta.ilst` carries Apple `iTunSMPB` gapless metadata with the
   encoder delay (1600), the tail padding, and the source-frame count, and
   `ftyp` uses the Apple-style `M4A` brands that CoreAudio requires before it
   honors that metadata.
-- No edit list is written.
 
-Decoders that honor `iTunSMPB` (verified: FFmpeg 9.0.2, macOS CoreAudio on
-macOS 27.0.1) therefore present exactly the source audio: no leading encoder
-delay, no trailing padding. Reported container duration is still
-`frame_count * 1024 / sample_rate`, not the FLAC source duration; duration
-displays follow the container fields, not the trimmed audio timeline.
+Decoders that honor the edit list (for streams of three or more frames) or
+`iTunSMPB` therefore present exactly the source audio: no leading encoder
+delay, no trailing padding. On the verified decode paths (FFmpeg 9.0.2, macOS
+CoreAudio on macOS 27.0.1), FFmpeg honors both the edit list and `iTunSMPB`
+(an edit-list-only probe is also exact for three or more frames), while
+CoreAudio trims from `iTunSMPB` and ignores the edit list under the tested
+brand set; with both present each outputs the exact source frame count.
+FFmpeg 8.x trims the leading 1600-sample delay but still emits the tail
+padding (for example 12,736 frames for the stereo fixture). When the edit
+list is present, `ffprobe` reports the presentation duration
+(`source_frames / sample_rate`) and `start_time=0.000000`.
 
 Measured behavior on the committed fixtures (default output):
 
-| Fixture | Frames | Container duration | FFmpeg decoded | CoreAudio decoded |
-|---|---|---|---|---|
-| stereo 48 kHz, 12,000 source frames | 14 | 0.298667 s (14,336 samples) | 12,000 samples | 12,000 samples |
-| mono 44.1 kHz, 3,000 source frames | 5 | 0.116100 s (5,120 samples) | 3,000 samples | 3,000 samples |
+| Fixture | Frames | Presentation duration (`mvhd`/`tkhd`/`elst`) | Encoded media duration (`mdhd`) | FFmpeg decoded | CoreAudio decoded |
+|---|---|---|---|---|---|
+| stereo 48 kHz, 12,000 source frames | 14 | 0.250000 s (12,000 samples) | 0.298667 s (14,336 samples) | 12,000 samples | 12,000 samples |
+| mono 44.1 kHz, 3,000 source frames | 5 | 0.068027 s (3,000 samples) | 0.116100 s (5,120 samples) | 3,000 samples | 3,000 samples |
 
 Both containers decode successfully. They do **not** demonstrate universal
-gapless playback: VLC 3.0.20 command-line transcoding skips one whole frame
-and ignores `iTunSMPB` under every tested variant, and no GUI player playback
-(Apple Music, QuickTime, Safari, VLC interface) has been verified. An edit
-list was prototyped and remains available behind the experimental API below,
-but it is not written by default: FFmpeg honors it except for very short
-streams (which decode empty), and CoreAudio ignores it. Do not claim
+gapless playback: VLC 3.0.20 command-line transcoding skipped one whole frame
+in earlier `iTunSMPB`-only probes, no GUI player playback (Apple Music,
+QuickTime, Safari, VLC interface) has been verified, and the edit-list
+behaviour of those players is unverified. The edit list is also omitted for
+two-frame streams because of the FFmpeg 9.0.2 limitation above. Do not claim
 universal gapless playback.
 
 ## Metadata
@@ -717,11 +735,12 @@ format's native metadata, with format-specific limits:
   isomp4 reader does not surface in codec parameters, so the 24-bit
   precision notice fires correctly for 24-bit ALAC.)
 
-`--no-tags` omits user metadata from M4A output (gapless `iTunSMPB` signalling
-and the `©too` encoder identification stay); it is accepted for ADTS output as
-a no-op. ADTS output never carries tags or the encoder atom. Tags never alter
-the AAC audio: M4A payloads are byte-identical with or without tags, and
-gapless signalling is unchanged.
+`--no-tags` omits user metadata from M4A output (gapless `iTunSMPB` and
+`edts`/`elst` signalling, the trimmed presentation durations, and the `©too`
+encoder identification stay); it is accepted for ADTS output as a no-op. ADTS
+output never carries tags or the encoder atom. Tags never alter the AAC
+audio: M4A payloads are byte-identical with or without tags, and gapless
+signalling is unchanged.
 
 ## Cover art
 
@@ -840,9 +859,20 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
 
 ## Edit lists
 
-No edit list is written. M4A output carries `iTunSMPB` gapless signalling
-only; the experimental `edts`/`elst` research switch that earlier versions
-exposed in the library was removed in 1.0.
+M4A output writes a standard ISO-BMFF `edts`/`elst` edit list alongside
+`iTunSMPB` for every stream with at least three encoded frames. The single
+entry has `segment_duration = source_frames` in the movie timescale,
+`media_time = 1600` (skip the encoder delay), and media rate 1.0; it selects
+the media range `[1600, 1600 + source_frames)`, trimming the leading priming
+and the trailing padding. `mvhd` and `tkhd` durations are set to
+`source_frames`; `mdhd` keeps the encoded media duration `frame_count * 1024`
+so FFmpeg's `iTunSMPB` tail trimming still applies.
+
+Two-frame streams (source frames <= 448 for the 1600-sample encoder delay
+and 1024-sample AAC frames) omit the edit list because FFmpeg 9.0.2 decodes
+such two-frame edit lists to zero samples; they keep `iTunSMPB`-only
+signalling. The earlier experimental library switch removed in 1.0 is
+superseded by this default output.
 
 ## Dependencies
 
@@ -916,14 +946,13 @@ the exact resampled frame count, tone-frequency preservation, impulse
 alignment, tail retention, channel separation, non-finite input clamping, and
 chunk-independent determinism, plus integration tests for `off` rejection,
 `auto` and fixed-rate conversion of 96/88.2 kHz fixtures to ADTS and M4A
-(timescale, `stts`, `iTunSMPB`, and ADTS sample-rate/decode configuration),
-mixed-rate batch behaviour, and a zero-touch SHA-256 golden comparison against
-the pre-resampling converter for 44.1/48 kHz sources under both `off` and
-`auto`. Ignored independent-decoder tests for ADTS and M4A
-(including an ffprobe/ffmpeg tag, cover-art SHA-256, and gapless
-decoded-sample-count round-trip against `tagged-full-48k-16.flac`) can be
-run when `ffmpeg` is available; CI runs them in the
-`independent-m4a-verify` job:
+(timescale, `stts`, `iTunSMPB`, edit-list/presentation durations, and ADTS sample-rate/decode
+configuration), mixed-rate batch behaviour, and a zero-touch SHA-256 golden
+comparison for 44.1/48 kHz sources under both `off` and `auto`. Ignored
+independent-decoder tests for ADTS and M4A (including an ffprobe/ffmpeg tag,
+cover-art SHA-256, gapless decoded-sample counts for full-length and
+two-frame streams, and the edit-list `start_time=0` check) can be run when
+`ffmpeg` is available; CI runs them in the `independent-m4a-verify` job:
 
 ```sh
 cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
@@ -944,10 +973,11 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
   independent files are processed concurrently). Sample-rate conversion is
   limited to the opt-in `--resample` targets above; there is no rate change to
   anything other than 44.1/48 kHz.
-- No edit list on the default path and no universal gapless-playback claim.
-  Default M4A carries `iTunSMPB` signalling, exact on the verified FFmpeg and
-  CoreAudio decode paths; VLC and GUI players are unverified or approximate
-  (see above).
+- No universal gapless-playback claim. Default M4A carries `iTunSMPB` plus a
+  standard `edts`/`elst` edit list (omitted only for two-frame streams), with
+  trimmed `mvhd`/`tkhd` presentation durations; exact on the verified FFmpeg
+  9.0.2 and CoreAudio decode paths. VLC and GUI players are unverified or
+  approximate (see above).
 - ADTS remains the engineering/test format.
 
 ## Distribution

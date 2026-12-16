@@ -89,7 +89,8 @@ not silently change the existing `i16` contract.
   album artist, date/year, genre, composer, comment;
 - one embedded JPEG or PNG cover image;
 - generated ReplayGain 2.0 and `iTunNORM` atoms;
-- `iTunSMPB` gapless signalling;
+- `iTunSMPB` gapless signalling plus a standard `edts`/`elst` edit list for
+  streams with at least three encoded frames;
 - a `©too` encoder identification with the value `Ferrite <version>
   (<engine>)` — the crate version from Cargo package metadata plus the lane
   actually used (`FPE` or `Q31`) — written to every M4A output; ADTS has no
@@ -112,7 +113,8 @@ Behavior:
   then untyped pictures, in source order. JPEG/PNG only for embedding (WebP
   is external-publication only), maximum 16 MiB.
 - `--no-tags` omits user tags, cover art, and loudness atoms; it does not
-  change audio payloads, `iTunSMPB`, or the `©too` encoder identification.
+  change audio payloads, gapless signalling (`iTunSMPB` and `edts`/`elst`),
+  presentation durations, or the `©too` encoder identification.
 - Tags never alter the AAC payload. The encoded AAC access units are
   byte-identical with and without tags.
 
@@ -164,9 +166,18 @@ M4A output carries `iTunSMPB` with:
 - original source sample count;
 - remaining/tail padding from the encoded frame count.
 
-Decoders that honor `iTunSMPB` present exactly the source sample count.
-FFmpeg and CoreAudio are the verified decode paths. No edit list is written by
-default, and universal gapless playback is not claimed. ADTS carries no
+For streams with at least three encoded frames, output also carries a single
+standard ISO-BMFF `edts`/`elst` edit entry (`segment_duration` = source sample
+count in the movie timescale, `media_time` = 1600, media rate 1.0). `mvhd` and
+`tkhd` durations are set to the source presentation duration; `mdhd` retains
+the encoded media duration `N * 1024`. Two-frame streams (source frames
+<= 448) omit the edit list because FFmpeg 9.0.2 decodes two-frame edit lists
+as empty; they rely on `iTunSMPB` only. `--no-tags` leaves both mechanisms
+unchanged.
+
+Decoders that honor `iTunSMPB` or the edit list present exactly the source
+sample count on the verified paths (FFmpeg 9.0.2 honors both; CoreAudio honors
+`iTunSMPB`). No universal gapless playback is claimed. ADTS carries no
 gapless metadata; consumers must trim using the known encoder delay.
 
 ## 8. Current limitations
@@ -190,7 +201,8 @@ gapless metadata; consumers must trim using the known encoder delay.
 - Convert source PCM to interleaved `i16`; apply any dithering/rounding policy
   before the encoder.
 - Write frames only through a temporary file and publish atomically.
-- Preserve the encoder delay (1600 samples) and honor `iTunSMPB`.
+- Preserve the encoder delay (1600 samples) and honor M4A gapless metadata
+  (`iTunSMPB` and `edts`/`elst`).
 - Treat `FrameFailed` as terminal and discard that track’s output.
 - Accept first-value metadata behavior or read extra values from the source.
 - Verify decoded sample counts and M4A gapless fields in the host application.

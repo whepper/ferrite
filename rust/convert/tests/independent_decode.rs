@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 use aac_convert::{convert_file, ConvertOptions};
-use common::{fixture, TempDir};
+use common::{fixture, parse_mp4, TempDir};
 
 #[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
@@ -97,7 +97,7 @@ fn independent_decoder_accepts_the_m4a_output() {
                 "-select_streams",
                 "a:0",
                 "-show_entries",
-                "stream=codec_name,profile,sample_rate,channels,nb_frames",
+                "stream=codec_name,profile,sample_rate,channels,nb_frames,start_time",
                 "-of",
                 "default=nw=1",
             ])
@@ -115,6 +115,10 @@ fn independent_decoder_accepts_the_m4a_output() {
         assert!(text.contains(&format!("sample_rate={rate}")), "{text}");
         assert!(text.contains(&format!("channels={channels}")), "{text}");
         assert!(text.contains(&format!("nb_frames={frames}")), "{text}");
+        assert!(
+            text.contains("start_time=0.000000"),
+            "edit list must make the stream start at zero: {text}"
+        );
 
         let decode = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
@@ -138,6 +142,79 @@ fn independent_decoder_accepts_the_m4a_output() {
 fn ffmpeg_available() -> bool {
     Command::new("ffmpeg").arg("-version").output().is_ok()
         && Command::new("ffprobe").arg("-version").output().is_ok()
+}
+
+fn ffmpeg_major_version() -> u32 {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|out| {
+            let text = String::from_utf8_lossy(&out.stdout);
+            text.split_whitespace()
+                .nth(2)
+                .and_then(|version| version.split('.').next())
+                .and_then(|major| major.parse::<u32>().ok())
+                .unwrap_or(0)
+        })
+        .unwrap_or(0)
+}
+
+/// Very short two-frame streams carry no `edts`/`elst` entry: FFmpeg 9.0.2
+/// decodes such edit lists as empty, so these streams rely on `iTunSMPB`
+/// only. Verify the independent FFmpeg decode still returns the exact
+/// source length (72 frames for the boundary fixture) on FFmpeg 9+, while
+/// pre-9 only trims the 1600-sample delay (448 frames out of 2048).
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn independent_decoder_preserves_two_frame_stream_without_edit_list() {
+    if !ffmpeg_available() {
+        eprintln!("ffmpeg/ffprobe are not available; two-frame decode check skipped");
+        return;
+    }
+    let directory = TempDir::new("ffmpeg-m4a-two-frame");
+    let output = directory.join("boundary.m4a");
+    let summary = aac_convert::convert_file_with_options(
+        &fixture("boundary-48k-24.flac"),
+        &output,
+        &ConvertOptions {
+            format: aac_convert::OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, _, _)| summary)
+    .unwrap();
+    assert_eq!(summary.encoded_frames, 2);
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    assert!(root.require("trak").find("edts").is_none());
+
+    let pcm_path = directory.join("boundary.s16le");
+    let decode = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&output)
+        .args(["-f", "s16le", "-ac", "2", "-ar", "48000"])
+        .arg(&pcm_path)
+        .output()
+        .unwrap();
+    assert!(
+        decode.status.success(),
+        "ffmpeg decode stderr: {}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+    let decoded_frames = fs::metadata(&pcm_path).unwrap().len() / (2 * 2);
+    let ffmpeg_major = ffmpeg_major_version();
+    if ffmpeg_major >= 9 {
+        assert_eq!(
+            decoded_frames, 72,
+            "ffmpeg {ffmpeg_major} must present exactly the 72 source frames"
+        );
+    } else {
+        assert_eq!(
+            decoded_frames, 448,
+            "pre-9 ffmpeg trims only the 1600-sample delay (2048 - 1600 = 448)"
+        );
+    }
 }
 
 /// Minimal `ffprobe -of json` string-field lookup for the flat
@@ -387,26 +464,15 @@ fn independent_m4a_tag_and_cover_round_trip() {
     );
     assert_eq!(output_bytes, source_bytes);
 
-    // Gapless: an independent decode trimmed by `iTunSMPB` presents the
-    // 12,000 source sample frames per channel, not the 14,336-sample
-    // encoded container timeline. FFmpeg 9.0.2 (the version in the
-    // README's verified evidence) trims both the 1600-sample encoder
-    // delay and the 736-sample tail padding; FFmpeg 8.x trims the delay
-    // but still emits the tail padding (12,736 frames). Assert the
-    // exact count for the ffmpeg in use so either behaviour is pinned
-    // rather than silently accepted.
-    let ffmpeg_major = Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .map(|out| {
-            let text = String::from_utf8_lossy(&out.stdout);
-            text.split_whitespace()
-                .nth(2)
-                .and_then(|version| version.split('.').next())
-                .and_then(|major| major.parse::<u32>().ok())
-                .unwrap_or(0)
-        })
-        .unwrap_or(0);
+    // Gapless: the edit list and `iTunSMPB` both describe the trim, and an
+    // independent decode presents the 12,000 source sample frames per
+    // channel, not the 14,336-sample encoded container timeline. FFmpeg
+    // 9.0.2 (the version in the README's verified evidence) trims both the
+    // 1600-sample encoder delay and the 736-sample tail padding; FFmpeg 8.x
+    // trims the delay but still emits the tail padding (12,736 frames).
+    // Assert the exact count for the ffmpeg in use so either behaviour is
+    // pinned rather than silently accepted.
+    let ffmpeg_major = ffmpeg_major_version();
     let pcm_path = directory.join("decoded.s16le");
     let decode = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-i"])

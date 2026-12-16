@@ -1,10 +1,12 @@
 //! Gapless-signalling support for M4A output.
 //!
-//! Default M4A output carries Apple `iTunSMPB` metadata (M7.13 product
-//! decision); an experimental edit list remains opt-in for research. This
-//! module only *computes and serializes* gapless metadata; it never touches
-//! the encoder, the AAC payloads, or the ADTS path. All values derive from
-//! counts the converter observes itself:
+//! Default M4A output carries both Apple `iTunSMPB` metadata and a standard
+//! ISO-BMFF `edts`/`elst` edit list trimming the encoder delay and tail
+//! padding. The edit list is omitted for two-frame streams because FFmpeg's
+//! MOV edit-list indexer decodes those as empty (see [`GaplessAccounting::edit_list`]).
+//! This module only *computes and serializes* gapless metadata; it never
+//! touches the encoder, the AAC payloads, or the ADTS path. All values derive
+//! from counts the converter observes itself:
 //!
 //! - `S`: source sample-frames, counted from successfully decoded PCM.
 //! - `N`: emitted AAC access units, counted as frames are written.
@@ -12,11 +14,10 @@
 //! - `D`: encoder delay from [`EncoderConfig::encoder_delay`](ferrite_aac::aac_enc::config::EncoderConfig::encoder_delay).
 //! - `P = N * L - S - D`: tail padding.
 //!
-//! No gapless playback is claimed. See the crate README for the validation
-//! status of the experimental output.
+//! See the crate README for the verified FFmpeg and CoreAudio behavior.
 
-use shiguredo_mp4::boxes::UnknownBox;
-use shiguredo_mp4::{BoxSize, BoxType};
+use shiguredo_mp4::boxes::{EdtsBox, ElstBox, ElstEntry, UnknownBox};
+use shiguredo_mp4::{BoxSize, BoxType, FixedPointNumber};
 
 /// Validated gapless accounting for one conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,48 @@ impl GaplessAccounting {
             delay,
             padding: total - needed,
         })
+    }
+
+    /// Source sample-frames `S` (media timescale units).
+    pub(crate) fn source_frames(self) -> u64 {
+        self.source_frames
+    }
+
+    /// Standard ISO-BMFF `edts`/`elst` gapless edit list, or `None` for
+    /// streams with fewer than three encoded frames.
+    ///
+    /// The single edit entry maps the movie timeline to media start `D`
+    /// (`media_time = D`), presents `S` media units (`edit_duration = S`), and
+    /// plays at normal `1.0` rate. That selects the media range `[D, D + S)`,
+    /// excluding both the leading priming `D` and the trailing padding `P`.
+    /// The caller must set the `mvhd` and `tkhd` durations to `S` in the movie
+    /// timescale and ensure the movie timescale equals the media timescale
+    /// (true for the converter's single-track output); `mdhd` keeps the full
+    /// encoded media duration `N * L`.
+    ///
+    /// Two-frame streams (`N <= 2`, source frames `<= 448` for `D = 1600`,
+    /// `L = 1024`) intentionally carry no edit list: FFmpeg 9.0.2 replaces
+    /// the last sample's duration with the edit duration while indexing the
+    /// edit list, so its crossing check drops the only frame containing the
+    /// edit start and decodes the stream to zero samples. Those very short
+    /// streams keep `iTunSMPB`-only signalling instead.
+    pub(crate) fn edit_list(self) -> Result<Option<EdtsBox>, AccountingError> {
+        const MIN_ENCODED_FRAMES_FOR_EDIT_LIST: u64 = 3;
+        if self.encoded_frames < MIN_ENCODED_FRAMES_FOR_EDIT_LIST {
+            return Ok(None);
+        }
+        let media_time =
+            i64::try_from(self.delay).map_err(|_| AccountingError::InvalidParameter)?;
+        Ok(Some(EdtsBox {
+            elst_box: Some(ElstBox {
+                entries: vec![ElstEntry {
+                    edit_duration: self.source_frames,
+                    media_time,
+                    media_rate: FixedPointNumber::new(1i16, 0i16),
+                }],
+            }),
+            unknown_boxes: Vec::new(),
+        }))
     }
 
     /// Apple `iTunSMPB` value string for `(D, P, S)`.
@@ -249,8 +292,8 @@ pub(crate) const DEFAULT_FTYP_BYTES: [u8; 28] = [
     b'm', b'p', b'4', b'1',
 ];
 
-/// Apple-style `ftyp` for experimental `iTunSMPB` output: major `M4A`,
-/// minor 0, compatible `M4A`, `mp42`, `isom`.
+/// Apple-style `ftyp` for M4A output: major `M4A`, minor 0, compatible
+/// `M4A`, `mp42`, `isom`.
 ///
 /// Verified necessity, not decoration: with the default brands above,
 /// macOS CoreAudio (`afinfo`/`afconvert`) reports `2112 priming, 0 remainder`
@@ -259,7 +302,7 @@ pub(crate) const DEFAULT_FTYP_BYTES: [u8; 28] = [
 /// FFmpeg parses the metadata under either brand set. Box order (`moov`
 /// after `mdat`) was tested and is irrelevant. Same 28-byte size, so file
 /// offsets are unaffected.
-pub(crate) const EXPERIMENTAL_FTYP_BYTES: [u8; 28] = [
+pub(crate) const M4A_FTYP_BYTES: [u8; 28] = [
     0x00, 0x00, 0x00, 0x1C, b'f', b't', b'y', b'p', //
     b'M', b'4', b'A', b' ', 0x00, 0x00, 0x00, 0x00, //
     b'M', b'4', b'A', b' ', b'm', b'p', b'4', b'2', //
@@ -403,15 +446,91 @@ mod tests {
     #[test]
     fn ftyp_brand_constants_are_same_size_replacements() {
         assert_eq!(DEFAULT_FTYP_BYTES.len(), 28);
-        assert_eq!(EXPERIMENTAL_FTYP_BYTES.len(), 28);
+        assert_eq!(M4A_FTYP_BYTES.len(), 28);
         assert_eq!(&DEFAULT_FTYP_BYTES[4..8], b"ftyp");
-        assert_eq!(&EXPERIMENTAL_FTYP_BYTES[4..8], b"ftyp");
+        assert_eq!(&M4A_FTYP_BYTES[4..8], b"ftyp");
         assert_eq!(&DEFAULT_FTYP_BYTES[8..12], b"isom");
-        assert_eq!(&EXPERIMENTAL_FTYP_BYTES[8..12], b"M4A ");
+        assert_eq!(&M4A_FTYP_BYTES[8..12], b"M4A ");
         // Compatible brands keep `isom` so ISO-BMFF readers still accept the file.
-        assert!(EXPERIMENTAL_FTYP_BYTES[16..28]
-            .windows(4)
-            .any(|w| w == b"isom"));
+        assert!(M4A_FTYP_BYTES[16..28].windows(4).any(|w| w == b"isom"));
+    }
+
+    #[test]
+    fn edit_list_entry_trims_delay_and_padding() {
+        let accounting = GaplessAccounting::compute(12_000, 14, FRAME_LENGTH, DELAY).unwrap();
+        assert_eq!(accounting.source_frames(), 12_000);
+        let edts = accounting
+            .edit_list()
+            .unwrap()
+            .expect("a 14-frame stream carries an edit list");
+        let bytes = edts.encode_to_vec().unwrap();
+        // edts(36): size + type + elst(28): size + type + v/f + count +
+        // edit_duration(u32) + media_time(i32) + media_rate(u32).
+        assert_eq!(
+            bytes,
+            [
+                0x00, 0x00, 0x00, 0x24, b'e', b'd', b't', b's', // edts, 36
+                0x00, 0x00, 0x00, 0x1C, b'e', b'l', b's', b't', // elst, 28
+                0x00, 0x00, 0x00, 0x00, // version 0, flags 0
+                0x00, 0x00, 0x00, 0x01, // one entry
+                0x00, 0x00, 0x2E, 0xE0, // edit_duration = S = 12000
+                0x00, 0x00, 0x06, 0x40, // media_time = D = 1600
+                0x00, 0x01, 0x00, 0x00, // media_rate = 1.0
+            ]
+        );
+    }
+
+    #[test]
+    fn edit_list_omits_two_frame_streams() {
+        // D = 1600, L = 1024: N <= 2 covers S = 0..=448. FFmpeg's edit-list
+        // indexer decodes those streams empty if an edit list is present, so
+        // they rely on iTunSMPB only.
+        for (source, frames) in [(0, 2), (1, 2), (448, 2)] {
+            let accounting =
+                GaplessAccounting::compute(source, frames, FRAME_LENGTH, DELAY).unwrap();
+            assert_eq!(
+                accounting.edit_list().unwrap(),
+                None,
+                "S={source}, N={frames} must omit the edit list"
+            );
+        }
+        // One more source frame requires a third encoded frame (S = 449,
+        // N = 3), and the edit list returns.
+        let accounting = GaplessAccounting::compute(449, 3, FRAME_LENGTH, DELAY).unwrap();
+        let edts = accounting.edit_list().unwrap().expect("N=3 has edit list");
+        let elst = edts.elst_box.expect("edts carries elst");
+        assert_eq!(elst.entries.len(), 1);
+        assert_eq!(elst.entries[0].edit_duration, 449);
+        assert_eq!(elst.entries[0].media_time, 1600);
+    }
+
+    #[test]
+    fn edit_list_uses_version_one_when_duration_exceeds_u32() {
+        let source = u64::from(u32::MAX) + 1;
+        let frames = (source + DELAY).div_ceil(FRAME_LENGTH);
+        let accounting = GaplessAccounting::compute(source, frames, FRAME_LENGTH, DELAY).unwrap();
+        let edts = accounting.edit_list().unwrap().expect("large stream");
+        let bytes = edts.encode_to_vec().unwrap();
+        // edts(44): header 8 + elst(36): header 8 + v/f 4 + count 4 +
+        // version-1 entry 20.
+        assert_eq!(bytes.len(), 44);
+        assert_eq!(&bytes[0..8], &[0, 0, 0, 44, b'e', b'd', b't', b's']);
+        assert_eq!(&bytes[8..16], &[0, 0, 0, 36, b'e', b'l', b's', b't']);
+        assert_eq!(bytes[16], 1, "elst must select version 1");
+        assert_eq!(
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+            1,
+            "one entry"
+        );
+        assert_eq!(
+            u64::from_be_bytes(bytes[24..32].try_into().unwrap()),
+            source
+        );
+        assert_eq!(
+            i64::from_be_bytes(bytes[32..40].try_into().unwrap()),
+            i64::try_from(DELAY).unwrap()
+        );
+        assert_eq!(&bytes[40..44], &0x0001_0000u32.to_be_bytes());
     }
 
     #[test]

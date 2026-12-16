@@ -491,15 +491,33 @@ For M4A, `--no-tags` omits user text tags, cover art (embedded or external) and 
 
 ## 7. Gapless playback and timing
 
-M4A output includes Apple `iTunSMPB` gapless metadata. It records:
+M4A output carries two gapless mechanisms:
 
-- 1600 samples of encoder priming;
-- the original source sample count;
-- the tail padding needed to account for the encoded frames.
+- Apple `iTunSMPB` metadata, recording 1600 samples of encoder priming, the
+  original source sample count, and the tail padding needed to account for
+  the encoded frames;
+- a standard ISO-BMFF `edts`/`elst` edit list that starts playback at the
+  encoder delay (`media_time = 1600`) and covers exactly the source duration
+  (`segment_duration = source sample count`), trimming both priming and tail
+  padding. The edit list is written for streams with at least three encoded
+  frames. Streams of at most two encoded frames (source clips of 448 samples
+  or fewer with the 1600-sample delay and 1024-sample frames) omit it because
+  FFmpeg 9.0.2 decodes two-frame edit lists to zero samples; they rely on
+  `iTunSMPB` only.
 
-The M4A uses Apple-style `M4A ` brands and does not write an edit list by default. Decoders that honor `iTunSMPB` can present exactly the original number of source samples. This was verified on the release fixtures with FFmpeg 9.0.2 and macOS CoreAudio (`afinfo`).
+The M4A uses Apple-style `M4A ` brands. Its `mvhd`/`tkhd` presentation
+durations match the source audio; when the edit list is present, `ffprobe`
+reports that trimmed duration with `start_time=0`. `mdhd` still describes the
+encoded frame timeline. Decoders that honor the edit list or `iTunSMPB` can
+present exactly the original number of source samples. This was verified on
+the release fixtures with FFmpeg 9.0.2 and macOS CoreAudio (`afinfo`);
+CoreAudio trims from `iTunSMPB` and ignores the edit list under the tested
+brand set. FFmpeg 8.x trims the leading delay but still emits the tail padding.
 
-This is **not** a universal gapless-playback guarantee. Other players may ignore or interpret the metadata differently. Also, the container duration describes the encoded AAC timeline and can be longer than the trimmed source audio.
+This is **not** a universal gapless-playback guarantee. Other players may
+ignore or interpret the metadata differently. Very short two-frame clips do
+not carry an edit list, so a player that ignores `iTunSMPB` can expose their
+encoder delay or padding.
 
 ADTS has no gapless metadata. Applications using ADTS must account for the 1600-sample encoder delay themselves.
 
@@ -635,11 +653,11 @@ Publication requires hard-link support. FAT/exFAT and some network filesystems f
 
 ### The output duration looks longer than the source
 
-M4A duration fields describe the encoded AAC stream. Gapless-aware decoders use `iTunSMPB` to trim the priming and padding. Not every player honors this metadata.
+M4A presentation duration (`mvhd`/`tkhd` and `edts`/`elst`) matches the source audio, while `mdhd` retains the encoded AAC frame timeline. If a player shows a longer duration, it may be reading the media timeline or ignoring the edit list; gapless-aware decoders use the edit list and/or `iTunSMPB` to trim the priming and padding. Very short two-frame clips omit the edit list and may display the encoded timeline in some tools. Not every player honors this metadata.
 
 ### The output is not gapless in a particular player
 
-Ferrite does not promise universal player compatibility. FFmpeg and macOS CoreAudio were verified against the release fixtures. A player that ignores `iTunSMPB` may expose encoder delay or padding.
+Ferrite does not promise universal player compatibility. M4A carries both a standard `edts`/`elst` edit list and `iTunSMPB` (except two-frame clips, which omit the edit list and rely on `iTunSMPB` only). FFmpeg 9.0.2 and macOS CoreAudio were verified against the release fixtures. A player that ignores both signals may expose encoder delay or padding; VLC and GUI players have not been verified for edit-list behavior.
 
 ### An orphan temporary file remains
 

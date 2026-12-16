@@ -18,8 +18,8 @@ use aac_convert::{
     convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, OutputFormat,
 };
 use common::{
-    fixture, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, parse_adts,
-    parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd,
+    mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, temp_output_files, TempDir,
 };
 
 fn binary() -> &'static str {
@@ -153,9 +153,17 @@ fn jpeg_cover_round_trip() {
     assert_eq!(data_type, 13, "JPEG data type");
     assert_eq!(&payload, expected_bytes, "original image bytes unchanged");
 
-    // Container contract unchanged: brands, no edit list, encoded timeline.
+    // Container contract: brands, trimmed presentation timeline in
+    // mvhd/tkhd/elst, encoded media timeline in mdhd.
     assert_eq!(&bytes[8..12], b"M4A ");
-    assert!(root.require("trak").find("edts").is_none());
+    let moov = root.require("moov");
+    let trak = moov.require("trak");
+    assert_eq!(mp4_mvhd(&bytes, moov.require("mvhd")), (48_000, 12_000));
+    assert_eq!(mp4_tkhd(&bytes, trak.require("tkhd")), (1, 12_000));
+    assert_eq!(
+        mp4_elst(&bytes, trak.require("edts").require("elst")),
+        vec![(12_000, 1600, 0x0001_0000)]
+    );
     assert_eq!(mp4_mdhd(&bytes, root.require("mdhd")), (48_000, 14 * 1024));
 
     // AAC payloads identical to the ADTS access units for the same audio.

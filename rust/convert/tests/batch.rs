@@ -17,7 +17,9 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::{ConvertOptions, OutputFormat};
-use common::{fixture, mp4_itunsmpb, mp4_mdhd, parse_adts, parse_mp4, TempDir};
+use common::{
+    fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, TempDir,
+};
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_aac-convert")
@@ -949,7 +951,7 @@ fn dry_run_reports_existing_destinations_without_writing() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn batch_m4a_outputs_carry_smpb_without_edit_list() {
+fn batch_m4a_outputs_carry_smpb_and_edit_list() {
     let workspace = TempDir::new("batch-m4a");
     let input = workspace.join("in");
     seed_file(&input, "stereo.flac", "stereo-48k-16.flac");
@@ -964,8 +966,14 @@ fn batch_m4a_outputs_carry_smpb_without_edit_list() {
     let stereo = fs::read(output.join("stereo.m4a")).unwrap();
     let root = parse_mp4(&stereo);
     let moov = root.require("moov");
+    let trak = moov.require("trak");
     assert_eq!(&stereo[8..12], b"M4A ");
-    assert!(moov.require("trak").find("edts").is_none());
+    assert_eq!(mp4_mvhd(&stereo, moov.require("mvhd")), (48_000, 12_000));
+    assert_eq!(mp4_tkhd(&stereo, trak.require("tkhd")), (1, 12_000));
+    assert_eq!(
+        mp4_elst(&stereo, trak.require("edts").require("elst")),
+        vec![(12_000, 1600, 0x0001_0000)]
+    );
     assert_eq!(mp4_mdhd(&stereo, moov.require("mdhd")), (48_000, 14 * 1024));
     assert_eq!(
         mp4_itunsmpb(&stereo, &root),
@@ -978,6 +986,13 @@ fn batch_m4a_outputs_carry_smpb_without_edit_list() {
     let mono = fs::read(output.join("mono.m4a")).unwrap();
     let root = parse_mp4(&mono);
     let moov = root.require("moov");
+    let trak = moov.require("trak");
+    assert_eq!(mp4_mvhd(&mono, moov.require("mvhd")), (44_100, 3_000));
+    assert_eq!(mp4_tkhd(&mono, trak.require("tkhd")), (1, 3_000));
+    assert_eq!(
+        mp4_elst(&mono, trak.require("edts").require("elst")),
+        vec![(3_000, 1600, 0x0001_0000)]
+    );
     assert_eq!(mp4_mdhd(&mono, moov.require("mdhd")), (44_100, 5 * 1024));
     assert_eq!(
         mp4_itunsmpb(&mono, &root),
@@ -1263,8 +1278,12 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // lanes to native `f64`; with the OD-40 faithfulness hybrid this
         // returns to 1829. Both superseded values are retained verbatim above
         // -- 1827 in the superseded string below and 1829 in the OD-39 note.
+        // M4A edit-list re-record (2026-12-16): the standard 36-byte
+        // `edts`/`elst` box (plus trimmed `mvhd`/`tkhd` durations) grows the
+        // container by 36 bytes, so this 1829 -> 1865; 1829 is retained
+        // verbatim above.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1829 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1865 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1279,8 +1298,9 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
 
 /// The perceptual models are **on by default for FPE**, so the historical
 /// baseline output is now reached through the opt-out. This test pins that
-/// baseline (1884 bytes for the stereo fixture) so the re-recorded default
-/// above is an addition, not a loss of the older pin.
+/// baseline (1920 bytes for the stereo fixture after the 36-byte edit-list
+/// box; 1884 before it) so the re-recorded default above is an addition, not
+/// a loss of the older pin.
 #[test]
 fn cli_batch_no_perceptual_reproduces_the_baseline() {
     let workspace = TempDir::new("cli-batch-no-perceptual");
@@ -1323,10 +1343,13 @@ fn cli_batch_no_perceptual_reproduces_the_baseline() {
     // arm) moves this 1886 -> 1884, which happens to return to the original
     // pre-OD-34 documented baseline; 1886 is retained verbatim here and the
     // opt-out still differs from the perceptual-default lane (1827 bytes).
+    // M4A edit-list re-record (2026-12-16): the standard 36-byte `edts`/`elst`
+    // box grows this 1884 -> 1920; 1884 is retained verbatim in the notes
+    // above.
     assert!(
         lines
             .iter()
-            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1884 bytes)"),
+            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1920 bytes)"),
         "the opt-out must reproduce the pre-perceptual-default byte count: {lines:?}"
     );
 }
@@ -1812,9 +1835,11 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // OD-40 re-record (owner-granted): back to 1829 with P2.5b (native
         // `f64` S4/SCF Ld lanes + the OD-40 faithfulness hybrid); 1827 is
         // retained verbatim in the OD-39 note above.
+        // M4A edit-list re-record (2026-12-16): 1829 -> 1865 with the 36-byte
+        // `edts`/`elst` box; 1829 is retained verbatim above.
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1829 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1865 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }
