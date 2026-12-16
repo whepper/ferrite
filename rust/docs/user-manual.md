@@ -368,7 +368,7 @@ Use `--skip-existing` to skip existing destinations:
 aac-convert --skip-existing "music/" "converted/"
 ```
 
-This is intended for rerunning a completed or partially completed batch. Existing outputs are left byte-for-byte unchanged and are not decoded or encoded again. Missing outputs are converted normally.
+This is intended for rerunning a completed or partially completed batch. Existing outputs are left byte-for-byte unchanged and are not encoded again: an album with every destination present is skipped entirely (no loudness re-analysis), while tracks in a partly converted album may still be read once for album-wide loudness. Missing outputs are converted normally.
 
 You can combine the options:
 

@@ -459,9 +459,13 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   reported as failures (and tallied separately as `existing`), so rerunning a
   batch after fixing real errors exits non-zero until every file is converted.
   With `--skip-existing`, destinations that already exist are skipped instead:
-  the source is never decoded, no temporary file is created, the destination
+  the source is not encoded, no temporary file is created, the destination
   is left byte-for-byte unchanged, and the file counts as `skipped` — neither
-  a conversion nor a failure. Missing destinations convert normally. A batch
+  a conversion nor a failure. Missing destinations convert normally. An
+  album whose destinations all exist is not re-analyzed for loudness
+  either, so rerunning a completed library is a fast no-op; a skipped track
+  in a partly converted album may still be read once by the loudness
+  pre-pass so album gains stay album-wide. A batch
   in which every file is skipped (and nothing fails) exits `0`. The flag never
   enables overwriting: a destination appearing after planning is still refused
   by the atomic publication, and surfaces as a skip (flag on) or a failure

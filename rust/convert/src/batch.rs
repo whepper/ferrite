@@ -42,9 +42,13 @@
 //!   failures for the exit-code contract and are tallied separately as
 //!   `existing`. With `skip_existing`, pre-existing destinations are skipped
 //!   instead: never converted, never a failure, tallied as `skipped`. The
-//!   conversion pass does not decode a skipped source (though the M4A
-//!   loudness pre-pass and album-artwork discovery may still read it;
-//!   see [`execute_plan_with_options_and_events`]). Publication-time
+//!   conversion pass does not decode a skipped source. The M4A loudness
+//!   pre-pass analyzes every member of an album with at least one converting
+//!   file (album gains are never subset results), but an album whose
+//!   destinations all exist is not analyzed at all — a fully converted
+//!   library reruns without re-decoding it; album-artwork discovery may
+//!   still read candidate covers. See
+//!   [`execute_plan_with_options_and_events`]. Publication-time
 //!   collisions (a destination appearing after planning) are still enforced
 //!   by the atomic hard link and surface as a skip under `skip_existing`, as
 //!   a failure otherwise.
@@ -360,9 +364,10 @@ pub enum BatchFileOutcome {
     /// checked, so the conversion pass does not decode the source and
     /// nothing is written. Never a conversion, never a failure.
     ///
-    /// The M4A loudness pre-pass and album-artwork discovery may still
-    /// read a skipped source; see
-    /// [`execute_plan_with_options_and_events`].
+    /// A skipped source in an album with a converting member may still be
+    /// analyzed by the M4A loudness pre-pass (album completeness) and read
+    /// by album-artwork discovery; albums whose destinations all exist are
+    /// not analyzed. See [`execute_plan_with_options_and_events`].
     Skipped,
     /// The file was not converted.
     Failed {
@@ -607,9 +612,11 @@ pub fn plan_batch(
 /// - Discovery failures are reported as failures in both modes.
 /// - With `skip_existing`, a destination that already exists is skipped: the
 ///   conversion pass never decodes the source, no temporary file is created,
-///   and the item counts as `skipped`, never as converted or failed. (The
-///   M4A loudness pre-pass and album-artwork discovery may still read
-///   a skipped source.) The pre-execution existence check is advisory only;
+///   and the item counts as `skipped`, never as converted or failed. (A
+///   skipped member of a mixed album may still be analyzed by the M4A
+///   loudness pre-pass and read by album-artwork discovery; a fully skipped
+///   album is not analyzed.) The pre-execution existence check is advisory
+///   only;
 ///   enforcement stays with the atomic hard-link publication, so a
 ///   destination appearing after planning still cannot be overwritten: a
 ///   publication-time `OutputExists` becomes a skip under `skip_existing`
@@ -640,9 +647,10 @@ pub fn execute_plan(
 /// output, which never carries tags, and for dry runs, which never read tags.
 ///
 /// M4A runs with tags first run the loudness pre-pass: every planned source
-/// (converted or retained under `skip_existing`) is analyzed through the
-/// album-grouped R128 pipeline, and each conversion carries only its own
-/// precomputed loudness atoms. The pre-pass reads sources only — no outputs
+/// in an album with at least one converting file is analyzed through the
+/// album-grouped R128 pipeline (albums whose destinations all already exist
+/// under `skip_existing` are not analyzed), and each conversion carries only
+/// its own precomputed loudness atoms. The pre-pass reads sources only — no outputs
 /// are published until the conversion pass, so single-publication and
 /// no-replace behavior are unchanged. Cover art remains in the default
 /// embedded mode; use [`execute_plan_with_options`] for external extraction.
@@ -811,6 +819,22 @@ where
         })
         .collect();
 
+    // Albums with at least one converting (not known-skipped) member take
+    // part in loudness preparation; fully skipped albums do not. Computed
+    // from the same advisory snapshot as `known_skip`.
+    let active_albums: BTreeSet<PathBuf> = albums
+        .iter()
+        .filter(|(_, indices)| {
+            indices.iter().any(|&index| {
+                !known_skip
+                    .get(&plan.entries[index].relative_input)
+                    .copied()
+                    .unwrap_or(false)
+            })
+        })
+        .map(|(directory, _)| directory.clone())
+        .collect();
+
     let mut prepared = 0usize;
     let mut preparation_failed = 0usize;
     let mut preparation_skipped = 0usize;
@@ -849,17 +873,33 @@ where
         None
     };
 
-    // Loudness pre-pass: analyze every planned source grouped into albums by
-    // source-parent directory before any conversion publishes. Retained members
-    // participate through their readable sources; analysis never modifies
-    // retained outputs. Albums are independent workers; members of one album
-    // remain sequential. Per-file events may arrive in completion order.
+    // Loudness pre-pass: analyze every planned source in an album with at
+    // least one converting file, grouped into albums by source-parent
+    // directory, before any conversion publishes. Retained members of a
+    // mixed album participate through their readable sources (album gains
+    // are never subset results); analysis never modifies retained outputs.
+    // Albums whose destinations all already exist under `skip_existing`
+    // are excluded entirely — nothing in them will convert or be tagged —
+    // so a fully converted library reruns without re-decoding it. Albums
+    // are independent workers; members of one album remain sequential.
+    // Per-file events may arrive in completion order.
     let loudness = if preparation {
         let members = plan
             .entries
             .iter()
+            .filter(|entry| {
+                let directory = entry
+                    .relative_input
+                    .parent()
+                    .unwrap_or_else(|| Path::new(""));
+                active_albums.contains(directory)
+            })
             .map(|entry| (entry.relative_input.clone(), entry.input.clone()))
             .collect::<Vec<_>>();
+        // Members of fully skipped albums count as preparation-skipped
+        // without analysis; mixed-album retained members increment the same
+        // counter when their analysis completes below.
+        preparation_skipped = plan.entries.len() - members.len();
         loudness_total = members.len();
         let map = loudness::analyze_album_with_jobs_and_progress(
             &members,
