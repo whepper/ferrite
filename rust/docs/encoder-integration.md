@@ -7,42 +7,48 @@ not describe the psychoacoustic or quantization internals.
 
 ## Dependency
 
-The crate is `ferrite-aac` (library name `ferrite_aac`, version `0.3.2`). The
-supported path today is a source dependency; this repository does not yet
-publish a stable crates.io release contract.
+The crate is `ferrite-aac` (library name `ferrite_aac`), published on
+crates.io; the current release line is 1.2.x and the public API follows
+semver (compatibility is checked in CI). Pin a version, or use a path
+dependency against a checkout of this repository:
 
 ```toml
 [dependencies]
-ferrite-aac = { path = "../fdk-aac/rust" }
+ferrite-aac = "1.2"
+# or: ferrite-aac = { path = "path/to/ferrite/rust" }
 ```
 
-MSRV is Rust 1.99.1. No C toolchain, FFmpeg, or external library is needed at
-build time or at run time.
+MSRV is pinned by `rust-version` in `rust/Cargo.toml` (currently Rust
+1.99.1) and tracks the current stable toolchain. No C toolchain, FFmpeg, or
+external library is needed at build time or at run time. Licensing is
+FDK-AAC — see [Known limitations](#known-limitations) before publishing.
 
 ## Supported production matrix
 
 | Item | Supported |
 |---|---|
-| Container | ADTS (MPEG-4, no CRC), 7-byte header per frame |
+| Container | ADTS (MPEG-4; 7-byte header per frame, 9-byte with optional CRC protection via `.with_adts_crc(true)`) or Raw access units (`TransportType::Raw`, paired with `audio_specific_config()`) |
 | Profile | AAC-LC (AOT 2) |
 | Sample rates | 44,100 Hz and 48,000 Hz |
 | Channels | mono (1) and stereo (2), interleaved |
-| Input samples | `i16`, native endian in memory |
+| Input samples | `i16` native endian, or `f32` via the `push_f32*` family (clamped and quantized to the 16-bit grid internally; byte-identical to the equivalent `i16` input) |
 | Frame length | 1024 samples per channel |
-| Rate control | VBR-1 through VBR-6, afterburner on; default VBR-6 (nominal 112 kbit/s mono, 192 kbit/s stereo total). See [VBR profiles](vbr-profiles.md) |
+| Rate control | VBR-1 through VBR-6 (default VBR-6; nominal 112 kbit/s mono, 192 kbit/s stereo total; afterburner on) or CBR target bitrate (`BitrateMode::Cbr(bps)`). See [VBR profiles](vbr-profiles.md) |
 | Encoder delay | 1600 samples per channel |
 | Threading | one owned encoder per stream; no internal synchronization |
 
 `EncoderConfig::new` validates the wider FDK parameter plane (12 sample rates,
 1–8 channels, RAW or ADTS transport), but the production `Encoder` deliberately
-accepts only the four cells above. An out-of-matrix configuration passes
-`EncoderConfig::new` and is then rejected by `Encoder::new` with
-`EncodeError::UnsupportedConfiguration`. Check that result at startup; it is
-not a mid-stream error.
+accepts only the cells above (44.1/48 kHz × mono/stereo × ADTS/Raw). An
+out-of-matrix configuration passes `EncoderConfig::new` and is then rejected
+by `Encoder::new` with `EncodeError::UnsupportedConfiguration`. Check that
+result at startup; it is not a mid-stream error.
 
-Other sample rates, more than two channels, floating-point PCM, and 24-bit PCM
-are not accepted. The application must resample, downmix, and convert to
-16-bit before calling the encoder.
+Other sample rates and more than two channels are not accepted: the
+application must resample and downmix first. 24-bit PCM is not accepted
+either (convert to 16-bit, with dithering if desired). `f32` samples are
+accepted via `push_f32`/`push_f32_into`/`push_f32_into_buffer` and quantized
+to the same 16-bit grid internally.
 
 ## Minimal production path
 
@@ -77,7 +83,9 @@ fn encode<W: Write>(pcm: &[i16], channels: u32, out: &mut W) -> Result<(), Box<d
 cell (VBR-6 default). The full constructor is used above to keep the rate and
 channel count explicit; it also defaults to VBR-6. Use
 `EncoderConfig::new_with_mode(..., VbrMode::Vbr5)` or
-`.with_vbr_mode(VbrMode::Vbr1)` for explicit profiles. See
+`.with_vbr_mode(VbrMode::Vbr1)` for explicit VBR profiles, and
+`EncoderConfig::new_cbr(48_000, 2, FRAME_LENGTH, TransportType::Adts, 128_000)`
+or `.with_bitrate_mode(BitrateMode::Cbr(128_000))` for a CBR target. See
 [VBR profiles](vbr-profiles.md) for the full table and examples.
 
 A runnable version that writes ADTS to stdout is
@@ -112,17 +120,22 @@ cargo run --release --example aac_encode_adts > example.aac
   source buffer) was about 178 MB for the whole push versus about 61 MB for
   8,000-frame chunks.
 - The encoder does not resample, downmix, normalize, or apply gain. Convert
-  the source to the supported rate, channel count, and 16-bit format first.
+  the source to a supported rate and channel count first; feed `i16` via
+  `push*` or `f32` via `push_f32*`.
 
 ## Output
 
-Each completed frame is returned as an `AdtsFrame`:
+Each completed frame is returned as an `AdtsFrame` (the frame type for both
+transports):
 
-- `frame.bytes` is the complete ADTS frame, header included, ready to write.
+- `frame.bytes` is the complete frame, ready to write: the ADTS header +
+  payload under `TransportType::Adts`, or the bare AAC access unit under
+  `TransportType::Raw`.
 - `frame.frame_index` is the 0-based stream position and is contiguous across
   `push` and `flush`.
-- `frame.raw_payload()` borrows the AAC access unit without the 7-byte ADTS
-  header, for an MP4/M4A muxer.
+- `frame.raw_payload()` borrows the AAC access unit without the ADTS header,
+  for an MP4/M4A muxer (under Raw transport it returns the frame bytes
+  themselves).
 - `EncoderConfig::audio_specific_config()` returns the two-byte AAC-LC
   AudioSpecificConfig needed by an out-of-band (RAW) container.
 
@@ -192,20 +205,20 @@ encoders for independent streams.
 
 ## Known limitations
 
-- Only 44.1/48 kHz, mono/stereo, AAC-LC, VBR-1 through VBR-6 (default VBR-6), ADTS.
-- 16-bit interleaved PCM only; no float, 24-bit, resampling, downmix, or
-  channel-layout conversion.
-- Profile selection is via `VbrMode` (`--vbr` in `aac-convert`); no other
-  object types or CBR modes.
-- No RAW/LATM/LOAS/ADIF output from the production `Encoder` (the config plane
-  accepts RAW, but `Encoder::new` rejects it).
+- Only 44.1/48 kHz, mono/stereo, AAC-LC. Rate control is VBR-1 through VBR-6
+  (default VBR-6) or CBR target bitrate; no other object types.
+- Transports are ADTS (with optional CRC protection) and Raw access units
+  (pair with `audio_specific_config()`); no LATM/LOAS/ADIF output.
+- Input is interleaved `i16`, or `f32` via `push_f32*` (quantized to the
+  16-bit grid). No 24-bit input, resampling, downmix, or channel-layout
+  conversion.
 - No metadata, ID3, or gapless container in the library; applications must
   handle delay/padding.
 - Whole-buffer pushes are linear in buffer work but hold the input, feeder
   copy, and all returned frames at once; use bounded chunks to keep peak
   memory low.
-- The crate is source-consumed and version `0.3.2`; the public API and MSRV are
-  not yet a stable published contract.
+- Published on crates.io (current release 1.2.x) under semver; MSRV tracks
+  the current stable Rust (see `rust-version` in `rust/Cargo.toml`).
 - Licensing is the FDK-AAC license (see `rust/NOTICE` and
   `rust/LICENSE-FDK-AAC`); it is not a general-purpose permissive license, and
   patent authorization is the integrator's responsibility.

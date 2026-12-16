@@ -182,7 +182,9 @@ gapless metadata; consumers must trim using the known encoder delay.
 
 ## 8. Current limitations
 
-- 44.1/48 kHz, mono/stereo only; no resampling or downmixing.
+- Encoder matrix is 44.1/48 kHz, mono/stereo; no downmixing. Opt-in
+  `--resample` converts Hi-Res sources (`auto` downsamples rates above
+  48 kHz; lower rates need an explicit `--resample 44100|48000`).
 - `i16` PCM into the encoder; 24-bit and 32-bit input is reduced to 16-bit
   beforehand with deterministic TPDF dither by default (`--dither none`
   truncates).
@@ -191,7 +193,8 @@ gapless metadata; consumers must trim using the known encoder delay.
 - Bounded parallel batch conversion; no intra-file or frame-level
   parallelism.
 - No perceptual quality, transparency, or ABX claim.
-- No stable crates.io release contract yet; use a pinned source dependency.
+- Published on crates.io (`ferrite-aac` / `aac-convert`, current release
+  1.2.x) under semver; pin a version or use a path dependency.
 - Licensing is FDK-AAC; patent authorization remains the integrator’s
   responsibility.
 

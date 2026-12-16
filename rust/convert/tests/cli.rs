@@ -215,19 +215,19 @@ fn resample_flag_accepts_both_forms_and_reaches_the_conversion() {
 }
 
 #[test]
-fn version_reports_package_version_on_stderr() {
+fn version_reports_package_version_on_stdout() {
     for flag in ["--version", "-V"] {
         let output = Command::new(binary()).arg(flag).output().unwrap();
         assert!(output.status.success(), "{flag} must succeed");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout),
             format!("aac-convert {}\n", env!("CARGO_PKG_VERSION")),
             "{flag}"
         );
         assert!(
-            output.stdout.is_empty(),
-            "version output must never pollute stdout: {}",
-            String::from_utf8_lossy(&output.stdout)
+            output.stderr.is_empty(),
+            "version output must not go to stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

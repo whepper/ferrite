@@ -80,7 +80,9 @@ pub enum ResampleMode {
     #[default]
     Off,
     /// Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and
-    /// everything else (96, 192 kHz, …) to 48 kHz.
+    /// every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below
+    /// 44.1 kHz are not admitted under `auto` (upsampling them is wasteful
+    /// and surprising); use an explicit fixed target for those.
     Auto,
     /// Resample any source not already at this rate to it (44.1 or 48 kHz).
     Fixed(u32),
@@ -99,7 +101,12 @@ impl ResampleMode {
             Self::Auto => match source_rate {
                 44_100 | 48_000 => None,
                 88_200 | 176_400 => Some(44_100),
-                _ => Some(48_000),
+                _ if source_rate > 48_000 => Some(48_000),
+                // Below the encoder envelope `auto` does not upsample:
+                // `None` here means `admits` rejects the rate, so low-rate
+                // sources fail with UnsupportedSampleRate unless the caller
+                // picked an explicit Fixed target.
+                _ => None,
             },
             Self::Fixed(target) => (source_rate != target).then_some(target),
         }
@@ -478,7 +485,14 @@ mod tests {
         assert_eq!(auto.target_rate(176_400), Some(44_100));
         assert_eq!(auto.target_rate(96_000), Some(48_000));
         assert_eq!(auto.target_rate(192_000), Some(48_000));
-        assert_eq!(auto.target_rate(32_000), Some(48_000));
+        // Rates below the encoder envelope are not upsampled under `auto`:
+        // no target rate, and not admitted at all.
+        assert_eq!(auto.target_rate(32_000), None);
+        assert_eq!(auto.target_rate(22_050), None);
+        assert_eq!(auto.target_rate(16_000), None);
+        assert_eq!(auto.target_rate(8_000), None);
+        assert!(!auto.admits(32_000));
+        assert!(!auto.admits(8_000));
     }
 
     #[test]

@@ -2,12 +2,12 @@
 //! Codec Library for Android. Modifications and Rust implementation copyright
 //! © 2025–2026 Jeroen Steenvoorde. Modification notice date: 2026-10-26.
 //! Package: ferrite-aac (package license FDK-AAC); see rust/NOTICE for the full license text.
-//! Phase 1 test-only PCM-to-ADTS streaming driver.
+//! Production PCM-to-frame streaming driver.
 //!
-//! Chains the existing native encoder modules across successive PCM frames
-//! and emits ADTS output for comparison with the original C encoder. This
-//! is integration validation, not a production API: everything here lives
-//! behind `#[cfg(test)]` and no production algorithm is modified.
+//! Chains the native encoder modules across successive PCM frames and emits
+//! ADTS or Raw frames. This is the production encoder core: the public
+//! `Encoder` (`encoder.rs`) wraps [`StreamEncoder`] from here, and the
+//! `#[cfg(test)]` suites in this file exercise the driver directly.
 //!
 //! ## State lifecycle (one [`StreamEncoder`] per stream)
 //!
