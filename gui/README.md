@@ -1,12 +1,12 @@
-# Ferrite desktop GUI (proof of concept)
+# Ferrite desktop GUI
 
 A macOS-first desktop front end for the Ferrite AAC converter, built with
 Tauri v2 and React. It exposes the same conversion options and defaults as
 `aac-convert` and links the converter library directly; it does not launch the
 CLI as a subprocess.
 
-> **Status:** proof of concept. It is not part of a tagged Ferrite release,
-> the app bundle is not signed or notarized, and only macOS has been built and
+> **Status:** released with Ferrite 1.2.0 as `ferrite-gui` 1.0.0. The app
+> bundle is not signed or notarized, and only macOS has been built and
 > exercised. The frontend and Tauri shell are cross-platform by construction,
 > but Windows and Linux packaging are untested.
 
@@ -216,9 +216,9 @@ atomically after a short debounce. Invalid, corrupt, or unknown-version data
 falls back to the shared CLI defaults with a startup notice and is replaced
 with defaults. **Reset to Defaults** restores every conversion setting (and
 log detail) to defaults but leaves the destination, queue, and logs alone.
-The queue and window geometry are not persisted in this proof of concept.
+The queue and window geometry are not persisted.
 
-## Known proof-of-concept limits
+## Known limits
 
 - No presets, playback, retagging mode, or saved queue across launches.
 - No custom native application menu or global keyboard shortcuts; all controls
@@ -227,8 +227,8 @@ The queue and window geometry are not persisted in this proof of concept.
 - macOS only for packaging; `reveal_paths` is Finder-specific.
 - The app bundle is unsigned. It copies the GUI license texts and the core
   encoder/converter notice files into `Contents/Resources/notices/`; signing,
-  notarization, and collecting the full third-party dependency license set are
-  release work, not POC work.
+  notarization, and collecting the full third-party dependency license set
+  remain outstanding distribution work.
 
 ## Licensing
 

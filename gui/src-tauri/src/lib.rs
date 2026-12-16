@@ -172,7 +172,7 @@ fn cancel_job(registry: State<'_, Arc<JobRegistry>>, job_id: String) -> bool {
 }
 
 /// Reveal one or more outputs in Finder. Directories open in Finder; files
-/// are selected in their enclosing window. macOS-only for the POC.
+/// are selected in their enclosing window. macOS-only.
 #[tauri::command]
 fn reveal_paths(paths: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "macos")]

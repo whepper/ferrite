@@ -25,7 +25,7 @@ pub struct ActiveJob {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// Process-wide job slot: the POC runs one conversion at a time so settings
+/// Process-wide job slot: the app runs one conversion at a time so settings
 /// and output roots never race between overlapping jobs.
 #[derive(Debug, Default)]
 pub struct JobRegistry {
