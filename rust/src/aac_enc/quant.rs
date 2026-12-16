@@ -488,6 +488,7 @@ pub fn quantize_spectrum(
     }
 }
 
+#[allow(dead_code)] // scalar fallback (x86_64 runtime / non-SIMD targets) and differential-test reference; aarch64 production uses NEON
 pub(crate) fn quantize_lines_scalar(
     spec: &[i32],
     quant: &mut [i16],
@@ -629,6 +630,7 @@ pub fn calc_sfb_dist(spec: &[i32], gain: i32, dzone_quant_enable: bool, quant: &
 
 /// Scalar reference for [`calc_sfb_dist`]: always available for differential
 /// testing, including where the public entry uses SIMD (NEON/AVX2).
+#[allow(dead_code)] // kept for differential tests/bench; aarch64 production uses NEON (scalar is the x86_64 runtime fallback)
 pub(crate) fn calc_sfb_dist_scalar(
     spec: &[i32],
     gain: i32,
@@ -762,6 +764,7 @@ pub fn calc_sfb_quant_energy_and_dist(spec: &[i32], quant: &[i16], gain: i32) ->
 }
 
 /// Scalar reference for [`calc_sfb_quant_energy_and_dist`].
+#[allow(dead_code)] // kept for differential tests/bench; aarch64 production uses NEON (scalar is the x86_64 runtime fallback)
 pub(crate) fn calc_sfb_quant_energy_and_dist_scalar(
     spec: &[i32],
     quant: &[i16],
