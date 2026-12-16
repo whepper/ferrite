@@ -11,14 +11,16 @@
 //! M4A is the intended user-facing output; ADTS remains available as an
 //! engineering/test format. M4A uses `shiguredo_mp4`'s streaming muxer with
 //! the encoder's raw access-unit payload and AudioSpecificConfig, plus
-//! `iTunSMPB` gapless signalling with the Apple-style brand so honoring
-//! decoders present exactly the source audio. M4A additionally carries the
-//! G0-approved core Vorbis-comment text tags (title, artist, album, track and
-//! disc numbers with totals, album artist, date/year, genre, composer,
-//! comment) and at most one JPEG/PNG cover image. Cover art can be embedded in
-//! the `covr` atom, extracted as `cover.jpg`/`cover.png`, or both; ADTS carries
-//! no tags or cover art. No edit list is written and the duration fields keep
-//! the encoded-stream timeline; see the README.
+//! `iTunSMPB` and standard `edts`/`elst` gapless signalling with the
+//! Apple-style brand so honoring decoders present exactly the source audio.
+//! `mvhd`/`tkhd` report the trimmed source presentation duration while `mdhd`
+//! keeps the encoded media timeline; two-frame streams omit the edit list and
+//! rely on `iTunSMPB` only. M4A additionally carries the G0-approved core
+//! Vorbis-comment text tags (title, artist, album, track and disc numbers with
+//! totals, album artist, date/year, genre, composer, comment) and at most one
+//! JPEG/PNG cover image. Cover art can be embedded in the `covr` atom,
+//! extracted as `cover.jpg`/`cover.png`, or both; ADTS carries no tags or
+//! cover art. See the README.
 //!
 //! The encoder's `i16` PCM interface is unchanged; input wider than 16 bits is
 //! reduced to 16-bit PCM in the decode path with a per-file warning disclosing

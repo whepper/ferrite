@@ -161,8 +161,9 @@ Hi-Res resampling (optional; off by default):
   --resample 48000    Convert any source not already at 48 kHz to 48 kHz
 Resampling runs a streaming windowed-sinc converter on the decoded samples at
 full source precision, then reduces to 16-bit under the --dither policy at the
-target rate. The encoder, the M4A timescale, and the gapless iTunSMPB frame
-count all use the target rate and the exact resampled frame count. One notice
+target rate. The encoder, the M4A timescale, the gapless iTunSMPB frame count
+and edit-list duration all use the target rate and the exact resampled frame
+count. One notice
 per converted file names both rates, e.g. 96000 Hz -> 48000 Hz (resampled).
 A file already at the target rate is never resampled, so its output stays
 byte-identical; loudness is measured on the source stream at its own rate.

@@ -145,8 +145,8 @@ Call `flush` exactly once after the last `push`:
   returning `Ok` as the success condition, not `is_finished()` alone.
 - ADTS carries no gapless metadata. The first 1600 decoded samples are
   filterbank/look-ahead priming. For gapless playback, use a container with
-  delay/padding signalling (the reference `aac-convert` writes M4A
-  `iTunSMPB`; its edit-list variant is experimental) or trim on playback using
+  delay/padding signalling (the reference `aac-convert` writes M4A `iTunSMPB`
+  plus a standard `edts`/`elst` edit list) or trim on playback using
   `EncoderConfig::encoder_delay()`.
 
 ## Error handling

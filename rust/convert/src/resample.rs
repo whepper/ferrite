@@ -18,7 +18,8 @@
 //!   the resampler's last chunk while the stream is running, pads the tail with
 //!   silence at end of stream so the filter's history is drained, and emits
 //!   exactly the accounted number of frames. No end-of-track audio is
-//!   truncated and the `iTunSMPB` source-frame count is the resampled count.
+//!   truncated and the `iTunSMPB` source-frame count and edit-list duration
+//!   are the resampled count.
 //! - **Time-aligned.** `rubato`'s sinc resampler starts its interpolation
 //!   index before the first input frame, so its output is already aligned with
 //!   the input timeline: no leading `output_delay()` frames are dropped (doing

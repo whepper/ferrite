@@ -329,6 +329,21 @@ pub fn mp4_mvhd(bytes: &[u8], mvhd: &Mp4BoxInfo) -> (u32, u64) {
     mp4_mdhd(bytes, mvhd)
 }
 
+/// Track ID and duration from `tkhd` (duration in movie timescale), version-aware.
+pub fn mp4_tkhd(bytes: &[u8], tkhd: &Mp4BoxInfo) -> (u32, u64) {
+    let payload = &bytes[tkhd.payload_start()..tkhd.end];
+    let version = payload[0];
+    if version == 1 {
+        let track_id = u32::from_be_bytes(payload[20..24].try_into().unwrap());
+        let duration = u64::from_be_bytes(payload[28..36].try_into().unwrap());
+        (track_id, duration)
+    } else {
+        let track_id = u32::from_be_bytes(payload[12..16].try_into().unwrap());
+        let duration = u32::from_be_bytes(payload[20..24].try_into().unwrap()) as u64;
+        (track_id, duration)
+    }
+}
+
 /// `elst` entries as `(edit_duration, media_time, media_rate)`, version-aware.
 pub fn mp4_elst(bytes: &[u8], elst: &Mp4BoxInfo) -> Vec<(u64, i64, u32)> {
     let payload = &bytes[elst.payload_start()..elst.end];

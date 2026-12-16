@@ -35,7 +35,7 @@ Highlights:
 - M4A metadata mapping from FLAC Vorbis comments, preserving repeated text values.
 - Embedded and external album artwork, reusing existing album-folder artwork where available.
 - ReplayGain 2.0 and Apple `iTunNORM` loudness metadata.
-- Gapless playback signalling through Apple `iTunSMPB`.
+- Gapless playback signalling through Apple `iTunSMPB` and standard M4A `edts`/`elst` edit lists.
 - Safe reruns with `--skip-existing`; existing outputs are never overwritten.
 - Dry-run planning, deterministic output mapping, and machine-readable per-file results.
 

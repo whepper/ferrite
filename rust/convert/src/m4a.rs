@@ -7,9 +7,10 @@
 //! keeps only per-sample metadata, so the complete AAC payload is never held
 //! in memory.
 //!
-//! The stream carries `iTunSMPB` gapless signalling with the Apple-style
-//! `M4A` brand; see the README for the measured timing behavior and the
-//! compatibility evidence. No edit list is written.
+//! The stream carries `iTunSMPB` gapless signalling plus a standard ISO-BMFF
+//! `edts`/`elst` edit list (except for two-frame streams, which rely on
+//! `iTunSMPB` only) with the Apple-style `M4A` brand; see the README for the
+//! measured timing behavior and the compatibility evidence.
 //!
 //! Fast-start layout (`moov` before `mdat`) is produced by default via a
 //! guaranteed second pass that relocates a finalized non-fast-start file
@@ -41,7 +42,7 @@ use shiguredo_mp4::mux::{Mp4FileMuxer, Mp4FileMuxerOptions, MuxError, Sample};
 use shiguredo_mp4::{Decode, Either, Encode, FixedPointNumber, TrackKind, Uint};
 
 use crate::gapless::GaplessAccounting;
-use crate::gapless::{DEFAULT_FTYP_BYTES, EXPERIMENTAL_FTYP_BYTES};
+use crate::gapless::{DEFAULT_FTYP_BYTES, M4A_FTYP_BYTES};
 use crate::output::TempOutput;
 use crate::{AudioProperties, ConvertError};
 
@@ -118,13 +119,22 @@ impl M4aWriter {
         Ok(())
     }
 
-    /// Finalize the container with `iTunSMPB` gapless signalling plus optional
-    /// user metadata, and return the final file size.
+    /// Finalize the container with `iTunSMPB` and `edts`/`elst` gapless
+    /// signalling plus optional user metadata, and return the final file size.
     ///
     /// The encoded AAC samples are preserved untouched: only the `moov`
-    /// metadata is re-encoded, appending the `iTunSMPB` `udta` item
-    /// and rewriting the `ftyp` brand to the Apple-style `M4A` set CoreAudio
-    /// requires. `extra_ilst` holds complete `ilst` child boxes (M4A text
+    /// metadata is re-encoded, appending the `iTunSMPB` `udta` item,
+    /// rewriting the `ftyp` brand to the Apple-style `M4A` set CoreAudio
+    /// requires, and rewriting presentation durations. `mvhd` and `tkhd`
+    /// durations become the trimmed source presentation duration in the movie
+    /// timescale (the converter's single track gives equal movie and media
+    /// timescales), while `mdhd` keeps the encoded media duration `N * L` so
+    /// FFmpeg's `iTunSMPB` tail trimming still applies. For streams with at
+    /// least three encoded frames, a single `edts`/`elst` entry starts at the
+    /// encoder delay `D` and covers `S` media units, trimming both priming
+    /// and tail padding; two-frame streams omit the edit list because FFmpeg
+    /// 9.0.2 decodes their edit lists empty, leaving `iTunSMPB` as the
+    /// signalling. `extra_ilst` holds complete `ilst` child boxes (M4A text
     /// atoms, starting with the caller's encoder identification) appended
     /// after the `iTunSMPB` item; an empty slice writes gapless signalling
     /// only. The rewritten `moov` must be the final box so growth only
@@ -174,6 +184,30 @@ impl M4aWriter {
         }
 
         let mut moov = finalized.moov_box().clone();
+        if moov.trak_boxes.len() != 1 {
+            return Err(ConvertError::GaplessSignalling(
+                "finalized container does not contain exactly one track",
+            ));
+        }
+        let movie_timescale = moov.mvhd_box.timescale;
+        let media_timescale = moov.trak_boxes[0].mdia_box.mdhd_box.timescale;
+        if movie_timescale != media_timescale {
+            return Err(ConvertError::GaplessSignalling(
+                "M4A movie and media timescales differ",
+            ));
+        }
+        let presentation_duration = accounting.source_frames();
+        moov.mvhd_box.duration = presentation_duration;
+        let trak = &mut moov.trak_boxes[0];
+        if trak.edts_box.is_some() {
+            return Err(ConvertError::GaplessSignalling(
+                "finalized track already carries an edit list",
+            ));
+        }
+        trak.tkhd_box.duration = presentation_duration;
+        trak.edts_box = accounting
+            .edit_list()
+            .map_err(|err| ConvertError::GaplessSignalling(err.message()))?;
         moov.unknown_boxes.push(
             accounting
                 .udta_box_with_tags(extra_ilst)
@@ -202,7 +236,7 @@ impl M4aWriter {
             ));
         }
         self.output.seek(std::io::SeekFrom::Start(0))?;
-        self.output.write_all(&EXPERIMENTAL_FTYP_BYTES)?;
+        self.output.write_all(&M4A_FTYP_BYTES)?;
 
         // With an explicit zero reservation the muxer finalizes to a trailing
         // `moov` (non-fast-start). Relocate it before `mdat` to guarantee

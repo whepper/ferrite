@@ -29,7 +29,8 @@ use aac_convert::{
     OutputFormat, PerceptualOptions, ResampleMode,
 };
 use common::{
-    fixture, mp4_itunsmpb, mp4_mdhd, mp4_stts, parse_adts, parse_mp4, sha256_hex, TempDir,
+    fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_stts, parse_adts, parse_mp4,
+    sha256_hex, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -179,6 +180,12 @@ fn auto_maps_96k_stereo_to_48k_for_adts_and_m4a() {
         resampled,
         "iTunSMPB must describe the exact resampled frame count"
     );
+    assert_eq!(mp4_mvhd(&m4a, root.require("mvhd")), (48_000, resampled));
+    assert_eq!(
+        mp4_elst(&m4a, root.require("edts").require("elst")),
+        vec![(resampled, 1600, 0x0001_0000)],
+        "edit list must describe the exact resampled frame count"
+    );
 }
 
 #[test]
@@ -221,6 +228,11 @@ fn auto_maps_882k_to_441k_mono_and_stereo() {
         assert_eq!(timescale, 44_100);
         assert_eq!(stts_frames(&m4a), encoded);
         assert_eq!(smpb_source_samples(&m4a), resampled);
+        assert_eq!(mp4_mvhd(&m4a, root.require("mvhd")), (44_100, resampled));
+        assert_eq!(
+            mp4_elst(&m4a, root.require("edts").require("elst")),
+            vec![(resampled, 1600, 0x0001_0000)]
+        );
     }
 }
 
@@ -288,6 +300,18 @@ fn fixed_rates_convert_in_both_directions() {
             smpb_source_samples(&m4a),
             resampled,
             "{}: exact resampled frame count",
+            case.input
+        );
+        assert_eq!(
+            mp4_mvhd(&m4a, root.require("mvhd")),
+            (case.target as u32, resampled),
+            "{}: mvhd presentation duration",
+            case.input
+        );
+        assert_eq!(
+            mp4_elst(&m4a, root.require("edts").require("elst")),
+            vec![(resampled, 1600, 0x0001_0000)],
+            "{}: edit list presentation duration",
             case.input
         );
     }
@@ -399,6 +423,17 @@ fn golden_m4a(input: &str) -> String {
 /// - `stereo-48k-24.flac`: `61edb4175b626bf3577f4a225f948a03deffd47636ef9f5cbc6dcb212b8e1e14`
 /// - `tagged-full-48k-16.flac`: `d3fa481f7871a4ba9bf972ca0b439063f217f3cd7115e12dee4ed4bf3a013798`
 ///
+/// **Re-recorded for the M4A edit-list change (2026-12-16).** Every M4A now
+/// carries the standard `edts`/`elst` gapless edit list plus trimmed
+/// `mvhd`/`tkhd` durations, adding the 36-byte `edts` box to each file; ADTS
+/// hashes are unchanged. The superseded pre-edit-list 1.2.0 M4A hashes are
+/// retained verbatim for provenance:
+///
+/// - `stereo-48k-16.flac`: `913fc3a97ae7b4acebb0a12b26cdaecd045181dde234bff5ecd5b9c98764ad9a`
+/// - `mono-441k-16.flac`: `f1b4eca328373cd39a22175e54244398775f2724d33119137762c4eaea8cfb5a`
+/// - `stereo-48k-24.flac`: `174bd7e624428eac9aa3f2a06593a6a3076cc8f66d0a4e8639c9b5369921fff6`
+/// - `tagged-full-48k-16.flac`: `672bd21b0283178005033950ebbffeb722d0c92c63340b0260008d81a778a028`
+///
 /// Earlier (1.0.0) M4A hashes retained verbatim:
 ///
 /// - `stereo-48k-16.flac`: `4f16e55bb35a43786dc85b8d54a5de16e9de27c47fccd0344d8ffae2fbd41c56`
@@ -426,25 +461,25 @@ const GOLDENS: [(&str, u32, &str, &str); 4] = [
         "stereo-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "913fc3a97ae7b4acebb0a12b26cdaecd045181dde234bff5ecd5b9c98764ad9a",
+        "fb66115a5986a9064c0c2b9ffbd7c94b5429732bf62689ddfa1a887f5c4f6a27",
     ),
     (
         "mono-441k-16.flac",
         44_100,
         "56b02e5dc8bd8f3309a2c90a2feccb61cb93d927c83533f7b8ee4bb1599c4c00",
-        "f1b4eca328373cd39a22175e54244398775f2724d33119137762c4eaea8cfb5a",
+        "ae79e944d5045eefae020d73122a3d7ac3b5f980311bb97a1a38cde18d544e9a",
     ),
     (
         "stereo-48k-24.flac",
         48_000,
         "2f2e4e5089ac8b574cb5c144ed77fc6ba21561ef40887994c5cf677a5418595c",
-        "174bd7e624428eac9aa3f2a06593a6a3076cc8f66d0a4e8639c9b5369921fff6",
+        "3748739f8dc2f001f6c3ec105a3b75588f4f65bb7c2e4c9a6de73f715557494c",
     ),
     (
         "tagged-full-48k-16.flac",
         48_000,
         "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "672bd21b0283178005033950ebbffeb722d0c92c63340b0260008d81a778a028",
+        "86bfaae49f65c1e90a49c238b9d97492a928af70d707295ac12530cf63f00b30",
     ),
 ];
 
