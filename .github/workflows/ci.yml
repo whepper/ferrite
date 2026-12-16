@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   build-and-test:
-    name: Build and self-contained tests (Rust 1.99.1)
+    name: Build and self-contained tests (pinned Rust)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -32,10 +32,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
 
       - name: Build default configuration
         run: cargo build --locked
@@ -118,7 +116,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baseline-monitor.sh"
 
   aac-convert:
-    name: Build and test conversion app (Rust 1.99.1)
+    name: Build and test conversion app (pinned Rust)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -129,10 +127,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
 
       - name: Build conversion app
         run: cargo build --locked -p aac-convert
@@ -156,10 +152,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
 
       # Runner images occasionally come up with only third-party APT lists
       # configured (for example packages.microsoft.com) and no Ubuntu archive
@@ -219,10 +213,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1 with rustfmt
+      - name: Install Rust (from rust-toolchain.toml) with rustfmt
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
           components: rustfmt
 
       - name: Check formatting (informational)
@@ -259,10 +252,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1 with Clippy
+      - name: Install Rust (from rust-toolchain.toml) with Clippy
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
           components: clippy
 
       - name: Run Clippy (informational)
@@ -304,10 +296,8 @@ jobs:
           fi
           printf 'decoder source revision verified: %s\n' "$actual"
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
-        with:
-          toolchain: 1.99.1
 
       - name: Build independent decoder
         working-directory: ${{ github.workspace }}
@@ -376,3 +366,26 @@ jobs:
           fi
           grep -hE '^CRASH_RECOVERY_DECODE |^M5\.a ' \
             "$LOG_DIR/crash.log" "$LOG_DIR/m5a.log" || true
+
+  cargo-audit:
+    name: cargo audit (RustSec advisories)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # taiki-e/install-action v2.90.19
+        with:
+          tool: cargo-audit
+
+      - name: Audit dependencies against RustSec advisories
+        run: cargo audit

@@ -79,7 +79,8 @@ no ABR mode.
 
 Ferrite ships as source. Released versions of both crates are published to
 crates.io; you need Rust and Cargo **1.99.1** — the toolchain declared by
-the workspace (`rust-version`) and pinned in CI. The MSRV policy tracks the
+the workspace (`rust-version`) and pinned in `rust-toolchain.toml` (used by CI and
+local rustup). The MSRV policy tracks the
 current stable toolchain and may rise on minor releases; it is not a
 long-term minimum-version guarantee.
 

@@ -57,10 +57,8 @@ jobs:
           echo "sha=$pin" >> "$GITHUB_OUTPUT"
           printf 'pinned reference SHA: %s\n' "$pin"
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
-        with:
-          toolchain: 1.99.1
 
       # Sole consumer of the private-repository credential. The token never
       # leaves this step: persist-credentials is false, and later steps

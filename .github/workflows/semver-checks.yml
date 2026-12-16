@@ -51,10 +51,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
-        with:
-          toolchain: 1.99.1
 
       - name: Cache Cargo registry and target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6.1.0
