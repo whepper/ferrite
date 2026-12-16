@@ -1,0 +1,11 @@
+# Single source of truth for the Rust toolchain used by local development
+# and CI. Workflows install Rust via dtolnay/rust-toolchain with no explicit
+# version, so rustup picks up this file automatically.
+#
+# When bumping `channel`, also bump `rust-version` in rust/Cargo.toml,
+# rust/convert/Cargo.toml, gui/src-tauri/Cargo.toml and
+# rust/research/spike-m4a/Cargo.toml (the MSRV policy tracks stable).
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

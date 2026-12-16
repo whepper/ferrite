@@ -30,10 +30,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -82,10 +80,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust 1.99.1
+      - name: Install Rust (from rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.99.1
 
       - name: Install Node.js
         uses: actions/setup-node@v4
