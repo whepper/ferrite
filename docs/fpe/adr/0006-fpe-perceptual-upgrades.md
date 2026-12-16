@@ -11,6 +11,16 @@ records a pin nor changes a gate. §10.1 additionally corrects the curve values
 quoted in §3.2/§3.3 (ISO 226:1987-era numbers vs the shipped ISO 226:2003
 Table 1); the superseded tables are retained verbatim.
 
+**Status amended 2026-12-16 (append-only, OD-41): the "REVIEW REQUESTED
+(DRAFT)" status above and the "DRAFT FOR REVIEW — NOT ACCEPTED" wording in
+§9–§11 describe the state as recorded on 2026-12-09 and are SUPERSEDED as the
+current status by [OD-41](../assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md):
+the owner accepted both increments **as the shipped FPE default configuration**
+(the OD-38 promotion stands) with documented limitations, and dispositioned
+**D-6** as satisfied in its decoder-backed form. The listening-confirmation
+item (OD-11) remains open and is not closed by that acceptance. See §11.5.
+All earlier text is retained verbatim as historical record.
+
 **This document proposes a design. It does not authorize implementation.** Per
 [AGENTS.md](../../../AGENTS.md) and [INDEX.md](../INDEX.md), a specification or
 review PASS is not an owner decision and owner acceptance is not implementation
@@ -700,6 +710,36 @@ asserted byte-identical to the pre-OD-38 FPE stream over the 15-material
 `r21b_p0b` corpus and over the four committed 48 kHz WAV fixtures. Full record:
 [`assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md`](../assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
 §11's text above is retained verbatim as the 9 December 2026 record.
+
+### 11.5 Acceptance of the increments as the shipped default — OD-41 (2026-12-16, append-only)
+
+**Both increments are now OWNER ACCEPTED as the shipped FPE default
+configuration, and §11.3's "D-6 remains open" bullet is DISPOSITIONED by this
+acceptance.** The full record is
+[`assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md`](../assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md).
+In brief:
+
+- **Default kept.** The OD-38 configuration (`tonality_strength = 1.0`, ATH on,
+  `L_ref = 96 dB SPL`) for both the `ferrite-aac` library and `aac-convert`
+  stands. Reverting to opt-in was considered and not chosen.
+- **Evidence accepted as-is.** Phase 3 matrix: the ATH saves bits in 18/18
+  cells for −0.0301…+0.0005 MOS-LQO movement; every lane spread ≤ 0.035 —
+  "no perceptually resolvable difference", not an improvement claim. Known
+  costs carried verbatim: ATH `eroica` VBR-6 −0.0301 MOS-LQO; speech pays
+  13.3–20.7 % bitrate for ≤ 0.0104 MOS-LQO; tonality ≈ +5–6 % encode time.
+- **D-6 closed in its decoder-backed form.** Its premise — validation blocked
+  on decoder provisioning — no longer holds: the Phase 3 matrix was scored
+  from reference-`aac-dec` decodes (72/72, residual lag 0), and CI now runs a
+  gating decoder-backed job (`aac-dec` built from public history) plus
+  FFmpeg decoded-fidelity regressions (PRs #168/#170). D-6 never covered
+  listening confirmation; **OD-11 remains open** (no trials run, key sealed).
+- **Limitations unchanged:** quality evidence is four 48 kHz stereo fixtures
+  and one metric (ViSQOL); 44.1 kHz/mono perceptual quality unmeasured; the
+  ATH↔M/S threshold-basis anomaly is root-caused and deliberately unfixed
+  (`--no-ath` removes it); P3.3 remains unstarted and would need its own
+  decision.
+- **No code changed by this subsection.** §9/§10/§11.3 texts above are
+  retained verbatim as the historical record of their dates.
 
 ## 12. Review notes (2026-12-08)
 

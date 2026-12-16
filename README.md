@@ -191,8 +191,10 @@ encoded at the same measured rate for comparison (Apple lane measured on macOS).
   bytes unchanged). See [the tuning report](rust/docs/benchmarks/vbr14-tuning.md).
 - **At VBR-5/6 FPE and Q31 remain equivalent** (≤0.009 MOS-LQO apart on the
   mean); at VBR-1…4 tuned FPE leads Q31 by 0.19–0.35 mean MOS-LQO, while Q31
-  costs up to a third more bits on speech.
-- **At matched rate, tuned FPE is ahead of Opus at VBR-1…4**
+  costs up to a third more bits on speech. (The Q31 rows were measured before
+  a December 2026 root fix for a low-bandwidth dropout defect and may
+  understate current Q31 output; the FPE rows are unaffected.)
+- **At matched rate on these four fixtures, tuned FPE is ahead of Opus at VBR-1…4**
   (+0.06…+0.17 MOS-LQO for Ferrite on the mean; pre-tuning Opus led by up to
   +0.68 on music) and of Apple AAC by +0.07…+0.09 (Apple speech cells sit at
   its 64 kbps stereo floor at VBR-1…3); all lanes converge at VBR-5/6.
@@ -200,6 +202,10 @@ encoded at the same measured rate for comparison (Apple lane measured on macOS).
 A perfect reconstruction scores 4.7321, so the top of every column sits in a compressed
 band. These are objective scores on four fixtures without a listening test, measured
 with the same pinned ViSQOL v3 binary scoring every row (2026-12-10 re-run on macOS).
+Scope limits: the comparisons above cover these four 48 kHz stereo fixtures under one
+objective metric only; 44.1 kHz and mono perceptual quality are unmeasured. The default
+perceptual models (tonality + ATH) are owner-accepted with documented limitations —
+no listening test has been run; see [docs/fpe/STATUS.md](docs/fpe/STATUS.md).
 Methodology, per-fixture tables, alignment checks,
 provenance (ViSQOL image digest and binary SHA-256) and the reproducible harness are in
 [the VBR ViSQOL benchmark](rust/docs/benchmarks/visqol-vbr-sweep.md).

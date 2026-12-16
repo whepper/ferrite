@@ -787,7 +787,9 @@ pub struct EncoderConfig {
     /// library default since OD-38 — applies the full Johnston masking
     /// deviation; `0.0` disables the model, skips its measurement entirely, and
     /// keeps the threshold lane bit-identical to the pre-Phase-3 law. FPE only;
-    /// the Q31 reference engine ignores it.
+    /// the Q31 reference engine ignores it. Accepted as the shipped default
+    /// under OD-41 (ADR-0006 §11.5); listening confirmation (OD-11) is still
+    /// outstanding.
     tonality_strength: f64,
     /// Phase 3 P3.2 absolute threshold of hearing (ADR-0006 §3). `true` — the
     /// library default since OD-38 — converts the tabulated ISO 226 curve and
