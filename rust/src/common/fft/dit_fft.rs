@@ -109,20 +109,6 @@ fn scramble(data: &mut [Complex<f32>]) {
     let n: usize = data.len();
 
     match n {
-        32 => {
-            data.swap(1, 16);
-            data.swap(2, 8);
-            data.swap(3, 24);
-            data.swap(5, 20);
-            data.swap(6, 12);
-            data.swap(7, 28);
-            data.swap(9, 18);
-            data.swap(11, 26);
-            data.swap(13, 22);
-            data.swap(15, 30);
-            data.swap(19, 25);
-            data.swap(23, 29);
-        }
         64 => {
             // Note: This version needs on ARM926 only 33% of the cycles compared to
             // the generic loop below
@@ -136,87 +122,6 @@ fn scramble(data: &mut [Complex<f32>]) {
             ];
             for i in (0..28).rev() {
                 data.swap(BR_OFFSETS64[i][0], BR_OFFSETS64[i][1]);
-            }
-        }
-        128 => {
-            // In order to bit-reverse an 6-bit value, the lookup
-            // table must be used twice:
-            // rev(n) = bitreverse[n&0xF]<<2 + bitreverse[n>>4]>>2
-            static BITREVERSE: [u8; 16] = [
-                0x0, 0x8, 0x4, 0xC, 0x2, 0xA, 0x6, 0xE, 0x1, 0x9, 0x5, 0xD, 0x3, 0xB, 0x7, 0xF,
-            ];
-
-            // These bits indicate, if the entry x[n] has to be exchanged or not.
-            // The last words are skipped and replaced by hard-coded exchanges at
-            // the procedure end. The table was generated with a C-code.
-            static BITS: [u32; 3] = [0xEEEEFEFE, 0xAAAAEAEA, 0x8888A8A8 /* 0x00008080 */];
-
-            let mut n = 0;
-            for item in BITS.iter().take(2) {
-                // bits[0,1]
-                let mut bits16 = *item;
-                for _j in 0..16 {
-                    let rev_n = ((BITREVERSE[n & 0xF] << 2) + (BITREVERSE[n >> 4] >> 2)) as usize;
-                    data.swap(2 * n + 1, rev_n + 64);
-                    if bits16 & 1 != 0 {
-                        data.swap(2 * n, rev_n);
-                    }
-                    bits16 >>= 2;
-                    n += 1;
-                }
-            }
-
-            let mut bits16 = BITS[2];
-            for _j in 0..8 {
-                if bits16 & 2 != 0 {
-                    let rev_n = ((BITREVERSE[n & 0xF] << 2) + (BITREVERSE[n >> 4] >> 2)) as usize;
-                    data.swap(2 * n + 1, rev_n + 64);
-                }
-                n += 1;
-                if bits16 & 8 != 0 {
-                    let rev_n = ((BITREVERSE[n & 0xF] << 2) + (BITREVERSE[n >> 4] >> 2)) as usize;
-                    data.swap(2 * n + 1, rev_n + 64);
-                }
-                bits16 >>= 4;
-                n += 1;
-            }
-            data.swap(103, 115);
-            data.swap(111, 123);
-        }
-        256 => {
-            // In order to bit-reverse a 7-bit value, the lookup
-            // table must be used twice:
-            // rev_n = (bitreverse[n&0xF]<<3)+(bitreverse[n>>4]>>1)
-            static BITREVERSE: [u8; 16] = [
-                0x0, 0x8, 0x4, 0xC, 0x2, 0xA, 0x6, 0xE, 0x1, 0x9, 0x5, 0xD, 0x3, 0xB, 0x7, 0xF,
-            ];
-
-            // These bits indicate, if the entry x[n] has to be exchanged or not.
-            // The last words are skipped and replaced by hard-coded exchange at
-            // the procedure end. The table was generated with a C-code.
-            // Note: The table is the same as for case 512, but packed in LONG
-            static BITS: [u32; 7] = [
-                0xFEFEFFFE, 0xEEEEFEEE, 0xEAEAEEEA, 0xAAAAEAAA, 0xA8A8AAA8, 0x8888A888,
-                0x80808880, // 0x00008000
-            ];
-            let mut n = 0;
-            for bits_item in BITS.iter() {
-                let mut bits16: u32 = *bits_item;
-                for _j in 0..16 {
-                    if bits16 & 2 != 0 {
-                        // If bit #1 is not set, then bit #0 is also not set - see table
-                        // 'bits' above
-                        let rev_n =
-                            ((BITREVERSE[n & 0xF] << 3) + (BITREVERSE[n >> 4] >> 1)) as usize;
-                        data.swap(2 * n + 1, rev_n + 128);
-                        if bits16 & 1 != 0 {
-                            data.swap(2 * n, rev_n);
-                        }
-                    }
-                    bits16 >>= 2;
-                    n += 1;
-                }
-                data.swap(239, 247);
             }
         }
         512 => {
@@ -268,21 +173,6 @@ fn scramble(data: &mut [Complex<f32>]) {
             }
         }
     }
-}
-
-/// Perform an inplace complex valued FFT of length $length.
-///
-/// # Parameters
-///
-/// - `data`: Input/Output data buffer.
-macro_rules! dit_fft {
-    ($length:literal, $sine_table_sfx:literal) => {
-        paste! {
-            fn [<fft_$length>](data: &mut [Complex<f32>]) {
-                dit_fft(data, &sine_tables::[<SINE_TABLE_$sine_table_sfx>]);
-            }
-        }
-    };
 }
 
 /// Perform inplace complex valued FFT of `data.len()` length.

@@ -101,9 +101,6 @@ mod checked_cast;
 pub mod dct;
 pub mod enums;
 pub mod fft;
-// Forward `Mdct::mdct` is the live path (via `aac_enc::transform`); the
-// inverse IMDCT methods in this verbatim-retained module have no caller.
-#[allow(dead_code)]
 pub mod mdct;
 pub mod samplerate_index;
 pub mod tables;
