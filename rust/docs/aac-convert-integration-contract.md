@@ -115,6 +115,8 @@ Behavior:
 - `--no-tags` omits user tags, cover art, and loudness atoms; it does not
   change audio payloads, gapless signalling (`iTunSMPB` and `edts`/`elst`),
   presentation durations, or the `©too` encoder identification.
+- `--no-loudness` skips loudness analysis and writes no loudness atoms while
+  keeping all other tags; it is a no-op for ADTS output and `--no-tags`.
 - Tags never alter the AAC payload. The encoded AAC access units are
   byte-identical with and without tags.
 

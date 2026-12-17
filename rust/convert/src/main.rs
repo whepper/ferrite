@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aac_convert::batch::{
-    default_jobs, execute_plan_with_options_and_events, plan_batch, BatchFileOutcome, BatchOptions,
+    default_jobs, execute_plan_with_options_events_cancel_and_loudness, plan_batch,
+    BatchFileOutcome, BatchOptions,
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::settings::{
@@ -15,8 +16,8 @@ use aac_convert::settings::{
     BITRATE_MIN_KBPS,
 };
 use aac_convert::{
-    convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, CoverArtReport,
-    DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
+    convert_file_with_options_and_loudness, ConvertOptions, CoverArtAction, CoverArtMode,
+    CoverArtReport, DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
 };
 use ferrite_aac::aac_enc::config::{
     EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
@@ -58,14 +59,14 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [-
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
-                   [--cover-art embedded|external|both] [--no-tags]
+                   [--cover-art embedded|external|both] [--no-tags] [--no-loudness]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--recursive|--no-recursive] [--dry-run]
-                   [--skip-existing] [--no-tags] [--jobs N]
+                   [--skip-existing] [--no-tags] [--no-loudness] [--jobs N]
                    [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
                    <input-dir> <output-root>
        aac-convert [options] -o <output> <input>
@@ -218,6 +219,13 @@ WebP is external-only and is written as cover.webp. External files are never
 overwritten. Conflicting embedded artwork across tracks in one output directory
 is reported and skipped for that directory. --no-tags and ADTS output never
 embed or extract artwork.
+
+Loudness (M4A with tags):
+  M4A output with tags carries ReplayGain/iTunNORM loudness atoms, measured
+  with a streaming R128 analysis of the source (a per-album pre-pass in batch
+  mode). --no-loudness skips the analysis and writes no loudness atoms while
+  keeping all other tags; it is a no-op for ADTS output and for --no-tags,
+  which never carry loudness anyway.
 
 Without --format, a .m4a or .mp4 output selects M4A; every other extension
 selects ADTS. Existing output files are never overwritten.
@@ -432,6 +440,7 @@ struct Cli {
     dry_run: bool,
     skip_existing: bool,
     no_tags: bool,
+    no_loudness: bool,
     cover_art: CoverArtMode,
     dither: DitherMode,
     resample: ResampleMode,
@@ -485,6 +494,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut dry_run = false;
     let mut skip_existing = false;
     let mut no_tags = false;
+    let mut no_loudness = false;
     let mut cover_art = CoverArtMode::Embedded;
     let mut dither = DitherMode::default();
     let mut resample = ResampleMode::default();
@@ -612,6 +622,11 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                 }
                 Some("--no-tags") => {
                     no_tags = true;
+                    index += 1;
+                    continue;
+                }
+                Some("--no-loudness") => {
+                    no_loudness = true;
                     index += 1;
                     continue;
                 }
@@ -906,6 +921,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         dry_run,
         skip_existing,
         no_tags,
+        no_loudness,
         cover_art,
         dither,
         resample,
@@ -1098,7 +1114,13 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         cli.output.clone()
     };
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_options(&convert_input, &convert_output, &options).map_err(|error| {
+        convert_file_with_options_and_loudness(
+            &convert_input,
+            &convert_output,
+            &options,
+            !cli.no_loudness,
+        )
+        .map_err(|error| {
             let (error, input) = if cli.input_is_stdin() {
                 (sanitize_stdin_error(error), PathBuf::from("stdin"))
             } else {
@@ -1411,7 +1433,13 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
     let quiet = cli.quiet;
     let dry_run = cli.dry_run;
     let mut display = cli_progress::ProgressDisplay::new(quiet, cli.verbose);
-    let execution = execute_plan_with_options_and_events(&plan, format, &options, |event| {
+    let execution = execute_plan_with_options_events_cancel_and_loudness(
+        &plan,
+        format,
+        &options,
+        !cli.no_loudness,
+        || false,
+        |event| {
         // Dry runs report the plan on stdout and must not pretend to
         // encode; failures keep their detailed stderr diagnostic.
         if dry_run {
@@ -1440,7 +1468,8 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
             }
             _ => {}
         }
-    })
+        },
+    )
     .map_err(|err| CliError::Setup(err.to_string()))?;
     display.finish();
     let elapsed = start.elapsed();

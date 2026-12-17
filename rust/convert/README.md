@@ -351,6 +351,10 @@ Notes and limits:
 `--no-tags` omits user metadata from M4A output (see Metadata); it is accepted
 for ADTS output as a no-op.
 
+`--no-loudness` skips loudness analysis and writes no ReplayGain/iTunNORM
+atoms while keeping all other tags (see Loudness); it is accepted for ADTS
+output and with `--no-tags` as a no-op.
+
 `--cover-art` accepts `embedded` (the default), `external`, or `both`:
 `embedded` writes the selected image into the M4A `covr` atom, `external` does
 not embed it and writes `cover.jpg` or `cover.png` beside the audio, and `both`
@@ -863,7 +867,8 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   with an album-level warning, never a subset result presented as complete.
 - Loudness atoms are appended after text tags and cover art; loudness
   warnings follow tag and cover warnings (after the resample notice and the
-  precision notice, if present). `--no-tags`, ADTS, and dry-run skip analysis entirely; analysis
+  precision notice, if present). `--no-tags`, `--no-loudness`, ADTS, and
+  dry-run skip analysis entirely; analysis
   failures warn and the audio conversion still succeeds. Measurement always
   uses the undithered (truncating) reduction, so loudness atoms do not depend
   on `--dither`.

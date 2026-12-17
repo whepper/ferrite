@@ -695,3 +695,4 @@ fn genuine_decode_failures_keep_their_category() {
     );
     assert!(!output.exists());
 }
+
