@@ -224,25 +224,26 @@ impl fmt::Display for CoverArtMode {
 ///
 /// Both models live in the float psychoacoustic engine and change its threshold
 /// lane, so they are only meaningful on [`PsyEngineKind::Fpe`]; the Q31
-/// reference arm ignores them and rejects an active set. `Default` is the
-/// **library default since the OD-38 promotion** (`tonality_strength = 1.0`,
-/// ATH on, `L_ref = 96 dB SPL`), matching `ferrite_aac::aac_enc::config::
-/// EncoderConfig`'s own constructors, so a default-constructed value continues
-/// to be an identity on the configuration. The explicit opt-out
-/// (`tonality_strength = 0.0`, `absolute_threshold = false`) is what
-/// `aac-convert --no-perceptual` resolves to and leaves the output
-/// **bit-identical** to the pre-OD-38 FPE default.
+/// reference arm ignores them and rejects an active set. `Default` is
+/// **both models off since OD-42** (2026-12-18, reversing the OD-38
+/// promotion; `tonality_strength = 0.0`, ATH off, `L_ref = 96 dB SPL` kept
+/// for opt-in), matching `ferrite_aac::aac_enc::config::EncoderConfig`'s own
+/// constructors, so a default-constructed value continues to be an identity
+/// on the configuration. The default (`tonality_strength = 0.0`,
+/// `absolute_threshold = false`) is also what `aac-convert --no-perceptual`
+/// resolves to and leaves the output **bit-identical** to the pre-OD-38 FPE
+/// default; the OD-38 pair remains the explicit opt-in.
 ///
 /// Nothing here is a quality claim: neither model has decoder-backed
 /// validation yet (ADR-0006 D-6). They exist so A/B material can be produced.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerceptualOptions {
     /// Tonality-corrected masking strength in `0.0..=1.0` (ADR-0006 §2).
-    /// `1.0` (the default since OD-38) applies the full deviation; `0.0`
-    /// disables the model and skips its measurement.
+    /// `0.0` (the default since OD-42) disables the model and skips its
+    /// measurement; `1.0` (the OD-38 default) applies the full deviation.
     pub tonality_strength: f64,
     /// Frequency-dependent absolute threshold of hearing (ADR-0006 §3).
-    /// `true` (the default since OD-38).
+    /// `false` (the default since OD-42; `true` was the OD-38 default).
     pub absolute_threshold: bool,
     /// Playback level reference for the ATH: the dB SPL assumed for `0 dBFS`
     /// (ADR-0006 decision A-1). Only read when `absolute_threshold` is set.
@@ -252,11 +253,12 @@ pub struct PerceptualOptions {
 impl Default for PerceptualOptions {
     fn default() -> Self {
         Self {
-            // OD-38 (2026-12-16): promoted from `0.0` / `false` — the
-            // pre-OD-38 default, which is now the explicit opt-out — so this
-            // type follows the encoder library's perceptual default.
-            tonality_strength: 1.0,
-            absolute_threshold: true,
+            // OD-42 (2026-12-18): demoted from the OD-38 promotion back to
+            // `0.0` / `false` — the pre-OD-38 default, also the explicit
+            // opt-out — so this type follows the encoder library's
+            // perceptual default (both models opt-in).
+            tonality_strength: 0.0,
+            absolute_threshold: false,
             ath_level_reference: Self::DEFAULT_ATH_LEVEL_REFERENCE,
         }
     }
@@ -463,7 +465,7 @@ pub struct ConvertOptions {
     pub target_bitrate_bps: Option<u32>,
     /// Psychoacoustic engine for encoding.
     pub engine: PsyEngineKind,
-    /// FPE perceptual models (FPE-only; the library default since OD-38).
+    /// FPE perceptual models (FPE-only; off by default since OD-42).
     pub perceptual: PerceptualOptions,
     /// Reduction policy for sources wider than 16 bits.
     pub dither: DitherMode,
@@ -1435,8 +1437,8 @@ mod tests {
 
     /// The opt-out instance of [`PerceptualOptions`] — both models off. This is
     /// the pre-OD-38 default and still the byte-identical baseline; it is spelt
-    /// out here instead of relying on `Default`, which is perceptual-on since
-    /// OD-38.
+    /// out here instead of relying on `Default` (both-off since OD-42;
+    /// perceptual-on under OD-38).
     fn off() -> PerceptualOptions {
         PerceptualOptions {
             tonality_strength: 0.0,
@@ -1480,13 +1482,11 @@ mod tests {
         );
         assert!(both.is_active());
 
-        // OD-38 (2026-12-16): the library default is the promoted pair, and it
-        // identifies both models.
-        assert!(PerceptualOptions::default().is_active());
-        assert_eq!(
-            PerceptualOptions::default().identification_suffix(),
-            "+tonality=1+ath@96"
-        );
+        // OD-42 (2026-12-18): the library default is both models off, so it
+        // identifies neither. Superseded OD-38 expectation retained verbatim:
+        // default active with suffix "+tonality=1+ath@96".
+        assert!(!PerceptualOptions::default().is_active());
+        assert_eq!(PerceptualOptions::default().identification_suffix(), "");
 
         // The suffix is a property of the settings, not of the engine: the CLI
         // refuses the Q31 combination before anything is encoded.
@@ -1504,9 +1504,9 @@ mod tests {
     /// `apply` always sets all three fields, so this checks the *values* it
     /// writes against a configuration built without them: that is what makes
     /// "the default is the library default" a property of the code rather than
-    /// of the callers happening not to pass anything. Since OD-38 that default
-    /// is the promoted perceptual pair, so `Default` and the encoder's own
-    /// constructors must agree field for field.
+    /// of the callers happening not to pass anything. Since OD-42 that default
+    /// is both models off (the OD-38 promoted pair superseded), so `Default`
+    /// and the encoder's own constructors must agree field for field.
     #[test]
     fn default_perceptual_options_do_not_change_the_configuration() {
         let base = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts)
@@ -1514,8 +1514,8 @@ mod tests {
             .with_psy_engine(PsyEngineKind::Fpe);
         let applied = PerceptualOptions::default().apply(base);
         assert_eq!(applied, base);
-        assert_eq!(applied.tonality_strength(), 1.0);
-        assert!(applied.ath_enabled());
+        assert_eq!(applied.tonality_strength(), 0.0);
+        assert!(!applied.ath_enabled());
         assert_eq!(
             applied.ath_level_reference(),
             PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE
@@ -1526,12 +1526,20 @@ mod tests {
             "the cap is the encoder's own default; the CLI does not override it"
         );
 
-        // The opt-out is the pre-OD-38 configuration, and it is *not* the
-        // library default any more.
+        // The opt-out is the pre-OD-38 configuration; since OD-42 it *is*
+        // the library default (under OD-38 it was not). The explicit opt-in
+        // pair is the configuration that now differs from the default.
         let opted_out = off().apply(base);
-        assert_ne!(opted_out, base);
+        assert_eq!(opted_out, base);
         assert_eq!(opted_out.tonality_strength(), 0.0);
         assert!(!opted_out.ath_enabled());
+        let opted_in = PerceptualOptions {
+            tonality_strength: 1.0,
+            absolute_threshold: true,
+            ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
+        }
+        .apply(base);
+        assert_ne!(opted_in, base);
     }
 
     /// HIGH-4: the library used to accept `Q31` together with active
@@ -1601,19 +1609,18 @@ mod tests {
         }
 
         // Control: the Q31 reference arm with the models off is still valid.
-        // The opt-out is written out explicitly: the *default* instance is
-        // perceptual-on since OD-38 and is rejected on Q31 by design.
+        // The opt-out is written out explicitly here.
         let control = dir.join("q31-baseline.m4a");
         run(&control, off()).expect("plain Q31 must keep working through the library");
         assert!(control.exists(), "the control conversion must write output");
 
-        // The default instance is a Q31 rejection too — the promotion must not
-        // have opened a path that stamps models the reference lane ignores.
+        // OD-42 (2026-12-18): the default instance is both-models-off, so it
+        // is a valid Q31 request now (under OD-38 the perceptual-on default
+        // was rejected here by design; that expectation is superseded).
         let default_arm = dir.join("q31-default.m4a");
-        let err = run(&default_arm, PerceptualOptions::default())
-            .expect_err("the perceptual default is not a valid Q31 request");
-        assert!(matches!(err, ConvertError::PerceptualModelsRequireFpe));
-        assert!(!default_arm.exists());
+        run(&default_arm, PerceptualOptions::default())
+            .expect("the both-off default is a valid Q31 request");
+        assert!(default_arm.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

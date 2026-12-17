@@ -444,11 +444,29 @@ item.
 |---|---|---|
 | **OD-41** — ADR-0006 perceptual-default acceptance | [assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md](assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md) | **OWNER ACCEPTED (OD-41, 16 December 2026) — DOCUMENTATION/GOVERNANCE ONLY; NO CODE, DEFAULT, PIN, OR TEST CHANGE.** Explicit owner selection in the project conversation (option "Keep default-on, close governance", recorded per the OD-4 precedent). Baseline `origin/main @ 11de3de` (PR #170 merge). **Evidence accepted as-is (existing records):** Phase 3 ViSQOL matrix — ATH saves bits in 18/18 cells for −0.0301…+0.0005 MOS-LQO movement, all lane spreads ≤ 0.035 ("no perceptually resolvable difference"); carried costs ATH `eroica` VBR-6 −0.0301, speech 13.3–20.7 % bitrate for ≤ 0.0104 MOS-LQO, tonality ≈ +5–6 % encode time; ATH↔M/S anomaly root-caused and kept as-is; OD-38 opt-out byte-identity. **D-6 DISPOSITIONED as satisfied in its decoder-backed form and closed** (Phase 3 scoring from reference-`aac-dec` decodes 72/72; gating decoder-backed CI + FFmpeg decoded-fidelity regressions, PRs #168/#170). **Limitations carried verbatim:** OD-11 listening trials unrun (key sealed `de538e08…`) — not closed by this acceptance; quality evidence four 48 kHz stereo fixtures, one metric; 44.1 kHz/mono perceptual quality unmeasured; ATH cap not CLI-exposed; P3.3 unstarted. README quality table annotated (measured 2026-12-10; Q31 VBR-1..4 rows predate the PR #168 root fix); `docs/validation-lanes.md` carried limit updated. Authorizes nothing further. |
 
+## Perceptual defaults off — OD-42 (18 December 2026)
+
+**Owner decision reversing the OD-38 default promotion; models opt-in; history retained.** Both
+Phase 3 models are off by default at every construction path (`tonality = 0.0`, ATH disabled;
+library, `aac-convert`, and GUI alike; Q31 unchanged, still refusing explicit requests). The
+OD-38 promotion and OD-41 acceptance above describe the pre-OD-42 default and are retained
+verbatim as history. Opt-in (`--ath`, `--tonality 1`, library builders) reproduces the
+superseded OD-38 default stream byte-for-byte, and default FPE output is now byte-identical to
+`--no-perceptual`. Rationale (OD-42 §2): tonality showed no resolvable gain in the accepted
+evidence; ATH bitrate savings are proven but post-fix (absolute-ATH) perceptual validation is
+missing — re-promotion requires corpus ViSQOL/listening evidence under a new owner decision.
+Pins re-recorded per test group in [BASELINES.md](BASELINES.md) (2026-12-18 entry; Q31 rows
+verified unchanged everywhere).
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| **OD-42** — perceptual defaults off | [assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md](assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md) | **OWNER DECIDED (OD-42, 18 December 2026) — DEFAULT REVERSAL IMPLEMENTED IN THE UNCOMMITTED 1.3.0 RELEASE PREPARATION ON `review-tranche-1` AT RECORDING.** Explicit owner decision reversing OD-38 defaults (OD-41 acceptance retained as history; its D-6 disposition is not reopened). Old → new defaults: `(tonality 1.0, ATH on @96)` → `(0.0, off)` at `EncoderConfig::new`/`stereo_48k_adts`, `AthParams`/`TonalityParams` `Default`, `PerceptualOptions::default`, and settings resolution (CLI/GUI). **Verified:** r21b aggregates/byte-baseline return exactly to the retained OD-36/opt-out values (digest `0x4a75_9b85_b5ff_74a6`, 4449 rows); Q31 pins byte-identical (production_baseline 6/6, r21b q-rows 15/15, cbr Q31 24/24); default ≡ `--no-perceptual` byte-for-byte; opt-in `--ath --tonality 1` reproduces the superseded stream and shrinks −80 dBFS noise 64 973 → 2 815 bytes naming both models. **Not** a listening result; OD-11 remains open. Re-promotion requires corpus ViSQOL/listening evidence (OD-42 §4). |
+
 ## Baseline re-record ledger
 
 | Artifact | Path | Status / authority |
 |---|---|---|
-| Pin re-record ledger | [BASELINES.md](BASELINES.md) | **CURRENT LEDGER** — one dated entry per governed pin re-record (cause, old → new values retained verbatim, evidence pointer). First entry 2026-12-17: absolute-ATH lane-scaling fix (ADR-0006 §3.4 A-2 amendment; owner decision 2026-12-17 `ath-trade`: accept the trade, re-record pins) — r21b aggregates/evidence/byte-baseline rows, `production_baseline` vbr14 FPE rows, `tests/cbr.rs` FPE rows, convert batch/resample pins. Q31 rows unchanged in every table. |
+| Pin re-record ledger | [BASELINES.md](BASELINES.md) | **CURRENT LEDGER** — one dated entry per governed pin re-record (cause, old → new values retained verbatim, evidence pointer). Newest entry 2026-12-18: OD-42 perceptual defaults off (owner decision reversing OD-38) — r21b aggregates/evidence/byte-baseline rows return to OD-36/opt-out values, `production_baseline` and `tests/cbr.rs` FPE rows, convert batch/resample/©too pins. First entry 2026-12-17: absolute-ATH lane-scaling fix (ADR-0006 §3.4 A-2 amendment; owner decision 2026-12-17 `ath-trade`: accept the trade, re-record pins) — r21b aggregates/evidence/byte-baseline rows, `production_baseline` vbr14 FPE rows, `tests/cbr.rs` FPE rows, convert batch/resample pins. Q31 rows unchanged in every table. |
 
 ## Canonical structure for new M4 artifacts
 

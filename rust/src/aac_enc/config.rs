@@ -817,18 +817,21 @@ pub struct EncoderConfig {
     /// [`ConfigError::AdtsCrcRequiresAdts`] under Raw. Default off, keeping
     /// the historical 7-byte header.
     adts_crc: bool,
-    /// Phase 3 P3.1 tonality-corrected masking strength (ADR-0006). `1.0` — the
-    /// library default since OD-38 — applies the full Johnston masking
-    /// deviation; `0.0` disables the model, skips its measurement entirely, and
-    /// keeps the threshold lane bit-identical to the pre-Phase-3 law. FPE only;
-    /// the Q31 reference engine ignores it. Accepted as the shipped default
-    /// under OD-41 (ADR-0006 §11.5); listening confirmation (OD-11) is still
-    /// outstanding.
+    /// Phase 3 P3.1 tonality-corrected masking strength (ADR-0006). `0.0` — the
+    /// library default since OD-42 (2026-12-18, reversing the OD-38 promotion) —
+    /// disables the model, skips its measurement entirely, and keeps the
+    /// threshold lane bit-identical to the pre-Phase-3 law; `1.0`, the OD-38
+    /// default, applies the full Johnston masking deviation. FPE only; the Q31
+    /// reference engine ignores it. The OD-38 promotion was accepted under
+    /// OD-41 (ADR-0006 §11.5) with listening confirmation (OD-11) outstanding;
+    /// OD-42 retains that history and requires corpus validation before any
+    /// re-promotion.
     tonality_strength: f64,
-    /// Phase 3 P3.2 absolute threshold of hearing (ADR-0006 §3). `true` — the
-    /// library default since OD-38 — converts the tabulated ISO 226 curve and
-    /// raises the PCM floor with it; `false` skips the conversion and keeps the
-    /// threshold lane bit-identical to the pre-Phase-3 law. FPE only; the Q31
+    /// Phase 3 P3.2 absolute threshold of hearing (ADR-0006 §3). `false` — the
+    /// library default since OD-42 (2026-12-18, reversing the OD-38 promotion) —
+    /// skips the conversion and keeps the threshold lane bit-identical to the
+    /// pre-Phase-3 law; `true`, the OD-38 default, converts the tabulated
+    /// ISO 226 curve and raises the PCM floor with it. FPE only; the Q31
     /// reference engine ignores it.
     ath_enabled: bool,
     /// Playback level reference for the ATH: `0 dBFS ≡ ath_l_ref_db` dB SPL
@@ -940,16 +943,17 @@ impl EncoderConfig {
         }
         let vbr_mode = bitrate_mode.psy_profile(channels);
         Ok(Self {
-            // OD-38 (2026-12-16): the FPE perceptual models are the library
-            // default (ADR-0006; docs/fpe/assessment/
-            // Phase2-OD38-library-perceptual-default-2026-12-16.md).
-            // Superseded pre-OD-38 default: `tonality_strength: 0.0,
-            // ath_enabled: false`. The opt-out path
-            // (`with_tonality_strength(0.0).with_ath(false)`, which is what
-            // `aac-convert --no-perceptual` resolves to) still reproduces the
-            // pre-OD-38 FPE output byte-for-byte.
-            tonality_strength: 1.0,
-            ath_enabled: true,
+            // OD-42 (2026-12-18): the FPE perceptual models are off by
+            // default again, reversing the OD-38 promotion (ADR-0006;
+            // docs/fpe/assessment/
+            // ADR0006-OD42-perceptual-defaults-off-2026-12-18.md).
+            // Superseded OD-38 default: `tonality_strength: 1.0,
+            // ath_enabled: true`. The opt-in path
+            // (`with_tonality_strength(1.0).with_ath(true)`) still reproduces
+            // the OD-38 FPE output byte-for-byte, and the default now
+            // reproduces the pre-OD-38 output.
+            tonality_strength: 0.0,
+            ath_enabled: false,
             ath_l_ref_db: 96.0,
             ath_max_db_re_fs: -40.0,
             sample_rate,
@@ -966,10 +970,11 @@ impl EncoderConfig {
     /// Primary quality target: stereo music at 48 kHz over ADTS (VBR-6).
     pub fn stereo_48k_adts() -> Self {
         Self {
-            // OD-38 (2026-12-16): superseded pre-OD-38 values were
-            // `tonality_strength: 0.0, ath_enabled: false` here as well.
-            tonality_strength: 1.0,
-            ath_enabled: true,
+            // OD-42 (2026-12-18): superseded OD-38 values were
+            // `tonality_strength: 1.0, ath_enabled: true` here as well;
+            // both models are off by default again.
+            tonality_strength: 0.0,
+            ath_enabled: false,
             ath_l_ref_db: 96.0,
             ath_max_db_re_fs: -40.0,
             sample_rate: 48000,
@@ -1089,11 +1094,11 @@ impl EncoderConfig {
     /// Builder: return a copy with an explicit Phase 3 tonality strength
     /// (ADR-0006), in `0.0..=1.0`.
     ///
-    /// **FPE only.** `1.0` — the strength both constructors write since the
-    /// OD-38 promotion — applies the full Johnston masking deviation, bounded
-    /// to ±3 dB by the model's clamps. `0.0` is the opt-out: it skips the
+    /// **FPE only.** `1.0` — the OD-38 default, now the explicit opt-in —
+    /// applies the full Johnston masking deviation, bounded to ±3 dB by the
+    /// model's clamps. `0.0` is the default since OD-42: it skips the
     /// tonality measurement and reproduces the flat `C_RATIO_F` law bit-exactly,
-    /// so the pre-OD-38 FPE output stays reachable. Values outside the range
+    /// so the pre-OD-38 FPE output is the default output again. Values outside the range
     /// are clamped, and a non-finite value is treated as `0.0`.
     pub fn with_tonality_strength(self, strength: f64) -> Self {
         let strength = if strength.is_finite() {
@@ -1107,8 +1112,8 @@ impl EncoderConfig {
         }
     }
 
-    /// Phase 3 tonality strength (constructor value `1.0` since OD-38;
-    /// `0.0` = disabled).
+    /// Phase 3 tonality strength (constructor value `0.0` since OD-42;
+    /// `1.0` = full strength).
     pub fn tonality_strength(&self) -> f64 {
         self.tonality_strength
     }
@@ -1117,10 +1122,10 @@ impl EncoderConfig {
     /// (ADR-0006 §3), with the owner-ratified `L_ref = 96 dB SPL` and the
     /// `-40 dB` re-full-scale cap.
     ///
-    /// **FPE only.** Both constructors enable the model since the OD-38
-    /// promotion, so the curve conversion runs by default; `false` is the
-    /// opt-out that skips it entirely and keeps the threshold lane
-    /// bit-identical to the pre-Phase-3 law. Both knobs are sets of the same
+    /// **FPE only.** Both constructors leave the model disabled since OD-42
+    /// (the OD-38 promotion enabled it by default), so `false` is the default
+    /// that skips it entirely and keeps the threshold lane bit-identical to
+    /// the pre-Phase-3 law; `true` is the opt-in. Both knobs are sets of the same
     /// builder chain ([`Self::with_ath_level_reference`],
     /// [`Self::with_ath_max_db_re_fs`]).
     pub fn with_ath(self, enabled: bool) -> Self {
@@ -1158,7 +1163,7 @@ impl EncoderConfig {
     }
 
     /// Whether the Phase 3 P3.2 absolute threshold of hearing is enabled
-    /// (constructor value `true` since OD-38).
+    /// (constructor value `false` since OD-42).
     pub fn ath_enabled(&self) -> bool {
         self.ath_enabled
     }

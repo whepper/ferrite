@@ -5,7 +5,8 @@
 # Blocking invariants. For each fixture listed under INVARIANT_FIXTURES the
 # script encodes the DEFAULT configuration (no encoder flags: default engine,
 # default VBR-6, ADTS) twice and checks, without pinning any output bytes:
-#   default-config   the tool's own summary names VBR-6 and the FPE engine
+#   default-config   the tool's own summary names VBR-6 and plain FPE
+#                    (no perceptual-model suffix; both off by default since OD-42)
 #   determinism      the two runs are byte-identical
 #   adts-structure   every ADTS header is valid (syncword, layer, AAC-LC
 #                    profile, one raw data block, the fixture's sample-rate
@@ -98,6 +99,10 @@ LADDER_FIXTURE = "m7-music-stereo-48k"
 LADDER_PROFILES = (1, 2, 3, 4, 5, 6, 7)
 DEFAULT_PROFILE = 6
 DEFAULT_ENGINE = "FPE"
+# OD-42 (2026-12-18): both perceptual models are off by default, so the
+# summary identity for the default configuration is plain "(FPE)" with no
+# model suffix (under OD-38/OD-41 it was "+tonality=1+ath@96").
+DEFAULT_MODELS = ""
 ALIGN_WINDOW_SAMPLES = 24000
 ALIGN_SEARCH_SAMPLES = 64
 ALIGN_MIN_NCC = 0.9
@@ -333,7 +338,9 @@ def run_invariants(args, conv, summary_lines):
 
         failures += check(
             "default-config",
-            report["profile"] == DEFAULT_PROFILE and report["engine"] == DEFAULT_ENGINE,
+            report["profile"] == DEFAULT_PROFILE
+            and report["engine"] == DEFAULT_ENGINE
+            and report["models"] == DEFAULT_MODELS,
             "summary reports VBR-%d, %s%s (expected VBR-%d, %s)"
             % (report["profile"], report["engine"], report["models"],
                DEFAULT_PROFILE, DEFAULT_ENGINE))

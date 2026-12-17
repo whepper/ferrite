@@ -6,7 +6,7 @@ Ferrite is an audio encoding project built around a native Rust implementation o
 
 The project is designed as a complete encoding pipeline: from PCM input and AAC-LC encoding through metadata, cover-art handling, loudness analysis, and safe single-file or parallel batch conversion.
 
-> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 1.2.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
+> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 1.3.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
 
 ## What Ferrite provides
 
@@ -61,7 +61,7 @@ The encoder does not resample, downmix, or change channel layouts. The converter
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 and VBR-7 are additional Ferrite profiles (VBR-7: VBR-6 settings with quality factor 0.0). See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
-The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. The FPE arm also runs two perceptual models by default: per-band tonality at full strength plus the ISO 226 absolute threshold of hearing at a `96 dB SPL` level reference (`tonality=1.0 + ath@96`). Since the OD-38 promotion (16 December 2026) this is **also the encoder library's default**: `EncoderConfig::new` and `EncoderConfig::stereo_48k_adts` enable both models, and `--engine q31` keeps both off exactly as before. The `aac-convert` CLI exposes them as `--tonality <0.0..=1.0>`, `--ath`, `--no-ath`, and `--ath-lref <dB SPL>`, with `--no-perceptual` as the one-flag opt-out that reproduces the pre-OD-38 FPE output byte-for-byte. Every M4A file records the encoder and its active models in `Ferrite <version> (<engine>[+tonality=<s>][+ath@<dB>])` — for example `Ferrite 1.1.0 (FPE+tonality=1+ath@96)`, `Ferrite 1.1.0 (FPE)`, or `Ferrite 1.1.0 (Q31)` — in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol, and [ADR-0006](docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the perceptual models.
+The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. The FPE arm's two perceptual models — per-band tonality plus the ISO 226 absolute threshold of hearing at a `96 dB SPL` level reference — are **off by default since OD-42 (18 December 2026)**, which reverses the OD-38 promotion (16 December 2026) that had made them the encoder library's default (`EncoderConfig::new` and `EncoderConfig::stereo_48k_adts`); `--engine q31` keeps both off exactly as before. Opt in on FPE with `--tonality 1.0` / `--ath` (or the library builders); the CLI also exposes `--no-ath` and `--ath-lref <dB SPL>`, with `--no-perceptual` selecting the same both-off baseline that reproduces the pre-OD-38 FPE output byte-for-byte. Every M4A file records the encoder and its active models in `Ferrite <version> (<engine>[+tonality=<s>][+ath@<dB>])` — for example `Ferrite 1.1.0 (FPE+tonality=1+ath@96)`, `Ferrite 1.1.0 (FPE)`, or `Ferrite 1.1.0 (Q31)` — in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol, and [ADR-0006](docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the perceptual models.
 
 ### Supported platforms
 
@@ -147,10 +147,10 @@ aac-convert --engine q31 "track.flac" "track.m4a"
 # Return to baseline FPE (tonality and ATH off; byte-identical to the pre-OD-38 FPE output)
 aac-convert --no-perceptual "track.flac" "track.m4a"
 
-# Tune the FPE perceptual models instead of using their defaults
-aac-convert --ath-lref 108 "track.flac" "track.m4a"
-aac-convert --no-ath "track.flac" "track.m4a"
-aac-convert --tonality 0.5 "track.flac" "track.m4a"
+# Opt in to (or tune) the FPE perceptual models, which are off by default
+aac-convert --ath --ath-lref 108 "track.flac" "track.m4a"
+aac-convert --tonality 1 --no-ath "track.flac" "track.m4a"
+aac-convert --ath --tonality 0.5 "track.flac" "track.m4a"
 
 # Limit parallel workers
 aac-convert --jobs 4 "music/" "converted/"
@@ -203,8 +203,9 @@ A perfect reconstruction scores 4.7321, so the top of every column sits in a com
 band. These are objective scores on four fixtures without a listening test, measured
 with the same pinned ViSQOL v3 binary scoring every row (2026-12-10 re-run on macOS).
 Scope limits: the comparisons above cover these four 48 kHz stereo fixtures under one
-objective metric only; 44.1 kHz and mono perceptual quality are unmeasured. The default
-perceptual models (tonality + ATH) are owner-accepted with documented limitations —
+objective metric only; 44.1 kHz and mono perceptual quality are unmeasured. The
+perceptual models (tonality + ATH, opt-in since OD-42; on by default when these were
+measured) are owner-accepted as models with documented limitations —
 no listening test has been run; see [docs/fpe/STATUS.md](docs/fpe/STATUS.md).
 Methodology, per-fixture tables, alignment checks,
 provenance (ViSQOL image digest and binary SHA-256) and the reproducible harness are in

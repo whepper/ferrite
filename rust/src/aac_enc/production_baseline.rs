@@ -326,15 +326,26 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
         //   VBR-2 132_681 0xe028_d520_5023_b37c
         //   VBR-3 143_457 0x0786_7d84_7d0e_7588
         //   VBR-4 159_280 0xc61d_9746_a718_396d
+        // OD-42 re-record (2026-12-18, owner decision reversing OD-38): both
+        // perceptual models are off by default again, so the FPE rows return
+        // to the pre-OD-38 (both-off) stream on the current chain; Q31 rows
+        // unchanged (re-verified below, all six rows byte-identical).
+        // Superseded ATH-on FPE pins retained verbatim:
+        //   VBR-5 175_822 0x6d9f_dbc7_daa4_70a4
+        //   VBR-6 175_945 0x92bb_1be8_c5fb_cb42
+        //   VBR-1 104_041 0x83be_2963_ed63_ce48
+        //   VBR-2 109_945 0xc91c_fcd6_4ee3_623d
+        //   VBR-3 116_548 0xe644_c568_7af8_7883
+        //   VBR-4 126_501 0xc6fb_7eec_d3e4_f88c
         // FPE VBR-5/6: untuned upstream pins.
-        (PsyEngineKind::Fpe, VbrMode::Vbr5, 175_822, 0x6d9f_dbc7_daa4_70a4),
-        (PsyEngineKind::Fpe, VbrMode::Vbr6, 175_945, 0x92bb_1be8_c5fb_cb42),
+        (PsyEngineKind::Fpe, VbrMode::Vbr5, 249_250, 0xd2b4_1a78_3477_161c),
+        (PsyEngineKind::Fpe, VbrMode::Vbr6, 255_079, 0xad39_9832_b407_7489),
         // FPE VBR-1..4: tuned pins (bandwidth 18250/18500/18750/19000 Hz,
         // qual 0.250/0.225/0.200/0.170) — byte-identical after the Q31 fix.
-        (PsyEngineKind::Fpe, VbrMode::Vbr1, 104_041, 0x83be_2963_ed63_ce48),
-        (PsyEngineKind::Fpe, VbrMode::Vbr2, 109_945, 0xc91c_fcd6_4ee3_623d),
-        (PsyEngineKind::Fpe, VbrMode::Vbr3, 116_548, 0xe644_c568_7af8_7883),
-        (PsyEngineKind::Fpe, VbrMode::Vbr4, 126_501, 0xc6fb_7eec_d3e4_f88c),
+        (PsyEngineKind::Fpe, VbrMode::Vbr1, 128_153, 0xde6a_4bb9_2f74_eeec),
+        (PsyEngineKind::Fpe, VbrMode::Vbr2, 137_903, 0x6392_cb53_917c_5b2b),
+        (PsyEngineKind::Fpe, VbrMode::Vbr3, 149_153, 0x6e10_e0bc_84ee_81ab),
+        (PsyEngineKind::Fpe, VbrMode::Vbr4, 168_733, 0xbed0_434f_9964_a19c),
     ];
     let pcm = testdata::fixture_samples("music-stereo");
     assert_eq!(pcm.len(), 2, "music-stereo: channel count");

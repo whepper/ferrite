@@ -33,29 +33,28 @@ fn binary() -> &'static str {
 ///
 /// `<crate version> (<engine>)`: the lane is named because the encoder and its
 /// psychoacoustic engine both identify the file. The conversions below take the
-/// library default, which is FPE since the OD-12 promotion and, since the
-/// **OD-38 promotion (2026-12-16)**, also runs both Phase 3 perceptual models
-/// and names them. Superseded value, retained verbatim:
-/// `format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))`.
+/// library default, which is FPE since the OD-12 promotion and, since
+/// **OD-42 (2026-12-18, reversing OD-38)**, again runs neither Phase 3
+/// perceptual model. Superseded OD-38 value, retained verbatim:
+/// `format!("Ferrite {} (FPE+tonality=1+ath@96)", env!("CARGO_PKG_VERSION"))`.
 fn encoder_identification() -> String {
-    format!(
-        "Ferrite {} (FPE+tonality=1+ath@96)",
-        env!("CARGO_PKG_VERSION")
-    )
+    format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
 }
 
 /// The **pre-OD-38 FPE default** identification.
 ///
-/// Reachable since OD-38 only through the explicit opt-out — `--no-perceptual`
-/// on the CLI, or [`perceptual_off`] at the library boundary — and asserted as
-/// its own expectation rather than folded into [`encoder_identification`], so
-/// the opt-out label stays pinned instead of disappearing with the promotion.
+/// Reachable through the explicit opt-out — `--no-perceptual` on the CLI, or
+/// [`perceptual_off`] at the library boundary — and asserted as its own
+/// expectation rather than folded into [`encoder_identification`], so the
+/// opt-out label stays pinned. (Since OD-42 the opt-out is also the default,
+/// so the two labels coincide again.)
 fn encoder_identification_opt_out() -> String {
     format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
 }
 
 /// [`PerceptualOptions`] with both Phase 3 models off: the pre-OD-38 FPE
-/// default, now the explicit opt-out (what `--no-perceptual` resolves to).
+/// default, the explicit opt-out (what `--no-perceptual` resolves to), and
+/// since OD-42 also the library default.
 fn perceptual_off() -> PerceptualOptions {
     PerceptualOptions {
         tonality_strength: 0.0,
@@ -1053,12 +1052,15 @@ fn cli_no_tags_adts_is_a_noop() {
         "default lane: the CLI FPE default and the library default must agree"
     );
 
-    // The two arms must not be the same encoding, otherwise the equality checks
-    // above would be vacuous for one of them.
-    assert_ne!(
+    // OD-42 (2026-12-18): the opt-out and default arms encode identically
+    // (both models off), so the equality checks above are no longer
+    // vacuity-guarded by their difference. Superseded OD-38 assertion
+    // retained verbatim: `assert_ne!(..., "the opt-out and default arms must
+    // not encode identically")`.
+    assert_eq!(
         fs::read(&output).unwrap(),
         fs::read(&output_default).unwrap(),
-        "the opt-out and default arms must not encode identically"
+        "the opt-out and default arms must now encode identically"
     );
 }
 
@@ -1674,11 +1676,12 @@ fn ffprobe_reads_core_tags() {
 /// crate version *and* the lane actually used, for both engines — not just
 /// "Ferrite".
 ///
-/// OD-38 (2026-12-16) promoted the two Phase 3 models into the library default,
-/// so the default FPE label carries them. The bare `(FPE)` label did not
-/// disappear with that promotion: it is asserted here as its own explicit
-/// opt-out case, and the Q31 case passes the opt-out too because the library
-/// rejects an active perceptual set on the reference lane.
+/// OD-42 (2026-12-18) reversed the OD-38 promotion: the default FPE label is
+/// bare again (superseded OD-38 default label retained verbatim:
+/// `"FPE+tonality=1+ath@96"`). The bare `(FPE)` label is asserted both as the
+/// default and as its own explicit opt-out case, and the Q31 case passes the
+/// opt-out too because the library rejects an active perceptual set on the
+/// reference lane.
 #[test]
 fn encoder_identification_names_the_lane_actually_used() {
     let cases = [
@@ -1686,7 +1689,7 @@ fn encoder_identification_names_the_lane_actually_used() {
             "FPE default",
             PsyEngineKind::Fpe,
             PerceptualOptions::default(),
-            "FPE+tonality=1+ath@96",
+            "FPE",
         ),
         ("FPE opt-out", PsyEngineKind::Fpe, perceptual_off(), "FPE"),
         ("Q31", PsyEngineKind::Q31, perceptual_off(), "Q31"),
@@ -1726,13 +1729,14 @@ fn encoder_identification_names_the_lane_actually_used() {
 /// The tag is a property of the *encode*, not a user tag, so an A/B pair is
 /// distinguishable from the files alone: the opt-out case is byte-identical to
 /// the historical `Ferrite <version> (<engine>)`, and each active model appends
-/// its own settings. OD-38 (2026-12-16) moved the *library default* to
-/// `(FPE+tonality=1+ath@96)`; the bare `(FPE)` label now belongs to the
-/// explicit opt-out, which is what `--no-perceptual` resolves to.
+/// its own settings. OD-42 (2026-12-18) moved the *library default* back to
+/// the bare `(FPE)` label (under OD-38 it was `(FPE+tonality=1+ath@96)`, the
+/// superseded expectation retained verbatim in the case table below); the
+/// bare label is both the default and the explicit opt-out.
 #[test]
 fn encoder_identification_records_the_active_perceptual_models() {
-    // The pre-OD-38 default, now the explicit opt-out. Spelt out rather than
-    // taken from `Default`, which is perceptual-on since OD-38.
+    // The pre-OD-38 default / explicit opt-out, spelt out rather than taken
+    // from `Default` (both off since OD-42, on under OD-38).
     let off = PerceptualOptions {
         tonality_strength: 0.0,
         absolute_threshold: false,
@@ -1740,7 +1744,15 @@ fn encoder_identification_records_the_active_perceptual_models() {
     };
     let cases = [
         (off, "(FPE)"),
-        (PerceptualOptions::default(), "(FPE+tonality=1+ath@96)"),
+        // Superseded OD-38 default case, now spelt out: the promoted pair.
+        (
+            PerceptualOptions {
+                tonality_strength: 1.0,
+                absolute_threshold: true,
+                ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
+            },
+            "(FPE+tonality=1+ath@96)",
+        ),
         (
             PerceptualOptions {
                 tonality_strength: 0.75,

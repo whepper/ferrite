@@ -210,6 +210,35 @@ fn sha256_helper_matches_known_vector() {
 ///   48000 2 VBR-4: 17657/e60711fd45159fb5eebd2a09f91ecf4aadf18445008166970c54a2ef399c754e
 ///   48000 2 VBR-5: 35120/c7753bc623cde2188e3c08e1fab44d33e0402a96b8c66a7b87e047c9bf082e51
 ///   48000 2 VBR-6: 35305/9d2a8094bb9ffa3a64c8644903099e076b6c593ed7783792e237e49398c4f00c
+/// OD-42 (2026-12-18) re-record (owner decision reversing OD-38): both
+/// perceptual models are off by default again, so the FPE rows below return
+/// to the pre-OD-38 (both-off) stream on the current chain; Q31 rows
+/// unchanged (all 24 re-verified byte-identical). Superseded ATH-on FPE
+/// rows retained verbatim (sr ch vbr: len/sha):
+///   44100 1 VBR-1: 7175/cc06e8523e28198437dd928eddbcbbc907149ec296c3087b56185d68d8e0957a
+///   44100 1 VBR-2: 9919/8fece51bf899d5521278e7ea5122ff75bb302f94444d1bc64a85d9bce98074c6
+///   44100 1 VBR-3: 7929/58e34b5bed3a89efaa3848d797e3020909137c2955d89977e1b91454ec9a3368
+///   44100 1 VBR-4: 11442/31ef573c604203b8f55a38f12f2322d5a065cb1cce78b737d5fce937e6a26240
+///   44100 1 VBR-5: 19793/749bf4621f4d04dcb7f777c25937b10564191e80e61927bec0c34e04b382122e
+///   44100 1 VBR-6: 20361/047c7bfdd5f3d1d6b2dd61d46bdaeca59480f4b9b1ed570c0e06df4b5aa86c52
+///   44100 2 VBR-1: 12381/2c2aa286917339242288a5ff7b97c5ad7c4617fc1310b883d33b4d3913ad23f6
+///   44100 2 VBR-2: 17637/b47a86852fb5f13926668586116eb2c898d1c4b417fa1ab92d78ba635b2c246c
+///   44100 2 VBR-3: 13854/7d8375eb0a6b90635a6ba96622e2056da57e4c49c632066d2d7fe952ff6edd8d
+///   44100 2 VBR-4: 18804/d9ff1d14165a849e1c75eee65d51cb38d9fc6667e103a9fc2dea56bcfd0a39f8
+///   44100 2 VBR-5: 35521/1464dc8c2e1b9307b2c96ce075a1e1eb9ac939942e155666a5899958d67d6452
+///   44100 2 VBR-6: 36573/eff5c645403552ea085bca0e4ba5496e521655c46e7c1943b1e04f4c2f78bb48
+///   48000 1 VBR-1: 6796/bcf656791e5143d6aed5c9d4e9c2d8d45e1107cbfcafa0458c1aa4784ae60769
+///   48000 1 VBR-2: 9157/7f242ce9a9f292371c6774ad26cf142f7f4f82eb97620dcd0eb02ed05ee1c263
+///   48000 1 VBR-3: 12572/c58df9d9e057b906739cccf5861973c90bf38ca0bea1c2414eac0e50f2843371
+///   48000 1 VBR-4: 10150/c5aad13c55e9f25bc26f5b93159a4905ce038f7a9afffea162d7ecd1ff309a40
+///   48000 1 VBR-5: 18934/b39a7d3a174318c8aeea7aec10549857abe46881a87073802473fb7d4a8699b8
+///   48000 1 VBR-6: 19189/41cb15f9c55779f08e69d9d40c29aab9e95df227d1e99807bf2a0eeb624846c2
+///   48000 2 VBR-1: 12574/db7ac39a263326017ea07465b0c24c5522f3196f6eac9e801b7c86a880dad086
+///   48000 2 VBR-2: 16382/369d37096edc67d2b0c089ac5947e5cd356d8d49a2cc30eeaefe865cfaf792fc
+///   48000 2 VBR-3: 22225/4fb217777291f211f7d1c5a3c828fc8f19809fb43fa5189a369d65e06957d8c5
+///   48000 2 VBR-4: 17461/4358dee367880a22d218a3410bc7e40604b970ac26c5d338967097a00a1385fe
+///   48000 2 VBR-5: 33791/2cf6ad54d76e9a5dfc2ee9ebdb4a51bc660733c295aae93d93a5eb54e60df6ca
+///   48000 2 VBR-6: 34058/ca2072cd84a69e9565920bf80976bb9da8c1da0a5d01edd7920d9b72ecb8eb57
 /// The table itself follows.
 const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
     (
@@ -217,48 +246,48 @@ const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
         1,
         PsyEngineKind::Fpe,
         1,
-        7175,
-        "cc06e8523e28198437dd928eddbcbbc907149ec296c3087b56185d68d8e0957a",
+        8086,
+        "6cf3cc87e08c1787851f98eae1cc11d6caf46b8de4ec10bfb448aa851e7ee9c2",
     ),
     (
         44100,
         1,
         PsyEngineKind::Fpe,
         2,
-        9919,
-        "8fece51bf899d5521278e7ea5122ff75bb302f94444d1bc64a85d9bce98074c6",
+        11597,
+        "82884d966e4dbac00d7f221a48b132655c7922bd13cdc40a0c29b1ac614179cf",
     ),
     (
         44100,
         1,
         PsyEngineKind::Fpe,
         3,
-        7929,
-        "58e34b5bed3a89efaa3848d797e3020909137c2955d89977e1b91454ec9a3368",
+        8549,
+        "1803bc58d4bf3bf2d0c5db53ab1323e696ba6c9a4f71d9e77a7cc7a045478e45",
     ),
     (
         44100,
         1,
         PsyEngineKind::Fpe,
         4,
-        11442,
-        "31ef573c604203b8f55a38f12f2322d5a065cb1cce78b737d5fce937e6a26240",
+        12749,
+        "90c167a9f3f374488d1cfc9c4befa6b89c66f52459f9fe90ff4dea3e2801d411",
     ),
     (
         44100,
         1,
         PsyEngineKind::Fpe,
         5,
-        19793,
-        "749bf4621f4d04dcb7f777c25937b10564191e80e61927bec0c34e04b382122e",
+        21629,
+        "1524f39b5a13edcd2abdc0ac030ddc31e73955939b90231629c1839721fbe44a",
     ),
     (
         44100,
         1,
         PsyEngineKind::Fpe,
         6,
-        20361,
-        "047c7bfdd5f3d1d6b2dd61d46bdaeca59480f4b9b1ed570c0e06df4b5aa86c52",
+        22458,
+        "c59c35a037c6fc9ae08e9e494279bdef1a8d6512d7c06f4250f073203ab06f1d",
     ),
     (
         44100,
@@ -313,48 +342,48 @@ const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
         2,
         PsyEngineKind::Fpe,
         1,
-        12381,
-        "2c2aa286917339242288a5ff7b97c5ad7c4617fc1310b883d33b4d3913ad23f6",
+        13744,
+        "865c8ecc4b6e8cda26f200876b76aa192bfe7550e3747936be3718ee3d0b37d2",
     ),
     (
         44100,
         2,
         PsyEngineKind::Fpe,
         2,
-        17637,
-        "b47a86852fb5f13926668586116eb2c898d1c4b417fa1ab92d78ba635b2c246c",
+        20376,
+        "00719f3b22ab8f80dde4a53f9bb8c0a9c8bcbcb63e39b9a68791096dc1b3e32b",
     ),
     (
         44100,
         2,
         PsyEngineKind::Fpe,
         3,
-        13854,
-        "7d8375eb0a6b90635a6ba96622e2056da57e4c49c632066d2d7fe952ff6edd8d",
+        14053,
+        "775a0901eb3841e54713503d1b28e1e4856faf9b2faacf2e32a74d583216b0b1",
     ),
     (
         44100,
         2,
         PsyEngineKind::Fpe,
         4,
-        18804,
-        "d9ff1d14165a849e1c75eee65d51cb38d9fc6667e103a9fc2dea56bcfd0a39f8",
+        22101,
+        "4bf6deb0bc0880031701f89f11940336122677d6310a1f0fff05685b1c9f8bd4",
     ),
     (
         44100,
         2,
         PsyEngineKind::Fpe,
         5,
-        35521,
-        "1464dc8c2e1b9307b2c96ce075a1e1eb9ac939942e155666a5899958d67d6452",
+        38913,
+        "27849c8215a12be0c7e7129b1c97b6272f90011825b27050abb48241e7f29003",
     ),
     (
         44100,
         2,
         PsyEngineKind::Fpe,
         6,
-        36573,
-        "eff5c645403552ea085bca0e4ba5496e521655c46e7c1943b1e04f4c2f78bb48",
+        40715,
+        "95d4525c365c6fed364e426c5868035f9746f1a30909edcc11218ad821863081",
     ),
     (
         44100,
@@ -409,48 +438,48 @@ const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
         1,
         PsyEngineKind::Fpe,
         1,
-        6796,
-        "bcf656791e5143d6aed5c9d4e9c2d8d45e1107cbfcafa0458c1aa4784ae60769",
+        7399,
+        "2f4bce50b1dab3962431be19f0591fb6023bdaef86d2a66bcddb2dcf89f950b8",
     ),
     (
         48000,
         1,
         PsyEngineKind::Fpe,
         2,
-        9157,
-        "7f242ce9a9f292371c6774ad26cf142f7f4f82eb97620dcd0eb02ed05ee1c263",
+        10926,
+        "ce347762b065f2b2a45a64926178b1bf6cfa3be471aa16e15d69a315e69785e3",
     ),
     (
         48000,
         1,
         PsyEngineKind::Fpe,
         3,
-        12572,
-        "c58df9d9e057b906739cccf5861973c90bf38ca0bea1c2414eac0e50f2843371",
+        14239,
+        "5e7b36a5f446c4d461d30f073bcdff8f006fe093c1cd016d8db6c99ddce294af",
     ),
     (
         48000,
         1,
         PsyEngineKind::Fpe,
         4,
-        10150,
-        "c5aad13c55e9f25bc26f5b93159a4905ce038f7a9afffea162d7ecd1ff309a40",
+        11116,
+        "64b8b53fd4eb680b8e34ef5a2504bce29695f71a5e8a55c2c1f28d46018cc7f3",
     ),
     (
         48000,
         1,
         PsyEngineKind::Fpe,
         5,
-        18934,
-        "b39a7d3a174318c8aeea7aec10549857abe46881a87073802473fb7d4a8699b8",
+        20989,
+        "9b0278b507a0ea7099e53a3365ade435aafdbf5d8e5dbc8e58f4b73f39623d62",
     ),
     (
         48000,
         1,
         PsyEngineKind::Fpe,
         6,
-        19189,
-        "41cb15f9c55779f08e69d9d40c29aab9e95df227d1e99807bf2a0eeb624846c2",
+        21545,
+        "71c8824fb741de00863b17bd2508c9898cf891b5c5939c5b845aa4187a4a0448",
     ),
     (
         48000,
@@ -505,48 +534,48 @@ const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
         2,
         PsyEngineKind::Fpe,
         1,
-        12574,
-        "db7ac39a263326017ea07465b0c24c5522f3196f6eac9e801b7c86a880dad086",
+        12711,
+        "59f02c2ebdffd29b2bd7a66c283d18daeba790861178ccb8e509b3aed3517862",
     ),
     (
         48000,
         2,
         PsyEngineKind::Fpe,
         2,
-        16382,
-        "369d37096edc67d2b0c089ac5947e5cd356d8d49a2cc30eeaefe865cfaf792fc",
+        17806,
+        "49d1938b17371bb2e8ff6861624f843fe04e914a34d365d61371ae2bc563d365",
     ),
     (
         48000,
         2,
         PsyEngineKind::Fpe,
         3,
-        22225,
-        "4fb217777291f211f7d1c5a3c828fc8f19809fb43fa5189a369d65e06957d8c5",
+        24880,
+        "890b3069b8c76de1d206b690508c8c2c5b3addce155eaf540c55b75859faa7bc",
     ),
     (
         48000,
         2,
         PsyEngineKind::Fpe,
         4,
-        17461,
-        "4358dee367880a22d218a3410bc7e40604b970ac26c5d338967097a00a1385fe",
+        18647,
+        "489e7956054992ce23ac6f1b7930370e2ab5078cc31973b30875bd037ba206fa",
     ),
     (
         48000,
         2,
         PsyEngineKind::Fpe,
         5,
-        33791,
-        "2cf6ad54d76e9a5dfc2ee9ebdb4a51bc660733c295aae93d93a5eb54e60df6ca",
+        37329,
+        "f9cfe891b96fb3d3484b8aeb47d66f5cd4f46d5fa2859c9c943717ee73c1711a",
     ),
     (
         48000,
         2,
         PsyEngineKind::Fpe,
         6,
-        34058,
-        "ca2072cd84a69e9565920bf80976bb9da8c1da0a5d01edd7920d9b72ecb8eb57",
+        38015,
+        "9502c5ffa018a27f2ede27cffd909f1bdc4c7e7c96ef185e73ad8566ef305b35",
     ),
     (
         48000,

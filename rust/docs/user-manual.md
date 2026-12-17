@@ -1,7 +1,7 @@
 # Ferrite User Manual
 
-**Version:** 1.2.0<br>
-**Release:** 11 December 2026<br>
+**Version:** 1.3.0<br>
+**Release:** 18 December 2026<br>
 **Audience:** Users converting FLAC music files with `aac-convert`
 
 Ferrite is a native Rust AAC-LC encoder. Its companion command-line application, **`aac-convert`**, converts FLAC files into AAC audio in an M4A container or an ADTS stream.
@@ -12,11 +12,11 @@ This manual explains how to build and use the standalone converter. It focuses o
 
 ## 1. What you need
 
-Ferrite 1.2.0 is distributed as source. Released versions are published to
+Ferrite 1.3.0 is distributed as source. Released versions are published to
 crates.io; build locally with:
 
 - Rust and Cargo **1.99.1**.
-- Either the crates.io-published `aac-convert` package or the Ferrite 1.2.0
+- Either the crates.io-published `aac-convert` package or the Ferrite 1.3.0
   source tree, including its workspace files and committed `Cargo.lock`.
 - Network access to resolve crates.io dependencies on the first build (unless they are already cached).
 
@@ -42,7 +42,7 @@ Download or clone the repository, then select the release tag:
 ```sh
 git clone https://github.com/whepper/ferrite.git
 cd ferrite
-git checkout v1.2.0
+git checkout v1.3.0
 ```
 
 Install the required Rust toolchain with rustup if necessary:
@@ -146,10 +146,10 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 | `--format adts` | Write an ADTS AAC stream. |
 | `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.0, much larger files). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
-| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `1.0`; `0.0` disables the model, leaving the ATH on). |
-| `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. On by default; `--no-ath` disables it and keeps tonality. |
-| `--ath-lref <dB SPL>` | Playback level assumed for 0 dBFS (default `96.0`). Requires the ATH to be on. |
-| `--no-perceptual` | One-flag opt-out: baseline FPE (`tonality 0`, ATH off), byte-identical to the pre-OD-38 FPE output. |
+| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `0.0`, off; `1.0` is the full-strength opt-in). |
+| `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. Off by default; `--ath` opts in, `--no-ath` disables an opted-in ATH (an explicit `--tonality` is unaffected). |
+| `--ath-lref <dB SPL>` | Playback level assumed for 0 dBFS (default `96.0`). Requires the ATH to be on (`--ath`). |
+| `--no-perceptual` | Baseline FPE (`tonality 0`, ATH off) — also the default since OD-42; byte-identical to the pre-OD-38 FPE output. |
 | `--no-tags` | Omit user metadata from M4A. Encoder identification is retained. Accepted for ADTS as a no-op. |
 | `--cover-art embedded` | Embed selected cover art in the M4A (default). |
 | `--cover-art external` | Do not embed; write `cover.jpg`, `cover.png` or `cover.webp` beside the output. |
@@ -394,7 +394,7 @@ An output root inside the input tree is allowed because generated `.m4a` and `.a
 
 M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output carries no tags.
 
-Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.2.0 (FPE)` or `Ferrite 1.2.0 (Q31)`. Active FPE perceptual models are appended to the engine field, so the default FPE lane reads `Ferrite 1.2.0 (FPE+tonality=1+ath@96)`, while `--no-perceptual` restores the bare `Ferrite 1.2.0 (FPE)`. This identifies the encoder, the engine lane, and the models that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
+Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.3.0 (FPE)` or `Ferrite 1.3.0 (Q31)`. Active FPE perceptual models are appended to the engine field, so the default FPE lane reads bare `Ferrite 1.3.0 (FPE)` (both models off by default since OD-42), while opting in appends them — e.g. `Ferrite 1.3.0 (FPE+tonality=1+ath@96)` with `--ath --tonality 1`. This identifies the encoder, the engine lane, and the models that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
 ### Text tags
 
@@ -674,7 +674,7 @@ If the process was forcibly terminated or the machine shut down during conversio
 
 ## 11. Scope and limitations
 
-Ferrite 1.2.0 is deliberately focused:
+Ferrite 1.3.0 is deliberately focused:
 
 - AAC-LC VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in), or CBR target bitrate
   (`--bitrate <kbps>`); no other object types or modes.
@@ -696,6 +696,7 @@ Ferrite 1.2.0 is deliberately focused:
 - [Ferrite encoder API integration guide](encoder-integration.md)
 - [VBR profile reference](vbr-profiles.md)
 - [aac-convert integration contract](aac-convert-integration-contract.md)
+- [Ferrite 1.3.0 release notes](releases/v1.3.0.md)
 - [Ferrite 1.2.0 release notes](releases/v1.2.0.md)
 - [Ferrite 1.1.0 release notes](releases/v1.1.0.md)
 - [Ferrite 0.9.0 release notes](releases/v0.9.0.md)

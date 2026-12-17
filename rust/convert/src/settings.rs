@@ -202,11 +202,13 @@ pub fn validate_jobs(jobs: usize) -> Result<(), SettingsError> {
 
 /// Engine-aware perceptual defaults before any explicit override.
 ///
-/// FPE — the production lane — runs both models; Q31 keeps both off so the
-/// reference engine's output is unchanged from its historical behavior.
+/// Both engines default both models off since OD-42 (2026-12-18, reversing
+/// the OD-38 promotion under which FPE defaulted both on); on FPE they are
+/// opt-in via `--ath` / `--tonality`. Q31 keeps both off so the reference
+/// engine's output is unchanged from its historical behavior.
 pub fn default_perceptual_for(engine: PsyEngineKind) -> PerceptualOptions {
     let (tonality_strength, absolute_threshold) = match engine {
-        PsyEngineKind::Fpe => (1.0, true),
+        PsyEngineKind::Fpe => (0.0, false),
         PsyEngineKind::Q31 => (0.0, false),
         // A future engine lane defaults to perceptual-off until this module
         // grows explicit defaults for it.
@@ -222,7 +224,8 @@ pub fn default_perceptual_for(engine: PsyEngineKind) -> PerceptualOptions {
 /// Resolve an [`EncodingRequest`] into concrete settings.
 ///
 /// This is the single source of truth for the CLI and GUI defaults:
-/// - FPE defaults to tonality `1.0` and ATH at `96 dB SPL`;
+/// - both engines default both models off since OD-42 (FPE opt-in via
+///   explicit `--ath` / `--tonality`; ATH level reference `96 dB SPL`);
 /// - Q31 defaults both models off and rejects explicit active requests;
 /// - `disabled` is the full opt-out and conflicts with any explicit override;
 /// - an ATH level reference requires ATH to be on.
@@ -302,12 +305,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fpe_defaults_enable_both_perceptual_models() {
+    fn fpe_defaults_disable_both_perceptual_models() {
+        // OD-42 (2026-12-18): both models off by default on FPE too, reversing
+        // the OD-38 promotion. Superseded OD-38 expectations retained
+        // verbatim: tonality_strength 1.0, absolute_threshold true.
         let resolved = resolve_encoding(EncodingRequest::default()).unwrap();
         assert_eq!(resolved.engine, PsyEngineKind::Fpe);
         assert_eq!(resolved.rate_control, RateControl::Vbr(VbrMode::Vbr6));
-        assert_eq!(resolved.perceptual.tonality_strength, 1.0);
-        assert!(resolved.perceptual.absolute_threshold);
+        assert_eq!(resolved.perceptual.tonality_strength, 0.0);
+        assert!(!resolved.perceptual.absolute_threshold);
         assert_eq!(
             resolved.perceptual.ath_level_reference,
             PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE

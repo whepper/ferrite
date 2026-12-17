@@ -125,16 +125,17 @@ identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
 independent of --no-tags. ADTS has no metadata container, so for ADTS output
 the identity appears only in this tool's summary line.
 
-Perceptual models (FPE only; ON by default for FPE, OFF for Q31):
+Perceptual models (FPE only; OFF by default for both engines):
   --tonality <0.0..=1.0>  Tonality-corrected masking strength. Tonal bands get
                           tighter thresholds and noise-like bands looser ones,
-                          bounded to +/-3 dB. Default 1.0 for --engine fpe;
-                          0.0 disables the model.
+                          bounded to +/-3 dB. Off by default (0.0); 1.0 enables
+                          full strength on --engine fpe.
   --ath                   Enable the frequency-dependent absolute threshold of
                           hearing (ISO 226:2003), so bands below the threshold
                           at the assumed playback level stop receiving bits.
-                          Already on by default for --engine fpe.
-  --no-ath                Disable the ATH on FPE; tonality stays on.
+                          Off by default; this flag enables it on --engine fpe.
+  --no-ath                Disable the ATH on FPE (already off by default);
+                          an explicit --tonality is unaffected.
   --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0).
                           Requires the ATH to be on.
   --no-perceptual         One-flag opt-out: baseline FPE (tonality 0, ATH off),
@@ -144,8 +145,8 @@ Perceptual models (FPE only; ON by default for FPE, OFF for Q31):
 (exit 2), because the Q31 reference engine ignores them. Active models are
 named in the M4A (c)too tag and in this tool's summary and batch header lines,
 e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
-decoder-backed quality validation yet; --no-perceptual restores the historical
-baseline output.
+decoder-backed quality validation yet, so both are off by default (OD-42);
+--no-perceptual selects the same historical baseline explicitly.
 
 16-bit reduction (sources wider than 16 bits):
   --dither tpdf   Triangular-PDF dither (default): reproducible noise of 2 LSB
@@ -457,8 +458,8 @@ struct Cli {
     quiet: bool,
     /// FPE perceptual models. The CLI always resolves all three fields from the
     /// engine-aware defaults below, so this value never comes from
-    /// `PerceptualOptions::default()` (which is the library default since
-    /// OD-38).
+    /// `PerceptualOptions::default()` (which is both-models-off since
+    /// OD-42).
     perceptual: PerceptualOptions,
     input: PathBuf,
     output: PathBuf,
@@ -510,8 +511,8 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut vbr_seen = false;
     let mut target_bitrate_bps: Option<u32> = None;
     let mut engine = PsyEngineKind::default();
-    // The perceptual models are *engine-aware* defaults: FPE runs both models,
-    // Q31 runs neither (it is the numerical reference and ignores them). Only
+    // The perceptual models are *engine-aware* defaults: both engines run
+    // neither by default since OD-42 (FPE opt-in; Q31 ignores them). Only
     // what the caller actually asked for is recorded here; the resolution
     // happens after the whole argument list is known, so flag order is
     // irrelevant.

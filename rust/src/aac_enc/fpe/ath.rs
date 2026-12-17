@@ -146,16 +146,17 @@
 
 /// Absolute-threshold configuration (ADR-0006 §3).
 ///
-/// `Default` is the **library default** since the OD-38 promotion: the curve
-/// conversion runs (`enabled = true`) at the ratified `L_ref = 96 dB SPL`.
-/// `enabled = false` — the opt-out that `with_ath(false)` /
+/// `Default` is the **library default** since OD-42 (2026-12-18, reversing
+/// the OD-38 promotion): the curve conversion is off (`enabled = false`);
+/// the opt-in `enabled = true` runs it at the ratified `L_ref = 96 dB SPL`.
+/// `enabled = false` — also what `with_ath(false)` /
 /// `aac-convert --no-perceptual` selects — skips the whole conversion, so the
 /// threshold lane, the bitstream, and every pre-Phase-3 pin are bit-identical
 /// to the pre-OD-38 default.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AthParams {
-    /// Switch. `true` is the library default since OD-38; `false` leaves the
-    /// lane untouched.
+    /// Switch. `false` is the library default since OD-42; `true` (the OD-38
+    /// default) enables the stage and leaves the lane untouched when off.
     pub(crate) enabled: bool,
     /// `0 dBFS ≡ l_ref_db` dB SPL (decision A-1; owner-ratified default 96).
     pub(crate) l_ref_db: f64,
@@ -168,10 +169,11 @@ pub(crate) struct AthParams {
 impl Default for AthParams {
     fn default() -> Self {
         Self {
-            // OD-38 (2026-12-16): promoted from `false` — the pre-OD-38
-            // default, now the `with_ath(false)` opt-out — to the enabled
-            // model at the ratified level reference.
-            enabled: true,
+            // OD-42 (2026-12-18): demoted from the OD-38 promotion back to
+            // `false` — the pre-OD-38 default, also the `with_ath(false)`
+            // opt-out — so the model is opt-in again. `l_ref_db`/`max_db_re_fs`
+            // keep the ratified values for the opt-in path.
+            enabled: false,
             l_ref_db: 96.0,
             max_db_re_fs: -40.0,
         }
@@ -250,12 +252,14 @@ impl AthParams {
 mod tests {
     use super::*;
 
-    /// OD-38 (2026-12-16): the library default is the enabled model at the
-    /// owner-ratified `L_ref = 96 dB SPL` and the `-40 dB` re-full-scale cap.
+    /// OD-42 (2026-12-18): the library default is the disabled model at the
+    /// owner-ratified `L_ref = 96 dB SPL` and the `-40 dB` re-full-scale cap
+    /// (kept for opt-in). Superseded OD-38 default retained verbatim:
+    /// `enabled = true` ("OD-38 default must enable the ATH").
     #[test]
-    fn default_is_the_enabled_library_default() {
+    fn default_is_the_disabled_library_default() {
         let p = AthParams::default();
-        assert!(p.enabled(), "OD-38 default must enable the ATH");
+        assert!(!p.enabled(), "OD-42 default must disable the ATH");
         assert_eq!(p.l_ref_db.to_bits(), 96.0f64.to_bits());
         assert_eq!(p.max_db_re_fs.to_bits(), (-40.0f64).to_bits());
     }

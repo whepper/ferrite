@@ -12,12 +12,14 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
 - **`--resample auto` is now the default** (`aac-convert`, GUI). Hi-Res
   input above 48 kHz (88.2, 96, 176.4, 192 kHz, …) now converts by default
   instead of failing with `UnsupportedSampleRate`. `auto` engages only
-  above 48 kHz — rates the former `off` default rejected outright — so no
-  previously succeeding conversion changes a single byte (44.1/48 kHz
-  still passes through untouched; the SHA-256 goldens are unchanged).
+  above 48 kHz — rates the former `off` default rejected outright — so
+  resampling itself changes no previously succeeding conversion (44.1/48
+  kHz still passes through untouched).
   `--resample off` remains available explicitly for the historical
   rejection, and `convert_file` keeps its explicit-`off` behavior.
 - **Dry-run and GUI plans probe inputs before converting**
@@ -29,6 +31,24 @@ every release, including 1.1.0, live there too).
   applies the same shared probe (`probe_planned_input`): resampling-bound
   files are annotated and unsupported files are blocked before conversion
   starts.
+- **Perceptual models off by default; absolute ATH on the opt-in path**
+  (`ferrite-aac`, `aac-convert`, GUI; owner decision OD-42, 2026-12-18).
+  Tonality and ATH — on by default since OD-38/OD-41 — are now both
+  opt-in (`--tonality 1`, `--ath`; library builders likewise), so default
+  FPE output returns to the pre-OD-38 both-off stream and the ATH fix
+  below no longer changes any default conversion. Opted in, the ATH now
+  binds at absolute level instead of frame-peak level (the peak reference
+  swung 54–60 dB; absolute lane scaling G = 2^21/2^15): files are smaller
+  (bits −11…−26% on the measured corpus) at a measured waveform SNR cost
+  of −0.8…−2.7 dB — sub-threshold content is removed rather than
+  preserved. Flags are unchanged (`--ath-lref` still requires ATH on),
+  `--no-ath` output is byte-identical, and Q31 is unaffected.
+- **FPE-only quiet-attack gate** (`ferrite-aac`). On the FPE lane only
+  (lane-level seam, independent of the perceptual opt-ins), the
+  block-switch attack threshold is lowered to `MIN_ATTACK_NRG/100`
+  (via the `with_config` seam), restoring short-window decisions for
+  quiet attacks measured at −50…−60 dBFS. The Q31 lane keeps the
+  upstream threshold and its pinned outputs are unchanged.
 - **Opt-in VBR-7 top tier** (`ferrite-aac`, `aac-convert`, GUI). New Ferrite
   profile: VBR-6 settings with quality factor 0.0, spending substantially
   more bits within the unchanged nominal rate and frame cap. `VbrMode::ALL`
@@ -49,6 +69,19 @@ every release, including 1.1.0, live there too).
   batch and GUI conversions, and `--verbose` lists the freeform tags
   written. `TagDiagnostics` gains a `freeform` name list; `mapped` now
   counts the extended native atoms too (up to 20).
+- **Loudness measured after resampling, with true-peak protection**
+  (`aac-convert`). Loudness analysis now runs on the post-resample
+  signal, so ultrasonic energy removed by resampling no longer leaks
+  into the measurement. Hot input that risks clipping reports a
+  warning, and a positive loudness gain is reduced so the true peak
+  stays at or below −1 dBTP; the measured true peak is recorded in
+  the loudness tags.
+- **CI quality gates** (internal, no behaviour change). A blocking
+  `quality-invariants` CI job checks decode, sample-count/length,
+  alignment and determinism on the default VBR-6 fixtures and reports
+  the delivered-bitrate ladder (VBR-1…7, report-only), and a
+  fmt/Clippy ratchet freezes the current drift counts and fails only
+  on an increase. See `docs/validation-lanes.md`.
 
 ## [1.2.0] - 2026-12-16
 

@@ -382,9 +382,12 @@ mod tests {
         assert_eq!(settings.rate_mode, RateModeDto::Vbr);
         assert_eq!(settings.vbr_profile, 6);
         assert_eq!(settings.engine, EngineDto::Fpe);
-        assert!(settings.use_perceptual);
-        assert_eq!(settings.tonality, 1.0);
-        assert!(settings.ath);
+        // OD-42 (2026-12-18): both perceptual models off by default in the
+        // GUI as in the CLI (superseded OD-38 expectations retained verbatim:
+        // use_perceptual true, tonality 1.0, ath true).
+        assert!(!settings.use_perceptual);
+        assert_eq!(settings.tonality, 0.0);
+        assert!(!settings.ath);
         assert_eq!(settings.ath_lref, 96.0);
         assert!(settings.write_tags);
         assert_eq!(settings.cover_art, CoverArtDto::Embedded);
