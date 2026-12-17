@@ -428,6 +428,11 @@ pub struct ConvertOptions {
     pub format: OutputFormat,
     /// Write user metadata atoms for M4A output (`--no-tags` sets `false`).
     pub write_tags: bool,
+    /// Analyze source loudness and write the ReplayGain/iTunNORM atoms for
+    /// M4A output with tags (`--no-loudness` sets `false`). Only relevant
+    /// when `write_tags` is `true` and the format is M4A; ADTS and
+    /// `--no-tags` conversions never carry loudness either way.
+    pub write_loudness: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
     /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
@@ -464,6 +469,7 @@ impl Default for ConvertOptions {
         Self {
             format: OutputFormat::Adts,
             write_tags: true,
+            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
@@ -736,6 +742,7 @@ fn convert_file_with_artwork(
     output: &Path,
     format: OutputFormat,
     write_tags: bool,
+    write_loudness: bool,
     cover_art: CoverArtMode,
     vbr_mode: VbrMode,
     target_bitrate_bps: Option<u32>,
@@ -824,7 +831,7 @@ fn convert_file_with_artwork(
             warnings: Vec::new(),
         });
     }
-    let loudness = if interesting {
+    let loudness = if interesting && write_loudness {
         Some(loudness::analyze_single(input, resample))
     } else {
         None
@@ -880,6 +887,7 @@ pub fn convert_file_with_options(
         output,
         options.format,
         options.write_tags,
+        options.write_loudness,
         options.cover_art,
         options.vbr_mode,
         options.target_bitrate_bps,
@@ -898,13 +906,16 @@ pub fn convert_file_with_options(
 /// atoms and warnings are supplied by the caller (album pre-pass) instead of
 /// being analyzed for a degenerate one-member album. `None` writes no
 /// loudness atoms; M4A conversions with tags and `None` behave exactly like
-/// the pre-loudness converter.
+/// the pre-loudness converter. `write_loudness` is `false` when the caller
+/// opted out of loudness (`--no-loudness`): the batch pre-pass then does not
+/// run and `None` is expected for every M4A-with-tags entry.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn convert_file_with_format_tags_and_loudness(
     input: &Path,
     output: &Path,
     format: OutputFormat,
     write_tags: bool,
+    write_loudness: bool,
     embed_cover: bool,
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
@@ -915,7 +926,7 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
-    if matches!(format, OutputFormat::M4a) && write_tags {
+    if matches!(format, OutputFormat::M4a) && write_tags && write_loudness {
         debug_assert!(
             loudness.is_some(),
             "batch M4A conversions with tags always carry pre-pass loudness"
@@ -1149,7 +1160,7 @@ fn convert_inner(
     // Precomputed loudness atoms (batch album pre-pass or the degenerate
     // one-member single-file pass) extend the tag list after text atoms and
     // cover art (L2 ilst order). Loudness warnings follow tag/cover warnings.
-    // ADTS and `--no-tags` conversions never carry loudness.
+    // ADTS, `--no-tags`, and `--no-loudness` conversions never carry loudness.
     let mut tag_ilst = tag_ilst;
     // Every M4A file identifies its encoder. This is deliberately independent
     // of `write_tags`: `--no-tags` omits user metadata, not the identification

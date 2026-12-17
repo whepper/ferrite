@@ -68,6 +68,7 @@ fn gui_default_single_file_path_matches_cli_defaults_byte_for_byte() {
     let options = ConvertOptions {
         format: OutputFormat::M4a,
         write_tags: true,
+        write_loudness: true,
         cover_art: CoverArtMode::Embedded,
         vbr_mode,
         target_bitrate_bps,
@@ -106,6 +107,7 @@ fn gui_default_folder_path_matches_cli_defaults_byte_for_byte() {
         dry_run: false,
         skip_existing: false,
         write_tags: true,
+        write_loudness: true,
         cover_art: CoverArtMode::Embedded,
         jobs: 2,
         vbr_mode,
@@ -152,6 +154,7 @@ fn canceling_a_batch_stops_unstarted_files_and_keeps_completed_outputs() {
         dry_run: false,
         skip_existing: false,
         write_tags: true,
+        write_loudness: true,
         cover_art: CoverArtMode::Embedded,
         jobs: 1,
         vbr_mode,

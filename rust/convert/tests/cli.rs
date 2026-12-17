@@ -870,3 +870,43 @@ fn batch_header_names_the_active_models() {
         "a dry run must not create the output root"
     );
 }
+
+#[test]
+fn no_loudness_flag_is_documented_in_help() {
+    let output = Command::new(binary()).arg("--help").output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--no-loudness"), "{stdout}");
+}
+
+#[test]
+fn no_loudness_flag_omits_loudness_atoms_but_keeps_tags() {
+    let directory = TempDir::new("cli-no-loudness");
+    let output = directory.join("out.m4a");
+    let result = Command::new(binary())
+        .arg("--format")
+        .arg("m4a")
+        .arg("--no-loudness")
+        .arg(fixture("loud-tone-48k-16.flac"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = fs::read(&output).unwrap();
+    assert!(
+        !bytes.windows(b"REPLAYGAIN_".len()).any(|w| w == b"REPLAYGAIN_"),
+        "no ReplayGain atoms expected"
+    );
+    assert!(
+        !bytes.windows(b"iTunNORM".len()).any(|w| w == b"iTunNORM"),
+        "no iTunNORM atom expected"
+    );
+    assert!(
+        bytes.windows(b"iTunSMPB".len()).any(|w| w == b"iTunSMPB"),
+        "gapless signalling must remain"
+    );
+}

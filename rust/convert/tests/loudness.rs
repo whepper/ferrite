@@ -695,3 +695,110 @@ fn genuine_decode_failures_keep_their_category() {
     );
     assert!(!output.exists());
 }
+
+#[test]
+fn write_loudness_false_skips_atoms_but_keeps_tags() {
+    // `write_loudness: false` (`--no-loudness`): M4A with tags still carries
+    // gapless signalling and encoder identification, but no loudness atoms
+    // and no loudness warnings.
+    let directory = TempDir::new("loud-no-loudness");
+    let output = directory.join("out.m4a");
+    let (_, diagnostics) = convert_file_with_options(
+        &fixture("loud-tone-48k-16.flac"),
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            write_loudness: false,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert!(
+        diagnostics.warnings.is_empty(),
+        "{:?}",
+        diagnostics.warnings
+    );
+    assert_eq!(diagnostics.mapped, 0);
+    let bytes = fs::read(&output).unwrap();
+    assert_eq!(
+        ilst_layout(&bytes),
+        [
+            ("----".to_string(), "iTunSMPB".to_string()),
+            ("\u{fffd}too".to_string(), String::new()),
+        ]
+    );
+    assert!(
+        freeform_values(&bytes)
+            .iter()
+            .all(|(name, _)| !name.starts_with("REPLAYGAIN_") && name != "iTunNORM"),
+        "no loudness atoms expected"
+    );
+}
+
+#[test]
+fn batch_write_loudness_false_skips_prepass_and_atoms() {
+    // Batch with `write_loudness: false`: the loudness pre-pass does not run
+    // (PreparationStarted reports loudness: false, no LoudnessFinished
+    // events) and outputs carry tags but no loudness atoms or warnings.
+    let directory = stage_album(&["loud-tone-48k-16.flac", "loud-quiet-48k-16.flac"]);
+    let out = directory.join("out");
+    let plan = plan_batch(&directory.join("in"), &out, OutputFormat::M4a, true).unwrap();
+    let mut events = Vec::new();
+    let execution = aac_convert::batch::execute_plan_with_options_and_events(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            write_loudness: false,
+            ..BatchOptions::default()
+        },
+        |event| events.push(event),
+    )
+    .unwrap();
+    assert_eq!(execution.outcome.summary.converted, 2);
+    assert_eq!(execution.outcome.summary.failed, 0);
+
+    match events.iter().find(|event| {
+        matches!(event, aac_convert::progress::ProgressEvent::PreparationStarted { .. })
+    }) {
+        Some(aac_convert::progress::ProgressEvent::PreparationStarted { loudness, .. }) => {
+            assert!(!loudness, "pre-pass must be reported as disabled")
+        }
+        other => panic!("expected PreparationStarted: {other:?}"),
+    }
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            aac_convert::progress::ProgressEvent::LoudnessFinished { .. }
+        )),
+        "no loudness analysis events expected"
+    );
+
+    for name in ["loud-tone-48k-16.m4a", "loud-quiet-48k-16.m4a"] {
+        let bytes = fs::read(out.join(name)).unwrap();
+        assert_eq!(
+            ilst_layout(&bytes),
+            [
+                ("----".to_string(), "iTunSMPB".to_string()),
+                ("\u{fffd}too".to_string(), String::new()),
+            ],
+            "{name}"
+        );
+        assert!(
+            freeform_values(&bytes)
+                .iter()
+                .all(|(n, _)| !n.starts_with("REPLAYGAIN_") && n != "iTunNORM"),
+            "{name}: no loudness atoms expected"
+        );
+    }
+    for result in &execution.outcome.results {
+        if let aac_convert::batch::BatchFileOutcome::Converted { tags, .. } = &result.outcome {
+            assert!(
+                !tags.warnings.iter().any(|w| w.starts_with("loudness:")),
+                "{:?}",
+                tags.warnings
+            );
+        }
+    }
+}

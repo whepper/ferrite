@@ -68,8 +68,10 @@
 //!   file per album, on disk, removed on completion) and reloaded on demand.
 //! - M4A runs with tags add one streaming loudness pre-pass over source PCM
 //!   (`ebur128`, one packet at a time, no whole-file buffering) before any
-//!   publication. Albums are independent and may run concurrently; members of
-//!   one album stay sequential because they share one ordered album analyzer.
+//!   publication, unless `write_loudness` is off (`--no-loudness`), which
+//!   skips the pre-pass entirely. Albums are independent and may run
+//!   concurrently; members of one album stay sequential because they share
+//!   one ordered album analyzer.
 //! - External-artwork discovery looks in the source album directory first
 //!   (`cover`/`folder`/`front`/`album` with `.jpg`, `.jpeg`, `.png`, or
 //!   `.webp`, case-insensitive, in that priority order). An existing image is
@@ -469,6 +471,10 @@ pub struct BatchOptions {
     pub skip_existing: bool,
     /// Write user metadata atoms for M4A output (`--no-tags` sets `false`).
     pub write_tags: bool,
+    /// Run the loudness pre-pass and write ReplayGain/iTunNORM atoms for M4A
+    /// output with tags (`--no-loudness` sets `false`). Only relevant when
+    /// `write_tags` is `true`; ADTS and no-tags runs never carry loudness.
+    pub write_loudness: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
     /// Global worker limit for preparation and encoding. `1` is strictly
@@ -507,6 +513,7 @@ impl Default for BatchOptions {
             dry_run: false,
             skip_existing: false,
             write_tags: true,
+            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
@@ -646,7 +653,8 @@ pub fn execute_plan(
 /// (`false`, the `--no-tags` CLI behavior). The flag is a no-op for ADTS
 /// output, which never carries tags, and for dry runs, which never read tags.
 ///
-/// M4A runs with tags first run the loudness pre-pass: every planned source
+/// M4A runs with tags first run the loudness pre-pass (skipped entirely when
+/// [`BatchOptions::write_loudness`] is `false`): every planned source
 /// in an album with at least one converting file is analyzed through the
 /// album-grouped R128 pipeline (albums whose destinations all already exist
 /// under `skip_existing` are not analyzed), and each conversion carries only
@@ -668,6 +676,7 @@ pub fn execute_plan_with_tags(
             dry_run,
             skip_existing,
             write_tags,
+            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
@@ -857,7 +866,7 @@ where
         progress(ProgressEvent::PreparationStarted {
             files: plan.entries.len(),
             albums: albums.len(),
-            loudness: true,
+            loudness: options.write_loudness,
             artwork: true,
             external_artwork: options.cover_art.extracts(),
         });
@@ -882,8 +891,10 @@ where
     // are excluded entirely — nothing in them will convert or be tagged —
     // so a fully converted library reruns without re-decoding it. Albums
     // are independent workers; members of one album remain sequential.
-    // Per-file events may arrive in completion order.
-    let loudness = if preparation {
+    // Per-file events may arrive in completion order. With `write_loudness`
+    // off (`--no-loudness`) the pre-pass does not run at all and every
+    // conversion carries no loudness atoms.
+    let loudness = if preparation && options.write_loudness {
         let members = plan
             .entries
             .iter()
@@ -1282,6 +1293,7 @@ fn execute_entry(
         &destination,
         format,
         options.write_tags,
+        options.write_loudness,
         embed_cover,
         resolved_cover,
         loudness,

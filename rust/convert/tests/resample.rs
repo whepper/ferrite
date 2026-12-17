@@ -40,6 +40,7 @@ fn options(format: OutputFormat, resample: ResampleMode) -> ConvertOptions {
     ConvertOptions {
         format,
         write_tags: true,
+        write_loudness: true,
         cover_art: CoverArtMode::Embedded,
         vbr_mode: VbrMode::Vbr6,
         target_bitrate_bps: None,
@@ -554,6 +555,7 @@ fn batch_resamples_only_the_hires_members() {
             dry_run: false,
             skip_existing: false,
             write_tags: true,
+            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             jobs: 1,
             vbr_mode: VbrMode::Vbr6,
