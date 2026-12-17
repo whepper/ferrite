@@ -1192,8 +1192,9 @@ fn convert_inner(
             .extend(precomputed.warnings.iter().cloned());
     }
     // Per-file notices, up front. Sources wider than 16 bits reach the encoder
-    // as reduced 16-bit PCM via the decode path, and a resampled source changes
-    // sample rate; both are named once per converted file. They are emitted in
+    // as reduced 16-bit PCM via the decode path, a resampled source changes
+    // sample rate, and hot input may have been clamped to full scale; each is
+    // named once per converted file. They are emitted in
     // single-file and batch runs alike (`convert_inner` runs once per file,
     // never per PCM chunk); dry runs never reach here. These are not tag
     // warnings, so `--no-tags` does not suppress them, and ADTS output carries
@@ -1205,6 +1206,16 @@ fn convert_inner(
     }
     if properties.bits_per_sample > 16 {
         notices.push(dither::precision_notice(source.depth_label(), dither));
+    }
+    // Hot input clamped to full scale during the encode reduction (or the
+    // resampler's pre-filter clamp) warns exactly once per file, alongside
+    // the precision notice; the accounting never alters encoded bytes.
+    let clip_warning = match resampler.as_ref() {
+        Some(stream) => stream.clip_stats().warning(),
+        None => source.clip_stats().warning(),
+    };
+    if let Some(warning) = clip_warning {
+        notices.push(warning);
     }
     if !notices.is_empty() {
         diagnostics.warnings.splice(0..0, notices);

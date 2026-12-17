@@ -43,7 +43,7 @@ use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 
-use crate::dither::{DitherMode, WideTo16};
+use crate::dither::{ClipStats, DitherMode, WideTo16};
 use crate::ConvertError;
 
 /// Sample rates the encoder accepts, and the only two resampling targets.
@@ -183,6 +183,10 @@ pub(crate) struct StreamResampler {
     quantized: Vec<i16>,
     /// Reduction that turns resampled `f64` into the encoder's `i16`.
     reduction: WideTo16,
+    /// Clamping accounting for source-rate samples clamped by [`sanitize`]
+    /// before the filter; merged with the reduction's own accounting at
+    /// [`Self::clip_stats`].
+    source_clip: ClipStats,
     /// Total input frames pushed (the frame count the output is derived from).
     total_in: u64,
     /// Output frames already returned to the caller.
@@ -241,6 +245,7 @@ impl StreamResampler {
             out_capacity,
             quantized: Vec::with_capacity(INPUT_CHUNK_FRAMES * channels),
             reduction: WideTo16::new(dither),
+            source_clip: ClipStats::default(),
             total_in: 0,
             emitted: 0,
             finished: false,
@@ -251,6 +256,13 @@ impl StreamResampler {
     #[cfg(test)]
     pub(crate) fn emitted_frames(&self) -> u64 {
         self.emitted
+    }
+
+    /// Clamping accounting for the whole resampling conversion: source-rate
+    /// samples clamped before the filter, merged with target-rate samples
+    /// clamped by the 16-bit reduction.
+    pub(crate) fn clip_stats(&self) -> ClipStats {
+        self.source_clip.merged(self.reduction.clip_stats())
     }
 
     /// Feed normalized interleaved `f64` and append every output frame that is
@@ -271,6 +283,7 @@ impl StreamResampler {
             ));
         }
         self.total_in += (samples.len() / self.channels) as u64;
+        self.source_clip.record_slice(samples);
         self.input
             .extend(samples.iter().map(|sample| sanitize(*sample)));
         while self.input.len() >= self.chunk_samples() {

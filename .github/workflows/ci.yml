@@ -49,10 +49,12 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown --lib
 
-      # The shared script owns the Lane A skip list (14 external-artifact
-      # Tier-B tests plus the six r21b_p0b tests the baseline monitor runs
-      # individually below) so ci.yml, avx2-native-validation.yml, and the
-      # macOS reference-platform job cannot drift.
+      # The 14 external-artifact Tier-B tests are #[ignore]d in source
+      # (each naming its required env/dir and lane); the shared script's
+      # only remaining --skip list is the six r21b_p0b tests the baseline
+      # monitor runs individually below, so ci.yml,
+      # avx2-native-validation.yml, and the macOS reference-platform job
+      # cannot drift.
       # `probe_envelope::g1_probe_corpus_aggregate` is deliberately NOT
       # skipped (OD-33): drift is enforced in this batch.
       - name: Run self-contained encoder tests

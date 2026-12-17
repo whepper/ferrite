@@ -248,6 +248,9 @@ pub fn dctiv(data: &mut [f32]) {
 /// # Parameters
 ///
 /// data input/output data (in place processing).
+// Retained for the `dct` unit tests; the production MDCT path uses
+// only `dctiv`. The former `qmf` caller was unreachable and removed.
+#[allow(dead_code)]
 pub fn dstiv(data: &mut [f32]) {
     let dst_len = data.len(); // L
     let fft_len = dst_len / 2; // M
@@ -368,6 +371,9 @@ pub fn dstiv(data: &mut [f32]) {
 /// # Parameters
 ///
 /// data input/output data (in place processing).
+// Retained for the `dct` unit tests; the production MDCT path uses
+// only `dctiv`. The former `qmf` caller was unreachable and removed.
+#[allow(dead_code)]
 pub fn dctii(data: &mut [f32]) {
     let dct_len = data.len();
     let fft_len = dct_len / 2;

@@ -113,7 +113,6 @@ name = "ferrite-aac"
 version = "1.2.0"
 dependencies = [
  "arrayvec",
- "bitflags 2.13.2",
  "itertools",
  "num-complex",
  "paste",

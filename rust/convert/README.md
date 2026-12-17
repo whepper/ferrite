@@ -54,7 +54,10 @@ scope. Sample-rate conversion is opt-in and off by default: without
 
 Out-of-range float samples are clamped to full scale (`[-1.0, 1.0]`), and
 non-finite values (NaN, ±Inf) resolve to silence (`0.0`), so a malformed
-float stream can never wrap into a full-scale artefact.
+float stream can never wrap into a full-scale artefact. Clamping is not
+silent: each converted file with clamped samples emits one warning naming
+the clamped sample count and the maximum overshoot in dB (see
+[16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input)).
 
 Integrity verification uses the FLAC StreamInfo MD5 when one is present. A
 present-but-mismatched checksum fails the conversion without publishing output.
@@ -222,6 +225,11 @@ Determinism is a contract, not a side effect:
 
 Both policies emit one per-file notice naming the source width and the policy
 actually used, for ADTS and M4A alike, and `--no-tags` does not suppress it.
+Hot float input beyond full scale is clamped by the reduction; exactly one
+further per-file warning then reports how many samples were clamped and the
+maximum overshoot in dB (for example `input clipping: 96000 sample(s)
+exceeded full scale (0 dBFS) and were clamped to full scale (maximum
+overshoot +2.80 dB)`). The accounting never changes encoded bytes.
 Loudness analysis always uses the undithered reduction, so `--dither` never
 changes `iTunNORM` or ReplayGain values.
 
@@ -275,10 +283,13 @@ oversampled sinc points). Fixed properties, not implementation details:
   `resample <value>` to the header line (batch mode only, and only when the
   policy is not `off`).
 
-Loudness analysis runs on the **source** stream at its own rate
-(`ebur128` accepts 88.2/96/176.4/192 kHz and derives its K-weighting filters
-per rate), so ReplayGain/`iTunNORM` values do not depend on the resampling
-target. Only Hi-Res members of a mixed batch are resampled.
+Loudness analysis measures the signal actually fed to the encoder: when a
+resample target applies, the analysis stream runs through the same sinc
+resampler (with the undithered reduction) and `ebur128` runs at the target
+rate, so energy the anti-aliasing filter removes — for example an
+ultrasonic tone in a 96 kHz source — is excluded from the tags exactly as
+it is excluded from the encoded audio. The native 44.1/48 kHz path is
+untouched. Only Hi-Res members of a mixed batch are resampled.
 
 ### Perceptual models (FPE only; on by default for FPE, off for Q31)
 
@@ -843,8 +854,10 @@ with or without cover art, and gapless signalling is unchanged.
 ## Loudness
 
 M4A output carries native ReplayGain 2.0 and iTunes Sound Check loudness
-metadata, analyzed from the source PCM with the `ebur128` R128
-implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
+metadata, analyzed from the PCM actually fed to the encoder — the
+post-resample stream at the target rate when `--resample` applies (see
+[Hi-Res resampling](#hi-res-resampling---resample)) — with the `ebur128`
+R128 implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
 
 - `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` (`"±X.XX dB"`, `"%.6f"`),
   `REPLAYGAIN_ALBUM_GAIN` / `REPLAYGAIN_ALBUM_PEAK`, and `iTunNORM`,
@@ -855,13 +868,15 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   Easy-mode-equivalent positive-only clipping protection, applied
   independently and never below `+0.00 dB`; measured peaks are written
   verbatim and AAC samples are never modified.
-- Peaks are **sample peaks of the source**, matching rsgain Easy mode; no
-  true-peak (inter-sample) analysis is performed. Clipping protection
-  therefore bounds the predicted *source* peak: after AAC encoding and
-  decoding, reconstructed peaks can exceed the source peak slightly, so
-  playback at the tagged gain can still clip marginally on material whose
-  peak sits at full scale. The tags only advise the player; the samples
-  themselves are never gained.
+- Peaks are **true peaks**: 4×-oversampled inter-sample peaks measured with
+  `ebur128`'s TRUE_PEAK mode at the encoder rate (2× between 96 and
+  192 kHz; the analysis stream is at the target rate after resampling, so
+  4× in practice). Clipping protection caps the predicted **true peak at
+  −1 dBTP**, retaining the Easy-mode `+0.00 dB` floor (when the floor
+  binds, the written gain is `+0.00 dB` and the predicted true peak can
+  remain above −1 dBTP). The 1 dB of headroom absorbs the overshoot decoded
+  AAC can add beyond the source true peak. The tags only advise the
+  player; the samples themselves are never gained.
 - Silence (or otherwise unmeasurable input) omits loudness atoms with a
   warning; an album with any unanalyzable member omits album-level atoms
   with an album-level warning, never a subset result presented as complete.
@@ -871,7 +886,8 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   dry-run skip analysis entirely; analysis
   failures warn and the audio conversion still succeeds. Measurement always
   uses the undithered (truncating) reduction, so loudness atoms do not depend
-  on `--dither`.
+  on `--dither`; when resampling applies, measurement runs through the same
+  resampler as the encode path at the target rate.
 
 ## Edit lists
 

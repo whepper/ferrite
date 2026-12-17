@@ -4313,6 +4313,7 @@ mod phase1_tests {
     /// (observed 2.2M; near-zero-band sentinel flips are a known
     /// float-lane limitation, not asserted here).
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1_frontend_agreement_sine_f5() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5273,6 +5274,7 @@ mod phase1_tests {
     /// MSM0/MSS0/MSMLD0/MSSLD0); the S1 dump path copies the same arrays,
     /// so the dump MSD is C-faithful here.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1e_sine_f5_band16_residue() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5413,6 +5415,7 @@ mod phase1_tests {
     /// live and reference *inputs* are bit-identical there, the rule
     /// gives 1 on both, yet the dump says 0.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1e_onset_f24_bands_causality() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5698,6 +5701,7 @@ mod phase1_tests {
     /// (bands 45-54) are reference artifacts: the rule gives 1 on the
     /// reference's own arrays while the dump says 0.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1f_multitone_f1_no_live_divergence() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5829,6 +5833,7 @@ mod phase1_tests {
     /// multitone committed-vs-dump ISB agreement above). Per-window ms_
     /// and grouped L/R vectors are committed.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1f_stepdown_f1_no_live_divergence() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6183,6 +6188,7 @@ mod phase1_tests {
     /// exact `calc_ld_data` on residue-shifted stored sums (SHORT) or
     /// the float log-lane vs integer lane (LONG energy/MS Ld).
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1g_long_flips_residue() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6702,6 +6708,7 @@ mod phase1_tests {
     /// input noise through the exact (sl-sr) substitution (reported with
     /// values, not envelope-asserted); all decision inputs bounded.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1i_sine44_f5_tier_b() {
         let s1 = testdata::load_s1("sine-stereo-44100", 5);
         assert_eq!(s1.ch.len(), 2);
@@ -6768,6 +6775,7 @@ mod phase1_tests {
     /// sides (diag/ms-band31-probe). The flip list is pinned; any other
     /// flip, any other signature, or any input divergence fails loudly.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1i_multitone_f5_tier_b() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6977,6 +6985,7 @@ mod phase1_tests {
     }
 
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR and PHASE1_C_DIR; run in Tier-B with --include-ignored"]
     fn phase1_full_stream_parity() {
         // QC-init agreement: live derived constants must equal the
         // committed oracle S6INIT on all three operating points.
@@ -8086,6 +8095,7 @@ mod m52_tests {
     }
 
     #[test]
+    #[ignore = "requires M55_C_DIR; run in Tier-B with --include-ignored"]
     fn m55_streams_match_c_reference() {
         let out_dir = m52_out_dir();
         let c_dir = m55_c_dir();
@@ -9179,6 +9189,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires IS_PROBE_WAV (retained probe WAV); run in Tier-B with --include-ignored"]
     fn intensity_probe_wav_parity() {
         let Ok(path) = std::env::var("IS_PROBE_WAV") else {
             // Tier-B status marker (see rust/tools/tierb-report.sh): this
@@ -9413,6 +9424,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires IS_PROBE_WAV and IS_C_ORACLE; run in Tier-B with --include-ignored"]
     fn intensity_probe_c_oracle_parity() {
         // Environment-gated: the retained probe WAV and C oracle are outside
         // the repository. Exact oracle-domain band vectors are compared below;
@@ -9763,6 +9775,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires AAC_DEC_BIN; run in decode-validation CI or Tier-B with --include-ignored"]
     fn intensity_probe_adts_decodes() {
         let dec = std::env::var("AAC_DEC_BIN").expect(
             "intensity_probe_adts_decodes requires AAC_DEC_BIN (decode-validation CI / Tier-B)",

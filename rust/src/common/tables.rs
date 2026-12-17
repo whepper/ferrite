@@ -97,8 +97,5 @@ amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
 //! Commonly used tables
 
-pub mod channel_map_descriptors;
-pub mod pow_4_over_3;
-pub use pow_4_over_3::{POW_4_OVER_3, POW_4_OVER_3_TABLESIZE};
 pub mod sine_tables;
 pub mod window_tables;

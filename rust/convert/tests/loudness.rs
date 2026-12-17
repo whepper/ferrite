@@ -12,7 +12,7 @@ use std::path::Path;
 use aac_convert::batch::{
     execute_plan_with_options, execute_plan_with_tags, plan_batch, BatchOptions,
 };
-use aac_convert::{convert_file_with_options, ConvertOptions, OutputFormat};
+use aac_convert::{convert_file_with_options, ConvertOptions, OutputFormat, ResampleMode};
 
 mod common;
 use common::{fixture, mp4_ilst_children, parse_mp4, TempDir};
@@ -157,9 +157,10 @@ fn tone_single_file_writes_complete_loudness_set() {
                     .to_string()
             ),
             ("REPLAYGAIN_TRACK_GAIN".to_string(), "0.75 dB".to_string()),
-            ("REPLAYGAIN_TRACK_PEAK".to_string(), "0.125000".to_string()),
+            // True peak (4× oversampled); previous sample peak was 0.125000.
+            ("REPLAYGAIN_TRACK_PEAK".to_string(), "0.125100".to_string()),
             ("REPLAYGAIN_ALBUM_GAIN".to_string(), "0.75 dB".to_string()),
-            ("REPLAYGAIN_ALBUM_PEAK".to_string(), "0.125000".to_string()),
+            ("REPLAYGAIN_ALBUM_PEAK".to_string(), "0.125100".to_string()),
             (
                 "iTunNORM".to_string(),
                 format!(" 00000349 00000349 00000837 00000837 {ITUNNORM_TAIL}")
@@ -178,7 +179,8 @@ fn quiet_positive_gain_passes_through_without_adjustment() {
     let (bytes, diagnostics) = convert_single("loud-quiet-48k-16.flac", true);
     let values = freeform_values(&bytes);
     assert!(values.contains(&("REPLAYGAIN_TRACK_GAIN".to_string(), "12.35 dB".to_string())));
-    assert!(values.contains(&("REPLAYGAIN_TRACK_PEAK".to_string(), "0.031250".to_string())));
+    // True peak 0.031267; previous sample peak was 0.031250.
+    assert!(values.contains(&("REPLAYGAIN_TRACK_PEAK".to_string(), "0.031267".to_string())));
     assert!(
         !diagnostics.warnings.iter().any(|w| w.contains("adjusted")),
         "{:?}",
@@ -190,21 +192,26 @@ fn quiet_positive_gain_passes_through_without_adjustment() {
 fn clip_spike_adjusts_gain_and_preserves_peak() {
     let (bytes, diagnostics) = convert_single("loud-clip-48k-16.flac", true);
     let values = freeform_values(&bytes);
-    // Measured gain (+8.71 dB) would clip the 0.899994 peak; the written gain
-    // is exactly −20·log10(peak). The peak itself is never rewritten.
-    assert!(values.contains(&("REPLAYGAIN_TRACK_GAIN".to_string(), "0.92 dB".to_string())));
+    // Measured gain (+8.71 dB) would push the 0.899994 true peak past the
+    // −1 dBTP ceiling; the −1 dBTP solution (−1 − 20·log10(peak) ≈ −0.08 dB)
+    // floors to the Easy-mode +0.00 dB. The peak itself is never rewritten;
+    // a single-sample spike's true peak equals its sample peak (0.899994).
+    // Previous behavior (0 dBFS sample-peak cap): written gain "0.92 dB"
+    // (exactly −20·log10(peak)), iTunNORM slots 00000329/000007E7, and
+    // "...to 0.92 dB" warnings.
+    assert!(values.contains(&("REPLAYGAIN_TRACK_GAIN".to_string(), "0.00 dB".to_string())));
     assert!(values.contains(&("REPLAYGAIN_TRACK_PEAK".to_string(), "0.899994".to_string())));
     // iTunNORM derives from the adjusted track gain, not the measured one.
     assert!(values.contains(&(
         "iTunNORM".to_string(),
-        format!(" 00000329 00000329 000007E7 000007E7 {ITUNNORM_TAIL}")
+        format!(" 000003E8 000003E8 000009C4 000009C4 {ITUNNORM_TAIL}")
     )));
     assert!(
         diagnostics
             .warnings
             .iter()
             .any(|w| w
-                == "loudness: clipping protection adjusted track gain from 8.71 dB to 0.92 dB"),
+                == "loudness: clipping protection adjusted track gain from 8.71 dB to 0.00 dB"),
         "{:?}",
         diagnostics.warnings
     );
@@ -213,7 +220,7 @@ fn clip_spike_adjusts_gain_and_preserves_peak() {
             .warnings
             .iter()
             .any(|w| w
-                == "loudness: clipping protection adjusted album gain from 8.71 dB to 0.92 dB"),
+                == "loudness: clipping protection adjusted album gain from 8.71 dB to 0.00 dB"),
         "{:?}",
         diagnostics.warnings
     );
@@ -275,7 +282,8 @@ fn mono_lattice_reports_expected_values() {
     let (bytes, _) = convert_single("loud-mono-441k-16.flac", true);
     let values = freeform_values(&bytes);
     assert!(values.contains(&("REPLAYGAIN_TRACK_GAIN".to_string(), "3.75 dB".to_string())));
-    assert!(values.contains(&("REPLAYGAIN_TRACK_PEAK".to_string(), "0.124969".to_string())));
+    // True peak 0.125093; previous sample peak was 0.124969.
+    assert!(values.contains(&("REPLAYGAIN_TRACK_PEAK".to_string(), "0.125093".to_string())));
     assert!(values.contains(&(
         "iTunNORM".to_string(),
         format!(" 000001A6 000001A6 0000041E 0000041E {ITUNNORM_TAIL}")
@@ -347,7 +355,9 @@ fn album_aggregation_shares_one_album_gain() {
     assert!(values_b.contains(&("REPLAYGAIN_TRACK_GAIN".to_string(), "12.35 dB".to_string())));
     for values in [&values_a, &values_b] {
         assert!(values.contains(&("REPLAYGAIN_ALBUM_GAIN".to_string(), "3.47 dB".to_string())));
-        assert!(values.contains(&("REPLAYGAIN_ALBUM_PEAK".to_string(), "0.125000".to_string())));
+        // Album true peak is the max member true peak (previous sample-peak
+        // album value was 0.125000).
+        assert!(values.contains(&("REPLAYGAIN_ALBUM_PEAK".to_string(), "0.125100".to_string())));
     }
     // Complete album, no adjustment: no loudness warnings on either file.
     for result in &outcome.results {
@@ -694,5 +704,170 @@ fn genuine_decode_failures_keep_their_category() {
         "{err:?}"
     );
     assert!(!output.exists());
+}
+
+/// Write a 32-bit IEEE-float WAV (`format 3`) with interleaved samples.
+fn write_float_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) {
+    let data_len = (samples.len() * 4) as u32;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&(sample_rate * u32::from(channels) * 4).to_le_bytes());
+    bytes.extend_from_slice(&(channels * 4).to_le_bytes());
+    bytes.extend_from_slice(&32u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+fn track_gain_db(bytes: &[u8]) -> f64 {
+    freeform_values(bytes)
+        .into_iter()
+        .find(|(name, _)| name == "REPLAYGAIN_TRACK_GAIN")
+        .map(|(_, value)| {
+            value
+                .strip_suffix(" dB")
+                .expect("gain atom layout")
+                .parse()
+                .expect("gain atom is numeric")
+        })
+        .expect("measurable signal must carry a track gain")
+}
+
+#[test]
+fn resampled_loudness_ignores_ultrasonic_energy_removed_by_resampling() {
+    // Regression: loudness used to be measured on the source-rate signal, so
+    // a 96 kHz file whose energy is dominated by an ultrasonic tone was
+    // tagged from content the resampler removes before encoding (strand
+    // measurement: old tag −13.95 dB while the encoded audio measured
+    // −9.0 LUFS). Analysis must now run through the same resampler as the
+    // encode path, at the target rate.
+    //
+    // The 96 kHz signal is a 1 kHz audible tone (amplitude 0.25) plus a
+    // dominant 32 kHz ultrasonic tone (amplitude 0.80) that the 48 kHz
+    // target's anti-aliasing filter removes. Its tagged gain must match,
+    // within ±0.5 dB, the gain of the audible tone alone at 48 kHz.
+    let directory = TempDir::new("loud-resampled");
+    let seconds = 5usize;
+
+    let mut hires = Vec::with_capacity(96_000 * seconds);
+    for frame in 0..96_000 * seconds {
+        let t = frame as f64 / 96_000.0;
+        let sample = 0.25 * (2.0 * std::f64::consts::PI * 1_000.0 * t).sin()
+            + 0.80 * (2.0 * std::f64::consts::PI * 32_000.0 * t).sin();
+        hires.push(sample as f32);
+    }
+    let hires_path = directory.join("ultra-96k.wav");
+    write_float_wav(&hires_path, 96_000, 1, &hires);
+
+    let mut audible = Vec::with_capacity(48_000 * seconds);
+    for frame in 0..48_000 * seconds {
+        let t = frame as f64 / 48_000.0;
+        audible.push((0.25 * (2.0 * std::f64::consts::PI * 1_000.0 * t).sin()) as f32);
+    }
+    let audible_path = directory.join("audible-48k.wav");
+    write_float_wav(&audible_path, 48_000, 1, &audible);
+
+    let convert_gain = |input: &Path, output_name: &str| -> f64 {
+        let output = directory.join(output_name);
+        convert_file_with_options(
+            input,
+            &output,
+            &ConvertOptions {
+                format: OutputFormat::M4a,
+                write_tags: true,
+                resample: ResampleMode::Auto,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        track_gain_db(&fs::read(&output).unwrap())
+    };
+
+    let resampled_gain = convert_gain(&hires_path, "ultra.m4a");
+    let audible_gain = convert_gain(&audible_path, "audible.m4a");
+    assert!(
+        (resampled_gain - audible_gain).abs() <= 0.5,
+        "resampled-file gain {resampled_gain} dB must be tagged from the \
+         post-resample signal (audible-only twin: {audible_gain} dB, ±0.5 dB); \
+         source-rate measurement counted the removed ultrasonic tone"
+    );
+    // The ultrasonic-dominated source-rate measurement sat near the strand's
+    // −13.95 dB; the post-resample tag must stay well clear of it.
+    assert!(
+        resampled_gain > -12.0,
+        "post-resample gain {resampled_gain} dB still reflects removed ultrasonic energy"
+    );
+}
+
+#[test]
+fn hot_float_input_warns_once_with_clamped_count_and_overshoot() {
+    // A float source peaking at +2.8 dBFS is clamped to full scale in the
+    // 16-bit reduction; that must surface as exactly one per-file warning
+    // naming the clamped count and maximum overshoot, with encoded bytes
+    // identical to the pre-clamped signal.
+    let directory = TempDir::new("loud-hot-float");
+    let frames = 48_000usize;
+    let amplitude = 10f64.powf(2.8 / 20.0) as f32;
+
+    let hot_path = directory.join("hot.wav");
+    write_float_wav(&hot_path, 48_000, 2, &vec![amplitude; frames * 2]);
+    let clamped_path = directory.join("clamped.wav");
+    write_float_wav(&clamped_path, 48_000, 2, &vec![1.0f32; frames * 2]);
+
+    let convert_adts = |input: &Path, output_name: &str| -> (Vec<u8>, aac_convert::TagDiagnostics) {
+        let output = directory.join(output_name);
+        let (_, diagnostics, _) = convert_file_with_options(
+            input,
+            &output,
+            &ConvertOptions {
+                format: OutputFormat::Adts,
+                write_tags: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        (fs::read(&output).unwrap(), diagnostics)
+    };
+
+    let (hot_bytes, diagnostics) = convert_adts(&hot_path, "hot.aac");
+    let clipping: Vec<&String> = diagnostics
+        .warnings
+        .iter()
+        .filter(|warning| warning.contains("exceeded full scale"))
+        .collect();
+    assert_eq!(clipping.len(), 1, "{:?}", diagnostics.warnings);
+    let expected_overshoot = 20.0 * f64::from(amplitude).log10();
+    assert!(
+        clipping[0].contains(&format!("{} sample(s)", frames * 2)),
+        "{}",
+        clipping[0]
+    );
+    assert!(
+        clipping[0].contains(&format!("+{expected_overshoot:.2} dB")),
+        "{} (expected overshoot +{expected_overshoot:.2} dB)",
+        clipping[0]
+    );
+
+    // Clamping is the only effect: ADTS payloads match the pre-clamped twin.
+    let (clamped_bytes, clamped_diagnostics) = convert_adts(&clamped_path, "clamped.aac");
+    assert_eq!(hot_bytes, clamped_bytes);
+    assert!(
+        !clamped_diagnostics
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("exceeded full scale")),
+        "{:?}",
+        clamped_diagnostics.warnings
+    );
 }
 

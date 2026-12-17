@@ -221,11 +221,13 @@ cargo build --locked -p ferrite-aac
 ```
 
 For the full self-contained contributor suite, use the copy-paste procedure
-in the [validation lanes document](docs/validation-lanes.md): the plain
-`cargo test -p ferrite-aac --lib` command there is replaced by
-`.github/scripts/run-self-contained-lib-tests.sh`, because external
-C-oracle/decoder tests are filtered or `#[ignore]`d on a fresh checkout.
-That document also describes the oracle-backed reference-validation lane
+in the [validation lanes document](docs/validation-lanes.md). A plain
+`cargo test --locked -p ferrite-aac --lib` passes on a fresh checkout:
+the external C-oracle/decoder tests are `#[ignore]`d in source (each
+naming its required env var/dir and lane). CI instead runs
+`.github/scripts/run-self-contained-lib-tests.sh`, the same suite minus
+the six monitor-only `r21b_p0b` tests that the baseline monitor runs
+individually. That document also describes the oracle-backed reference-validation lane
 (pinned FDK AAC reference, `rust/tools/run-reference-validation.sh`) for
 maintainers.
 
@@ -274,11 +276,14 @@ The encoder and converter have a deliberately bounded initial scope:
 - Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter can resample Hi-Res input to 44.1/48 kHz only with `--resample auto|44100|48000` (default `off` rejects other rates).
 - 16-bit PCM at the encoder API; converter input wider than 16 bits (24-bit integer, 32-bit integer/float) is reduced to 16-bit, TPDF-dithered by default.
 - No metadata-only retagging mode.
-- No true-peak analysis: ReplayGain peaks are source sample peaks
-  (rsgain-Easy-compatible) and clipping protection bounds the predicted
-  source peak only — decoded AAC peaks can overshoot slightly, so
-  full-scale material may clip marginally at the tagged gain. See the
-  converter's loudness documentation.
+- ReplayGain peaks are true peaks (4×-oversampled inter-sample peaks at the
+  encoder rate, measured on the post-resample signal when `--resample`
+  applies) and clipping protection caps the predicted true peak at
+  −1 dBTP, subject to the Easy-mode `+0.00 dB` floor. Decoded AAC peaks can
+  still overshoot the source true peak slightly; the 1 dB headroom is
+  meant to absorb that, but marginal clipping at the tagged gain remains
+  possible on full-scale material. See the converter's loudness
+  documentation.
 - SIMD quantization acceleration ships on ARM64 (NEON) and x86-64 (AVX2) with
   runtime feature detection and a scalar fallback; AVX2 is correctness-validated
   only, with its end-to-end performance campaign still outstanding.

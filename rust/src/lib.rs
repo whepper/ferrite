@@ -230,8 +230,5 @@ amm-info@iis.fraunhofer.de
 
 pub mod aac_enc;
 // Implementation detail: shared DSP/transport primitives used by `aac_enc`.
-// Not part of the supported public API. The ported primitive tree keeps a
-// few tables/helpers that only test/reference code exercises, hence the
-// scoped dead-code allowance for this module tree only.
-#[allow(dead_code)]
+// Not part of the supported public API.
 pub(crate) mod common;

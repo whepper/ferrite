@@ -20,7 +20,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::dither::{DitherMode, WideTo16};
+use crate::dither::{ClipStats, DitherMode, WideTo16};
 use crate::resample::ResampleMode;
 use crate::{AudioProperties, ConvertError};
 
@@ -533,6 +533,13 @@ impl AudioSource {
 
     pub(crate) fn properties(&self) -> AudioProperties {
         self.properties
+    }
+
+    /// Clamping accounting accumulated by the 16-bit reduction so far.
+    /// Only the passthrough encode path reduces through this source; the
+    /// resampled path accounts in its `StreamResampler` instead.
+    pub(crate) fn clip_stats(&self) -> ClipStats {
+        self.reduction.clip_stats()
     }
 
     /// Source width as reported to the user (`16-bit`, `24-bit`,

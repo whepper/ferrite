@@ -28,7 +28,7 @@ for future runs.
 
 | Source | What it runs | Lane |
 |---|---|---|
-| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (20 `--skip` filters: 14 external-artifact Tier-B tests + six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
+| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (the 14 external-artifact Tier-B tests are `#[ignore]`d in source; the script's only remaining `--skip` filters are the six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
 | `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
 | `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via `.github/scripts/install-ffmpeg.sh`, runs the `#[ignore]`d `independent_decode` tests and `decoded_fidelity` waveform/property tests with `--ignored` | B (ffmpeg decode; gating in CI) |
 | `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
@@ -51,13 +51,13 @@ for future runs.
 | Category | How it behaves without prerequisites | Lane |
 |---|---|---|
 | Ordinary unit/integration/doctests using committed fixtures/vectors | Run and pass in Lane A | A |
-| 14 external-artifact tests filtered by the shared Lane A script (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests) | Excluded by `--skip` filters in Lane A; **B** owns them (driver inventory §3) | B |
+| 14 external-artifact tests (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests) | `#[ignore]`d by default in Lane A (reported ignored by a plain `cargo test`, each attribute naming its required env var/dir and lane); **B** owns them (driver inventory §3) | B |
 | `m511_profile_loop` | `#[ignore]`d by default (opt-in `M511_PROFILE` profiling workload); Lane B driver adds it only when `M511_PROFILE` is set and runs it with `--include-ignored` | B (optional profiling) |
 | 6 `r21b_p0b_*` gate tests filtered by the Lane A command | Excluded from the batch command deliberately; the baseline monitor runs each individually and gates on drift (OD-35). `probe_envelope::g1_probe_corpus_aggregate` is **not** filtered: it runs in the batch command (OD-33) and is also monitor test #7 | A (via monitor) |
 | 8 `m9_tierb_fpe` tests, `crash_recovered_stream_decodes` | `#[ignore]`d by default with explicit `PHASE1_ORACLE_DIR`/`AAC_DEC_BIN` reasons, so plain Lane A reports them ignored, not passed. Running them with `--include-ignored` without prerequisites fails explicitly. CI decode-validation runs crash; Tier-B driver runs all of them with `--include-ignored` | B (ignored in Lane A; gating in respective jobs) |
 | `wp_a` decode traces (2 tests), `rust/tests/fpe_decode.rs` (3 tests), and the blocked `r21b_tier_b_pinned_c_parity_blocked` placeholder | `#[ignore]`d by default and fail explicitly without prerequisites; no pass-on-skip return. CI decode-validation runs both WP-A traces (with `AAC_DEC_BIN` + `FFMPEG_BIN`) and `fpe_decode` (with `AAC_DEC_BIN`) | B (ignored in Lane A; gating in decode-validation) |
-| Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
-| `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
+| Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Reported ignored by a plain run; with `--include-ignored` they panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
+| `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run, plus the 14 external-artifact tests above now `#[ignore]`d in source; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, external-artifact/Tier-B prerequisites, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
 | `independent_decode` tests (5 `#[ignore]`d) | Run in CI's `independent-m4a-verify` job and manually with `--ignored` | B |
 
 ### 1.3 Environment variables (actual names)
@@ -76,8 +76,9 @@ Two behaviours matter for both lanes:
   explicitly in Lane B, and unset them in Lane A (§2.2).
 - The remaining marker class is confined to the two optional IS-probe
   tests (`intensity_probe_wav_parity`, `intensity_probe_c_oracle_parity`):
-  they are filtered in Lane A and the Tier-B driver classifies their
-  `TIERB_SKIP` markers as SKIP (INCOMPLETE), never PASS. The former
+  they are `#[ignore]`d in Lane A and, when run with `--include-ignored`
+  in Lane B without their retained inputs, the Tier-B driver classifies
+  their `TIERB_SKIP` markers as SKIP (INCOMPLETE), never PASS. The former
   `crash_recovered_stream_decodes` / `m9_tierb_fpe` / `wp_a` / `fpe_decode`
   pass-on-skip paths are now `#[ignore]`d with explicit failure when run
   without prerequisites; `WP_A_SKIP` is gone.
@@ -103,9 +104,11 @@ a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 3. **Resolved:** root `README.md` no longer lists `cargo fmt` as a required
    contributor command; formatting and Clippy are explicitly documented as
    informational, non-gating baselines in README and CI.
-4. **Tier-B driver inventory (23 selected) vs Lane A filter list (14).**
-   The driver adds `crash_recovered_stream_decodes` (default-ignored) and
-   the eight `m9_tierb_fpe` tests (default-ignored), and includes
+4. **Tier-B driver inventory (23 selected) vs Lane A ignored list (14).**
+   The 14 external-artifact tests are now `#[ignore]`d in source (as
+   `crash_recovered_stream_decodes` and the eight `m9_tierb_fpe` tests
+   already were), so a plain Lane A run reports all 23 selected Tier-B
+   tests ignored. The driver adds those nine to the 14, and includes
    `m511_profile_loop` (default-ignored) only when `M511_PROFILE` is set.
    The driver invokes every selected test with `--include-ignored`. 14 + 9
    = 23; m511 is optional beyond those.
@@ -131,10 +134,13 @@ a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 
 ### 2.2 Copy-paste procedure
 
-Run from the repository root. The `unset` line is load-bearing: oracle
-variables exported by an earlier Lane B run in the same shell would
-otherwise be inherited, and the panic-class tests would read stale
-artifacts instead of being filtered.
+Run from the repository root (the script block itself `cd`s to `rust/`).
+A plain `cargo test --locked -p ferrite-aac --lib` now passes on a fresh
+checkout with no skip list: the external-artifact tests are `#[ignore]`d
+in source and reported ignored. The `unset` line is still kept so stale
+oracle variables from an earlier Lane B run in the same shell are not
+inherited if an ignored test is run explicitly with `--include-ignored`.
+The shared script below adds only the six monitor-only `--skip` filters.
 
 ```sh
 cd rust
@@ -174,8 +180,10 @@ after a failure to still get per-baseline verdicts.
 
 - Default and no-default-features builds; wasm32 library check.
 - The `ferrite-aac` lib suite over committed test vectors through the
-  shared script: 20 filters (14 external-artifact + six monitor-only
-  `r21b_p0b`), including `g1_probe_corpus_aggregate`.
+  shared script: the 14 external-artifact tests are `#[ignore]`d in
+  source (reported ignored, as in a plain `cargo test --lib`), and the
+  script `--skip`s only the six monitor-only `r21b_p0b` tests, including
+  `g1_probe_corpus_aggregate` in the batch.
 - The seven re-recorded R2.2 baselines, each individually, via the monitor
   (drift gates).
 - `production_api`, `cbr`, `alloc_budget`, `stress_api`, and `adts_crc`
@@ -186,16 +194,18 @@ after a failure to still get per-baseline verdicts.
 
 ### 2.4 What Lane A does not cover, and why tests are filtered/ignored
 
-- **14 filtered external-artifact tests** (listed in §1.2): they need the
+- **14 ignored external-artifact tests** (listed in §1.2): they need the
   Lane B oracle dumps, C-encoded reference streams, a reference decoder,
   or retained IS-probe inputs. They are not "skipped forever" — Lane B
-  (§3) owns them. Filtering (rather than `#[ignore]`) is the existing
-  mechanism because several are panic-class: excluded, they cannot fail a
-  contributor run for missing artifacts. `m511_profile_loop` is now
-  `#[ignore]`d instead of filtered.
+  (§3) owns them. Each is `#[ignore]`d in source with its required env
+  var/dir and lane, so a plain `cargo test --lib` reports them ignored
+  and cannot fail a contributor run for missing artifacts (several are
+  panic-class when run explicitly with `--include-ignored`).
+  `m511_profile_loop` is likewise `#[ignore]`d.
 - **6 filtered `r21b_p0b_*` tests**: excluded from the batch only so the
   baseline monitor can gate each one individually (OD-35); they run in
-  this lane, just not in the batch command.
+  this lane, just not in the batch command. These six are the shared
+  script's only remaining `--skip` filters.
 - **Ignored Tier-B/decode validation tests** (eight `m9_tierb_fpe` tests,
   `crash_recovered_stream_decodes`, two `wp_a` traces,
   `r21b_tier_b_pinned_c_parity_blocked`, `m511_profile_loop`, and the three
@@ -307,15 +317,18 @@ diagnostic, not a gate.
 
 Run this before trusting any Tier-B verdict:
 
-1. **Missing setup** — one Phase-1 test with no oracle env set:
+1. **Missing setup** — one Phase-1 test with no oracle env set (a plain
+   run without `--include-ignored` reports it ignored; the flag is what
+   executes it):
 
    ```sh
    cd rust
    cargo test --locked --lib -- --exact \
-     aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5 --nocapture
+     aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5 \
+     --include-ignored --nocapture
    ```
 
-   Observed behaviour: libtest FAILED (exit 101) with
+   Observed behaviour with `--include-ignored`: libtest FAILED (exit 101) with
    `reference validation artifact missing: …/m2-sine-stereo-48k.s1.txt (from $PHASE1_ORACLE_DIR); generate oracle dumps per tools/enc-oracle/README.md …`.
    The message names the artifact, the variable, and the remedy; the exit
    code alone does not distinguish this from an assertion failure.
@@ -345,9 +358,10 @@ AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
   --exact aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes \
   --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
-  --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --nocapture
+  --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
-  --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes --nocapture
+  --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes \
+  --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --test fpe_decode -- --ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec FFMPEG_BIN=/path/to/ffmpeg cargo test --locked --lib -- \
   --exact aac_enc::wp_a::wp_a_tests::wp_a_pre_onset_decoded_error --include-ignored --nocapture

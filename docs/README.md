@@ -228,6 +228,12 @@ decisions were reached, not as current normative guidance.
   18.25–19.0 kHz, qual 0.250→0.170; Q31 and VBR-5/6 byte-identical). The
   tuned ladder is strictly monotonic and ahead of matched-rate Opus at
   VBR-1..4 on the standard corpus at +2.9 % mean bitrate.
+- [Critical review (2026-12-17)](ferrite-critical-review-2026-12-17.md) —
+  critical review of encoder quality, converter and engineering at
+  main @ 03988db.
+- [Critical review evidence manifest (2026-12-17)](evidence/ferrite-critical-review-2026-12-17/README.md) —
+  raw strand reports, scripts and lead verification notes archived in the
+  private workbench, behind the critical review at main @ 03988db.
 
 ## Archive
 
