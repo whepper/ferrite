@@ -12,10 +12,15 @@ interface SettingsPanelProps {
   onReset: () => void;
 }
 
-const VBR_OPTIONS = [1, 2, 3, 4, 5, 6].map((value) => ({
+const VBR_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((value) => ({
   value,
   label: String(value),
-  title: value === 6 ? "VBR-6 — Ferrite default" : `VBR-${value}`,
+  title:
+    value === 6
+      ? "VBR-6 — Ferrite default"
+      : value === 7
+        ? "VBR-7 — Ferrite top tier (opt-in)"
+        : `VBR-${value}`,
 }));
 
 export const SettingsPanel = memo(function SettingsPanel({

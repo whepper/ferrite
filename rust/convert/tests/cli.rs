@@ -21,7 +21,7 @@ fn help_succeeds() {
     assert!(output.stderr.is_empty(), "help is requested output");
     assert!(
         stdout.contains(
-            "Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>]"
+            "Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>]"
         ),
         "{stdout}"
     );
@@ -489,7 +489,7 @@ fn explicit_vbr_equals_form_reports_profile() {
 
 #[test]
 fn invalid_vbr_is_a_usage_error() {
-    for bad in ["0", "7", "vbr", "high"] {
+    for bad in ["0", "8", "vbr", "high"] {
         let directory = TempDir::new("cli-bad-vbr");
         let output = directory.join("out.aac");
         let result = Command::new(binary())

@@ -35,7 +35,7 @@ impl FormatDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RateModeDto {
-    /// VBR profile 1–6.
+    /// VBR profile 1–7.
     Vbr,
     /// Constrained CBR at a total kbit/s target.
     Bitrate,
@@ -247,9 +247,10 @@ impl GuiSettings {
                     4 => VbrMode::Vbr4,
                     5 => VbrMode::Vbr5,
                     6 => VbrMode::Vbr6,
+                    7 => VbrMode::Vbr7,
                     other => {
                         return Err(format!(
-                            "invalid VBR profile: {other} (expected 1, 2, 3, 4, 5, or 6)"
+                            "invalid VBR profile: {other} (expected 1, 2, 3, 4, 5, 6, or 7)"
                         ));
                     }
                 };

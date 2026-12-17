@@ -8,7 +8,7 @@ Ferrite is a native Rust AAC-LC encoder. Its companion command-line application,
 
 This manual explains how to build and use the standalone converter. It focuses on everyday music conversion; it is not a developer guide to the encoder internals.
 
-> **At a glance:** use M4A for normal music-library use. Use ADTS when you specifically need a raw AAC transport stream. The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-5 explicitly with `--vbr`. See [VBR profiles](vbr-profiles.md).
+> **At a glance:** use M4A for normal music-library use. Use ADTS when you specifically need a raw AAC transport stream. The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-7 explicitly with `--vbr` (VBR-7 is the opt-in top tier). See [VBR profiles](vbr-profiles.md).
 
 ## 1. What you need
 
@@ -144,7 +144,7 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 |---|---|
 | `--format m4a` | Write audio-only M4A. |
 | `--format adts` | Write an ADTS AAC stream. |
-| `--vbr 1..6` | Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default. |
+| `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.0, much larger files). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
 | `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `1.0`; `0.0` disables the model, leaving the ATH on). |
 | `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. On by default; `--no-ath` disables it and keeps tonality. |
@@ -238,7 +238,7 @@ aac-convert --format adts "music/" "converted-adts/"
 |---|---|
 | `--format m4a` | M4A output (the default). |
 | `--format adts` | ADTS output, using `.aac` filenames. |
-| `--vbr 1..6` | VBR profile (default: 6). |
+| `--vbr 1..7` | VBR profile (default: 6). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). |
 | `--recursive` | Search subdirectories (the default). |
 | `--no-recursive` | Convert only files directly inside the input directory. |
@@ -667,7 +667,7 @@ If the process was forcibly terminated or the machine shut down during conversio
 
 Ferrite 1.2.0 is deliberately focused:
 
-- AAC-LC VBR-1 through VBR-6 (default VBR-6), or CBR target bitrate
+- AAC-LC VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in), or CBR target bitrate
   (`--bitrate <kbps>`); no other object types or modes.
   See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.

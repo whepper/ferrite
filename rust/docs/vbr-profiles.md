@@ -1,4 +1,4 @@
-# Ferrite VBR Profiles (VBR-1 through VBR-6)
+# Ferrite VBR Profiles (VBR-1 through VBR-7)
 
 **Audience:** application developers and `aac-convert` users selecting an
 encoding profile. For the public Rust API see
@@ -6,14 +6,18 @@ encoding profile. For the public Rust API see
 [`../convert/README.md`](../convert/README.md) and the
 [Ferrite User Manual](user-manual.md).
 
-Ferrite implements six selectable AAC-LC VBR profiles. VBR-1 through VBR-5
+Ferrite implements seven selectable AAC-LC VBR profiles. VBR-1 through VBR-5
 are the upstream Fraunhofer FDK AAC v3.0.0 rows
 (`aacenc.cpp:199-205` bitrates, `bandwidth.cpp:152-162` bandwidths,
 `qc_main.cpp:122-133` quality factors). VBR-6 is a Ferrite extension: it
 inherits every VBR-5 setting except the configured bandwidth (20 000 Hz
 instead of 19 293 Hz). VBR-6 is the default when no profile is explicitly
 selected; VBR-5 remains available unchanged as the upstream-compatible
-baseline. Do not present VBR-6 as an upstream FDK profile, and do not claim a
+baseline. VBR-7 is a second Ferrite extension and an opt-in top tier: it
+inherits every VBR-6 setting except the quality factor (0.0 instead of
+0.070). It is deliberately excluded from `VbrMode::ALL`, so the CBR
+nearest-profile mapping is unchanged. Do not present VBR-6 or VBR-7 as an
+upstream FDK profile, and do not claim a
 measured quality improvement from 20 kHz without supporting measurement.
 
 ## Authoritative profile reference table
@@ -24,25 +28,25 @@ stereo total is twice that value. Mono values are totals (one channel).
 
 Bandwidth is a maximum coding bandwidth, subject to the sample-rate Nyquist
 limit (`min(bandwidth, sample_rate/2)`). At 44.1/48 kHz the clamp is inactive
-for all six profiles; below ~38.6 kHz it binds (e.g. 8 kHz → 4 kHz cap).
+for all seven profiles; below ~38.6 kHz it binds (e.g. 8 kHz → 4 kHz cap).
 
-| Setting | VBR-1 | VBR-2 | VBR-3 | VBR-4 | VBR-5 | VBR-6 |
-|---|---:|---:|---:|---:|---:|---:|
-| Origin | FDK | FDK | FDK | FDK | FDK | Ferrite |
-| Mono nominal bitrate | 32 kbps | 40 kbps | 56 kbps | 72 kbps | 112 kbps | 112 kbps |
-| Stereo nominal bitrate (total) | 40 kbps | 64 kbps | 96 kbps | 128 kbps | 192 kbps | 192 kbps |
-| Stereo per-channel entry (FDK table) | 20 kbps | 32 kbps | 48 kbps | 64 kbps | 96 kbps | 96 kbps |
-| Bandwidth limit | 13,000 Hz | 13,000 Hz | 15,750 Hz | 16,500 Hz | 19,293 Hz | 20,000 Hz |
-| VBR quality factor | 0.150 | 0.162 | 0.176 | 0.120 | 0.070 | 0.070 |
-| VBR quality factor (Q31, `FL2FXCONST_DBL`) | `0x13333340` | `0x14bc6a80` | `0x16872b00` | `0x0f5c28f0` | `0x08f5c290` | `0x08f5c290` |
-| Afterburner | On | On | On | On | On | On |
-| TNS | On | On | On | On | On | On |
-| PNS | Off | Off | Off | Off | Off | Off |
+| Setting | VBR-1 | VBR-2 | VBR-3 | VBR-4 | VBR-5 | VBR-6 | VBR-7 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Origin | FDK | FDK | FDK | FDK | FDK | Ferrite | Ferrite |
+| Mono nominal bitrate | 32 kbps | 40 kbps | 56 kbps | 72 kbps | 112 kbps | 112 kbps | 112 kbps |
+| Stereo nominal bitrate (total) | 40 kbps | 64 kbps | 96 kbps | 128 kbps | 192 kbps | 192 kbps | 192 kbps |
+| Stereo per-channel entry (FDK table) | 20 kbps | 32 kbps | 48 kbps | 64 kbps | 96 kbps | 96 kbps | 96 kbps |
+| Bandwidth limit | 13,000 Hz | 13,000 Hz | 15,750 Hz | 16,500 Hz | 19,293 Hz | 20,000 Hz | 20,000 Hz |
+| VBR quality factor | 0.150 | 0.162 | 0.176 | 0.120 | 0.070 | 0.070 | 0.000 |
+| VBR quality factor (Q31, `FL2FXCONST_DBL`) | `0x13333340` | `0x14bc6a80` | `0x16872b00` | `0x0f5c28f0` | `0x08f5c290` | `0x08f5c290` | `0x00000000` |
+| Afterburner | On | On | On | On | On | On | On |
+| TNS | On | On | On | On | On | On | On |
+| PNS | Off | Off | Off | Off | Off | Off | Off |
 
 ### Ferrite FPE tuning at VBR-1..4 (engine-specific)
 
 The table above is the upstream profile plane and remains exact for the Q31
-engine at every profile and for both engines at VBR-5/6. In the default FPE
+engine at every profile and for both engines at VBR-5/6/7. In the default FPE
 engine only, VBR-1..4 use a tuned ladder (2026-12-10, see
 [`benchmarks/vbr14-tuning.md`](benchmarks/vbr14-tuning.md)):
 
@@ -122,11 +126,12 @@ narrower spectrum; a wider bandwidth leaves more high-frequency bands
 available for coding when the signal warrants it.
 
 The sample-rate Nyquist limit applies first: effective bandwidth is
-`min(configured, sample_rate/2)`. At 44.1/48 kHz all six configured values
+`min(configured, sample_rate/2)`. At 44.1/48 kHz all seven configured values
 pass through unchanged.
 
 Upstream VBR-5 is 19 293 Hz; Ferrite VBR-6 is 20 000 Hz and inherits
-everything else from VBR-5. Configuring a bandwidth does not prove the
+everything else from VBR-5. Ferrite VBR-7 inherits VBR-6's 20 000 Hz
+bandwidth unchanged. Configuring a bandwidth does not prove the
 bitstream contains energy up to that frequency; it only makes those bands
 available. Distinguish configuration validation (low-pass line, active-band
 count, `meanPe`) from spectral-output validation.
@@ -141,8 +146,10 @@ threshold lift (`redVal = vbrQualFactor × chaosMeasure × frameEnergy^(1/4)`,
 `reduceThresholdsVBR`): a smaller factor lifts thresholds less and therefore
 spends more bits to meet them. The values are empirically tuned per profile
 and are not a linear scale — the table is non-monotonic (VBR-3 0.176 is the
-coarsest, VBR-5/VBR-6 0.070 the finest in this mechanism). This is a statement
-about the formula, not a listening result.
+coarsest, VBR-5/VBR-6 0.070 the finest upstream values in this mechanism;
+Ferrite VBR-7 sets the factor to 0.0, lifting thresholds least and therefore
+spending the most bits within the unchanged nominal rate and frame cap).
+This is a statement about the formula, not a listening result.
 
 ### Afterburner
 
@@ -161,7 +168,7 @@ on, and Ferrite matches that forced-on reference.
 An LPC filter applied in the frequency domain to shape quantization noise
 over time (`aacenc_tns.cpp`). LC configuration is max order 12 (long) / 5
 (short), coefficient resolution 4/3 for bitrates ≥ 16 kbit/s per channel
-(all six profiles satisfy this), with stop band
+(all seven profiles satisfy this), with stop band
 `min(tnsMaxBands, sfbActive)` so bandwidth indirectly moves the TNS stop
 line. TNS remains enabled for all VBR profiles; it is signal-controlled per
 frame.
@@ -242,8 +249,8 @@ aac-convert --vbr 1 track.flac track.aac
 aac-convert --vbr 4 music/ converted/
 
 # Invalid values fail with exit 2:
-aac-convert --vbr 7 track.flac track.m4a
-# error: invalid --vbr value: 7 (expected 1, 2, 3, 4, 5, or 6)
+aac-convert --vbr 8 track.flac track.m4a
+# error: invalid --vbr value: 8 (expected 1, 2, 3, 4, 5, 6, or 7)
 ```
 
 Single-file output names the selected profile and effective parameters:
@@ -311,6 +318,21 @@ pinned by the existing production baselines and `aac-convert` fixtures.
 Configuring 20 kHz does not by itself prove output energy at 20 kHz; the
 distinction between configuration validation and spectral-output
 validation from the previous revision still applies.
+
+### VBR-7 definition
+
+VBR-7 reuses the VBR-6 `minSnr` snapshots by Ferrite definition (same
+per-channel bitrates: 96/112 kbit/s) and its 20 000 Hz bandwidth. Its only
+difference from VBR-6 is the quality factor (0.0, Q31 `0x00000000`), carried
+through the same threshold path (`reduceThresholdsVBR`): with no chaos lift,
+the encoder spends substantially more bits toward the same thresholds,
+bounded by the unchanged nominal-rate reservoir cap (12 288 bits/frame
+stereo). On the standard 10 s stereo fixtures it delivered ~272 kbit/s on
+`m7-music`, ~333 kbit/s on `eroica`, and ~114 kbit/s on `m7-speech-clean`,
+with lag-1600 waveform SNR (seconds 1–9) above VBR-6 on each; no listening
+claim is made. VBR-7 is excluded from `VbrMode::ALL` by design, so CBR
+encodes keep resolving to VBR-1..6 exactly as before, and no constructor
+defaults to it.
 
 ### Remaining limitations
 

@@ -55,13 +55,13 @@ fn engine_label(engine: PsyEngineKind) -> &'static str {
 }
 
 const USAGE: &str = "\
-Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
+Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--cover-art embedded|external|both] [--no-tags] [--no-loudness]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
-       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
+       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
@@ -98,9 +98,11 @@ Output destination:
                   and -o<output> glued is accepted too.
 
 VBR profile:
-  --vbr 1..6     Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are the
+  --vbr 1..7     Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are the
                  upstream FDK AAC profiles; VBR-6 is the Ferrite default
                  (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
+                 VBR-7 is an opt-in Ferrite top tier (VBR-6 settings with
+                 quality factor 0.0) that spends substantially more bits.
 
 CBR target bitrate (mutually exclusive with --vbr):
   --bitrate <kbps>
@@ -299,10 +301,10 @@ fn parse_cover_art(value: &OsStr) -> Result<CoverArtMode, CliError> {
 fn parse_vbr(value: &OsStr) -> Result<VbrMode, CliError> {
     let text = value
         .to_str()
-        .ok_or_else(|| CliError::Usage("--vbr requires 1, 2, 3, 4, 5, or 6".into()))?;
+        .ok_or_else(|| CliError::Usage("--vbr requires 1, 2, 3, 4, 5, 6, or 7".into()))?;
     text.parse::<VbrMode>().map_err(|_| {
         CliError::Usage(format!(
-            "invalid --vbr value: {text} (expected 1, 2, 3, 4, 5, or 6)"
+            "invalid --vbr value: {text} (expected 1, 2, 3, 4, 5, 6, or 7)"
         ))
     })
 }
@@ -681,7 +683,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     }
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
-                        CliError::Usage("--vbr requires 1, 2, 3, 4, 5, or 6".into())
+                        CliError::Usage("--vbr requires 1, 2, 3, 4, 5, 6, or 7".into())
                     })?;
                     vbr_mode = parse_vbr(value)?;
                     vbr_seen = true;

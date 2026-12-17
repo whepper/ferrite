@@ -430,7 +430,7 @@ pub struct ConvertOptions {
     pub write_tags: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
-    /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    /// VBR profile for encoding (VBR-1 through VBR-7; default VBR-6).
     /// Used only when `target_bitrate_bps` is `None`; see that field.
     pub vbr_mode: VbrMode,
     /// CBR target bitrate in bit/s (total, all channels), or `None`

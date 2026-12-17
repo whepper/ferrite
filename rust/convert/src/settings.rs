@@ -66,7 +66,7 @@ impl std::error::Error for SettingsError {}
 /// Rate-control selection shared by every interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateControl {
-    /// Quality-selected variable bitrate at one of the six profiles.
+    /// Quality-selected variable bitrate at one of the profiles (1–7).
     Vbr(VbrMode),
     /// Constrained constant bitrate at a total target in bit/s.
     Cbr {

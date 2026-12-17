@@ -11,7 +11,7 @@ warning:
 - **ADTS** — engineering/test output, retained for encoder validation.
 
 The native Rust encoder runs in VBR ADTS mode by default (VBR-6; select
-VBR-1 through VBR-6 with `--vbr`), or in constrained CBR target-bitrate
+VBR-1 through VBR-7 with `--vbr`), or in constrained CBR target-bitrate
 mode with `--bitrate <kbps>` (mutually exclusive with `--vbr`). For M4A, each
 frame's validated raw access-unit payload (`AdtsFrame::raw_payload`) and the
 configuration's AudioSpecificConfig (`EncoderConfig::audio_specific_config`)
@@ -170,9 +170,11 @@ aac-convert song.wav -o - --format m4a > song.m4a
   `--no-tags` still work). Empty or unrecognizable stdin fails as a conversion
   error (exit 1) naming `stdin`, with no output written.
 
-`--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
+`--vbr` accepts `1` through `7` (also `VBR-1`..`VBR-7`, `vbr1`..). Default is
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
-default (VBR-5 with 20 kHz bandwidth). Invalid values fail with exit 2.
+default (VBR-5 with 20 kHz bandwidth) and VBR-7 is an opt-in Ferrite top tier
+(VBR-6 with quality factor 0.0, spending substantially more bits). Invalid
+values fail with exit 2.
 See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/rust/docs/vbr-profiles.md) for the full table.
 
 `--bitrate <kbps>` selects constrained CBR mode at a total target bitrate

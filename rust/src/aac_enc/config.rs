@@ -95,13 +95,13 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! AAC-LC encoder configuration: VBR-1 through VBR-6 plus CBR target
+//! AAC-LC encoder configuration: VBR-1 through VBR-7 plus CBR target
 //! bitrate ([`BitrateMode::Cbr`]).
 //!
 //! Mirrors the parameter plane enforced by `FDKaacEnc_AdjustEncSettings`
 //! (`cpp/libAACenc/src/aacenc_lib.cpp:544-682`) and the sanity checks in
 //! `FDKaacEnc_Initialize` (`cpp/libAACenc/src/aacenc.cpp:442-514`): AAC-LC
-//! only, VBR modes 1–5 from upstream FDK v3.0.0 plus Ferrite VBR-6,
+//! only, VBR modes 1–5 from upstream FDK v3.0.0 plus Ferrite VBR-6/VBR-7,
 //! afterburner always on, ADTS/RAW transport only.
 //! On the VBR path the user bitrate is ignored, exactly like the C++ VBR
 //! path (`aacenc_lib.cpp:618-622`).
@@ -110,6 +110,12 @@ amm-info@iis.fraunhofer.de
 //! configured bandwidth (20 000 Hz instead of 19 293 Hz). It is the default
 //! when no profile is explicitly selected. VBR-5 remains available unchanged
 //! as the upstream-compatible baseline.
+//!
+//! VBR-7 is a second Ferrite extension and an opt-in top tier: it inherits
+//! every VBR-6 setting except the quality factor (0.0 instead of 0.070), so
+//! it spends substantially more bits at the same nominal rate and reservoir
+//! cap. It is deliberately excluded from [`VbrMode::ALL`] (hence from the
+//! CBR nearest-profile mapping) and is not a default anywhere.
 //!
 //! CBR mode ([`EncoderConfig::new_cbr`]) is a variant of the
 //! `#[non_exhaustive]` [`BitrateMode`] type, so existing downstream
@@ -238,8 +244,11 @@ impl std::error::Error for ConfigError {}
 
 /// VBR profile identifier. VBR-1 through VBR-5 are the upstream FDK AAC
 /// modes (`aacenc.h:189-197`, `qc_data.h:114-124`, v3.0.0 tables);
-/// VBR-6 is a Ferrite extension (VBR-5 settings with 20 kHz bandwidth).
-/// Discriminants match the C enum values (`AACENC_BR_MODE_VBR_*`).
+/// VBR-6 is a Ferrite extension (VBR-5 settings with 20 kHz bandwidth) and
+/// VBR-7 is a further Ferrite extension (VBR-6 settings with quality
+/// factor 0.0; opt-in top tier, excluded from [`VbrMode::ALL`]).
+/// Discriminants match the C enum values (`AACENC_BR_MODE_VBR_*`) for
+/// VBR-1..=6; VBR-7's discriminant 7 has no upstream counterpart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum VbrMode {
@@ -256,10 +265,18 @@ pub enum VbrMode {
     /// Ferrite extension: VBR-5 settings with 20 000 Hz bandwidth.
     /// Default when no profile is explicitly selected.
     Vbr6 = 6,
+    /// Ferrite extension: VBR-6 settings with quality factor 0.0 (opt-in
+    /// top tier). Deliberately not part of [`VbrMode::ALL`], so it never
+    /// enters the CBR nearest-profile mapping.
+    Vbr7 = 7,
 }
 
 impl VbrMode {
-    /// All selectable profiles in order.
+    /// Profiles 1–6 in order. VBR-7 is intentionally absent: this list is
+    /// the candidate set for the CBR nearest-profile mapping
+    /// ([`BitrateMode::psy_profile`]), and resizing it would silently
+    /// change existing CBR encodes. VBR-7 remains selectable explicitly
+    /// via [`from_number`](Self::from_number) / [`from_str`](Self::from_str).
     pub const ALL: [VbrMode; 6] = [
         VbrMode::Vbr1,
         VbrMode::Vbr2,
@@ -269,12 +286,12 @@ impl VbrMode {
         VbrMode::Vbr6,
     ];
 
-    /// Profile number (1–6) as used by `--vbr` and the C enum.
+    /// Profile number (1–7) as used by `--vbr` and the C enum.
     pub fn number(self) -> u32 {
         self as u32
     }
 
-    /// Parse a profile number (1–6). Rejects anything else.
+    /// Parse a profile number (1–7). Rejects anything else.
     pub fn from_number(n: u32) -> Option<Self> {
         match n {
             1 => Some(VbrMode::Vbr1),
@@ -283,6 +300,7 @@ impl VbrMode {
             4 => Some(VbrMode::Vbr4),
             5 => Some(VbrMode::Vbr5),
             6 => Some(VbrMode::Vbr6),
+            7 => Some(VbrMode::Vbr7),
             _ => None,
         }
     }
@@ -303,7 +321,7 @@ impl core::str::FromStr for VbrMode {
     type Err = VbrParseError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let trimmed = s.trim();
-        // Accept "1".."6", "vbr1".."vbr6", "VBR-1".. etc. for CLI convenience.
+        // Accept "1".."7", "vbr1".."vbr7", "VBR-1".. etc. for CLI convenience.
         let digits = trimmed
             .strip_prefix("VBR-")
             .or_else(|| trimmed.strip_prefix("vbr-"))
@@ -330,7 +348,7 @@ impl VbrParseError {
 
 impl fmt::Display for VbrParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid VBR profile: {} (expected 1 through 6)", self.0)
+        write!(f, "invalid VBR profile: {} (expected 1 through 7)", self.0)
     }
 }
 
@@ -450,6 +468,19 @@ impl VbrProfile {
                 // Same as VBR-5 (inherits all VBR-5 settings except bandwidth).
                 qual_q31: 0x08f5c290,
             },
+            VbrMode::Vbr7 => Self {
+                mode,
+                name: "VBR-7",
+                origin: VbrOrigin::FerriteExtension,
+                mono_bitrate: 112_000,
+                stereo_per_channel_bitrate: 96_000,
+                bandwidth_hz: 20_000,
+                // Ferrite top tier: same as VBR-6 except the quality
+                // factor. 0.0 lifts thresholds least, so the encoder
+                // spends far more bits at the same nominal rate/cap.
+                qual_factor: 0.000,
+                qual_q31: 0,
+            },
         }
     }
 
@@ -457,7 +488,7 @@ impl VbrProfile {
     pub fn mode(self) -> VbrMode {
         self.mode
     }
-    /// Profile name (`VBR-1` … `VBR-6`).
+    /// Profile name (`VBR-1` … `VBR-7`).
     pub fn name(self) -> &'static str {
         self.name
     }
@@ -493,7 +524,7 @@ impl VbrProfile {
     /// FPE-only tuned bandwidth for this profile (Ferrite VBR 1–4 tuning;
     /// see `rust/docs/benchmarks/vbr14-tuning.md`). VBR-1..4 use a raised,
     /// strictly increasing bandwidth ladder (18 250 / 18 500 / 18 750 /
-    /// 19 000 Hz) in the FPE engine only; VBR-5/6 and the Q31 engine keep
+    /// 19 000 Hz) in the FPE engine only; VBR-5/6/7 and the Q31 engine keep
     /// the upstream table value ([`Self::bandwidth_hz`]). The tuned values
     /// sit just above the 48 kHz short-block low-pass line (96) at which
     /// the twelfth short SFB becomes active — the derivations that accompany
@@ -510,7 +541,7 @@ impl VbrProfile {
 
     /// FPE-only tuned VBR quality factor for this profile. VBR-1..4 use a
     /// strictly decreasing ladder (0.250 / 0.225 / 0.200 / 0.170, coarser
-    /// than upstream at the low end) in the FPE engine only; VBR-5/6 keep
+    /// than upstream at the low end) in the FPE engine only; VBR-5/6/7 keep
     /// the upstream value. A larger factor lifts thresholds more (chaos
     /// reduction) and therefore spends fewer bits; the ladder restores a
     /// monotonic quality/rate ordering that the upstream non-monotonic
@@ -679,6 +710,9 @@ impl BitrateMode {
     /// for `channels` channels: the explicit profile in VBR mode, or the
     /// nearest VBR profile by nominal total bitrate (log-distance, ties
     /// to the wider bandwidth) in CBR mode. See the type documentation.
+    /// The CBR candidate set is [`VbrMode::ALL`] (profiles 1–6): VBR-7 is
+    /// explicit-selection only, so adding it did not change any existing
+    /// CBR mapping.
     pub(crate) fn psy_profile(self, channels: u32) -> VbrMode {
         match self {
             Self::Vbr(mode) => mode,
@@ -1278,7 +1312,7 @@ impl EncoderConfig {
     }
 
     /// Active VBR quality factor for rate control. For the Q31 engine and
-    /// for VBR-5/6 this is the upstream table value (`qc_main.cpp:122-133`,
+    /// for VBR-5/6/7 this is the profile table value (`qc_main.cpp:122-133`,
     /// `tableVbrQualFactor` v3.0.0 rows); for the FPE engine at VBR-1..4 it
     /// is the Ferrite tuned ladder (see [`VbrProfile::fpe_qual_factor`]).
     pub fn vbr_qual_factor(self) -> f32 {
@@ -1579,6 +1613,15 @@ mod tests {
                 0.070,
                 VbrOrigin::FerriteExtension,
             ),
+            (
+                VbrMode::Vbr7,
+                112_000,
+                96_000,
+                192_000,
+                20_000,
+                0.000,
+                VbrOrigin::FerriteExtension,
+            ),
         ];
         for (mode, mono, per_ch, stereo_total, bw, qual, origin) in cases {
             let p = mode.profile();
@@ -1621,6 +1664,44 @@ mod tests {
     }
 
     #[test]
+    fn vbr7_inherits_vbr6_except_qual_factor() {
+        let vbr6 = VbrMode::Vbr6.profile();
+        let vbr7 = VbrMode::Vbr7.profile();
+        assert_eq!(VbrMode::Vbr7.number(), 7);
+        assert_eq!(vbr7.name(), "VBR-7");
+        assert_eq!(vbr7.mono_bitrate(), vbr6.mono_bitrate());
+        assert_eq!(
+            vbr7.stereo_per_channel_bitrate(),
+            vbr6.stereo_per_channel_bitrate()
+        );
+        assert_eq!(vbr7.stereo_total_bitrate(), vbr6.stereo_total_bitrate());
+        assert_eq!(vbr7.bandwidth_hz(), vbr6.bandwidth_hz());
+        assert_eq!(vbr7.qual_factor(), 0.000);
+        assert_eq!(vbr7.qual_q31(), 0);
+        assert_eq!(vbr7.origin(), VbrOrigin::FerriteExtension);
+        // Both engines resolve the zero factor (FPE via the table
+        // fallthrough in `fpe_qual_*`, Q31 via `qual_q31`).
+        let fpe = EncoderConfig::new_with_mode(
+            48000,
+            2,
+            FRAME_LENGTH,
+            TransportType::Adts,
+            VbrMode::Vbr7,
+        )
+        .unwrap();
+        assert_eq!(fpe.vbr_mode(), VbrMode::Vbr7);
+        assert_eq!(fpe.nominal_bitrate(), 192_000);
+        assert_eq!(fpe.vbr_qual_factor(), 0.000);
+        assert_eq!(fpe.vbr_qual_q31(), 0);
+        assert_eq!(fpe.effective_bandwidth_hz(), 20_000);
+        let q31 = fpe.with_psy_engine(PsyEngineKind::Q31);
+        assert_eq!(q31.vbr_qual_factor(), 0.000);
+        assert_eq!(q31.vbr_qual_q31(), 0);
+        // Opt-in only: the validated default is still VBR-6.
+        assert_eq!(EncoderConfig::stereo_48k_adts().vbr_mode(), VbrMode::Vbr6);
+    }
+
+    #[test]
     fn fpe_vbr14_tuning_ladders_are_monotonic_and_fpe_only() {
         // Ferrite VBR 1–4 FPE tuning (`docs/benchmarks/vbr14-tuning.md`):
         // bandwidth strictly increasing, quality factor strictly decreasing
@@ -1651,8 +1732,8 @@ mod tests {
             assert_ne!(p.fpe_bandwidth_hz(), p.bandwidth_hz(), "{mode}");
             assert_ne!(p.fpe_qual_q31(), p.qual_q31(), "{mode}");
         }
-        // VBR-5/6 FPE values equal the upstream values (byte-identity seam).
-        for mode in [VbrMode::Vbr5, VbrMode::Vbr6] {
+        // VBR-5/6/7 FPE values equal the profile values (byte-identity seam).
+        for mode in [VbrMode::Vbr5, VbrMode::Vbr6, VbrMode::Vbr7] {
             let p = mode.profile();
             assert_eq!(p.fpe_bandwidth_hz(), p.bandwidth_hz(), "{mode}");
             assert_eq!(p.fpe_qual_factor(), p.qual_factor(), "{mode}");
@@ -1664,19 +1745,24 @@ mod tests {
     fn vbr_mode_numbers_and_parsing() {
         assert_eq!(VbrMode::Vbr1.number(), 1);
         assert_eq!(VbrMode::Vbr6.number(), 6);
+        assert_eq!(VbrMode::Vbr7.number(), 7);
         assert_eq!(VbrMode::from_number(1), Some(VbrMode::Vbr1));
         assert_eq!(VbrMode::from_number(6), Some(VbrMode::Vbr6));
+        assert_eq!(VbrMode::from_number(7), Some(VbrMode::Vbr7));
         assert_eq!(VbrMode::from_number(0), None);
-        assert_eq!(VbrMode::from_number(7), None);
+        assert_eq!(VbrMode::from_number(8), None);
         use core::str::FromStr as _;
         assert_eq!(VbrMode::from_str("1").unwrap(), VbrMode::Vbr1);
         assert_eq!(VbrMode::from_str("6").unwrap(), VbrMode::Vbr6);
+        assert_eq!(VbrMode::from_str("7").unwrap(), VbrMode::Vbr7);
         assert_eq!(VbrMode::from_str("VBR-5").unwrap(), VbrMode::Vbr5);
+        assert_eq!(VbrMode::from_str("VBR-7").unwrap(), VbrMode::Vbr7);
         assert_eq!(VbrMode::from_str("vbr2").unwrap(), VbrMode::Vbr2);
         assert!(VbrMode::from_str("0").is_err());
-        assert!(VbrMode::from_str("7").is_err());
+        assert!(VbrMode::from_str("8").is_err());
         assert!(VbrMode::from_str("vbr").is_err());
         assert_eq!(VbrMode::Vbr6.to_string(), "VBR-6");
+        assert_eq!(VbrMode::Vbr7.to_string(), "VBR-7");
         assert_eq!(VbrOrigin::UpstreamFdk.to_string(), "FDK");
         assert_eq!(VbrOrigin::FerriteExtension.to_string(), "Ferrite");
     }
@@ -1928,6 +2014,35 @@ mod tests {
                 EncoderConfig::new_cbr(44100, 1, FRAME_LENGTH, TransportType::Adts, bps).unwrap();
             assert_eq!(cfg.vbr_mode(), want, "mono {bps}");
         }
+    }
+
+    #[test]
+    fn cbr_mapping_excludes_vbr7() {
+        // VBR-7 is explicit-selection only: `psy_profile` iterates
+        // `VbrMode::ALL` (profiles 1–6), so no CBR target resolves to
+        // VBR-7 and every pre-existing mapping above is unchanged.
+        assert_eq!(VbrMode::ALL.len(), 6);
+        assert!(!VbrMode::ALL.contains(&VbrMode::Vbr7));
+        for (channels, bps) in [
+            (2, 192_000),
+            (2, 256_000),
+            (2, 320_000),
+            (1, 112_000),
+            (1, 256_000),
+        ] {
+            let mapped = BitrateMode::Cbr(bps).psy_profile(channels);
+            assert_eq!(mapped, VbrMode::Vbr6, "{channels}ch {bps} bit/s");
+            assert_ne!(mapped, VbrMode::Vbr7, "{channels}ch {bps} bit/s");
+        }
+        // The validated-config view agrees (192 kbit/s stereo stays VBR-6).
+        let cfg =
+            EncoderConfig::new_cbr(48000, 2, FRAME_LENGTH, TransportType::Adts, 192_000).unwrap();
+        assert_eq!(cfg.vbr_mode(), VbrMode::Vbr6);
+        // Explicit VBR-7 selection still resolves to itself.
+        assert_eq!(
+            BitrateMode::Vbr(VbrMode::Vbr7).psy_profile(2),
+            VbrMode::Vbr7
+        );
     }
 
     #[test]

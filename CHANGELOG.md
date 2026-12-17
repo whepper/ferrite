@@ -10,6 +10,15 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [Unreleased]
+
+- **Opt-in VBR-7 top tier** (`ferrite-aac`, `aac-convert`, GUI). New Ferrite
+  profile: VBR-6 settings with quality factor 0.0, spending substantially
+  more bits within the unchanged nominal rate and frame cap. `VbrMode::ALL`
+  is deliberately unchanged at profiles 1–6, so the CBR nearest-profile
+  mapping and every existing default are unaffected; the tier is selectable
+  explicitly (`VbrMode::Vbr7`, `--vbr 7`) only.
+
 ## [1.2.0] - 2026-12-16
 
 - **Opt-in CRC-protected ADTS frames** (`ferrite-aac`, PR #164).

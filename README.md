@@ -14,7 +14,7 @@ The project is designed as a complete encoding pipeline: from PCM input and AAC-
 
 The `ferrite-aac` Rust library provides the AAC-LC encoding engine:
 
-- VBR-1 through VBR-6 encoding profiles, with VBR-6 as the default.
+- VBR-1 through VBR-7 encoding profiles, with VBR-6 as the default (VBR-7 is an opt-in top tier).
 - Mono and stereo encoding at 44.1 kHz and 48 kHz.
 - Streaming PCM input and ADTS access-unit output through a native Rust API.
 - Caller-owned reusable output buffers (`Encoder::push_into`/`flush_into`, or the bundled `AdtsBuffer`) for allocation-sensitive streaming and muxing loops; byte-identical to `push`/`flush`, with no per-frame output allocation in steady state.
@@ -48,7 +48,7 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | Area | Current support |
 |---|---|
 | Codec | AAC-LC |
-| Profiles | VBR-1 through VBR-6 (VBR-6 default), plus CBR target bitrate (`--bitrate`) |
+| Profiles | VBR-1 through VBR-7 (VBR-6 default; VBR-7 opt-in top tier), plus CBR target bitrate (`--bitrate`) |
 | Psychoacoustic engine | FPE (floating-point, default) and Q31 (fixed-point, selectable numerical reference) |
 | Sample rates | 44.1 kHz and 48 kHz (encoder); the converter additionally accepts Hi-Res input rates only with `--resample` |
 | Channels | Mono and stereo |
@@ -59,7 +59,7 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 
 The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with the default `--resample off` — sample rates other than 44.1/48 kHz. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
-VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 is an additional Ferrite profile. See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
+VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 and VBR-7 are additional Ferrite profiles (VBR-7: VBR-6 settings with quality factor 0.0). See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
 The encoder's floating-point psychoacoustic engine (FPE) is the production default since the owner's OD-12 promotion decision of 2 December 2026; the Q31 fixed-point engine remains fully selectable as the numerical reference with `--engine q31`. The FPE arm also runs two perceptual models by default: per-band tonality at full strength plus the ISO 226 absolute threshold of hearing at a `96 dB SPL` level reference (`tonality=1.0 + ath@96`). Since the OD-38 promotion (16 December 2026) this is **also the encoder library's default**: `EncoderConfig::new` and `EncoderConfig::stereo_48k_adts` enable both models, and `--engine q31` keeps both off exactly as before. The `aac-convert` CLI exposes them as `--tonality <0.0..=1.0>`, `--ath`, `--no-ath`, and `--ath-lref <dB SPL>`, with `--no-perceptual` as the one-flag opt-out that reproduces the pre-OD-38 FPE output byte-for-byte. Every M4A file records the encoder and its active models in `Ferrite <version> (<engine>[+tonality=<s>][+ath@<dB>])` — for example `Ferrite 1.1.0 (FPE+tonality=1+ath@96)`, `Ferrite 1.1.0 (FPE)`, or `Ferrite 1.1.0 (Q31)` — in its `©too` atom; ADTS has no metadata container. See [default engine](rust/docs/default-engine.md) for the promotion record, the authority, and the post-M6 listening confirmation deferred under the pre-registered OD-11 protocol, and [ADR-0006](docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the perceptual models.
 
@@ -71,7 +71,7 @@ The `ferrite-aac` library target also builds for `wasm32-unknown-unknown`
 (checked in CI); the `aac-convert` application crate is not a wasm target.
 Neither crate defines Cargo features in 1.x, so default and
 `--no-default-features` builds have identical public surface. The encoder
-API offers VBR-1 through VBR-6 plus CBR target-bitrate mode
+API offers VBR-1 through VBR-7 plus CBR target-bitrate mode
 (`BitrateMode::Cbr(u32)`, `--bitrate <kbps>` in the converter); there is
 no ABR mode.
 
@@ -301,7 +301,7 @@ Start with [`docs/README.md`](docs/README.md) for the maintained documentation i
 | [Converter reference](rust/convert/README.md) | CLI options, conversion pipeline, metadata, artwork, and progress |
 | [Desktop GUI](gui/README.md) | Build, options mapping, architecture, and known limits |
 | [Encoder integration](rust/docs/encoder-integration.md) | Public Rust encoder API and integration guidance |
-| [VBR profiles](rust/docs/vbr-profiles.md) | Authoritative VBR-1 through VBR-6 profile reference |
+| [VBR profiles](rust/docs/vbr-profiles.md) | Authoritative VBR-1 through VBR-7 profile reference |
 | [Encoder migration specification](docs/aac-enc-migration-spec.md) | Porting goals and float-native design |
 | [Encoder API contract](docs/aac-enc-m6-api-contract.md) | Public encoder contract |
 | [Provenance inventory](docs/aac-enc-provenance-inventory.md) | Technical source-comparison and attribution evidence |
