@@ -66,7 +66,7 @@
 use super::adts::{ADTS_HEADER_BITS, ADTS_HEADER_BITS_CRC};
 use super::bitcount::NO_NOISE_PNS;
 use super::bitenc::BitWriter;
-use super::block_switch::{BlockSwitch, WindowSequence};
+use super::block_switch::{BlockSwitch, WindowSequence, MIN_ATTACK_NRG_FPE};
 use super::channel_map::ChannelMode;
 use super::config::{
     BitrateMode, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
@@ -1871,7 +1871,20 @@ impl StreamEncoder {
         .expect("tables build");
         let long_ac = tables.long_cfg.sfb_active();
         let short_sp = tables.short_cfg.sfb_count();
-        let switches = (0..channels).map(|_| BlockSwitch::new()).collect();
+        let psy_engine = cfg.psy_engine();
+        // Engine-aware attack gate: quiet attacks below the FDK minimum
+        // energy never switch to short blocks on the Q31 reference lane, so
+        // the FPE lane lowers the gate by 100x (see `MIN_ATTACK_NRG_FPE`);
+        // Q31 keeps the exact FDK value via `BlockSwitch::new()`.
+        let switches = (0..channels)
+            .map(|_| {
+                if psy_engine == PsyEngineKind::Fpe {
+                    BlockSwitch::new_with_min_attack_nrg(MIN_ATTACK_NRG_FPE)
+                } else {
+                    BlockSwitch::new()
+                }
+            })
+            .collect();
         let transforms = (0..channels).map(|_| ChannelTransform::new()).collect();
         // FPE selection seam (ADR-0001, docs/fpe/06 §1/§3): the engine is
         // chosen here from the additive config knob (default FPE since OD-12;
@@ -1879,7 +1892,6 @@ impl StreamEncoder {
         // per-channel state is allocated. Both state types are initialized
         // identically (FpeChannel mirrors PsyChannel::new), so selection is a
         // config choice, not a rebuild.
-        let psy_engine = cfg.psy_engine();
         let psy_ch = if psy_engine == PsyEngineKind::Q31 {
             (0..channels)
                 .map(|_| PsyChannel::new(tables.long_cfg.pcm_quant_q31()))
@@ -10593,6 +10605,48 @@ mod fpe_seam_tests {
             assert_eq!(enc.psy_engine(), PsyEngineKind::Q31);
             assert_eq!(enc.psy_ch.len(), ch);
             assert!(enc.fpe_ch.is_empty());
+        }
+    }
+
+    #[test]
+    fn attack_gate_is_lowered_only_on_fpe_lane() {
+        use super::super::block_switch::{MIN_ATTACK_NRG, MIN_ATTACK_NRG_FPE};
+        assert_eq!(MIN_ATTACK_NRG_FPE, MIN_ATTACK_NRG / 100.0);
+        for (sr, ch) in [(48000u32, 2usize), (48000, 1), (44100, 2)] {
+            let enc =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Fpe));
+            assert!(
+                enc.switches
+                    .iter()
+                    .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG_FPE),
+                "FPE {sr}/{ch} must carry the /100 gate"
+            );
+            let enc =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Q31));
+            assert!(
+                enc.switches
+                    .iter()
+                    .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG),
+                "Q31 {sr}/{ch} must carry the exact FDK gate"
+            );
+            // The Q31 reference constructors keep the FDK gate, and the
+            // default-config path (FPE since OD-12) carries the lowered gate.
+            assert!(StreamEncoder::new(sr, ch)
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG));
+            assert!(StreamEncoder::with_mode(sr, ch, VbrMode::Vbr5)
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG));
+            let enc = StreamEncoder::with_config(
+                EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts).expect("cfg"),
+            );
+            assert_eq!(enc.psy_engine(), PsyEngineKind::Fpe);
+            assert!(enc
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG_FPE));
         }
     }
 
