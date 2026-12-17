@@ -235,7 +235,8 @@ CI runs the default and no-default-feature configurations, the encoder
 library suite, integration tests, documentation tests, package validation,
 converter tests, independent FFmpeg and decoder-backed validation jobs, and
 an arm64 macOS reference-platform job that enforces the platform-specific
-exact-output hash pins. Formatting and Clippy are deliberately
+exact-output hash pins. The `quality-invariants` CI job (`.github/scripts/quality-invariants.sh`; canonical
+description in [validation lanes §7](docs/validation-lanes.md)) blocks on decode, length, and determinism invariants and reports the bitrate ladder. Formatting and Clippy are deliberately
 informational, non-gating jobs: the repository has known pre-existing
 formatting and lint drift, so `cargo fmt --all -- --check` is not a
 required contributor command and is not part of the procedure above.

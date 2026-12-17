@@ -31,6 +31,7 @@ for future runs.
 | `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (the 14 external-artifact Tier-B tests are `#[ignore]`d in source; the script's only remaining `--skip` filters are the six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
 | `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
 | `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via `.github/scripts/install-ffmpeg.sh`, runs the `#[ignore]`d `independent_decode` tests and `decoded_fidelity` waveform/property tests with `--ignored` | B (ffmpeg decode; gating in CI) |
+| `.github/workflows/ci.yml` — `quality-invariants` job | Installs `ffmpeg`, builds the release `aac-convert` binary (no other `ci.yml` job builds it), then runs `.github/scripts/quality-invariants.sh --only invariants` (blocking) and `--only ladder` (report-only property, `continue-on-error`); pins no output bytes. See §7 | B (ffmpeg decode; invariants gating in CI, ladder step non-blocking) |
 | `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
 | `.github/workflows/ci.yml` — `reference-platform-baselines` job | `macos-15` (arm64) runs the shared Lane A lib suite, the gated R2.2 baseline monitor, and the CBR exact-hash baseline; verifies `uname -m = arm64` so the `cfg!(macos, aarch64)` exact-hash pins are actually asserted in CI | A-reference-platform (gating in CI) |
 | `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating; root README does not make `cargo fmt` a required contributor step |
@@ -45,6 +46,7 @@ for future runs.
 | `rust/tools/check-reference.sh` | Validates a reference checkout against the pin in `docs/reference/fdk-aac-reference-revision.txt` | B identity check |
 | `rust/tools/tierb-report.sh` | Classifies per-test PASS/SKIP/FAIL from `TIERB_SKIP` markers; summary exit 0/1/2 | B reporting |
 | `.github/scripts/ci-baseline-monitor.sh` | Runs the seven re-recorded R2.2 baseline tests individually; drift or execution error fails | A (part of the `ci.yml` job, `if: always()`) |
+| `.github/scripts/quality-invariants.sh` | Encodes three committed fixtures with the default configuration and checks determinism, ADTS structure, ffmpeg decode, the fixed priming/length relationship and 1600-sample alignment; prints the report-only delivered-bitrate ladder VBR-1..7. Pins no output bytes | B (ffmpeg; part of the `quality-invariants` job, see §7) |
 
 ### 1.2 Test categories and which lane owns them
 
@@ -744,3 +746,107 @@ environment (no private reference checkout). The macOS reference-platform
 job and the reusable `publish.yml -> ci.yml` call are validated by CI on the
 PR; local checks cover the shell scripts' syntax and the same commands on
 macOS arm64.
+
+## 7. Quality invariants lane (2026-12-17)
+
+Tier 1 of the quality regression strategy: cheap invariants on the shipped
+default configuration, enforced on every push and pull request. They
+complement the exact-output hash pins (which detect any change, wanted or
+not, on one macOS runner) and the `decoded_fidelity` regressions (which
+bound per-profile waveform fidelity). Properties and perceptual metric
+gates are the next tiers and are not part of this lane yet.
+
+**Where it runs.** `ci.yml` job `quality-invariants` (push and pull request;
+also on release tags, because `publish.yml` calls the reusable `ci.yml`).
+The job installs ffmpeg, builds the release converter with
+`cargo build --locked --release -p aac-convert` (no other `ci.yml` job
+builds that binary; the build took 6.4 s cold on an Apple M5 host and runs
+no tests) and then runs the script twice:
+
+```sh
+bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only invariants
+bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only ladder
+```
+
+**What the blocking part checks.** Each fixture below is encoded twice with
+no encoder flags (default engine, default VBR-6, ADTS):
+
+| Fixture (`rust/src/aac_enc/testdata/`) | Content |
+|---|---|
+| `m7-music-stereo-48k.wav` | popular music with sustained and transient passages |
+| `m8-music-eroica-stereo-48k.wav` | full orchestra, wide stereo |
+| `m7-speech-clean-stereo-48k.wav` | read speech |
+
+| Check | Passes when |
+|---|---|
+| `default-config` | the tool's summary names VBR-6 and the FPE engine |
+| `determinism` | the two independent runs are byte-identical |
+| `adts-structure` | every ADTS header is valid and carries the fixture's sample-rate index, and the frame lengths sum to the file size |
+| `self-report` | the frame and byte counts in the summary equal that independent parse |
+| `stream-identity` | `ffprobe` reports AAC-LC at the fixture's sample rate and channel count |
+| `decode` | `ffmpeg -err_detect explode -xerror` exits 0 with empty error output |
+| `sample-count` | the decoded length equals the relationship below |
+| `alignment` | input and decoded audio correlate maximally at exactly the 1600-sample encoder delay (search of ±64 samples, correlation at least 0.9) |
+
+Eight checks per fixture, 24 in total. No encoded byte is pinned, so an
+intentional encoder change alters the sizes and hashes in the log and still
+passes.
+
+**Sample-count relationship** (measured 2026-12-17 on the three fixtures;
+raw ADTS carries no edit list, so the decoder trims nothing). With N input
+samples per channel, D = 1600 encoder delay samples and F ADTS frames:
+
+- F = ceil((N + D) / 1024);
+- decoded samples per channel = F × 1024 = D + N + P;
+- P = F × 1024 − N − D flush-padding samples, 0 ≤ P < 1024;
+- decoded sample D + i reconstructs input sample i.
+
+For the 10 s fixtures: N = 480 000, F = 471, decoded = 482 304 samples per
+channel, P = 704. The 1 600 priming samples and the padding are near-silent
+but not digital zero, so neither is asserted silent.
+
+**Report-only property.** `--only ladder` encodes `m7-music` at VBR-1..7
+and prints nominal and delivered bitrates. It passes while no profile
+delivers less than the one before it (equal bitrates are reported as ties).
+The step carries `continue-on-error: true`: a decreasing step makes it exit
+1, which GitHub shows as a step warning and a `REPORT-ONLY` annotation
+while the job stays green. The table is appended to the job summary with
+the invariant results.
+
+**Exit status.** 0 = requested checks passed; 1 = an invariant failed (in
+`--only ladder` mode: the ladder decreased); 2 = tooling error (missing
+binary, ffmpeg or fixture; encoder failure; unrecognised summary line),
+which also fails the job.
+
+**Local run.** From the repository root, after a release build:
+
+```sh
+(cd rust && cargo build --locked --release -p aac-convert)
+bash .github/scripts/quality-invariants.sh            # both parts; exit status follows the invariants
+bash .github/scripts/quality-invariants.sh --help     # options: --conv, --ffmpeg, --ffprobe, --keep-work, --summary
+```
+
+**Verification record (2026-12-17, `306fd09` on `review-tranche-1`, macOS
+arm64, ffmpeg 9.0.2, `aac-convert` 1.2.0):**
+
+| Run | Result |
+|---|---|
+| Default mode | **24 of 24 invariant checks passed** (471 frames, 482 304 decoded samples per channel, lag 1600 on all three fixtures), exit 0, about 2 s |
+| Ladder | **PASS**: 83.233, 87.956, 93.238, 101.201, 140.658, 140.756, 195.309 kbps for VBR-1..7 |
+| Truncated stream (last 2 000 bytes removed) | exit 1; `adts-structure`, `self-report`, `decode`, `sample-count` and `alignment` fail on every fixture |
+| Corrupted frame header (syncword of frame 100) | exit 1; `adts-structure`, `self-report` and `sample-count` fail on every fixture |
+| Non-deterministic output (one payload byte differs between runs) | exit 1; only `determinism` fails, with both SHA-256 values printed |
+| Non-monotonic ladder, `--only ladder` | exit 1 with `REPORT-ONLY: FAIL`; the same encoder in default mode exits 0 |
+| Missing converter binary or ffmpeg | exit 2 |
+
+The corrupted-header run shows why decode cleanliness alone is not the
+gate: on `m8-music-eroica` ffmpeg 9.0.2 exited 0 with empty error output and
+silently dropped the damaged frame (481 280 instead of 482 304 decoded
+samples); the independent `sample-count` check caught it.
+
+**Limits.** This lane measures no perceptual quality (no MOS-LQO, PEAQ or
+SNR threshold) and cannot see a slow quality drift that keeps decoding,
+length and determinism intact. It covers the default configuration on three
+10 s 48 kHz stereo fixtures only; other engines, profiles, rates, channel
+counts and containers stay with `decoded_fidelity` and the lib suites. The
+ffmpeg build in CI is unpinned (§6).

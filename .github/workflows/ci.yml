@@ -110,6 +110,47 @@ jobs:
       - name: Test conversion app
         run: cargo test --locked -p aac-convert
 
+  # Tier-1 quality invariants on the shipped default encoder configuration
+  # (default engine, default VBR-6, ADTS), checked through an independent
+  # ffmpeg build. No output bytes are pinned: an intentional encoder
+  # improvement changes the bytes and still passes, while a stream that
+  # stops decoding, leaves the fixed priming/length relationship, or stops
+  # being deterministic fails the job. The delivered-bitrate ladder is a
+  # report-only property: its step is `continue-on-error`, so a
+  # non-monotonic ladder is surfaced (step warning and annotation) without
+  # failing the job. Script: .github/scripts/quality-invariants.sh.
+  quality-invariants:
+    name: "Quality invariants (default VBR-6: decode, length, determinism)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
+
+      - name: Install ffmpeg
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
+
+      # No other job in this workflow builds the release converter binary
+      # (`aac-convert` builds debug; avx2-native-validation.yml builds
+      # `ferrite-aac` only), so this job pays one release build of the two
+      # crates and runs no tests.
+      - name: Build conversion app (release)
+        run: cargo build --locked --release -p aac-convert
+
+      - name: Quality invariants (blocking)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only invariants
+
+      - name: Delivered-bitrate ladder VBR-1..7 (report-only, non-blocking)
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only ladder
+
   # Independent ffprobe/ffmpeg verification of M4A tag, cover-art, gapless
   # behaviour, and decoded-waveform encoder fidelity. The tests themselves
   # stay #[ignore]d so a plain local `cargo test` needs no ffmpeg; this job
