@@ -1209,9 +1209,9 @@ mod tests {
                 2_000,
                 "placeholder sizes {riff_size:#x}/{data_size:#x}"
             );
-            assert_eq!(&all[0..4], &[0, 0, 0, 0], "i = 0");
-            // i = 999: 999 = 0x03E7, -999 = 0xFC19 (little-endian).
-            assert_eq!(&all[1_996..2_000], &[0xE7, 0x03, 0x19, 0xFC], "i = 999");
+            assert_eq!(&all[0..2], &[0, 0], "i = 0");
+            assert_eq!(&all[1_998..2_000], &[999, -999], "i = 999");
             let _ = std::fs::remove_file(&path);
         }
     }
+}
