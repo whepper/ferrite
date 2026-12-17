@@ -15,10 +15,12 @@
 //! Apple-style brand so honoring decoders present exactly the source audio.
 //! `mvhd`/`tkhd` report the trimmed source presentation duration while `mdhd`
 //! keeps the encoded media timeline; two-frame streams omit the edit list and
-//! rely on `iTunSMPB` only. M4A additionally carries the G0-approved core
-//! Vorbis-comment text tags (title, artist, album, track and disc numbers with
-//! totals, album artist, date/year, genre, composer, comment) and at most one
-//! JPEG/PNG cover image. Cover art can be embedded in the `covr` atom,
+//! rely on `iTunSMPB` only. M4A additionally carries the core Vorbis-comment
+//! text tags (title, artist, album, track and disc numbers with totals, album
+//! artist, date/year, genre, composer, comment), the extended native atoms
+//! (lyrics, grouping, copyright, compilation flag, BPM, sort-order fields), a
+//! `----` freeform atom for every other text tag, and at most one JPEG/PNG
+//! cover image. Cover art can be embedded in the `covr` atom,
 //! extracted as `cover.jpg`/`cover.png`, or both; ADTS carries no tags or
 //! cover art. See the README.
 //!
@@ -387,19 +389,27 @@ pub struct ConversionSummary {
 
 /// Per-file user-metadata diagnostics for an M4A conversion.
 ///
-/// Counts what the G0 core mapping produced for one input: mapped atoms
-/// actually written, unmapped (deferred or unknown) keys seen, and warnings
+/// Counts what the mapping produced for one input: native atoms actually
+/// written, freeform atoms written, keys not copied in any form, and warnings
 /// for malformed, invalid, unsupported, or genuinely lossy values. Missing
 /// optional fields (including absent artwork) are silent. Warnings never fail
 /// the conversion. ADTS conversions and `--no-tags` M4A conversions report no
-/// mapped atoms; `--no-tags` additionally suppresses warnings while unmapped
-/// keys are still counted.
+/// mapped atoms; `--no-tags` additionally suppresses warnings while keys
+/// that would not be copied are still counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TagDiagnostics {
-    /// Number of M4A metadata atoms written (`0`–`10`).
+    /// Number of native M4A metadata atoms written (`0`–`20`): the text,
+    /// `trkn`/`disk`, `tmpo` and `cpil` atoms. Freeform atoms and cover art
+    /// are not counted here.
     pub mapped: usize,
-    /// Distinct unmapped Vorbis keys seen, lowercased and sorted.
+    /// Freeform `----` atom names written (`mean com.apple.iTunes`), sorted.
+    pub freeform: Vec<String>,
+    /// Distinct source keys that were not written in any form, lowercased
+    /// and sorted. This includes the converter-owned keys (`encoder` and
+    /// the ReplayGain/iTunNORM names), which the output replaces with its
+    /// own values; the `tags not copied` warning in [`Self::warnings`]
+    /// names the keys that are genuinely lost.
     pub unmapped: Vec<String>,
     /// Per-file warnings for invalid or unsupported values, lossy numeric
     /// reductions, and invalid/unsupported artwork; plus the precision notice
@@ -1148,9 +1158,14 @@ fn convert_inner(
                 }
                 None => meta::read_tags(&paths.input, true)?,
             };
+            // Keys that no atom can carry are reported once per file, after
+            // the tag and cover warnings and before the loudness warnings.
+            let not_copied = set.not_copied_warnings(loudness.is_some());
+            set.warnings.extend(not_copied);
             let diagnostics = TagDiagnostics {
                 mapped: set.mapped_count(),
-                unmapped: set.unmapped.clone(),
+                freeform: set.freeform_names(),
+                unmapped: set.unmapped(),
                 warnings: set.warnings.clone(),
             };
             // External-only mode still selects artwork so invalid/unsupported
@@ -1169,7 +1184,8 @@ fn convert_inner(
                 Vec::new(),
                 TagDiagnostics {
                     mapped: 0,
-                    unmapped: set.unmapped,
+                    freeform: Vec::new(),
+                    unmapped: set.unmapped(),
                     warnings: Vec::new(),
                 },
             )

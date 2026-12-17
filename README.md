@@ -32,7 +32,7 @@ Highlights:
 - Single-file and recursive directory-batch conversion.
 - Parallel processing with a configurable worker limit.
 - Live preparation and encoding progress, including album loudness analysis and artwork discovery.
-- M4A metadata mapping from FLAC Vorbis comments, preserving repeated text values.
+- M4A metadata mapping from FLAC Vorbis comments, preserving repeated text values, with native atoms for lyrics, grouping, copyright, the compilation flag, BPM and sort orders, and a freeform atom for every other text tag.
 - Embedded and external album artwork, reusing existing album-folder artwork where available.
 - ReplayGain 2.0 and Apple `iTunNORM` loudness metadata.
 - Gapless playback signalling through Apple `iTunSMPB` and standard M4A `edts`/`elst` edit lists.

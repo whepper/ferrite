@@ -22,7 +22,7 @@ The files are intentionally tiny:
 | `no-md5-stereo-48k-16.flac` | Audio unchanged, StreamInfo MD5 zeroed; valid audio must be accepted with checksum verification explicitly unavailable |
 | `tagged-core-48k-16.flac` | Same audio as `stereo-48k-16.flac` plus all ten core Vorbis comments (`date` and `year` both present; `date` must win) |
 | `tagged-core-441k-16.flac` | Same audio as `mono-441k-16.flac` plus `title`/`artist`/`album`/`tracknumber` (`3/9`)/`date` |
-| `tagged-edge-48k-16.flac` | Case/whitespace/multi-value handling, `year`-only dating, `tracktotal`/`disctotal` fallbacks, and deferred keys (`bpm`, `compilation`, `grouping`, MusicBrainz ID, `label`) that must stay unmapped |
+| `tagged-edge-48k-16.flac` | Case/whitespace/multi-value handling, `year`-only dating, `tracktotal`/`disctotal` fallbacks, and keys outside the core set (`bpm`, `compilation`, `grouping`, MusicBrainz ID, `label`) that must reach the output through the extended native atoms (`tmpo`, `cpil`, `©grp`) and freeform atoms (`MusicBrainz Track Id`, `LABEL`) without being reported as not copied |
 | `tagged-multivalue-48k-16.flac` | Multiple distinct values for all mapped text fields, repeated identical values, an empty `comment` value, two `date` values, and repeated numeric `tracknumber`/`discnumber` values that must not be joined |
 | `tagged-invalid-48k-16.flac` | Unparseable `tracknumber`/`discnumber` and whitespace-only `comment`; those atoms must be skipped with warnings while valid tags are still written |
 | `tagged-unicode-48k-16.flac` | Same audio as `stereo-48k-16.flac` plus padded non-ASCII `title` (`café 🎵`) and `comment`; stored values must trim to the intended Unicode strings |

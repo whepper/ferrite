@@ -411,7 +411,14 @@ The following source tags are mapped:
 | `DATE`, then `YEAR` | Date |
 | `GENRE` | Genre |
 | `COMPOSER` | Composer |
-| `COMMENT` | Comment |
+| `COMMENT` or `DESCRIPTION` | Comment |
+| `GROUPING` | Grouping |
+| `LYRICS`, `UNSYNCEDLYRICS` (also with a language suffix) | Lyrics |
+| `COPYRIGHT` | Copyright |
+| `COMPILATION` or `TCMP` | Part of a compilation (`cpil` flag) |
+| `BPM` | Tempo (`tmpo`) |
+| `TITLESORT`, `ARTISTSORT`, `ALBUMARTISTSORT`, `ALBUMSORT`, `COMPOSERSORT` | Sort orders |
+| any other text tag (ISRC, label, catalogue number, MusicBrainz IDs, …) | Freeform tag (`----`), named after the key |
 
 Keys are matched case-insensitively and values are trimmed. Missing optional fields are silent: an untagged file, an absent `COMMENT`, or missing artwork does not produce a warning. Warnings are reserved for malformed, invalid, unsupported, or genuinely lossy metadata, such as an unparseable track number.
 
@@ -428,11 +435,13 @@ becomes:
 Artist A; Artist B
 ```
 
-Exact duplicates are removed while keeping the first occurrence, and empty values are ignored. This applies to `TITLE`, `ARTIST`, `ALBUM`, `ALBUMARTIST`, `DATE`/`YEAR` (the selected key only), `GENRE`, `COMPOSER`, and `COMMENT`. `DATE` and `YEAR` are never joined with each other; `DATE` wins when both are present. This is a readable single-atom mapping, not a lossless copy of the original Vorbis comment list.
+Exact duplicates are removed while keeping the first occurrence, and empty values are ignored. This applies to `TITLE`, `ARTIST`, `ALBUM`, `ALBUMARTIST`, `DATE`/`YEAR` (the selected key only), `GENRE`, `COMPOSER`, `COMMENT`/`DESCRIPTION`, `GROUPING`, `COPYRIGHT` and the sort-order fields. Lyrics are the one exception: distinct lyrics values are separated by a blank line, because they are multi-line text. `DATE` and `YEAR` are never joined with each other; `DATE` wins when both are present. This is a readable single-atom mapping, not a lossless copy of the original Vorbis comment list.
 
-Numeric `TRACKNUMBER` and `DISCNUMBER` fields are not joined. If they repeat, the first value is used and a warning notes that the numeric destination cannot hold the additional values.
+Numeric `TRACKNUMBER` and `DISCNUMBER` fields are not joined. If they repeat, the first value is used and a warning notes that the numeric destination cannot hold the additional values. `BPM` (an integer) and `COMPILATION` (`1`/`true`/`yes` or `0`/`false`/`no`) follow the same rule.
 
-Unmapped tags (for example, ISRC, barcode, publisher/label, catalogue number, copyright, MusicBrainz IDs, BPM, lyrics and sort fields) are not written. With `--verbose`, the converter reports the number of mapped and unmapped tags and lists unmapped keys.
+Every other text tag is kept as a freeform M4A tag instead of being dropped. Its name is the uppercased key, for example `ISRC` or `LABEL`; the MusicBrainz identifiers use the spelling MusicBrainz Picard reads, for example `MusicBrainz Track Id`. Two names are never copied from the source because the output carries its own values for them: the encoder name (the `©too` atom above) and the ReplayGain and iTunes loudness tags (written from the converter's own loudness analysis; see ReplayGain and iTunes Sound Check below).
+
+A tag is left out only when it has no text form, for example a binary value or a key that cannot name a tag. Such tags are reported once per file as a `tags not copied` warning in single-file and batch mode, and in the GUI activity log. With `--verbose`, the converter additionally reports the number of mapped tags and lists the keys that were not copied and the names of the freeform tags it wrote.
 
 Missing optional fields do not warn. Malformed values, unsupported values and lossy numeric reductions still produce warnings rather than failing an otherwise valid conversion.
 
@@ -610,7 +619,7 @@ Warnings are printed to standard error in every mode, including quiet mode. Exam
 
 Missing optional metadata fields (for example, no `COMMENT` or no cover art) are silent. Preserving multiple text values with `; ` is normal behavior and does not warn.
 
-`--verbose` adds sample rate, channel count and source bit depth to successful per-file lines, plus tag counts, unmapped keys and ignored paths with their planner reasons.
+`--verbose` adds sample rate, channel count and source bit depth to successful per-file lines, plus tag counts, the keys that were not copied, the names of freeform tags written, and ignored paths with their planner reasons.
 
 `--quiet` suppresses live progress and per-file result lines on standard output, leaving the final summary. Error and warning diagnostics still appear on standard error.
 
@@ -674,7 +683,7 @@ Ferrite 1.2.0 is deliberately focused:
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
 - 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
 - No downmixing or channel-layout change. The encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
-- Single-atom core metadata (repeated text values joined with `; `), one JPEG/PNG cover image per output directory (embedded and/or external); no identifier mapping.
+- Single-atom native metadata for the core and extended text tags (repeated text values joined with `; `), a freeform atom for every other text tag, one JPEG/PNG cover image per output directory (embedded and/or external).
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.
 - Hard-link-capable output filesystem required.
 - No universal gapless, perceptual transparency or bit-exact FDK equivalence claim.

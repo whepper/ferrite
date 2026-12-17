@@ -540,8 +540,8 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   trailing skipped count (`…, <ignored> ignored, <skipped> skipped (…)`).
   `--verbose` adds per-file audio detail,
   per-file `tags <in>: <n> mapped, <m> unmapped` lines,
-  `unmapped <in>: <key>` lines (see Metadata), and
-  `ignore <path> (<reason>)` lines. `--quiet` suppresses live progress and
+  `unmapped <in>: <key>` lines, `freeform <in>: <name>` lines (see Metadata),
+  and `ignore <path> (<reason>)` lines. `--quiet` suppresses live progress and
   per-file result lines, leaving the final summary on stdout; failures and
   warnings remain on stderr. Dry runs print the stdout plan only and emit no
   fake `encoding...` progress. The same preparation and encoding information is
@@ -653,8 +653,8 @@ universal gapless playback.
 ## Metadata
 
 M4A output carries a standard `©too` (Tool) atom identifying the generating
-encoder, plus the G0-approved core Vorbis-comment text tags read from the
-source file.
+encoder, plus the source tags: the core Vorbis-comment text tags, a set of
+extended native atoms, and a freeform atom for every other text tag.
 
 | Encoder metadata | M4A atom | Value |
 |---|---|---|
@@ -687,7 +687,19 @@ The source Vorbis-comment mapping is:
 | `date`, then `year` | `©day` |
 | `genre` | `©gen` |
 | `composer` | `©wrt` |
-| `comment` | `©cmt` |
+| `comment`, `description` | `©cmt` (both keys share the atom) |
+| `grouping` | `©grp` |
+| `lyrics`, `unsyncedlyrics`, `lyrics-<language>` | `©lyr` |
+| `copyright` | `cprt` |
+| `compilation`, `tcmp` | `cpil` (written as `1` when true; `1`/`true`/`yes`, `0`/`false`/`no`) |
+| `bpm` | `tmpo` (16-bit integer) |
+| `titlesort`, `artistsort`, `albumartistsort`, `albumsort`, `composersort` | `sonm`, `soar`, `soaa`, `soal`, `soco` |
+| any other text key | `----` freeform atom, mean `com.apple.iTunes` (see below) |
+
+`description` is listed because it is what ffmpeg and `oggenc` write as the
+comment of a FLAC/Vorbis file; both spellings are read. For the sort-order
+keys, `-`, `_` and spaces between the words are ignored (`TITLE-SORT`,
+`artist_sort` and `Artistsort` are the same key).
 
 Rules (revised metadata policy):
 
@@ -699,12 +711,15 @@ Rules (revised metadata policy):
   unsupported, or genuinely lossy metadata.
 - **Multiple values in one text atom.** Vorbis comments may repeat a key. For
   fields mapped to one M4A text atom (`©nam`, `©ART`, `©alb`, `aART`, `©day`,
-  `©gen`, `©wrt`, `©cmt`), distinct non-empty values are preserved in source
+  `©gen`, `©wrt`, `©cmt`, `©grp`, `cprt` and the sort-order atoms), distinct
+  non-empty values are preserved in source
   order and joined with `; ` (semicolon and one space). Exact duplicate values
   are removed while retaining their first occurrence; empty values are
   ignored. Example: `ARTIST=Artist A` plus `ARTIST=Artist B` becomes
   `Artist A; Artist B`. This is a pragmatic, readable single-atom mapping, not
-  a lossless representation of the original Vorbis comment list.
+  a lossless representation of the original Vorbis comment list. Lyrics are
+  the one exception: they are multi-line text, so distinct `lyrics` values
+  (for example two languages) are separated by a blank line.
 - `date` still wins over `year` for `©day`; the two keys are never joined with
   each other. Multiple values of the selected key follow the same `; ` rule,
   and the atom is stored verbatim (no reformatting).
@@ -715,48 +730,74 @@ Rules (revised metadata policy):
   `tracktotal`/`totaltracks` and `disctotal`/`totaldiscs`, else `0` (unknown).
   Unparseable numbers skip the atom with a warning, never a failure. A
   multi-valued numeric total likewise keeps the first parseable value and
-  warns.
+  warns. `bpm` follows the same rules (an integer up to 65535; anything else
+  skips `tmpo` with a warning), and so does `compilation`.
 - Unsupported opaque values warn. If a recognized text key has both usable
   text and an opaque value, the text is kept and the opaque value warns.
-- All text atoms use M4A data type UTF-8. No integer or boolean text atoms
-  are written (loudness freeform atoms are documented under Loudness below).
-- Deferred or unknown keys (BPM, compilation, sort fields, grouping, lyrics,
-  MusicBrainz IDs, ISRC, label, catalogue number, barcode, `encoder`, and
-  anything else outside the table) are ignored for output, counted in the
-  verbose-only `unmapped` diagnostic, and never an error. These deferred
-  keys remain **unmapped in 1.2.0**: they are not written to M4A output in
-  any form (including freeform atoms), so values such as ISRC or
-  MusicBrainz IDs survive only in the source file. The always-present
-  `©too` encoder identification is generated independently and is never
-  derived from these keys.
-- There is no stable, universally read core M4A atom for ISRC, barcode,
-  publisher/label, catalogue number, or copyright in the supported tag
-  subset. They are therefore not guessed into freeform atoms. A future
-  explicit freeform mapping (`----:com.apple.iTunes:...`) would need its own
-  compatibility tests and a documented conflict policy; until then, keep
-  those identifiers in the source file and read them from there.
+- Text atoms use the M4A UTF-8 data type; `tmpo` and `cpil` use the integer
+  data type with a 2-byte (`tmpo`) or 1-byte (`cpil`) big-endian value, the
+  layout iTunes and mutagen write.
+- **Freeform fallback.** Every text key that has no atom in the table above is
+  written as a `----` freeform atom with the mean `com.apple.iTunes` (the
+  layout mutagen, Picard, beets and FFmpeg read). The freeform name is the
+  uppercased key (`ISRC`, `LABEL`, `BARCODE`, `CATALOGNUMBER`, `LANGUAGE` …),
+  except for the MusicBrainz and friends family, which uses the spelling
+  Picard and TagLib read: `MusicBrainz Track Id`, `MusicBrainz Album Id`,
+  `MusicBrainz Artist Id`, `MusicBrainz Album Artist Id`,
+  `MusicBrainz Release Track Id`, `MusicBrainz Release Group Id`,
+  `MusicBrainz Disc Id`, `MusicBrainz Work Id`, `MusicBrainz TRM Id`,
+  `MusicBrainz Album Status`, `MusicBrainz Album Release Country`,
+  `MusicBrainz Album Type`, `Acoustid Id`, `Acoustid Fingerprint`,
+  `MusicIP PUID`, and lowercase `initialkey`. Repeated values are kept, each
+  in its own `data` box. A freeform value larger than 1 MiB is skipped with a
+  warning, and the key is reported as not copied when it has no other value.
+- **Keys that are never copied.** The output owns two names and never copies
+  them from the source: `encoder` (every M4A carries the Ferrite `©too`
+  identification) and `replaygain_track_gain`, `replaygain_track_peak`,
+  `replaygain_album_gain`, `replaygain_album_peak`, `iTunNORM` and `iTunSMPB`
+  (written only from the converter's own loudness analysis). Source loudness
+  tags are therefore replaced by fresh values instead of being copied, which
+  matters when the source was tagged against the old ReplayGain 1.0
+  reference. They stay in the `unmapped` diagnostic, and under
+  `--no-loudness` (when nothing replaces them) they are reported like any
+  other key that is not copied.
+- **Keys that cannot be copied are reported.** A key is left out only when it
+  has no text form: binary values, a key that cannot name an atom (for
+  example one that is not printable ASCII), or an oversized freeform value.
+  Every mode that writes tags (single-file, batch, the GUI) then prints one
+  `tags not copied: <keys> (<reason>)` warning per file, so a lost tag is
+  never silent. `--verbose` in batch mode additionally lists
+  `tags <in>: <n> mapped, <m> unmapped`, each `unmapped <in>: <key>` and each
+  `freeform <in>: <name>`.
+- The always-present `©too` encoder identification is generated
+  independently and is never derived from a source tag.
 
 **WAV and AIFF tag sources.** The same G0 atom set is filled from each
 format's native metadata, with format-specific limits:
 
 - **WAV:** the RIFF `LIST`/`INFO` chunk (`INAM`→title, `IART`→artist,
   `IPRD`→album, `IPRT`/`ITRK`→tracknumber, `ICRD`→date, `IGNR`→genre,
-  `IMUS`→composer, `ICMT`→comment; `ISFT` and `ICOP` stay deferred like
-  FLAC's `encoder`/copyright). Symphonia 0.6.1's WAV reader parses INFO
-  but does not expose it through its metadata log, so `aac-convert`
-  reads `LIST`/`INFO` directly with a bounded reader. An ID3 chunk
-  inside a WAV file is not read. WAV has no standard embedded-picture
+  `IMUS`→composer, `ICMT`→comment, `ICOP`→copyright; `ISFT` is the encoder
+  string and is never copied, like FLAC's `encoder`). Any other `INFO`
+  id becomes a freeform atom named after the id. Symphonia 0.6.1's WAV reader
+  parses INFO but does not expose it through its metadata log, so
+  `aac-convert` reads `LIST`/`INFO` directly with a bounded reader. An ID3
+  chunk inside a WAV file is not read. WAV has no standard embedded-picture
   source in this release; external album artwork discovery still applies.
-- **AIFF:** native chunks `NAME`→title and `ANNO`→comment enter the G0
-  set; `AUTH` (author) and `(c) ` (copyright) are deferred/unmapped,
-  matching ffprobe's semantics. An AIFF `ID3 ` chunk, when present and
+- **AIFF:** native chunks `NAME`→title and `ANNO`→comment enter the core
+  set; `(c) ` (copyright) maps to `cprt`, and `AUTH` (author), which has no
+  native atom, is kept as the freeform atom `AUTHOR`. An AIFF `ID3 ` chunk,
+  when present and
   readable by Symphonia, is merged with the native chunks into the same
   pair stream (repeat text values then follow the multi-value join rules
   above; numeric fields keep the first value).
-- **ALAC (`.m4a`):** MP4 `ilst` atoms map back into the same G0 set
+- **ALAC (`.m4a`):** MP4 `ilst` atoms map back into the same set
   (`©nam`→title, `©ART`→artist, `©alb`→album, `aART`→albumartist,
-  `©day`→date, `©gen`→genre, `©wrt`→composer, `©cmt`→comment, `trkn`/
-  `disk` number+total; the source `©too` stays deferred as `encoder`).
+  `©day`→date, `©gen`→genre, `©wrt`→composer, `©cmt`/`desc`→comment,
+  `©grp`→grouping, `©lyr`→lyrics, `cprt`/`©cpy`→copyright, `cpil`→compilation,
+  `tmpo`→bpm, `sonm`/`soar`/`soaa`/`soal`/`soco`→the sort-order keys,
+  `trkn`/`disk` number+total; the source `©too` is the `encoder` key and is
+  never copied).
   Embedded `covr` JPEG/PNG art is selected and re-embedded exactly like
   FLAC pictures, and external album artwork discovery applies unchanged.
   (ALAC bit depth is read from the ALAC magic cookie, which Symphonia's
@@ -1006,15 +1047,20 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
 
 ## Scope limits
 
-- Core text tags (from FLAC Vorbis comments, WAV RIFF `INFO`, or AIFF
-  native chunks — see Metadata for per-format limits) and single JPEG/PNG
-  cover art are supported for M4A. Text fields are single M4A atoms: multiple distinct
-  source values are joined with `; ` in source order, while numeric
-  track/disc fields keep the first value and warn about the reduction. ISRC,
-  barcode, publisher/label, catalogue number, copyright, and MusicBrainz IDs
-  are not mapped. Loudness tagging (ReplayGain 2.0 and
+- Core and extended text tags (from FLAC Vorbis comments, WAV RIFF `INFO`,
+  AIFF native chunks, or ALAC `ilst` atoms — see Metadata for per-format
+  limits) and single JPEG/PNG cover art are supported for M4A. Text fields
+  are single M4A atoms: multiple distinct source values are joined with `; `
+  in source order (lyrics are separated by a blank line instead), while the
+  numeric track/disc fields, `tmpo` and `cpil` keep the first value and warn
+  about the reduction. Every other text key (ISRC, barcode, label, catalogue
+  number, MusicBrainz IDs, …) is written as a `----` freeform atom with the
+  mean `com.apple.iTunes`, so it is no longer dropped; see Metadata for the
+  name rule and the keys that are deliberately never copied. Loudness
+  tagging (ReplayGain 2.0 and
   `iTunNORM`) is implemented and shipped for M4A (see Loudness). Still out
-  of scope: preserving the original multi-entry Vorbis structure, multi-image
+  of scope: preserving the original multi-entry Vorbis structure for native
+  atoms, multi-image
   galleries, downmixing, and intra-file or frame-level parallelism (only
   independent files are processed concurrently). Sample-rate conversion is
   limited to the opt-in `--resample` targets above; there is no rate change to

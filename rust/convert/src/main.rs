@@ -1546,6 +1546,9 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
                         for key in &tags.unmapped {
                             println!("unmapped {}: {key}", result.relative_input.display());
                         }
+                        for name in &tags.freeform {
+                            println!("freeform {}: {name}", result.relative_input.display());
+                        }
                     }
                 }
             }

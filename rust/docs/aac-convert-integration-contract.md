@@ -82,11 +82,16 @@ not silently change the existing `i16` contract.
 
 ## 4. Metadata preservation policy
 
-`aac-convert` M4A output preserves the core tags listed in
+`aac-convert` M4A output preserves the source tags listed in
 [`convert/README.md`](../convert/README.md#metadata):
 
 - title, artist, album, track number/total, disc number/total,
-  album artist, date/year, genre, composer, comment;
+  album artist, date/year, genre, composer, comment (`COMMENT` or
+  `DESCRIPTION`);
+- lyrics, grouping, copyright, the compilation flag, BPM and the sort-order
+  fields, in their widely read native atoms;
+- every other text key as a `----` freeform atom with the mean
+  `com.apple.iTunes` (for example `ISRC`, `LABEL`, `MusicBrainz Track Id`);
 - one embedded JPEG or PNG cover image;
 - generated ReplayGain 2.0 and `iTunNORM` atoms;
 - `iTunSMPB` gapless signalling plus a standard `edts`/`elst` edit list for
@@ -99,13 +104,23 @@ not silently change the existing `i16` contract.
 Behavior:
 
 - Keys match ASCII case-insensitively; values are trimmed.
-- Core atoms are single-valued and written once. If a recognized text key has
-  multiple distinct values, the first non-empty value is kept and a per-file
-  warning names the reduced keys.
-- Missing or invalid tag values warn; they never fail an otherwise valid
-  conversion.
-- Unmapped keys are counted in the `TagDiagnostics` and shown by the CLI in
-  verbose mode. They are not guessed into non-standard atoms.
+- Native atoms are single-valued and written once. If a recognized text key
+  has multiple distinct values, they are joined with `; ` in source order
+  (lyrics with a blank line); numeric and flag fields keep the first value
+  and a per-file warning names the reduction.
+- Keys the output owns are never copied from the source: `encoder` (the
+  `©too` atom stands in) and the ReplayGain/iTunNORM names (written only from
+  the converter's own loudness analysis).
+- Missing optional tags are silent. Invalid tag values warn; they never fail
+  an otherwise valid conversion.
+- A key is not copied only when it has no text form (binary values, a key
+  that cannot name an atom, an oversized freeform value) or when it is a
+  source loudness tag under `--no-loudness`. Each such key is reported once
+  per file in a `tags not copied` warning. `TagDiagnostics` also counts the
+  native atoms (`mapped`), lists the freeform names (`freeform`), and lists
+  the keys that were not written in any form (`unmapped`, which includes the
+  superseded `encoder` and loudness keys); the CLI prints them in verbose
+  mode.
 - Artwork selection is deterministic: a conventional image in the source album
   directory (`cover`/`folder`/`front`/`album` with `.jpg`, `.jpeg`, `.png` or
   `.webp`, case-insensitive, in that priority order) is reused before embedded
@@ -120,11 +135,9 @@ Behavior:
 - Tags never alter the AAC payload. The encoded AAC access units are
   byte-identical with and without tags.
 
-Deliberately not preserved today: multi-valued text fields beyond the first
-value, ISRC, barcode, publisher/label, catalogue number, MusicBrainz IDs,
-copyright, and other identifiers. There is no stable core M4A atom for these
-in the supported subset. Preserving them would require a separate, explicit
-freeform metadata model and compatibility tests.
+Still not preserved: binary (non-text) tag values, keys that cannot name an
+atom, the exact multi-entry structure of the source comment list for native
+atoms (freeform atoms do keep repeated values), and more than one image.
 
 ## 5. Error handling and recovery
 
@@ -191,7 +204,8 @@ gapless metadata; consumers must trim using the known encoder delay.
 - `i16` PCM into the encoder; 24-bit and 32-bit input is reduced to 16-bit
   beforehand with deterministic TPDF dither by default (`--dither none`
   truncates).
-- Core tags only; multi-values are first-value, identifiers are not mapped.
+- Native atoms for the core and extended text tags (repeated values joined
+  with `; `), numeric fields first-value; other text keys as freeform atoms.
 - One cover image only; JPEG/PNG only for embedding (WebP external-only); 16 MiB limit.
 - Bounded parallel batch conversion; no intra-file or frame-level
   parallelism.
@@ -210,5 +224,6 @@ gapless metadata; consumers must trim using the known encoder delay.
 - Preserve the encoder delay (1600 samples) and honor M4A gapless metadata
   (`iTunSMPB` and `edts`/`elst`).
 - Treat `FrameFailed` as terminal and discard that track’s output.
-- Accept first-value metadata behavior or read extra values from the source.
+- Accept the joined-text and first-value numeric behavior for native atoms,
+  or read the source values that exceed them from the source file.
 - Verify decoded sample counts and M4A gapless fields in the host application.

@@ -35,6 +35,20 @@ every release, including 1.1.0, live there too).
   is deliberately unchanged at profiles 1–6, so the CBR nearest-profile
   mapping and every existing default are unaffected; the tier is selectable
   explicitly (`VbrMode::Vbr7`, `--vbr 7`) only.
+- **Tag-mapping completion** (`aac-convert`, GUI). M4A output no longer
+  drops most source tags. `COMMENT` and `DESCRIPTION` map to the comment
+  atom; `LYRICS`/`UNSYNCEDLYRICS` map to `©lyr`; `GROUPING` to `©grp`;
+  `COPYRIGHT` to `cprt`; `COMPILATION`/`TCMP` to the `cpil` flag; `BPM` to
+  `tmpo`; and the `*SORT` keys to the `sonm`/`soar`/`soaa`/`soal`/`soco`
+  sort-order atoms. Every other text key (ISRC, label, catalogue number,
+  MusicBrainz IDs, …) is written as a `----` freeform atom with the mean
+  `com.apple.iTunes` instead of being discarded. The converter-owned names
+  (`encoder` and the ReplayGain/iTunNORM keys) are still never copied. A
+  tag that cannot be represented at all (binary value, unnameable key) is
+  now reported once per file as a `tags not copied` warning in single-file,
+  batch and GUI conversions, and `--verbose` lists the freeform tags
+  written. `TagDiagnostics` gains a `freeform` name list; `mapped` now
+  counts the extended native atoms too (up to 20).
 
 ## [1.2.0] - 2026-12-16
 

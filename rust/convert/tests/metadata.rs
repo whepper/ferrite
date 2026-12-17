@@ -18,8 +18,9 @@ use aac_convert::{
     PerceptualOptions,
 };
 use common::{
-    fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_pair, mp4_ilst_text,
-    mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_freeform_text, mp4_ilst_int,
+    mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts,
+    parse_mp4, temp_output_files, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -315,14 +316,16 @@ fn aiff_native_chunk_tags_round_trip() {
     .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
-    // NAME→title and ANNO→comment enter the G0 set; AUTH (author) and
-    // (c) (copyright) stay deferred, matching ffprobe semantics.
-    assert_eq!(diagnostics.mapped, 2, "{diagnostics:?}");
-    assert_eq!(
-        diagnostics.unmapped,
-        vec!["author", "copyright"],
-        "{diagnostics:?}"
+    // NAME→title and ANNO→comment enter the core set; `(c)` (copyright) has
+    // the `cprt` atom, and AUTH (author) has no native atom, so it is kept
+    // as a freeform atom instead of being dropped.
+    assert_eq!(diagnostics.mapped, 3, "{diagnostics:?}");
+    assert!(
+        diagnostics.unmapped.is_empty(),
+        "{:?}",
+        diagnostics.unmapped
     );
+    assert_eq!(diagnostics.freeform, vec!["AUTHOR"], "{diagnostics:?}");
 
     let bytes = fs::read(&output).unwrap();
     let root = parse_mp4(&bytes);
@@ -331,6 +334,11 @@ fn aiff_native_chunk_tags_round_trip() {
     assert_eq!(
         mp4_ilst_text(&bytes, list, b"\xa9cmt"),
         vec!["AIFF Comment"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"cprt"), vec!["AIFF Copyright"]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "AUTHOR"),
+        vec!["WAV Artist"]
     );
     assert!(temp_output_files(directory.path()).is_empty());
 }
@@ -423,16 +431,19 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
 
     // title trimmed, artist values joined in source order, year used, totals
     // from fallbacks.
-    assert_eq!(diagnostics.mapped, 7);
+    assert_eq!(diagnostics.mapped, 10, "{diagnostics:?}");
+    // Nothing is dropped: `bpm`, `compilation` and `grouping` now have native
+    // atoms, and `label` / `musicbrainz_trackid` are written as freeform
+    // atoms.
+    assert!(
+        diagnostics.unmapped.is_empty(),
+        "{:?}",
+        diagnostics.unmapped
+    );
     assert_eq!(
-        diagnostics.unmapped,
-        vec![
-            "bpm",
-            "compilation",
-            "grouping",
-            "label",
-            "musicbrainz_trackid"
-        ]
+        diagnostics.freeform,
+        vec!["LABEL", "MusicBrainz Track Id"],
+        "{diagnostics:?}"
     );
     // Missing optional fields (albumartist, composer, comment) are silent;
     // preserving multiple artist values is not a lossy reduction.
@@ -443,7 +454,8 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
             .any(|w| w.contains("albumartist")
                 || w.contains("composer")
                 || w.contains("comment")
-                || w.contains("multi-valued tags reduced")),
+                || w.contains("multi-valued tags reduced")
+                || w.contains("tags not copied")),
         "{:?}",
         diagnostics.warnings
     );
@@ -462,13 +474,40 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
     assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9day"), vec!["2001"]);
     assert_eq!(mp4_ilst_pair(&bytes, list, b"trkn"), Some((7, 9)));
     assert_eq!(mp4_ilst_pair(&bytes, list, b"disk"), Some((2, 3)));
-    // Deferred keys produce no atoms.
-    for atom in [b"tmpo", b"cpil", b"\xa9grp"] {
-        assert!(
-            mp4_ilst_text(&bytes, list, atom).is_empty(),
-            "{atom:?} must not be written"
-        );
-    }
+    // Extended native atoms.
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9grp"), vec!["Some Group"]);
+    // Freeform atoms keep the values under their Picard/uppercased names.
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "LABEL"),
+        vec!["Edge Label"]
+    );
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "MusicBrainz Track Id"),
+        vec!["mbid-123"]
+    );
+    // The freeform atoms follow the cover-art position, ahead of the
+    // loudness atoms, which this unmeasurable fixture does not carry.
+    assert_eq!(
+        ilst_types(&bytes),
+        vec![
+            *b"----",
+            *b"\xa9too",
+            *b"\xa9nam",
+            *b"\xa9ART",
+            *b"\xa9alb",
+            *b"trkn",
+            *b"disk",
+            *b"\xa9day",
+            *b"\xa9gen",
+            *b"\xa9grp",
+            *b"cpil",
+            *b"tmpo",
+            *b"----",
+            *b"----",
+        ]
+    );
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
@@ -765,7 +804,9 @@ fn no_tags_flag_omits_atoms_but_counts_unmapped() {
         "--no-tags omits user metadata but keeps encoder identification"
     );
 
-    // Unmapped counting continues under the flag (edge fixture has 5).
+    // Keys that would not be copied even with tags on are still counted
+    // under the flag. The edge fixture has none since the tag-mapping
+    // completion: every one of its keys now has a native or freeform atom.
     let edge_out = directory.join("edge-notags.m4a");
     let (_, edge) = convert_file_with_options(
         &fixture("tagged-edge-48k-16.flac"),
@@ -779,8 +820,25 @@ fn no_tags_flag_omits_atoms_but_counts_unmapped() {
     .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(edge.mapped, 0);
-    assert_eq!(edge.unmapped.len(), 5);
+    assert!(edge.freeform.is_empty(), "{edge:?}");
+    assert!(edge.unmapped.is_empty(), "{edge:?}");
     assert!(edge.warnings.is_empty());
+    // An `encoder` comment is the one key the output never copies (its own
+    // `©too` atom stands in), so it is still counted under the flag.
+    let plain_out = directory.join("plain-notags.m4a");
+    let (_, plain) = convert_file_with_options(
+        &fixture("stereo-48k-16.flac"),
+        &plain_out,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert_eq!(plain.unmapped, vec!["encoder"]);
+    assert!(plain.warnings.is_empty());
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
@@ -1072,19 +1130,30 @@ fn cli_verbose_reports_tags_and_unmapped() {
     assert!(
         lines
             .iter()
-            .any(|l| l == "tags edge.flac: 7 mapped, 5 unmapped"),
+            .any(|l| l == "tags edge.flac: 10 mapped, 0 unmapped"),
+        "{lines:?}"
+    );
+    // Freeform atoms are listed by name, after the `unmapped` keys.
+    assert!(
+        lines.iter().any(|l| l == "freeform edge.flac: LABEL"),
         "{lines:?}"
     );
     assert!(
-        lines.iter().any(|l| l == "unmapped edge.flac: bpm"),
+        lines
+            .iter()
+            .any(|l| l == "freeform edge.flac: MusicBrainz Track Id"),
         "{lines:?}"
     );
     assert!(
-        lines.iter().any(|l| l == "unmapped edge.flac: compilation"),
-        "{lines:?}"
+        !lines.iter().any(|l| l.starts_with("unmapped ")),
+        "nothing is left unmapped in these fixtures: {lines:?}"
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("warning: "), "{stderr}");
+    assert!(
+        !stderr.contains("tags not copied"),
+        "superseded keys do not warn: {stderr}"
+    );
 }
 
 #[test]
@@ -1222,7 +1291,10 @@ fn batch_no_tags_skips_writing_but_reports_unmapped() {
     match &outcome.results[0].outcome {
         BatchFileOutcome::Converted { tags, .. } => {
             assert_eq!(tags.mapped, 0);
-            assert_eq!(tags.unmapped.len(), 5);
+            // Nothing is written under the flag and nothing is lost either:
+            // every key of the edge fixture would be copied with tags on.
+            assert!(tags.unmapped.is_empty(), "{tags:?}");
+            assert!(tags.freeform.is_empty(), "{tags:?}");
             assert!(tags.warnings.is_empty());
         }
         other => panic!("unexpected outcome: {other:?}"),
@@ -1230,6 +1302,317 @@ fn batch_no_tags_skips_writing_but_reports_unmapped() {
     let bytes = fs::read(output.join("edge.m4a")).unwrap();
     assert_eq!(ilst_types(&bytes), vec![*b"----", *b"\xa9too"]);
     assert!(temp_output_files(&output).is_empty());
+}
+
+/// The committed edge fixture now keeps every key: the three former "deferred"
+/// keys with native atoms, and the two identifiers as freeform atoms.
+#[test]
+fn batch_tags_flow_through_outcome_with_extended_and_freeform_atoms() {
+    let workspace = TempDir::new("batch-meta-extended");
+    let input = workspace.join("in");
+    seed_file(&input, "edge.flac", "tagged-edge-48k-16.flac");
+    let output = workspace.join("out");
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    let outcome = execute_plan_with_tags(&plan, OutputFormat::M4a, false, false, true).unwrap();
+    assert_eq!(outcome.summary.converted, 1);
+    match &outcome.results[0].outcome {
+        BatchFileOutcome::Converted { tags, .. } => {
+            assert_eq!(tags.mapped, 10, "{tags:?}");
+            assert_eq!(
+                tags.freeform,
+                vec!["LABEL", "MusicBrainz Track Id"],
+                "{tags:?}"
+            );
+            assert!(tags.unmapped.is_empty(), "{tags:?}");
+            assert!(
+                !tags.warnings.iter().any(|w| w.contains("tags not copied")),
+                "{:?}",
+                tags.warnings
+            );
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+    let bytes = fs::read(output.join("edge.m4a")).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "MusicBrainz Track Id"),
+        vec!["mbid-123"]
+    );
+    assert!(temp_output_files(&output).is_empty());
+}
+
+/// A source key with no representable form is reported once, in every mode
+/// that writes tags. The fixture is built here: the WAV `LIST`/`INFO` chunk
+/// carries a sub-chunk id that is not valid UTF-8, which cannot name an
+/// atom.
+#[test]
+fn keys_that_cannot_be_copied_are_reported_once() {
+    fn wav_with_unnameable_info_tag() -> Vec<u8> {
+        let source = fs::read(fixture("stereo-48k-16.wav")).unwrap();
+        // The fixture opens with a 16-byte `fmt ` chunk (after the 12-byte
+        // RIFF header); the extra `LIST` chunk goes in right after it.
+        assert_eq!(
+            &source[12..16],
+            b"fmt ",
+            "fixture layout: RIFF header then fmt chunk"
+        );
+        let mut list = Vec::new();
+        list.extend_from_slice(b"LIST");
+        let mut info = b"INFO".to_vec();
+        info.extend_from_slice(&[0xff, b'F', b'O', b'O']); // id: not UTF-8
+        info.extend_from_slice(&5u32.to_le_bytes());
+        info.extend_from_slice(b"hello");
+        info.push(0); // pad byte for the odd payload
+        list.extend_from_slice(&(info.len() as u32).to_le_bytes());
+        list.extend_from_slice(&info);
+        let mut wav = source[..36].to_vec();
+        wav.extend_from_slice(&list);
+        wav.extend_from_slice(&source[36..]);
+        let riff_len = u32::from_le_bytes(wav[4..8].try_into().unwrap()) + list.len() as u32;
+        wav[4..8].copy_from_slice(&riff_len.to_le_bytes());
+        wav
+    }
+
+    let workspace = TempDir::new("meta-not-copied");
+    let input = workspace.join("unnameable.wav");
+    fs::write(&input, wav_with_unnameable_info_tag()).unwrap();
+
+    // Library: the key is listed once with its reason. (The base fixture's
+    // own `encoder` comment is the other key the output never copies.)
+    let unnameable = "\u{FFFD}foo";
+    let output = workspace.join("out.m4a");
+    let (_, diagnostics) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert_eq!(
+        diagnostics.unmapped,
+        vec!["encoder".to_string(), unnameable.to_string()],
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .warnings
+            .iter()
+            .filter(|w| w.starts_with("tags not copied: "))
+            .count()
+            == 1,
+        "reported exactly once: {:?}",
+        diagnostics.warnings
+    );
+    let report = diagnostics
+        .warnings
+        .iter()
+        .find(|w| w.starts_with("tags not copied: "))
+        .unwrap();
+    assert!(
+        report.ends_with("(binary values or a key that cannot name an atom)"),
+        "{report}"
+    );
+    let bytes = fs::read(&output).unwrap();
+    assert_eq!(
+        ilst_types(&bytes),
+        vec![*b"----", *b"\xa9too"],
+        "the unnameable key writes no atom"
+    );
+
+    // Single-file CLI: the same report on stderr as a warning.
+    let cli_out = workspace.join("cli.m4a");
+    let result = run_cli(&[input.to_str().unwrap(), cli_out.to_str().unwrap()]);
+    assert!(
+        result.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains(": tags not copied: "),
+        "single-file mode must surface the dropped key: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("tags not copied: ").count(),
+        1,
+        "reported once: {stderr}"
+    );
+
+    // Batch CLI: the warning is surfaced per file, and verbose mode still
+    // lists the key as unmapped.
+    let batch_in = workspace.join("in");
+    fs::create_dir_all(&batch_in).unwrap();
+    let seed = wav_with_unnameable_info_tag();
+    fs::write(batch_in.join("unnameable.wav"), &seed).unwrap();
+    let batch_out = workspace.join("batch-out");
+    let result = run_cli(&[
+        "--verbose",
+        batch_in.to_str().unwrap(),
+        batch_out.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(
+        stderr.matches("tags not copied: ").count(),
+        1,
+        "batch mode reports the key once: {stderr}"
+    );
+    let lines = stdout_lines(&result);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("unmapped unnameable.wav: ")),
+        "{lines:?}"
+    );
+}
+
+/// Tag-mapping completion against an ffmpeg-generated source: the comment
+/// ffmpeg writes for FLAC (`DESCRIPTION`), lyrics, the compilation flag, BPM,
+/// grouping, a sort field and an identifier with no native atom.
+///
+/// The fixture is generated here because it is not committed. Ignored unless
+/// `ffmpeg` is on `PATH`; `ffprobe`, when present, independently reads the
+/// atoms back.
+#[test]
+#[ignore = "requires ffmpeg on PATH (generates its own tagged fixture)"]
+fn ffmpeg_generated_extended_tags_round_trip() {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        eprintln!("ffmpeg is not available; generated-fixture check skipped");
+        return;
+    }
+    let workspace = TempDir::new("meta-ffmpeg-tags");
+    let input = workspace.join("generated.flac");
+    let generation = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-metadata",
+            "title=Generated Title",
+            "-metadata",
+            "comment=Comment stored as DESCRIPTION",
+            "-metadata",
+            "lyrics=first line\nsecond line",
+            "-metadata",
+            "compilation=1",
+            "-metadata",
+            "bpm=120",
+            "-metadata",
+            "grouping=Generated Group",
+            "-metadata",
+            "titlesort=Sort Title",
+            "-metadata",
+            "isrc=ABCDE1234567",
+        ])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(
+        generation.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&generation.stderr)
+    );
+
+    let output = workspace.join("generated.m4a");
+    let (_, diagnostics) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    // ffmpeg stamps its own `encoder` comment into the generated file; the
+    // output never copies that key (its `©too` atom stands in), and nothing
+    // else is left uncopied.
+    assert_eq!(diagnostics.unmapped, vec!["encoder"], "{diagnostics:?}");
+    assert_eq!(diagnostics.freeform, vec!["ISRC"], "{diagnostics:?}");
+    assert!(
+        !diagnostics
+            .warnings
+            .iter()
+            .any(|w| w.contains("tags not copied")),
+        "{:?}",
+        diagnostics.warnings
+    );
+
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9nam"),
+        vec!["Generated Title"]
+    );
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9cmt"),
+        vec!["Comment stored as DESCRIPTION"]
+    );
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9lyr"),
+        vec!["first line\nsecond line"]
+    );
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9grp"),
+        vec!["Generated Group"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"sonm"), vec!["Sort Title"]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "ISRC"),
+        vec!["ABCDE1234567"]
+    );
+
+    if Command::new("ffprobe").arg("-version").output().is_err() {
+        eprintln!("ffprobe is not available; tag read-back check skipped");
+        return;
+    }
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format_tags"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    assert!(
+        String::from_utf8_lossy(&probe.stderr).is_empty(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let text = String::from_utf8_lossy(&probe.stdout);
+    for expected in [
+        "title=Generated Title",
+        "comment=Comment stored as DESCRIPTION",
+        "lyrics=first line",
+        "second line",
+        "compilation=1",
+        "grouping=Generated Group",
+        // FFmpeg names the `sonm` atom `sort_name`.
+        "sort_name=Sort Title",
+        "ISRC=ABCDE1234567",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
 }
 
 #[test]
