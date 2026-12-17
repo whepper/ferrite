@@ -471,10 +471,6 @@ pub struct BatchOptions {
     pub skip_existing: bool,
     /// Write user metadata atoms for M4A output (`--no-tags` sets `false`).
     pub write_tags: bool,
-    /// Run the loudness pre-pass and write ReplayGain/iTunNORM atoms for M4A
-    /// output with tags (`--no-loudness` sets `false`). Only relevant when
-    /// `write_tags` is `true`; ADTS and no-tags runs never carry loudness.
-    pub write_loudness: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
     /// Global worker limit for preparation and encoding. `1` is strictly
@@ -513,7 +509,6 @@ impl Default for BatchOptions {
             dry_run: false,
             skip_existing: false,
             write_tags: true,
-            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
@@ -653,8 +648,7 @@ pub fn execute_plan(
 /// (`false`, the `--no-tags` CLI behavior). The flag is a no-op for ADTS
 /// output, which never carries tags, and for dry runs, which never read tags.
 ///
-/// M4A runs with tags first run the loudness pre-pass (skipped entirely when
-/// [`BatchOptions::write_loudness`] is `false`): every planned source
+/// M4A runs with tags first run the loudness pre-pass: every planned source
 /// in an album with at least one converting file is analyzed through the
 /// album-grouped R128 pipeline (albums whose destinations all already exist
 /// under `skip_existing` are not analyzed), and each conversion carries only
@@ -676,7 +670,6 @@ pub fn execute_plan_with_tags(
             dry_run,
             skip_existing,
             write_tags,
-            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             jobs: default_jobs(),
             vbr_mode: VbrMode::Vbr6,
@@ -768,6 +761,28 @@ pub fn execute_plan_with_options_events_cancel<F, C>(
     plan: &BatchPlan,
     format: OutputFormat,
     options: &BatchOptions,
+    canceled: C,
+    progress: F,
+) -> Result<BatchExecution, BatchError>
+where
+    F: FnMut(ProgressEvent),
+    C: Fn() -> bool + Sync,
+{
+    execute_plan_with_options_events_cancel_and_loudness(plan, format, options, true, canceled, progress)
+}
+
+/// Variant of [`execute_plan_with_options_events_cancel`] with explicit
+/// loudness control: `write_loudness == false` (the CLI `--no-loudness` flag)
+/// skips the album loudness pre-pass entirely and writes no
+/// ReplayGain/iTunNORM atoms while keeping all other tags. It is a separate
+/// function rather than a `BatchOptions` field because adding a field to that
+/// exhaustively constructible struct would be a semver-major change.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_plan_with_options_events_cancel_and_loudness<F, C>(
+    plan: &BatchPlan,
+    format: OutputFormat,
+    options: &BatchOptions,
+    write_loudness: bool,
     canceled: C,
     mut progress: F,
 ) -> Result<BatchExecution, BatchError>
@@ -866,7 +881,7 @@ where
         progress(ProgressEvent::PreparationStarted {
             files: plan.entries.len(),
             albums: albums.len(),
-            loudness: options.write_loudness,
+            loudness: write_loudness,
             artwork: true,
             external_artwork: options.cover_art.extracts(),
         });
@@ -894,7 +909,7 @@ where
     // Per-file events may arrive in completion order. With `write_loudness`
     // off (`--no-loudness`) the pre-pass does not run at all and every
     // conversion carries no loudness atoms.
-    let loudness = if preparation && options.write_loudness {
+    let loudness = if preparation && write_loudness {
         let members = plan
             .entries
             .iter()
@@ -981,6 +996,7 @@ where
                 &output_root,
                 format,
                 options,
+                write_loudness,
                 embed_cover,
                 loudness,
                 artwork_map,
@@ -1085,11 +1101,13 @@ fn canceled_work_item(item: &WorkItem<'_>) -> BatchFileResult {
 }
 
 /// Execute one work item through the unchanged per-file pipeline.
+#[allow(clippy::too_many_arguments)]
 fn execute_work_item(
     item: &WorkItem<'_>,
     output_root: &Path,
     format: OutputFormat,
     options: &BatchOptions,
+    write_loudness: bool,
     embed_cover: bool,
     loudness: Option<&HashMap<PathBuf, loudness::FileLoudness>>,
     artwork: Option<&BTreeMap<PathBuf, AlbumArtwork>>,
@@ -1127,6 +1145,7 @@ fn execute_work_item(
                     output_root,
                     format,
                     options,
+                    write_loudness,
                     embed_cover,
                     resolved,
                     loudness.and_then(|map| map.get(&entry.relative_input)),
@@ -1193,11 +1212,13 @@ fn resolved_cover_for(
 }
 
 /// Execute one planned entry through the existing per-file pipeline.
+#[allow(clippy::too_many_arguments)]
 fn execute_entry(
     entry: &BatchPlanEntry,
     output_root: &Path,
     format: OutputFormat,
     options: &BatchOptions,
+    write_loudness: bool,
     embed_cover: bool,
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
@@ -1293,7 +1314,7 @@ fn execute_entry(
         &destination,
         format,
         options.write_tags,
-        options.write_loudness,
+        write_loudness,
         embed_cover,
         resolved_cover,
         loudness,

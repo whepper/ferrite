@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use aac_convert::batch::{
-    default_jobs, execute_plan_with_options_and_events, plan_batch, BatchFileOutcome, BatchOptions,
+    default_jobs, execute_plan_with_options_events_cancel_and_loudness, plan_batch,
+    BatchFileOutcome, BatchOptions,
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::settings::{
@@ -15,8 +16,8 @@ use aac_convert::settings::{
     BITRATE_MIN_KBPS,
 };
 use aac_convert::{
-    convert_file_with_options, ConvertOptions, CoverArtAction, CoverArtMode, CoverArtReport,
-    DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
+    convert_file_with_options_and_loudness, ConvertOptions, CoverArtAction, CoverArtMode,
+    CoverArtReport, DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
 };
 use ferrite_aac::aac_enc::config::{
     EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
@@ -1073,7 +1074,6 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     let options = ConvertOptions {
         format,
         write_tags: !cli.no_tags,
-        write_loudness: !cli.no_loudness,
         cover_art: cli.cover_art,
         vbr_mode: cli.vbr_mode,
         target_bitrate_bps: cli.target_bitrate_bps,
@@ -1114,7 +1114,13 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         cli.output.clone()
     };
     let (summary, diagnostics, cover_reports) =
-        convert_file_with_options(&convert_input, &convert_output, &options).map_err(|error| {
+        convert_file_with_options_and_loudness(
+            &convert_input,
+            &convert_output,
+            &options,
+            !cli.no_loudness,
+        )
+        .map_err(|error| {
             let (error, input) = if cli.input_is_stdin() {
                 (sanitize_stdin_error(error), PathBuf::from("stdin"))
             } else {
@@ -1413,7 +1419,6 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         dry_run: cli.dry_run,
         skip_existing: cli.skip_existing,
         write_tags: !cli.no_tags,
-        write_loudness: !cli.no_loudness,
         cover_art: cli.cover_art,
         jobs,
         vbr_mode: cli.vbr_mode,
@@ -1428,7 +1433,13 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
     let quiet = cli.quiet;
     let dry_run = cli.dry_run;
     let mut display = cli_progress::ProgressDisplay::new(quiet, cli.verbose);
-    let execution = execute_plan_with_options_and_events(&plan, format, &options, |event| {
+    let execution = execute_plan_with_options_events_cancel_and_loudness(
+        &plan,
+        format,
+        &options,
+        !cli.no_loudness,
+        || false,
+        |event| {
         // Dry runs report the plan on stdout and must not pretend to
         // encode; failures keep their detailed stderr diagnostic.
         if dry_run {
@@ -1457,7 +1468,8 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
             }
             _ => {}
         }
-    })
+        },
+    )
     .map_err(|err| CliError::Setup(err.to_string()))?;
     display.finish();
     let elapsed = start.elapsed();

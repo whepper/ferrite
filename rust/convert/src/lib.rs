@@ -428,11 +428,6 @@ pub struct ConvertOptions {
     pub format: OutputFormat,
     /// Write user metadata atoms for M4A output (`--no-tags` sets `false`).
     pub write_tags: bool,
-    /// Analyze source loudness and write the ReplayGain/iTunNORM atoms for
-    /// M4A output with tags (`--no-loudness` sets `false`). Only relevant
-    /// when `write_tags` is `true` and the format is M4A; ADTS and
-    /// `--no-tags` conversions never carry loudness either way.
-    pub write_loudness: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
     /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
@@ -469,7 +464,6 @@ impl Default for ConvertOptions {
         Self {
             format: OutputFormat::Adts,
             write_tags: true,
-            write_loudness: true,
             cover_art: CoverArtMode::Embedded,
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
@@ -882,12 +876,27 @@ pub fn convert_file_with_options(
     output: &Path,
     options: &ConvertOptions,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
+    convert_file_with_options_and_loudness(input, output, options, true)
+}
+
+/// Variant of [`convert_file_with_options`] with explicit loudness control:
+/// `write_loudness == false` (the CLI `--no-loudness` flag) skips the loudness
+/// analysis and writes no ReplayGain/iTunNORM atoms while keeping all other
+/// tags. It is a separate function rather than a `ConvertOptions` field
+/// because adding a field to that exhaustively constructible struct would be
+/// a semver-major change.
+pub fn convert_file_with_options_and_loudness(
+    input: &Path,
+    output: &Path,
+    options: &ConvertOptions,
+    write_loudness: bool,
+) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
     convert_file_with_artwork(
         input,
         output,
         options.format,
         options.write_tags,
-        options.write_loudness,
+        write_loudness,
         options.cover_art,
         options.vbr_mode,
         options.target_bitrate_bps,

@@ -910,3 +910,39 @@ fn no_loudness_flag_omits_loudness_atoms_but_keeps_tags() {
         "gapless signalling must remain"
     );
 }
+
+#[test]
+fn no_loudness_flag_in_batch_mode_omits_loudness_atoms() {
+    let directory = TempDir::new("cli-no-loudness-batch");
+    let input = directory.join("in");
+    fs::create_dir(&input).unwrap();
+    fs::copy(fixture("loud-tone-48k-16.flac"), input.join("a.flac")).unwrap();
+    fs::copy(fixture("loud-quiet-48k-16.flac"), input.join("b.flac")).unwrap();
+    let output = directory.join("out");
+    let result = Command::new(binary())
+        .arg("--no-loudness")
+        .arg(&input)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for name in ["a.m4a", "b.m4a"] {
+        let bytes = fs::read(output.join(name)).unwrap();
+        assert!(
+            !bytes.windows(b"REPLAYGAIN_".len()).any(|w| w == b"REPLAYGAIN_"),
+            "{name}: no ReplayGain atoms expected"
+        );
+        assert!(
+            !bytes.windows(b"iTunNORM".len()).any(|w| w == b"iTunNORM"),
+            "{name}: no iTunNORM atom expected"
+        );
+        assert!(
+            bytes.windows(b"iTunSMPB".len()).any(|w| w == b"iTunSMPB"),
+            "{name}: gapless signalling must remain"
+        );
+    }
+}
