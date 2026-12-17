@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use symphonia::core::codecs::audio::well_known::{
@@ -17,7 +17,7 @@ use symphonia::core::codecs::audio::well_known::{
 use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
 use crate::dither::{DitherMode, WideTo16};
@@ -246,6 +246,100 @@ fn aiff_probe_hazard(file: &mut File, aifc: bool) -> Option<ProbeHazard> {
     }
 }
 
+/// Byte patches that make a streamed RIFF/WAVE header truthful.
+///
+/// Tools that write WAV to a non-seekable pipe (ffmpeg, sox, arecord) cannot
+/// seek back to fill in the real sizes, so they emit u32::MAX or 0 for the
+/// RIFF and data chunk size fields. Symphonia 0.6.1 maps a u32::MAX data
+/// length to "unknown" and keeps reading until EOF, where its final packet
+/// read fails with UnexpectedEof; the converter surfaces that as
+/// DecodeFailed ("could not decode the input") even though every sample
+/// decoded fine. Rewriting both size fields to the real byte counts makes the
+/// demuxer end the stream cleanly, exactly like a seekably-written file.
+///
+/// Returns the (offset, little-endian u32) patches to apply, or None when
+/// the file is not a RIFF/WAVE file. The file position is reset to 0 on return.
+fn streamed_wav_patches(file: &mut File, file_len: u64) -> Option<Vec<(u64, [u8; 4])>> {
+    let mut header = [0u8; 12];
+    file.seek(SeekFrom::Start(0)).ok()?;
+    file.read_exact(&mut header).ok()?;
+    if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut patches = Vec::new();
+    let riff_size = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    if riff_size == u32::MAX || riff_size == 0 {
+        let real = file_len.saturating_sub(8).min(u64::from(u32::MAX));
+        patches.push((4, (real as u32).to_le_bytes()));
+    }
+    let mut offset = 12u64;
+    loop {
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut chunk = [0u8; 8];
+        if file.read_exact(&mut chunk).is_err() {
+            break;
+        }
+        let size = u32::from_le_bytes(chunk[4..8].try_into().ok()?);
+        if &chunk[0..4] == b"data" {
+            if size == u32::MAX || size == 0 {
+                let real = file_len.saturating_sub(offset + 8).min(u64::from(u32::MAX));
+                patches.push((offset + 4, (real as u32).to_le_bytes()));
+            }
+            break;
+        }
+        offset = offset.saturating_add(8 + u64::from(size) + u64::from(size % 2));
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    Some(patches)
+}
+
+/// A seekable File view that applies a few 4-byte header patches on read,
+/// so a streamed WAV placeholder sizes become the real byte counts without
+/// copying or modifying the original file.
+struct PatchedHeaderSource {
+    inner: File,
+    len: u64,
+    patches: Vec<(u64, [u8; 4])>,
+}
+
+impl Read for PatchedHeaderSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let count = self.inner.read(buf)?;
+        if count > 0 {
+            let end = self.inner.stream_position()?;
+            let start = end - count as u64;
+            for &(offset, bytes) in &self.patches {
+                let patch_end = offset + 4;
+                let overlap_start = offset.max(start);
+                let overlap_end = patch_end.min(end);
+                if overlap_start < overlap_end {
+                    let src = (overlap_start - offset) as usize;
+                    let dst = (overlap_start - start) as usize;
+                    let len = (overlap_end - overlap_start) as usize;
+                    buf[dst..dst + len].copy_from_slice(&bytes[src..src + len]);
+                }
+            }
+        }
+        Ok(count)
+    }
+}
+
+impl Seek for PatchedHeaderSource {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+impl MediaSource for PatchedHeaderSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
+
 /// Probe only the audio codec identity of `path` (no decode), for
 /// batch discovery's `.m4a` sniff. `None` means the file could not be
 /// probed at all; callers decide how to treat unknown codecs.
@@ -329,7 +423,7 @@ impl AudioSource {
         dither: DitherMode,
         resample: ResampleMode,
     ) -> Result<Self, ConvertError> {
-        let file =
+        let mut file =
             File::open(path).map_err(|err| ConvertError::InputOpen(path.to_path_buf(), err))?;
         let metadata = file
             .metadata()
@@ -350,7 +444,20 @@ impl AudioSource {
             None => {}
         }
 
-        let source = MediaSourceStream::new(Box::new(file), Default::default());
+        // A WAV written to a pipe carries placeholder chunk sizes (ffmpeg emits
+        // u32::MAX); patch them on the fly so the demuxer sees the real data
+        // length and ends the stream cleanly instead of erroring at EOF.
+        let source = match streamed_wav_patches(&mut file, metadata.len()) {
+            Some(patches) if !patches.is_empty() => MediaSourceStream::new(
+                Box::new(PatchedHeaderSource {
+                    inner: file,
+                    len: metadata.len(),
+                    patches,
+                }),
+                Default::default(),
+            ),
+            _ => MediaSourceStream::new(Box::new(file), Default::default()),
+        };
         let mut hint = Hint::new();
         if let Some(extension) = hint_for_path(path) {
             hint.with_extension(extension);
@@ -1044,4 +1151,67 @@ mod tests {
         );
         let _ = std::fs::remove_file(&path);
     }
-}
+
+    /// Regression (Hydrogenaudio report against aac-convert 1.2.0):
+    /// ffmpeg -f wav - | aac-convert - spools a WAV whose RIFF/data chunk
+    /// sizes are u32::MAX placeholders. Symphonia treats u32::MAX as "unknown
+    /// length" and its final packet read at EOF fails with UnexpectedEof,
+    /// which surfaced as DecodeFailed. The on-the-fly header patch must make
+    /// the stream decode fully and end cleanly; a 0 placeholder behaves the
+    /// same way.
+    fn streamed_wav_bytes(riff_size: u32, data_size: u32, pcm: &[u8]) -> Vec<u8> {
+        let mut body = b"WAVE".to_vec();
+        body.extend_from_slice(b"fmt ");
+        body.extend_from_slice(&16u32.to_le_bytes());
+        body.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        body.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        body.extend_from_slice(&48_000u32.to_le_bytes());
+        body.extend_from_slice(&192_000u32.to_le_bytes()); // byte rate
+        body.extend_from_slice(&4u16.to_le_bytes()); // block align
+        body.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&data_size.to_le_bytes());
+        body.extend_from_slice(pcm);
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&riff_size.to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes
+    }
+
+    #[test]
+    fn streamed_wav_with_placeholder_sizes_decodes_fully() {
+        // 1,000 stereo frames of a ramp, as a piped ffmpeg WAV would carry them.
+        let mut pcm = Vec::with_capacity(1_000 * 4);
+        for i in 0..1_000i16 {
+            pcm.extend_from_slice(&i.to_le_bytes());
+            pcm.extend_from_slice(&(-i).to_le_bytes());
+        }
+        for &(riff_size, data_size) in &[(u32::MAX, u32::MAX), (0, 0)] {
+            let path = write_temp(
+                &format!("streamed-wav-{riff_size:x}-{data_size:x}.wav"),
+                &streamed_wav_bytes(riff_size, data_size, &pcm),
+            );
+            let mut source = AudioSource::open(&path, DitherMode::None, ResampleMode::Off)
+                .unwrap_or_else(|err| {
+                    panic!("placeholder sizes {riff_size:#x}/{data_size:#x} rejected: {err:?}")
+                });
+            assert_eq!(source.properties().sample_rate, 48_000);
+            assert_eq!(source.properties().channels, 2);
+            assert_eq!(source.properties().bits_per_sample, 16);
+            let mut all = Vec::new();
+            let mut chunk = Vec::new();
+            while source.next_pcm(&mut chunk).unwrap() {
+                all.extend_from_slice(&chunk);
+            }
+            source.verify().unwrap();
+            assert_eq!(
+                all.len(),
+                2_000,
+                "placeholder sizes {riff_size:#x}/{data_size:#x}"
+            );
+            assert_eq!(&all[0..4], &[0, 0, 0, 0], "i = 0");
+            // i = 999: 999 = 0x03E7, -999 = 0xFC19 (little-endian).
+            assert_eq!(&all[1_996..2_000], &[0xE7, 0x03, 0x19, 0xFC], "i = 999");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
