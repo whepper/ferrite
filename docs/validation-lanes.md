@@ -34,7 +34,7 @@ for future runs.
 | `.github/workflows/ci.yml` — `quality-invariants` job | Installs `ffmpeg`, builds the release `aac-convert` binary (no other `ci.yml` job builds it), then runs `.github/scripts/quality-invariants.sh --only invariants` (blocking) and `--only ladder` (report-only property, `continue-on-error`); pins no output bytes. See §7 | B (ffmpeg decode; invariants gating in CI, ladder step non-blocking) |
 | `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
 | `.github/workflows/ci.yml` — `reference-platform-baselines` job | `macos-15` (arm64) runs the shared Lane A lib suite, the gated R2.2 baseline monitor, and the CBR exact-hash baseline; verifies `uname -m = arm64` so the `cfg!(macos, aarch64)` exact-hash pins are actually asserted in CI | A-reference-platform (gating in CI) |
-| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating; root README does not make `cargo fmt` a required contributor step |
+| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational reporting (`continue-on-error`); known pre-existing drift is reported there, and growth above the baseline is blocked by the fmt/Clippy ratchet step in the formatting job (§8); root README does not make `cargo fmt` a required contributor step |
 | `.github/workflows/avx2-native-validation.yml` | Native x86-64 AVX2 correctness on a release build, plus the shared Lane A full `--release` suite and the gating baseline monitor | A-variant (release profile, x86-64 only; skip list now shared with `ci.yml`) |
 | `.github/workflows/publish.yml` — `ci` job (reusable `ci.yml`) | Tag-triggered release validation calls the entire `ci.yml` workflow graph (same jobs as PR/main CI) | **A + B** (gating in CI; no drift from `ci.yml`) |
 | `.github/workflows/publish.yml` — `validate` job | Release-specific tag/version check, `cargo package`, crates.io publication-state classification, and publication plan; does not duplicate code-validation steps | Release packaging/plan |
@@ -850,3 +850,77 @@ length and determinism intact. It covers the default configuration on three
 10 s 48 kHz stereo fixtures only; other engines, profiles, rates, channel
 counts and containers stay with `decoded_fidelity` and the lib suites. The
 ffmpeg build in CI is unpinned (§6).
+
+## 8. fmt/Clippy ratchet (2026-12-18)
+
+Formatting and Clippy reporting in CI stays informational (§1.1), but
+drift may no longer grow. `.github/scripts/check-ratchet.sh` recomputes
+counts and fails **only if a count increases** above
+`.github/ratchet-baseline.txt`; equal counts pass, and decreases pass
+with a hint to lower the baseline. Exit 1 = a count increased (delta
+printed); exit 2 = tooling error (missing/invalid baseline, cargo or
+Clippy failure), never a drift verdict. A one-shot `cargo fmt` burn-down
+is deliberately not done: reformatting the whole tree at once would
+shift line numbers and break panic-location pins, so counts are frozen
+now and burned down gradually.
+
+**CI wiring.** The blocking step `Check fmt/Clippy ratchet (blocking)`
+runs at the end of the existing formatting job in
+`.github/workflows/ci.yml` (no `continue-on-error`; that job now also
+installs the `clippy` component). Reusing that job bounds cost: the
+fmt check takes seconds and the Clippy scope is library-only, unlike
+the separate informational `cargo clippy --locked --all-targets` job,
+which stays report-only and is unchanged. No other job changes.
+
+**Counting methods (deterministic, `CARGO_TERM_COLOR=never`, from
+`rust/`; the script derives both paths itself, so it runs from any
+directory, and `--baseline <file>` overrides the baseline path):**
+
+```sh
+cargo fmt --all -- --check
+#   FMT_DIFF_HUNKS = lines matching '^Diff in ' (one per rustfmt diff hunk)
+
+cargo clippy --locked -p ferrite-aac -p aac-convert --lib \
+    --message-format=short
+#   ferrite-aac lib   = lines matching '^src/.*:[0-9]+:[0-9]+: warning: '
+#   aac-convert lib   = lines matching '^convert/src/.*:[0-9]+:[0-9]+: warning: '
+```
+
+**Scope bound.** Libraries only — no bins, tests, examples, or
+`--all-targets` — so test-code churn cannot move the ratchet and the
+Clippy run stays cheap. One combined invocation attributes warnings
+by path prefix: a standalone `-p aac-convert --lib` run also checks
+its `ferrite-aac` dependency and would double-count its warnings
+(85 = 81 + 4 in the measurement run). The per-library counts exclude
+Cargo's own manifest warning (`license` and `license-file` both set),
+which is not a Clippy lib warning. Extending the ratchet to
+`--all-targets` later is a separate, deliberate baseline change.
+
+**Baseline measurement (2026-12-18, `be5902a5af56f2dbf2d1afe8bfd867766e288f6b`
++ prune edits on `review-tranche-1`, measured post-prune @be5902a+prune,
+Rust 1.99.1, macOS arm64):**
+
+| Count | Baseline |
+|---|---|
+| `FMT_DIFF_HUNKS` (`cargo fmt --all -- --check`) | **190** (in 52 files; file count is informational, not gated) |
+| `CLIPPY_FERRITE_AAC_LIB_WARNINGS` | **81** (same 81 in a standalone `-p ferrite-aac --lib` run) |
+| `CLIPPY_AAC_CONVERT_LIB_WARNINGS` | **4** |
+
+Cross-checked against Cargo's own summaries for the same runs
+(“`ferrite-aac` (lib) generated 81 warnings”, “`aac-convert` (lib)
+generated 4 warnings”).
+
+**Burn-down guidance.**
+
+- Format only the files your change already touches
+  (`cargo fmt -- <touched files>` or your editor's format-on-save);
+  do not sweep the tree in an unrelated PR.
+- Fix Clippy warnings in code you touch the same way; do not add new
+  unformatted code or new lib warnings.
+- Lower `.github/ratchet-baseline.txt` in the same PR **only when a
+  count actually dropped**, recording the new count, date, and method
+  (the file header carries all three). Never raise a baseline count
+  silently: an increase the ratchet reports is fixed, not re-baselined,
+  unless the owner explicitly approves a ratchet change.
+- Local check before pushing: `bash .github/scripts/check-ratchet.sh`
+  from the repository root.

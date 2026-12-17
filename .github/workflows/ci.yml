@@ -179,13 +179,22 @@ jobs:
       - name: Run decoded-waveform fidelity regressions
         run: cargo test --locked --test decoded_fidelity -- --ignored --nocapture
 
-  # Formatting and Clippy are informational baselines only. Both report
+  # Formatting and Clippy are informational baselines. Both report
   # known pre-existing repository drift and do not determine the workflow
   # result. They run as separate jobs so that a formatting failure cannot
   # skip Clippy. Only the formatting command itself is continue-on-error:
   # checkout/toolchain failures still fail the job.
+  #
+  # On top of that reporting, the formatting job ends with the blocking
+  # fmt/Clippy ratchet (.github/scripts/check-ratchet.sh): it fails only
+  # if fmt diff hunks or library Clippy warnings increase above
+  # .github/ratchet-baseline.txt (docs/validation-lanes.md section 8).
+  # Reusing this job's checkout/toolchain setup bounds the extra cost
+  # (the ratchet's fmt check is seconds; its Clippy scope is the two
+  # shipped libraries only, unlike the informational --all-targets run
+  # in the Clippy job below, which stays report-only).
   format-informational:
-    name: Formatting (informational, non-gating)
+    name: Formatting (informational) and fmt/Clippy ratchet (blocking)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -196,10 +205,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust (from rust-toolchain.toml) with rustfmt
+      - name: Install Rust (from rust-toolchain.toml) with rustfmt and Clippy
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Check formatting (informational)
         continue-on-error: true
@@ -221,6 +230,13 @@ jobs:
             echo
             echo "$fmt_detail"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Blocking ratchet: no continue-on-error, so an increase in fmt
+      # diff hunks or library Clippy warnings above the baseline in
+      # .github/ratchet-baseline.txt fails this job (and the workflow).
+      # Decreases pass with a hint to lower the baseline in the same PR.
+      - name: Check fmt/Clippy ratchet (blocking)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/check-ratchet.sh"
 
   clippy-informational:
     name: Clippy (informational, non-gating)
