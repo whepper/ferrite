@@ -412,10 +412,14 @@ pub struct TagDiagnostics {
 ///
 /// This is the option bundle behind `aac-convert`'s CLI: format, metadata and
 /// cover-art handling, VBR profile, psychoacoustic engine, FPE perceptual
-/// models, the 16-bit reduction policy, and the optional Hi-Res resampling
-/// policy. [`Default`] is the historical behavior in every field — including
-/// [`ResampleMode::Off`] for `resample` — so a default-constructed value
-/// reproduces the pre-resampling output exactly.
+/// models, the 16-bit reduction policy, and the Hi-Res resampling
+/// policy. [`Default`] is the historical behavior in every field except
+/// `resample`, which defaults to [`ResampleMode::Auto`]: `Auto` engages
+/// only above 48 kHz, so a default-constructed value still reproduces the
+/// pre-resampling output exactly for every input that used to succeed
+/// (44.1/48 kHz passes through untouched), while Hi-Res input that used to
+/// be rejected now converts. Set [`ResampleMode::Off`] explicitly to
+/// restore the historical rejection.
 ///
 /// Construction policy (1.x): the fields are the supported construction
 /// surface. Construct with a struct literal ending in
@@ -453,9 +457,10 @@ pub struct ConvertOptions {
     pub perceptual: PerceptualOptions,
     /// Reduction policy for sources wider than 16 bits.
     pub dither: DitherMode,
-    /// Optional Hi-Res resampling (`--resample`). The default,
-    /// [`ResampleMode::Off`], rejects anything but 44.1/48 kHz exactly as
-    /// before.
+    /// Hi-Res resampling (`--resample`). The default,
+    /// [`ResampleMode::Auto`], keeps 44.1/48 kHz untouched and resamples
+    /// only rates above 48 kHz; [`ResampleMode::Off`] rejects anything but
+    /// 44.1/48 kHz exactly as before resampling existed.
     pub resample: ResampleMode,
 }
 
@@ -668,10 +673,11 @@ impl AudioProperties {
     /// Validate the input envelope under the selected resampling policy.
     ///
     /// 44.1 and 48 kHz are always accepted. Every other rate is accepted only
-    /// when `resample` can convert it, so [`ResampleMode::Off`] (the default)
-    /// keeps rejecting Hi-Res input with
-    /// [`ConvertError::UnsupportedSampleRate`], and a rate that is already the
-    /// chosen target stays on the untouched passthrough path.
+    /// when `resample` can convert it, so [`ResampleMode::Off`] keeps
+    /// rejecting Hi-Res input with
+    /// [`ConvertError::UnsupportedSampleRate`], the default `Auto` accepts
+    /// every rate above 48 kHz, and a rate that is already the chosen target
+    /// stays on the untouched passthrough path.
     fn validate(self, resample: ResampleMode) -> Result<(), ConvertError> {
         if !resample.admits(self.sample_rate) {
             return Err(ConvertError::UnsupportedSampleRate(self.sample_rate));
@@ -693,10 +699,12 @@ impl AudioProperties {
 
 /// Convert one FLAC, WAV, AIFF, or ALAC file to one ADTS file.
 ///
-/// This keeps the original M7.3 behavior. Use
-/// [`convert_file_with_options`] to select M4A or any other option; its
-/// [`Default`] value for every field reproduces this function's conversion
-/// apart from the output format.
+/// This keeps the original M7.3 behavior (including an explicit
+/// [`ResampleMode::Off`]). Use [`convert_file_with_options`] to select M4A
+/// or any other option; its [`Default`] value for every field except
+/// `resample` reproduces this function's conversion apart from the output
+/// format, and `Auto` resampling leaves every 44.1/48 kHz conversion
+/// byte-identical to it.
 ///
 /// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
 /// are not returned by this function; use [`convert_file_with_options`] to
@@ -869,8 +877,9 @@ fn convert_file_with_artwork(
 /// **target** rate and the exact resampled frame count. A per-file notice
 /// (`96000 Hz → 48000 Hz (resampled)`) is prepended to the tag diagnostics.
 ///
-/// With [`ConvertOptions::resample`] at [`ResampleMode::Off`] (the default),
-/// nothing in this function differs from the path above.
+/// With [`ConvertOptions::resample`] at [`ResampleMode::Off`], nothing in
+/// this function differs from the pre-resampling converter; `Off` is no
+/// longer the default (`Auto` is), but it remains available explicitly.
 pub fn convert_file_with_options(
     input: &Path,
     output: &Path,

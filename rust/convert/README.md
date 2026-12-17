@@ -48,9 +48,11 @@ none` restores the pre-dither truncation. The reduction is described under
 [16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input). Sample rates,
 channel counts, and other bit depths — 8-bit integer, 64-bit float, and
 exotic widths — are rejected with `UnsupportedBitDepth`. Downmixing is out of
-scope. Sample-rate conversion is opt-in and off by default: without
-`--resample`, any rate other than 44.1/48 kHz is rejected with
-`UnsupportedSampleRate`.
+scope. Sample-rate conversion defaults to `auto`, which engages only
+above 48 kHz: rates above 48 kHz are resampled to 44.1/48 kHz, while
+44.1/48 kHz input passes through untouched (byte-identical to the
+pre-resampling converter). `--resample off` restores the historical
+rejection of any rate other than 44.1/48 kHz.
 
 Out-of-range float samples are clamped to full scale (`[-1.0, 1.0]`), and
 non-finite values (NaN, ±Inf) resolve to silence (`0.0`), so a malformed
@@ -105,7 +107,7 @@ cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
 cargo run -p aac-convert -- --dither tpdf input-float.wav out.m4a
 cargo run -p aac-convert -- --dither none input-24bit.flac legacy.aac
 
-# Hi-Res input: resampling is opt-in (off by default)
+# Hi-Res input: resampling is on by default (auto); --resample off rejects it
 cargo run -p aac-convert -- --resample auto input-96k.wav out.m4a
 cargo run -p aac-convert -- --resample 44100 input-88k2.flac out-44k.m4a
 cargo run -p aac-convert -- --resample=48000 input-44k.flac out-48k.m4a
@@ -237,14 +239,14 @@ changes `iTunNORM` or ReplayGain values.
 
 ### Hi-Res resampling (`--resample`)
 
-`--resample` is the opt-in sample-rate policy for sources above the encoder's
+`--resample` is the sample-rate policy for sources above the encoder's
 44.1/48 kHz envelope (both the separate and the `--resample=<value>` forms are
 accepted):
 
 | Value | Effect |
 |---|---|
-| `off` | Default. Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
-| `auto` | Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below 44.1 kHz are rejected under `auto` — pass an explicit `44100`/`48000` to upsample those. |
+| `off` | Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
+| `auto` | **Default.** Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below 44.1 kHz are rejected under `auto` — pass an explicit `44100`/`48000` to upsample those. Because `auto` engages only above 48 kHz — rates `off` rejected outright — no previously succeeding conversion changes a byte. |
 | `48000` | Resample anything not already at 48 kHz to 48 kHz. |
 | `44100` | Resample anything not already at 44.1 kHz to 44.1 kHz. |
 
@@ -283,7 +285,7 @@ oversampled sinc points). Fixed properties, not implementation details:
   rates, e.g. `96000 Hz → 48000 Hz (resampled)`, ahead of the precision notice
   for wide sources. `--no-tags` does not suppress it. Batch runs add
   `resample <value>` to the header line (batch mode only, and only when the
-  policy is not `off`).
+  policy differs from the default `auto`).
 
 Loudness analysis measures the signal actually fed to the encoder: when a
 resample target applies, the analysis stream runs through the same sinc
@@ -384,7 +386,7 @@ change. See `docs/aac-convert-m9.2-parallel-batch-design.md`.
 
 `--resample` applies to single-file and batch runs alike, per file: a mixed
 batch resamples only the members that are not already at the target rate, and
-the batch header names the policy when it is not `off` (see
+the batch header names the policy when it differs from the default `auto` (see
 [Hi-Res resampling](#hi-res-resampling---resample)).
 
 `--help`, `--version`, and `--` are supported. `--help` prints the
@@ -470,7 +472,12 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   codec-sniffed as non-ALAC at discovery and tallied as ignored, so they
   are never rediscovered as inputs on a rerun. `--dry-run` performs this planning and
   the destination-collision checks while creating no files or directories and
-  decoding no audio.
+  decoding no audio. It also probes each input's header (still without
+  decoding): a file that would be resampled is reported as
+  `plan <in> -> <out> (<source> Hz → <target> Hz, resampled)`, and a file the
+  conversion would reject (for example an unsupported sample rate under the
+  selected policy) is reported as a failure in the plan — with the summary's
+  failed count, and a non-zero exit — instead of failing mid-batch.
 - **Existing outputs and safe reruns.** Existing destinations are never
   overwritten, truncated, or replaced. Without `--skip-existing` they are
   reported as failures (and tallied separately as `existing`), so rerunning a

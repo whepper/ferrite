@@ -82,7 +82,7 @@ The input must be a FLAC, WAV, AIFF, or ALAC-in-M4A file, or a directory contain
 | Channels | Mono or stereo |
 | Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
-Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. Sample rates other than 44.1/48 kHz are rejected with the default `--resample off`; `--resample auto` converts input above 48 kHz (and `--resample 44100`/`48000` convert any rate) to the encoder's 44.1/48 kHz envelope instead; rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
+Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. By default (`--resample auto`), input above 48 kHz is converted to the encoder's 44.1/48 kHz envelope (and `--resample 44100`/`48000` convert any rate); rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those. `--resample off` rejects every rate other than 44.1/48 kHz (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
 
 ### Important: 24-bit and 32-bit input
 
@@ -673,7 +673,7 @@ Ferrite 1.2.0 is deliberately focused:
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
 - 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
-- No downmixing or channel-layout change. The encoder library does not resample; the converter's opt-in `--resample` (default `off`) is the only sample-rate conversion.
+- No downmixing or channel-layout change. The encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
 - Single-atom core metadata (repeated text values joined with `; `), one JPEG/PNG cover image per output directory (embedded and/or external); no identifier mapping.
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.
 - Hard-link-capable output filesystem required.

@@ -162,7 +162,7 @@ gh workflow run gui.yml --ref <branch>
 | `--no-tags` | Metadata & artwork → Write metadata tags off | On |
 | `--cover-art embedded\|external\|both` | Metadata & artwork → Cover art | Embedded |
 | `--dither tpdf\|none` | Sample handling → Dither | TPDF |
-| `--resample off\|auto\|44100\|48000` | Sample handling → Resample Hi-Res audio | Off |
+| `--resample off\|auto\|44100\|48000` | Sample handling → Resample Hi-Res audio | Auto |
 | `--recursive`, `--no-recursive` | Batch → Include subfolders | On |
 | `--skip-existing` | Batch → Skip existing outputs | Off |
 | `--jobs N` | Batch → Parallel conversions: Auto/Custom (folder batches and queued standalone files) | Auto (logical CPUs) |

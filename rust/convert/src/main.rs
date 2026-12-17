@@ -79,7 +79,8 @@ default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
 encoding (one warning per file) with deterministic TPDF dither by default;
 --dither none restores plain truncation. Other bit depths (8-bit, 64-bit
 float) are rejected. Higher sample rates (88.2, 96, 176.4, 192 kHz, ...) are
-rejected unless --resample asks for them to be converted. MP4
+converted under the default --resample auto, or rejected with
+--resample off. MP4
 files are accepted only when their audio track is ALAC — an AAC `.m4a`
 input is rejected.
 
@@ -156,11 +157,12 @@ baseline output.
 16-bit input is never dithered, so --dither has no effect on it; loudness
 measurement always uses the undithered reduction.
 
-Hi-Res resampling (optional; off by default):
-  --resample off      Reject anything outside 44.1/48 kHz (default, unchanged)
+Hi-Res resampling (auto by default):
+  --resample off      Reject anything outside 44.1/48 kHz (unchanged)
   --resample auto     Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to
                       44.1 kHz and every other rate above 48 kHz (96, 192
                       kHz, ...) to 48 kHz; rates below 44.1 kHz are rejected
+                      (default)
   --resample 44100    Convert any source not already at 44.1 kHz to 44.1 kHz
   --resample 48000    Convert any source not already at 48 kHz to 48 kHz
 Resampling runs a streaming windowed-sinc converter on the decoded samples at
@@ -170,7 +172,8 @@ and edit-list duration all use the target rate and the exact resampled frame
 count. One notice
 per converted file names both rates, e.g. 96000 Hz -> 48000 Hz (resampled).
 A file already at the target rate is never resampled, so its output stays
-byte-identical; loudness is measured on the source stream at its own rate.
+byte-identical; loudness is measured on the resampled stream at the target
+rate, through the same resampler as the encode path.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -197,7 +200,10 @@ Standard streams (stdin/stdout piping, single stream only):
 Batch (directory) mode: --format defaults to m4a and selects the output
 extension (.m4a or .aac). Traversal is recursive by default; --no-recursive
 converts only top-level files (last of the two flags wins). --dry-run prints
-the plan without writing anything. --skip-existing skips destinations that
+the plan without writing anything, probing each input's header so planned
+resampling is reported and inputs the conversion would reject (for example
+an unsupported sample rate) fail in the plan instead of mid-batch.
+--skip-existing skips destinations that
 already exist instead of failing on them; it never overwrites anything.
 --no-tags omits user metadata from M4A output (accepted for ADTS as a no-op).
 -v/--verbose adds per-file detail, including why entries were ignored;
@@ -1493,9 +1499,10 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
             engine_label(cli.engine),
             cli.perceptual.identification_suffix()
         );
-        // The resampling policy is named only when it can change output: with
-        // the default `off` the header keeps its historical shape.
-        let resample = if cli.resample == ResampleMode::Off {
+        // The resampling policy is named only when it differs from the
+        // default `auto`: with the default the header keeps its historical
+        // shape (auto never touches 44.1/48 kHz output).
+        let resample = if cli.resample == ResampleMode::Auto {
             String::new()
         } else {
             format!(", resample {}", cli.resample)
@@ -1588,6 +1595,22 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
                         .expect("planned items always have a destination");
                     println!(
                         "plan {} -> {}",
+                        result.relative_input.display(),
+                        relative_output.display()
+                    );
+                }
+            }
+            BatchFileOutcome::PlannedResample {
+                source_rate,
+                target_rate,
+            } => {
+                if !cli.quiet {
+                    let relative_output = result
+                        .relative_output
+                        .as_ref()
+                        .expect("planned items always have a destination");
+                    println!(
+                        "plan {} -> {} ({source_rate} Hz \u{2192} {target_rate} Hz, resampled)",
                         result.relative_input.display(),
                         relative_output.display()
                     );

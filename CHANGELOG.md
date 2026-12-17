@@ -12,6 +12,23 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **`--resample auto` is now the default** (`aac-convert`, GUI). Hi-Res
+  input above 48 kHz (88.2, 96, 176.4, 192 kHz, …) now converts by default
+  instead of failing with `UnsupportedSampleRate`. `auto` engages only
+  above 48 kHz — rates the former `off` default rejected outright — so no
+  previously succeeding conversion changes a single byte (44.1/48 kHz
+  still passes through untouched; the SHA-256 goldens are unchanged).
+  `--resample off` remains available explicitly for the historical
+  rejection, and `convert_file` keeps its explicit-`off` behavior.
+- **Dry-run and GUI plans probe inputs before converting**
+  (`aac-convert`, GUI). `--dry-run` now probes each input header (without
+  decoding): planned resampling is reported
+  (`plan <in> -> <out> (96000 Hz → 48000 Hz, resampled)`), and an input the
+  conversion would reject (e.g. an unsupported sample rate) fails in the
+  plan with a non-zero exit instead of mid-batch. The GUI plan preview
+  applies the same shared probe (`probe_planned_input`): resampling-bound
+  files are annotated and unsupported files are blocked before conversion
+  starts.
 - **Opt-in VBR-7 top tier** (`ferrite-aac`, `aac-convert`, GUI). New Ferrite
   profile: VBR-6 settings with quality factor 0.0, spending substantially
   more bits within the unchanged nominal rate and frame cap. `VbrMode::ALL`

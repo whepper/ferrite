@@ -10,7 +10,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aac_convert::batch::{is_supported_input, plan_batch, standalone_output_path, BatchPlan};
+use aac_convert::batch::{
+    is_supported_input, plan_batch, probe_planned_input, standalone_output_path, BatchPlan,
+    PlannedInput,
+};
 use serde::Serialize;
 
 use crate::model::{GuiSettings, ResolvedGuiSettings};
@@ -200,21 +203,46 @@ pub fn build_resolved_plan(
                 Ok(batch) => {
                     let mut source_entries = Vec::with_capacity(batch.entries.len());
                     for entry in &batch.entries {
-                        let (status, message) = if fs::symlink_metadata(&entry.output).is_ok() {
-                            if settings.skip_existing {
-                                (
-                                    PlanStatus::Skipped,
-                                    Some("Already exists — will be skipped.".to_string()),
-                                )
+                        let (mut status, mut message) =
+                            if fs::symlink_metadata(&entry.output).is_ok() {
+                                if settings.skip_existing {
+                                    (
+                                        PlanStatus::Skipped,
+                                        Some("Already exists — will be skipped.".to_string()),
+                                    )
+                                } else {
+                                    (
+                                        PlanStatus::Blocked,
+                                        Some("Output already exists. Enable Skip existing or choose another destination.".to_string()),
+                                    )
+                                }
                             } else {
-                                (
-                                    PlanStatus::Blocked,
-                                    Some("Output already exists. Enable Skip existing or choose another destination.".to_string()),
-                                )
+                                (PlanStatus::Planned, None)
+                            };
+                        // Same header probe as CLI --dry-run: report planned
+                        // resampling and block inputs conversion would reject
+                        // (e.g. an unsupported sample rate under the selected
+                        // resampling policy) instead of failing mid-queue.
+                        if status == PlanStatus::Planned {
+                            match probe_planned_input(&entry.input, settings.encoding.resample)
+                            {
+                                PlannedInput::Unsupported {
+                                    message: reason, ..
+                                } => {
+                                    status = PlanStatus::Blocked;
+                                    message = Some(reason);
+                                }
+                                PlannedInput::Resample {
+                                    source_rate,
+                                    target_rate,
+                                } => {
+                                    message = Some(format!(
+                                        "Will be resampled: {source_rate} Hz \u{2192} {target_rate} Hz."
+                                    ));
+                                }
+                                _ => {}
                             }
-                        } else {
-                            (PlanStatus::Planned, None)
-                        };
+                        }
                         let directory = entry
                             .relative_input
                             .parent()
@@ -306,7 +334,7 @@ pub fn build_resolved_plan(
                     .strip_prefix(&destination_abs)
                     .map(display)
                     .unwrap_or_else(|_| relative_input.clone());
-                let (status, message) = if fs::symlink_metadata(&output).is_ok() {
+                let (mut status, mut message) = if fs::symlink_metadata(&output).is_ok() {
                     if settings.skip_existing {
                         (
                             PlanStatus::Skipped,
@@ -321,6 +349,25 @@ pub fn build_resolved_plan(
                 } else {
                     (PlanStatus::Planned, None)
                 };
+                // Standalone files duplicate the folder planning above;
+                // apply the same shared probe here.
+                if status == PlanStatus::Planned {
+                    match probe_planned_input(&canonical, settings.encoding.resample) {
+                        PlannedInput::Unsupported { message: reason, .. } => {
+                            status = PlanStatus::Blocked;
+                            message = Some(reason);
+                        }
+                        PlannedInput::Resample {
+                            source_rate,
+                            target_rate,
+                        } => {
+                            message = Some(format!(
+                                "Will be resampled: {source_rate} Hz \u{2192} {target_rate} Hz."
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
                 entries.push(PlanEntry {
                     id: PlanResponse::entry_id(index, Path::new(&relative_input)),
                     source_index: index,

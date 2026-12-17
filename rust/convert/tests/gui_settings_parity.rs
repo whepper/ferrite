@@ -205,7 +205,9 @@ fn shared_defaults_name_the_expected_conversion_choices() {
     );
     assert_eq!(resolved.perceptual, PerceptualOptions::default());
     assert_eq!(resolved.dither, DitherMode::Tpdf);
-    assert_eq!(resolved.resample, ResampleMode::Off);
+    // Intentional default flip (owner decision 2026-12-17): Auto engages
+    // only above 48 kHz. Previous expectation: ResampleMode::Off.
+    assert_eq!(resolved.resample, ResampleMode::Auto);
     assert!(matches!(
         resolved.rate_control,
         RateControl::Vbr(ferrite_aac::aac_enc::config::VbrMode::Vbr6)

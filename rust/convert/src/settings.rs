@@ -31,8 +31,10 @@ pub const DEFAULT_BATCH_FORMAT: OutputFormat = OutputFormat::M4a;
 pub const DEFAULT_COVER_ART: CoverArtMode = CoverArtMode::Embedded;
 /// Default dither policy for sources wider than 16 bits.
 pub const DEFAULT_DITHER: DitherMode = DitherMode::Tpdf;
-/// Default resampling policy.
-pub const DEFAULT_RESAMPLE: ResampleMode = ResampleMode::Off;
+/// Default resampling policy. `Auto` engages only above 48 kHz (rates the
+/// former `Off` default rejected), so no previously succeeding conversion
+/// changes a byte.
+pub const DEFAULT_RESAMPLE: ResampleMode = ResampleMode::Auto;
 /// Default for writing user metadata into M4A output.
 pub const DEFAULT_WRITE_TAGS: bool = true;
 /// Default for descending into subdirectories in directory mode.
@@ -311,7 +313,9 @@ mod tests {
             PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE
         );
         assert_eq!(resolved.dither, DitherMode::Tpdf);
-        assert_eq!(resolved.resample, ResampleMode::Off);
+        // Intentional default flip: previously ResampleMode::Off (see
+        // DEFAULT_RESAMPLE). Auto passes 44.1/48 kHz through untouched.
+        assert_eq!(resolved.resample, ResampleMode::Auto);
     }
 
     #[test]

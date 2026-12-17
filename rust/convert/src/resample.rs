@@ -1,10 +1,10 @@
 //! Optional Hi-Res input resampling for `--resample`.
 //!
 //! The encoder's public PCM interface is 16-bit at 44.1 or 48 kHz. Sources
-//! above that envelope (88.2, 96, 176.4, 192 kHz, …) are either rejected
-//! ([`ResampleMode::Off`], the default and the historical behavior) or brought
-//! into it by a streaming sample-rate converter built on `rubato`'s
-//! windowed-sinc resampler (MIT).
+//! above that envelope (88.2, 96, 176.4, 192 kHz, …) are brought into it by
+//! a streaming sample-rate converter built on `rubato`'s windowed-sinc
+//! resampler (MIT) under the default [`ResampleMode::Auto`], or rejected
+//! outright under an explicit [`ResampleMode::Off`].
 //!
 //! Three properties are deliberate:
 //!
@@ -71,18 +71,21 @@ const MAX_FLUSH_CHUNKS: usize = 16;
 
 /// What `--resample` was asked to do.
 ///
-/// `Off` is the default and preserves the pre-resampling envelope exactly.
+/// `Auto` is the default: it engages only above 48 kHz (rates that `Off`
+/// rejected outright), so flipping the default changes no currently
+/// succeeding conversion. `Off` preserves the pre-resampling envelope
+/// exactly and remains available explicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ResampleMode {
     /// Never resample: any rate other than 44.1/48 kHz is rejected with
     /// [`ConvertError::UnsupportedSampleRate`].
-    #[default]
     Off,
     /// Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and
     /// every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below
     /// 44.1 kHz are not admitted under `auto` (upsampling them is wasteful
     /// and surprising); use an explicit fixed target for those.
+    #[default]
     Auto,
     /// Resample any source not already at this rate to it (44.1 or 48 kHz).
     Fixed(u32),
@@ -483,7 +486,10 @@ mod tests {
         );
         assert!("96000".parse::<ResampleMode>().is_err());
         assert!("OFF".parse::<ResampleMode>().is_err());
-        assert_eq!(ResampleMode::default(), ResampleMode::Off);
+        // Intentional default flip (owner decision, 2026-12-17): Auto engages
+        // only above 48 kHz, so no previously succeeding conversion changes.
+        // Previous expectation: ResampleMode::default() == ResampleMode::Off.
+        assert_eq!(ResampleMode::default(), ResampleMode::Auto);
         assert_eq!(ResampleMode::Off.to_string(), "off");
         assert_eq!(ResampleMode::Auto.to_string(), "auto");
         assert_eq!(ResampleMode::Fixed(48_000).to_string(), "48000");

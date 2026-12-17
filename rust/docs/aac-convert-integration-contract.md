@@ -184,9 +184,10 @@ gapless metadata; consumers must trim using the known encoder delay.
 
 ## 8. Current limitations
 
-- Encoder matrix is 44.1/48 kHz, mono/stereo; no downmixing. Opt-in
-  `--resample` converts Hi-Res sources (`auto` downsamples rates above
-  48 kHz; lower rates need an explicit `--resample 44100|48000`).
+- Encoder matrix is 44.1/48 kHz, mono/stereo; no downmixing. `--resample`
+  converts Hi-Res sources (`auto`, the default, downsamples rates above
+  48 kHz and leaves 44.1/48 kHz untouched; lower rates need an explicit
+  `--resample 44100|48000`; `--resample off` rejects non-envelope rates).
 - `i16` PCM into the encoder; 24-bit and 32-bit input is reduced to 16-bit
   beforehand with deterministic TPDF dither by default (`--dither none`
   truncates).

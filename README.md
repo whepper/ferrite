@@ -55,9 +55,9 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | PCM input | 16-bit signed PCM |
 | Conversion input | FLAC, WAV, AIFF, or ALAC-in-M4A file or directory tree; 16-bit used as-is, 24-bit integer / 32-bit integer / 32-bit float reduced to 16-bit (deterministic TPDF dither by default; `--dither none` truncates) with a per-file warning |
 | Output transports | ADTS AAC (optionally CRC-protected via `EncoderConfig::with_adts_crc`) and audio-only M4A |
-| Resampling | None in the encoder; the converter offers opt-in `--resample off\|auto\|44100\|48000` (default `off`) |
+| Resampling | None in the encoder; the converter offers `--resample off\|auto\|44100\|48000` (default `auto`, engaging only above 48 kHz so no previously succeeding conversion changes) |
 
-The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with the default `--resample off` — sample rates other than 44.1/48 kHz. The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
+The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with `--resample off` — sample rates other than 44.1/48 kHz (the default `auto` resamples rates above 48 kHz instead). The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 and VBR-7 are additional Ferrite profiles (VBR-7: VBR-6 settings with quality factor 0.0). See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
@@ -273,7 +273,7 @@ There is no official affiliation with or endorsement by Fraunhofer.
 The encoder and converter have a deliberately bounded initial scope:
 
 - AAC-LC only; no HE-AAC, HE-AAC v2, AAC-ELD, or other object types.
-- Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter can resample Hi-Res input to 44.1/48 kHz only with `--resample auto|44100|48000` (default `off` rejects other rates).
+- Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter resamples Hi-Res input to 44.1/48 kHz under the default `--resample auto` (or an explicit `44100`/`48000` target); `--resample off` rejects other rates.
 - 16-bit PCM at the encoder API; converter input wider than 16 bits (24-bit integer, 32-bit integer/float) is reduced to 16-bit, TPDF-dithered by default.
 - No metadata-only retagging mode.
 - ReplayGain peaks are true peaks (4×-oversampled inter-sample peaks at the

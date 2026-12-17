@@ -389,7 +389,8 @@ mod tests {
         assert!(settings.write_tags);
         assert_eq!(settings.cover_art, CoverArtDto::Embedded);
         assert_eq!(settings.dither, DitherDto::Tpdf);
-        assert_eq!(settings.resample, ResampleDto::Off);
+        // Intentional default flip (shared DEFAULT_RESAMPLE): previously Off.
+        assert_eq!(settings.resample, ResampleDto::Auto);
         assert!(settings.recursive);
         assert!(!settings.skip_existing);
         assert_eq!(settings.jobs_mode, JobsModeDto::Auto);

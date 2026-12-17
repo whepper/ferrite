@@ -618,3 +618,139 @@ fn batch_resamples_only_the_hires_members() {
         "a 48 kHz batch member must not be resampled"
     );
 }
+
+#[test]
+fn default_resample_policy_is_auto() {
+    // Intentional default flip (owner decision, 2026-12-17): previously
+    // Off in both option bundles. Auto engages only above 48 kHz, so no
+    // previously succeeding conversion changes a byte.
+    assert_eq!(ConvertOptions::default().resample, ResampleMode::Auto);
+    assert_eq!(BatchOptions::default().resample, ResampleMode::Auto);
+    // The shared settings constant the CLI/GUI resolve through agrees.
+    assert_eq!(
+        aac_convert::settings::DEFAULT_RESAMPLE,
+        ResampleMode::Auto
+    );
+}
+
+#[test]
+fn dry_run_probes_hires_input_and_reports_planned_resample() {
+    use aac_convert::batch::{probe_planned_input, BatchFileOutcome, PlannedInput};
+
+    // The shared probe (also used by the GUI planner) classifies headers
+    // without decoding: passthrough at encoder rates, resample above.
+    assert_eq!(
+        probe_planned_input(&fixture("hires-stereo-96k-24.wav"), ResampleMode::Auto),
+        PlannedInput::Resample {
+            source_rate: 96_000,
+            target_rate: 48_000
+        }
+    );
+    assert_eq!(
+        probe_planned_input(&fixture("stereo-48k-16.flac"), ResampleMode::Auto),
+        PlannedInput::Passthrough { sample_rate: 48_000 }
+    );
+
+    let directory = TempDir::new("dry-run-hires");
+    let input_root = directory.join("in");
+    let output_root = directory.join("out");
+    fs::create_dir_all(&input_root).unwrap();
+    fs::copy(
+        fixture("hires-stereo-96k-24.wav"),
+        input_root.join("hires-stereo-96k-24.wav"),
+    )
+    .unwrap();
+    let plan = plan_batch(
+        Path::new(&input_root),
+        Path::new(&output_root),
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+
+    // Default policy (auto): the dry run predicts success and names the
+    // planned resample, writing nothing.
+    let execution = execute_plan_with_options(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            dry_run: true,
+            ..BatchOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execution.outcome.summary.converted, 1);
+    assert_eq!(execution.outcome.summary.failed, 0);
+    match &execution.outcome.results[0].outcome {
+        BatchFileOutcome::PlannedResample {
+            source_rate,
+            target_rate,
+        } => {
+            assert_eq!(*source_rate, 96_000);
+            assert_eq!(*target_rate, 48_000);
+        }
+        other => panic!("expected PlannedResample, got {other:?}"),
+    }
+    assert!(!output_root.join("hires-stereo-96k-24.m4a").exists());
+
+    // Explicit off predicts the rejection the real conversion would hit.
+    let execution_off = execute_plan_with_options(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            dry_run: true,
+            resample: ResampleMode::Off,
+            ..BatchOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execution_off.outcome.summary.failed, 1);
+    match &execution_off.outcome.results[0].outcome {
+        BatchFileOutcome::Failed { category, .. } => {
+            assert_eq!(*category, "UnsupportedSampleRate");
+        }
+        other => panic!("expected UnsupportedSampleRate failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn dry_run_probes_unsupported_rate_as_failure() {
+    // 32 kHz is below the encoder envelope and `auto` does not upsample,
+    // so the conversion rejects it; the dry run must say so up front
+    // instead of planning success and failing mid-batch.
+    let directory = TempDir::new("dry-run-unsupported");
+    let input_root = directory.join("in");
+    let output_root = directory.join("out");
+    fs::create_dir_all(&input_root).unwrap();
+    fs::copy(
+        fixture("mono-32k-16.flac"),
+        input_root.join("mono-32k-16.flac"),
+    )
+    .unwrap();
+    let plan = plan_batch(
+        Path::new(&input_root),
+        Path::new(&output_root),
+        OutputFormat::M4a,
+        true,
+    )
+    .unwrap();
+    let execution = execute_plan_with_options(
+        &plan,
+        OutputFormat::M4a,
+        &BatchOptions {
+            dry_run: true,
+            ..BatchOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execution.outcome.summary.converted, 0);
+    assert_eq!(execution.outcome.summary.failed, 1);
+    match &execution.outcome.results[0].outcome {
+        BatchFileOutcome::Failed { category, message } => {
+            assert_eq!(*category, "UnsupportedSampleRate");
+            assert!(message.contains("32000"), "{message}");
+        }
+        other => panic!("expected UnsupportedSampleRate failure, got {other:?}"),
+    }
+    assert!(!output_root.exists());
+}
