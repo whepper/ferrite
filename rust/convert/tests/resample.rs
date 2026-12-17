@@ -455,31 +455,45 @@ fn golden_m4a(input: &str) -> String {
 /// - `stereo-48k-24.flac`: `06177f8871de7c3ffd23a51929bd73243894f33fe0f6418cb46374d1fd6152de`
 /// - `tagged-full-48k-16.flac`: `406639809a8066d4487fc8241a3a4ce2b118c27268fe921aa2c5cd88d33a478d`
 ///
+/// **Re-recorded for the absolute-ATH fix (2026-12-17, owner-authorised;
+/// ADR-0006 §3.4 A-2 amendment; docs/fpe/BASELINES.md).** The ATH now binds
+/// at absolute level, so every default-conversion golden below moves. The
+/// superseded hashes are retained verbatim:
+///
+/// - `stereo-48k-16.flac` ADTS: `8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae`
+/// - `stereo-48k-16.flac` M4A: `fb66115a5986a9064c0c2b9ffbd7c94b5429732bf62689ddfa1a887f5c4f6a27`
+/// - `mono-441k-16.flac` ADTS: `56b02e5dc8bd8f3309a2c90a2feccb61cb93d927c83533f7b8ee4bb1599c4c00`
+/// - `mono-441k-16.flac` M4A: `ae79e944d5045eefae020d73122a3d7ac3b5f980311bb97a1a38cde18d544e9a`
+/// - `stereo-48k-24.flac` ADTS: `2f2e4e5089ac8b574cb5c144ed77fc6ba21561ef40887994c5cf677a5418595c`
+/// - `stereo-48k-24.flac` M4A: `3748739f8dc2f001f6c3ec105a3b75588f4f65bb7c2e4c9a6de73f715557494c`
+/// - `tagged-full-48k-16.flac` ADTS: `8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae` (same audio as stereo-48k-16)
+/// - `tagged-full-48k-16.flac` M4A: `86bfaae49f65c1e90a49c238b9d97492a928af70d707295ac12530cf63f00b30`
+///
 /// Layout: `(fixture, source rate, ADTS hash, M4A hash)`.
 const GOLDENS: [(&str, u32, &str, &str); 4] = [
     (
         "stereo-48k-16.flac",
         48_000,
-        "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "fb66115a5986a9064c0c2b9ffbd7c94b5429732bf62689ddfa1a887f5c4f6a27",
+        "e31f152f587e9ea22701aaff51b49bf3f92f7b77b17ca180632a4d2fdfd54ca7",
+        "50bdfef3edb3958fe73d33ff4e4091863645019cf9d830f3a331e0f7743543da",
     ),
     (
         "mono-441k-16.flac",
         44_100,
-        "56b02e5dc8bd8f3309a2c90a2feccb61cb93d927c83533f7b8ee4bb1599c4c00",
-        "ae79e944d5045eefae020d73122a3d7ac3b5f980311bb97a1a38cde18d544e9a",
+        "10cdfd017ba0a8e4bd01bc3ede5b8fc3acb666d693a808844b369735e75cdd2b",
+        "736dd7bfbad765e29739ca60e7a7f1d93320036629b1b4faea91ebbdb3c7c7ad",
     ),
     (
         "stereo-48k-24.flac",
         48_000,
-        "2f2e4e5089ac8b574cb5c144ed77fc6ba21561ef40887994c5cf677a5418595c",
-        "3748739f8dc2f001f6c3ec105a3b75588f4f65bb7c2e4c9a6de73f715557494c",
+        "9572524d66d87ca69693207da83af737f4a91c183401b595233c88efa88f38b2",
+        "4141519eda873e36f20c22828010465a8978dc72de85dbca7ef4fcacd01a079b",
     ),
     (
         "tagged-full-48k-16.flac",
         48_000,
-        "8d60df885228e0b84889e53e80538c82d1e59349c03b065c5dc3ddf1a5175dae",
-        "86bfaae49f65c1e90a49c238b9d97492a928af70d707295ac12530cf63f00b30",
+        "e31f152f587e9ea22701aaff51b49bf3f92f7b77b17ca180632a4d2fdfd54ca7",
+        "b108227b827fdcbf7869dd71991cba3ea261d139b4708fa448e9d975bde31836",
     ),
 ];
 

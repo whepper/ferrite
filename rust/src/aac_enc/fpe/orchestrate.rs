@@ -653,8 +653,12 @@ pub(super) fn process_pair(
     // the lane, so it allocates nothing and reads nothing.
     if ws.ath.enabled() {
         ws.ath_f.resize(MAX_ACTIVE, 0.0);
+        // Lane scaling at the final element exponent (`m_l`, post-TNS):
+        // `ath_fraction · G(window) · 2^(−2m_l)` — the same normalisation
+        // the energies carry, so the ATH comparison is absolute-level
+        // (ADR-0006 §3.4 amendment, 2026-12-17).
         ws.ath
-            .fractions_into(conf_l.ath_db(), active_l, &mut ws.ath_f);
+            .fractions_into(conf_l.ath_db(), active_l, &mut ws.ath_f, m_l, short_l);
     }
     let ath_l = &ws.ath_f[..active_l.min(ws.ath_f.len())];
     for w in 0..n_win_l {
@@ -693,7 +697,7 @@ pub(super) fn process_pair(
         if ws.ath.enabled() {
             ws.ath_f.resize(MAX_ACTIVE, 0.0);
             ws.ath
-                .fractions_into(conf_r.ath_db(), active_r, &mut ws.ath_f);
+                .fractions_into(conf_r.ath_db(), active_r, &mut ws.ath_f, m_r, short_r);
         }
         let ath_r = &ws.ath_f[..active_r.min(ws.ath_f.len())];
         for w in 0..n_win_r {

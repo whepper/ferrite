@@ -29,68 +29,104 @@
 //! (A-1), not a tuned constant.
 //!
 //! ## Domain alignment with the post-`THR_SHIFTBITS` threshold lane
+//! (corrected 2026-12-17; supersedes the original audit)
 //!
 //! The PCM-floor stage is
 //!
 //! ```text
-//! T_f[b] = max(T_f[b] / 16.0, pcm_f[b]·2^(−es), ath_f[b])
+//! T_f[b] = max(T_f[b] / 16.0, pcm_f[b]·2^(−es), ath_lane[b])
 //! ```
 //!
-//! so `ath_f` must enter in the **post-`/16`** domain — the same domain as
+//! so `ath_lane` must enter in the **post-`/16`** domain — the same domain as
 //! `pcm_f[b]·2^(−es)` — and *not* the 4-bit-headroom domain the threshold lane
-//! starts in. That is an assumption worth auditing, so the whole chain from
-//! digital full scale is worked here and pinned by the unit tests below.
+//! starts in. Converting the FS fraction into that domain takes two steps
+//! that the original (pre-2026-12-17) audit conflated, which is why the ATH
+//! shipped peak-referenced:
 //!
-//! 1. **`E_f` is a power fraction of full scale.** [`super::output::fraction_to_stored`]
-//!    is `round(v·2³¹)` and saturates at `i32::MAX` for `v = 1.0`, so `E_f = 1.0`
-//!    is a 0 dBFS band.
-//! 2. **`T_f = E_f·C_RATIO_F` is the *pre*-floor lane**, carrying the four
+//! 1. **`E_f` is *not* a power fraction of full scale.** The rescale stage
+//!    computes `E_f[b] = E_real[b]·2^(−2m)` where `E_real` is the shipped
+//!    MDCT's coefficient energy and `m = mdct_scale` is the element peak
+//!    exponent ([`super::energy::peak_exponent`]: `max(0, ceil(log2(peak)))+1`
+//!    over the whole element's spectrum). The original audit assumed
+//!    `E_f = 1.0 ⇔ 0 dBFS`; that is false for every `m` — a band's `E_f`
+//!    depends on the frame peak through `2^(−2m)`.
+//! 2. **`E_real` converts from FS power via the MDCT energy gain `G`.** A
+//!    band carrying time-domain power fraction `p_b` re full scale has
+//!    `E_real[b] ≈ G·p_b` with `G = 2N²` (`2^21` long, `2^15` short;
+//!    [`super::constants::ATH_G_LONG_F`] / `ATH_G_SHORT_F`, derivation
+//!    there). Hence `E_f[b] ≈ G·p_b·2^(−2m)`.
+//! 3. **`T_f = E_f·C_RATIO_F` is the *pre*-floor lane**, carrying the four
 //!    `THR_SHIFTBITS` headroom bits: the Q31 mirror evaluates `thr >> 4` there
-//!    and this chain applies `/16.0`. A 0 dBFS band therefore has
-//!    `T_f/16 = C_RATIO_F/16 = 1.2589e-3`, i.e. **−29.0 dB re full scale**.
-//! 3. **`pcm_f·2^(−es)` is already post-`/16`**: `pcm_f` is
+//!    and this chain applies `/16.0`, so a band's own post-shift threshold is
+//!    `E_f·C_RATIO_F/16` (−29.0 dB re its own `E_f`).
+//! 4. **`pcm_f·2^(−es)` is already post-`/16`**: `pcm_f` is
 //!    `pcm_quant_q31 / 2³¹`, a band-integrated power fraction, and `2^(−es)` is
 //!    block-exponent bookkeeping for a value tabulated at a reference exponent.
-//! 4. **`ath_fraction = 10^((ath_db − l_ref)/10)` is a power fraction of full
+//! 5. **`ath_fraction = 10^((ath_db − l_ref)/10)` is a power fraction of full
 //!    scale** under the `0 dBFS ≡ l_ref dB SPL` convention (A-1).
 //!
-//! Steps 3 and 4 are both plain power fractions and step 2's `/16` yields one,
-//! so the three terms are dimensionally consistent: **no `/16` and no `2^(±es)`
-//! factor belongs on `ath_f`.** The `2^(−es)` on the `pcm_f` term is tabulation
-//! bookkeeping, and the ATH has no such tabulation (decision A-2).
-//!
-//! **Worked 0 dBFS reference band** (ISO 226:2003 at 1 kHz, `ATH = 2.4 dB SPL`,
-//! `l_ref = 96`):
+//! The lane value is therefore
 //!
 //! ```text
-//! ath_f          = 10^((2.4 − 96)/10) = 4.3652e-10   →  −93.6 dB re FS
-//! T_f/16 (E_f=1) = C_RATIO_F/16        = 1.2589e-3    →  −29.0 dB re FS
-//! crossover      = E_f < 16·ath_f/C_RATIO_F = 3.4674e-7  →  −64.6 dBFS
+//! ath_lane[b] = ath_fraction[b] · G · 2^(−2m)
 //! ```
 //!
-//! `ath_f` sits 64.6 dB below a full-scale band's threshold, so it cannot bind
-//! at 0 dBFS and starts binding once the band energy falls below −64.6 dBFS.
-//! The dB identity `10·log10(ath_f) ≡ ath_db − l_ref` holds exactly, which is
-//! the calibration claim: `--ath-lref 96` behaves as 96 dB SPL, not as a value
-//! shifted by the 12.04 dB that a `THR_SHIFTBITS` misalignment would introduce.
-//! Applied to `ath_f` itself, a missing `/16` would make the floor 12.04 dB
-//! *more* aggressive and a stray `/16` 12.04 dB *less* aggressive; the kernel
-//! assigns `ath_f` verbatim, so neither is present.
+//! computed once per element at the final `m` (post-TNS), where `G` is
+//! selected by the channel's window kind. The `G·2^(−2m)` factor is exactly
+//! the normalisation the energies carry, so the ATH-vs-threshold comparison
+//! is against absolute level: it cancels in the ratio below. No `/16`
+//! belongs on `ath_lane` (it enters post-shift, like `pcm_f·2^(−es)`), and
+//! the per-window `2^(∓es)` accumulator does not belong either (see
+//! *Scaling* below).
 //!
-//! ## Scaling (ADR-0006 §3.4, decision A-2)
+//! **Worked reference band** (ISO 226:2003 at 1 kHz, `ATH = 2.4 dB SPL`,
+//! `l_ref = 96`, any element peak `m`, long windows):
 //!
-//! The floor is applied **unscaled** in the lane, i.e. the ATH term is *not*
-//! multiplied by the PCM floor's `2^(∓energy_shift)` factor. That factor exists
-//! because `pcm_quant` models quantizer noise in the stored domain; the ATH is a
-//! property of the ear and must not inherit the block-exponent bookkeeping.
+//! ```text
+//! ath_fraction   = 10^((2.4 − 96)/10) = 4.3652e-10   →  −93.6 dB re FS (power)
+//! ath_lane       = ath_fraction · 2^21 · 2^(−2m)
+//! own threshold  = E_f·C_RATIO_F/16,  E_f = 2^21 · p_b · 2^(−2m)
+//! ATH binds iff  p_b < 16·ath_fraction/C_RATIO_F = 3.4674e-7  →  −64.6 dBFS
+//! ```
 //!
-//! Measured consequence, worth stating because it changes the model's character:
-//! on real content the PCM floor lands at ≈1e-11 in the lane where the threshold
-//! `T_f/16` sits at 1e-9…8e-7, so the PCM floor essentially never binds
-//! (0/13 bands measured on m7-music frame 200). Because the unscaled ATH spans
-//! 1e-11…1e-2 across the audio band, **wherever it is active it becomes the
-//! binding floor** and the PCM term is irrelevant. That is the intended effect at
-//! the extremes and is why the cap below matters.
+//! The `G·2^(−2m)` factor cancels: the crossover is **−64.6 dBFS band power
+//! at every frame peak**, where the pre-fix unscaled insertion put the
+//! crossover `2^(2m)` higher in loud frames (measured 2026-12-17: `m=1`
+//! quiet vs `m=10–11` masked, a 54–60 dB swing; a −80 dBFS 16 kHz tone was
+//! coded in full alone yet removed next to a loud 1 kHz tone). The dB
+//! identity `10·log10(ath_fraction) ≡ ath_db − l_ref` is unchanged —
+//! `--ath-lref 96` still behaves as 96 dB SPL — and a `/16` misalignment
+//! would still shift the floor by 12.04 dB; neither is present.
+//!
+//! ## Scaling (ADR-0006 §3.4, decision A-2 as amended 2026-12-17)
+//!
+//! The original A-2 decision applied the ATH **unscaled** in the lane, on
+//! the premise that `E_f` was already a power fraction of full scale. That
+//! premise is false (step 1 above): `E_f` carries the element's
+//! `2^(−2m)` peak normalisation, so the unscaled ATH was peak-referenced —
+//! inert on quiet content, binding on quiet bands of loud frames. The
+//! amended rule (owner-authorised staged ATH fix, 2026-12-17):
+//!
+//! - the ATH **is** scaled by `G·2^(−2m)` at the per-element conversion —
+//!   the same element exponent the energies carry, at the final post-TNS
+//!   `m` — making the comparison absolute-level;
+//! - the ATH is still **not** multiplied by the PCM floor's per-window
+//!   `2^(∓energy_shift)` accumulator (`es` starts at `2m` and increments by
+//!   `PCM_QUANT_THR_SCALE` per window). That accumulator exists because
+//!   `pcm_quant` models quantizer noise in the stored domain; the ATH is a
+//!   property of the ear and must not inherit per-window bookkeeping. The
+//!   conversion runs once per element, so no per-window variation enters.
+//!
+//! Measured consequence of the pre-fix form, retained because it changes
+//! the model's character: on real content the PCM floor lands at ≈1e-11 in
+//! the lane where the threshold `T_f/16` sits at 1e-9…8e-7, so the PCM
+//! floor essentially never binds (0/13 bands measured on m7-music frame
+//! 200). Because the unscaled ATH spanned 1e-11…1e-2 across the audio band
+//! while the lane itself floats with the frame peak, wherever it was active
+//! it became the binding floor and the PCM term was irrelevant — at
+//! peak-relative levels. Post-fix the ATH lane carries the same FS
+//! fractions mapped through `G·2^(−2m)`, binding at the absolute crossovers
+//! above; the cap below still bounds the steep band edges.
 //!
 //! ## The cap (decision: `ath_max_db_re_fs`)
 //!
@@ -179,12 +215,33 @@ impl AthParams {
         }
     }
 
-    /// Fills `out[..n]` with [`Self::fraction`] for the tabulated dB-SPL curve.
+    /// Fills `out[..n]` with the **lane** ATH for the tabulated dB-SPL curve:
+    /// `fraction(db) · G · 2^(−2·mdct_scale)`, where `G` is the MDCT
+    /// band-energy gain for the window kind (`short`) and `mdct_scale` is
+    /// the element's final (post-TNS) peak exponent — the same normalisation
+    /// the band energies carry, so the comparison against `T_f/16` is at
+    /// absolute level (module doc, step 2/5). The −40 dB cap inside
+    /// [`Self::fraction`] is applied in the FS domain before this scaling.
     /// One `powf` per band, called once per element (not per window).
-    pub(crate) fn fractions_into(&self, ath_db: &[f64], n: usize, out: &mut [f64]) {
+    pub(crate) fn fractions_into(
+        &self,
+        ath_db: &[f64],
+        n: usize,
+        out: &mut [f64],
+        mdct_scale: i32,
+        short: bool,
+    ) {
         debug_assert!(out.len() >= n);
+        let gain = if short {
+            super::constants::ATH_G_SHORT_F
+        } else {
+            super::constants::ATH_G_LONG_F
+        };
+        // Exact power of two for every reachable exponent (as in
+        // `thresholds::apply_pcm_floor_f`'s `2f64.powi` scaling).
+        let lane_scale = gain * 2f64.powi(-2 * mdct_scale);
         for (o, &db) in out.iter_mut().zip(ath_db.iter()).take(n) {
-            *o = self.fraction(db);
+            *o = self.fraction(db) * lane_scale;
         }
     }
 }
@@ -281,16 +338,23 @@ mod tests {
         };
         let curve = [40.2, 0.0, -6.0];
         let mut out = [-1.0f64; 4];
-        p.fractions_into(&curve, 3, &mut out);
+        // Lane conversion at `m = 0`, long: scale is `ATH_G_LONG_F`, so the
+        // entries are the FS fractions times that exact gain (still > 0).
+        p.fractions_into(&curve, 3, &mut out, 0, false);
         assert!(out[0] > 0.0 && out[1] > 0.0 && out[2] > 0.0);
         assert_eq!(out[3], -1.0, "entries past n must be untouched");
     }
 
-    /// HIGH-2 domain audit: `ath_f` enters the **post-`THR_SHIFTBITS`** lane,
-    /// i.e. the threshold *after* its four headroom bits are removed (`/16`).
-    /// Worked on a 0 dBFS reference band (ISO 226:2003 at 1 kHz,
-    /// `ATH = 2.4 dB SPL`, `l_ref = 96`) so that either a missing or an extra
-    /// `/16` (12.04 dB) would fail rather than pass unnoticed.
+    /// HIGH-2 domain audit, corrected 2026-12-17: the lane ATH enters the
+    /// **post-`THR_SHIFTBITS`** lane (after its four headroom bits are
+    /// removed, `/16`) scaled by `G·2^(−2m)`. The superseded version of this
+    /// test assumed `E_f = 1.0` is a 0 dBFS band and inserted the raw FS
+    /// fraction verbatim; `E_f = E_real·2^(−2m)` is peak-normalised, so that
+    /// premise made the crossover frame-peak-dependent (the bug this fix
+    /// removes). Worked at 1 kHz (ISO 226:2003, `ATH = 2.4 dB SPL`,
+    /// `l_ref = 96`) at two element peaks (`m = 1` quiet-clamped, `m = 11`
+    /// loud frame) so that a missing/extra `/16` (12.04 dB), a missing
+    /// `G·2^(−2m)` factor, or a window-kind gain swap each fail.
     #[test]
     fn ath_fraction_matches_the_post_shiftbits_threshold_domain() {
         use crate::aac_enc::fpe::constants::C_RATIO_F;
@@ -321,45 +385,58 @@ mod tests {
         let pcm_zero = [0.0];
         let mut energy_shift = 0;
 
-        // (2) A 0 dBFS band: `E_f = 1.0` gives `T_f = C_RATIO_F`, so the band's
-        // own post-shift threshold is `C_RATIO_F / 16` == -29.0 dB re FS.
-        let t_pre_full_scale = init_threshold_f(1.0);
-        let mut thr_full_scale = [t_pre_full_scale];
-        apply_pcm_floor_f(&mut thr_full_scale, &pcm_zero, &[ath_f], &mut energy_shift);
-        let t_post = t_pre_full_scale / 16.0;
-        assert_eq!(
-            thr_full_scale[0], t_post,
-            "a 0 dBFS band keeps its own threshold"
-        );
+        // Lane conversion: `ath_lane = ath_f · G · 2^(−2m)`, exact powers of
+        // two throughout, so the physical crossover band power
+        // `p* = (16·ath_lane/C_RATIO_F) / (G·2^(−2m))` must be identical at
+        // every element peak — the regression pin for the peak-referencing
+        // bug (pre-fix, `p*` rose by `2^(2m)`). Long and short gains alike.
+        let g_long = crate::aac_enc::fpe::constants::ATH_G_LONG_F;
+        let g_short = crate::aac_enc::fpe::constants::ATH_G_SHORT_F;
+        let cross_p = 16.0 * ath_f / C_RATIO_F; // 3.4674e-7 == -64.6 dBFS
         assert!(
-            (10.0 * t_post.log10() + 29.0).abs() < 1e-5,
-            "0 dBFS post-shift threshold must be -29.0 dB re FS, got {}",
-            10.0 * t_post.log10(),
+            (10.0 * cross_p.log10() + 64.6).abs() < 1e-5,
+            "crossover must be -64.6 dBFS band power, got {}",
+            10.0 * cross_p.log10(),
         );
+        let lane_at = |m: i32, short: bool| {
+            let mut out = [0.0f64; 1];
+            p.fractions_into(&[ath_db], 1, &mut out, m, short);
+            out[0]
+        };
+        for (m, short, gain) in [(1, false, g_long), (11, false, g_long), (1, true, g_short)] {
+            let lane_scale = gain * 2f64.powi(-2 * m);
+            let ath_lane = lane_at(m, short);
+            assert_eq!(
+                ath_lane,
+                ath_f * lane_scale,
+                "m={m} short={short}: lane ATH must be ath_f·G·2^-2m"
+            );
+            let p_star = (16.0 * ath_lane / C_RATIO_F) / lane_scale;
+            assert_eq!(
+                p_star, cross_p,
+                "m={m} short={short}: physical crossover must be peak-invariant"
+            );
+        }
 
-        // The band energy at which `T_f/16` crosses the ATH:
-        // `E_f = 16*ath_f/C_RATIO_F` == 3.4674e-7 == -64.6 dBFS.
-        let cross = 16.0 * ath_f / C_RATIO_F;
-        assert!(
-            (10.0 * cross.log10() + 64.6).abs() < 1e-5,
-            "crossover must be -64.6 dBFS, got {}",
-            10.0 * cross.log10(),
-        );
-
-        // (1)/(3) Below the crossover the ATH is the binding term and is
-        // assigned verbatim: it is already in the post-`/16` domain, so it
-        // must be neither x16 nor /16 there.
-        let mut thr_ath = [init_threshold_f(cross * 0.99)];
-        apply_pcm_floor_f(&mut thr_ath, &pcm_zero, &[ath_f], &mut energy_shift);
-        assert_eq!(thr_ath[0], ath_f, "ATH must enter the lane unscaled");
-        assert_ne!(thr_ath[0], ath_f * 16.0, "no stray x16 (+12.04 dB)");
-        assert_ne!(thr_ath[0], ath_f / 16.0, "no stray /16 (-12.04 dB)");
+        // (2) A band at the crossover: its own post-shift threshold is
+        // `E_f·C_RATIO_F/16` with `E_f = G·p·2^(−2m)` — not `C_RATIO_F/16`
+        // at `E_f = 1` (the superseded premise). Below the crossover the
+        // lane ATH is the binding term and is assigned verbatim by the
+        // kernel: already post-`/16`, so neither x16 nor /16 there.
+        let m = 11;
+        let ath_lane = lane_at(m, false);
+        let e_cross = g_long * cross_p * 2f64.powi(-2 * m);
+        let mut thr_ath = [init_threshold_f(e_cross * 0.99)];
+        apply_pcm_floor_f(&mut thr_ath, &pcm_zero, &[ath_lane], &mut energy_shift);
+        assert_eq!(thr_ath[0], ath_lane, "lane ATH must bind verbatim");
+        assert_ne!(thr_ath[0], ath_lane * 16.0, "no stray x16 (+12.04 dB)");
+        assert_ne!(thr_ath[0], ath_lane / 16.0, "no stray /16 (-12.04 dB)");
 
         // Just above the crossover the band keeps its own threshold, so the
         // comparison direction is pinned as well.
-        let above_pre = init_threshold_f(cross * 1.01);
+        let above_pre = init_threshold_f(e_cross * 1.01);
         let mut thr_above = [above_pre];
-        apply_pcm_floor_f(&mut thr_above, &pcm_zero, &[ath_f], &mut energy_shift);
+        apply_pcm_floor_f(&mut thr_above, &pcm_zero, &[ath_lane], &mut energy_shift);
         assert_eq!(
             thr_above[0],
             above_pre / 16.0,

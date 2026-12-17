@@ -317,15 +317,24 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
         // Q31 VBR-5/6: untuned upstream pins (byte-identical after fix).
         (PsyEngineKind::Q31, VbrMode::Vbr5, 250_926, 0x151e_37b9_67d5_2678),
         (PsyEngineKind::Q31, VbrMode::Vbr6, 256_763, 0xd6fc_9d2c_59cf_5c36),
+        // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
+        // amendment; docs/fpe/BASELINES.md): the FPE rows below move,
+        // Q31 rows unchanged. Superseded FPE pins retained verbatim:
+        //   VBR-5 235_064 0x785c_4c52_5d8d_0bbb
+        //   VBR-6 236_950 0xb874_9af2_93a6_f33c
+        //   VBR-1 123_441 0x22a4_efb3_7336_4ce9
+        //   VBR-2 132_681 0xe028_d520_5023_b37c
+        //   VBR-3 143_457 0x0786_7d84_7d0e_7588
+        //   VBR-4 159_280 0xc61d_9746_a718_396d
         // FPE VBR-5/6: untuned upstream pins.
-        (PsyEngineKind::Fpe, VbrMode::Vbr5, 235_064, 0x785c_4c52_5d8d_0bbb),
-        (PsyEngineKind::Fpe, VbrMode::Vbr6, 236_950, 0xb874_9af2_93a6_f33c),
+        (PsyEngineKind::Fpe, VbrMode::Vbr5, 175_822, 0x6d9f_dbc7_daa4_70a4),
+        (PsyEngineKind::Fpe, VbrMode::Vbr6, 175_945, 0x92bb_1be8_c5fb_cb42),
         // FPE VBR-1..4: tuned pins (bandwidth 18250/18500/18750/19000 Hz,
         // qual 0.250/0.225/0.200/0.170) — byte-identical after the Q31 fix.
-        (PsyEngineKind::Fpe, VbrMode::Vbr1, 123_441, 0x22a4_efb3_7336_4ce9),
-        (PsyEngineKind::Fpe, VbrMode::Vbr2, 132_681, 0xe028_d520_5023_b37c),
-        (PsyEngineKind::Fpe, VbrMode::Vbr3, 143_457, 0x0786_7d84_7d0e_7588),
-        (PsyEngineKind::Fpe, VbrMode::Vbr4, 159_280, 0xc61d_9746_a718_396d),
+        (PsyEngineKind::Fpe, VbrMode::Vbr1, 104_041, 0x83be_2963_ed63_ce48),
+        (PsyEngineKind::Fpe, VbrMode::Vbr2, 109_945, 0xc91c_fcd6_4ee3_623d),
+        (PsyEngineKind::Fpe, VbrMode::Vbr3, 116_548, 0xe644_c568_7af8_7883),
+        (PsyEngineKind::Fpe, VbrMode::Vbr4, 126_501, 0xc6fb_7eec_d3e4_f88c),
     ];
     let pcm = testdata::fixture_samples("music-stereo");
     assert_eq!(pcm.len(), 2, "music-stereo: channel count");

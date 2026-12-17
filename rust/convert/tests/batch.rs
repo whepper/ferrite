@@ -1282,8 +1282,11 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // `edts`/`elst` box (plus trimmed `mvhd`/`tkhd` durations) grows the
         // container by 36 bytes, so this 1829 -> 1865; 1829 is retained
         // verbatim above.
+        // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
+        // amendment; docs/fpe/BASELINES.md): 1865 -> 1824 (old value
+        // retained verbatim above).
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1865 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1824 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1837,9 +1840,11 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // retained verbatim in the OD-39 note above.
         // M4A edit-list re-record (2026-12-16): 1829 -> 1865 with the 36-byte
         // `edts`/`elst` box; 1829 is retained verbatim above.
+        // ATH (2026-12-17) re-record (absolute-ATH fix; docs/fpe/BASELINES.md):
+        // 1865 -> 1824 (old value retained verbatim above).
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1865 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1824 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }

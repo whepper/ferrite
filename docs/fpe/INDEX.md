@@ -444,6 +444,12 @@ item.
 |---|---|---|
 | **OD-41** — ADR-0006 perceptual-default acceptance | [assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md](assessment/ADR0006-OD41-perceptual-default-acceptance-2026-12-16.md) | **OWNER ACCEPTED (OD-41, 16 December 2026) — DOCUMENTATION/GOVERNANCE ONLY; NO CODE, DEFAULT, PIN, OR TEST CHANGE.** Explicit owner selection in the project conversation (option "Keep default-on, close governance", recorded per the OD-4 precedent). Baseline `origin/main @ 11de3de` (PR #170 merge). **Evidence accepted as-is (existing records):** Phase 3 ViSQOL matrix — ATH saves bits in 18/18 cells for −0.0301…+0.0005 MOS-LQO movement, all lane spreads ≤ 0.035 ("no perceptually resolvable difference"); carried costs ATH `eroica` VBR-6 −0.0301, speech 13.3–20.7 % bitrate for ≤ 0.0104 MOS-LQO, tonality ≈ +5–6 % encode time; ATH↔M/S anomaly root-caused and kept as-is; OD-38 opt-out byte-identity. **D-6 DISPOSITIONED as satisfied in its decoder-backed form and closed** (Phase 3 scoring from reference-`aac-dec` decodes 72/72; gating decoder-backed CI + FFmpeg decoded-fidelity regressions, PRs #168/#170). **Limitations carried verbatim:** OD-11 listening trials unrun (key sealed `de538e08…`) — not closed by this acceptance; quality evidence four 48 kHz stereo fixtures, one metric; 44.1 kHz/mono perceptual quality unmeasured; ATH cap not CLI-exposed; P3.3 unstarted. README quality table annotated (measured 2026-12-10; Q31 VBR-1..4 rows predate the PR #168 root fix); `docs/validation-lanes.md` carried limit updated. Authorizes nothing further. |
 
+## Baseline re-record ledger
+
+| Artifact | Path | Status / authority |
+|---|---|---|
+| Pin re-record ledger | [BASELINES.md](BASELINES.md) | **CURRENT LEDGER** — one dated entry per governed pin re-record (cause, old → new values retained verbatim, evidence pointer). First entry 2026-12-17: absolute-ATH lane-scaling fix (ADR-0006 §3.4 A-2 amendment; owner decision 2026-12-17 `ath-trade`: accept the trade, re-record pins) — r21b aggregates/evidence/byte-baseline rows, `production_baseline` vbr14 FPE rows, `tests/cbr.rs` FPE rows, convert batch/resample pins. Q31 rows unchanged in every table. |
+
 ## Canonical structure for new M4 artifacts
 
 Use this structure for new material unless a milestone already has a deliberate, documented convention:
