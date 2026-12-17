@@ -331,7 +331,6 @@ impl ResolvedGuiSettings {
         ConvertOptions {
             format: self.format,
             write_tags: self.write_tags,
-            write_loudness: true,
             cover_art: self.cover_art,
             vbr_mode,
             target_bitrate_bps,
@@ -348,7 +347,6 @@ impl ResolvedGuiSettings {
             dry_run: false,
             skip_existing: self.skip_existing,
             write_tags: self.write_tags,
-            write_loudness: true,
             cover_art: self.cover_art,
             jobs: self.jobs,
             vbr_mode,
