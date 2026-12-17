@@ -151,6 +151,72 @@ jobs:
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only ladder
 
+  # Zimtohrli perceptual lanes (report-only, never gating): a second
+  # psychoacoustic metric next to ViSQOL, chosen because it resolves the
+  # tonality/ATH lane deltas that ViSQOL's Phase-3 matrix could not
+  # (all spreads <= 0.035 MOS-LQO). Encodes the three invariant fixtures
+  # at VBR-6/VBR-2 in five lanes defined by explicit flags (q31, FPE
+  # default with both models off, both-on opt-in, tonality-only,
+  # ATH-only), decodes with ffmpeg, and prints the distance/MOS table
+  # with ATH (both-on - tonality-only, and ATH-only - default) and
+  # tonality (tonality-only - default) deltas. The job is
+  # `continue-on-error` and the script exits 0 on any
+  # successful scoring: the table is evidence for the tonality/ATH
+  # default decisions, not a build gate (see docs/validation-lanes.md).
+  # Provisioning builds the pyohrli Python binding from the pinned
+  # google/zimtohrli source commit (Apache-2.0; no model weights; the
+  # package is not published on PyPI). No artifact upload: this file
+  # uses no upload-artifact step anywhere, so the printed table and the
+  # JSON written under $RUNNER_TEMP are the report.
+  # Script: tools/zimtohrli_score.py.
+  zimtohrli-perceptual-lanes:
+    name: "Zimtohrli perceptual lanes (report-only)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
+
+      - name: Install ffmpeg
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
+
+      - name: Build conversion app (release)
+        run: cargo build --locked --release -p aac-convert
+
+      # Pinned provisioning (proven on macOS arm64 with Python 3.15;
+      # the same source build on the Ubuntu runner's Python >= 3.10
+      # is the report-only job's expected path). numpy/setuptools/
+      # wheel pins are the locally proven freeze; pyohrli itself is
+      # built from the pinned google/zimtohrli commit (Highway
+      # submodule included). See tools/zimtohrli_score.py docstring.
+      - name: Provision Zimtohrli (pyohrli pinned source build)
+        run: |
+          set -euo pipefail
+          g++ --version | head -1
+          git clone https://github.com/google/zimtohrli.git "$RUNNER_TEMP/zimtohrli"
+          git -C "$RUNNER_TEMP/zimtohrli" checkout bca3c9cdaa505b2c1c2c4ef083c514db9f5f1d94
+          git -C "$RUNNER_TEMP/zimtohrli" submodule update --init
+          python3 -m venv "$RUNNER_TEMP/zimtohrli-venv"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -m pip install \
+            "numpy==2.5.5" "setuptools==84.2.1" "wheel==0.48.0"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -m pip install "$RUNNER_TEMP/zimtohrli"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -c "import pyohrli, numpy; print('pyohrli ok, numpy', numpy.__version__)"
+
+      - name: Zimtohrli lane matrix (report-only)
+        run: |
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" \
+            "$GITHUB_WORKSPACE/tools/zimtohrli_score.py" \
+            --conv "$GITHUB_WORKSPACE/rust/target/release/aac-convert" \
+            --out "$RUNNER_TEMP/zimtohrli-report.json"
+
   # Independent ffprobe/ffmpeg verification of M4A tag, cover-art, gapless
   # behaviour, and decoded-waveform encoder fidelity. The tests themselves
   # stay #[ignore]d so a plain local `cargo test` needs no ffmpeg; this job

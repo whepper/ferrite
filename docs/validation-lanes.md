@@ -32,6 +32,7 @@ for future runs.
 | `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
 | `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via `.github/scripts/install-ffmpeg.sh`, runs the `#[ignore]`d `independent_decode` tests and `decoded_fidelity` waveform/property tests with `--ignored` | B (ffmpeg decode; gating in CI) |
 | `.github/workflows/ci.yml` — `quality-invariants` job | Installs `ffmpeg`, builds the release `aac-convert` binary (no other `ci.yml` job builds it), then runs `.github/scripts/quality-invariants.sh --only invariants` (blocking) and `--only ladder` (report-only property, `continue-on-error`); pins no output bytes. See §7 | B (ffmpeg decode; invariants gating in CI, ladder step non-blocking) |
+| `.github/workflows/ci.yml` — `zimtohrli-perceptual-lanes` job | Builds the release `aac-convert`, provisions `pyohrli` from the pinned `google/zimtohrli` source commit into a venv, then runs `tools/zimtohrli_score.py`: five lanes (q31, FPE default, both-on opt-in, tonality-only, ATH-only) × VBR-6/2 on the three §7 fixtures, ffmpeg-decoded and Zimtohrli-scored. Job-level `continue-on-error`; report-only, never gating. See §9 | B (perceptual metric; report-only in CI) |
 | `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
 | `.github/workflows/ci.yml` — `reference-platform-baselines` job | `macos-15` (arm64) runs the shared Lane A lib suite, the gated R2.2 baseline monitor, and the CBR exact-hash baseline; verifies `uname -m = arm64` so the `cfg!(macos, aarch64)` exact-hash pins are actually asserted in CI | A-reference-platform (gating in CI) |
 | `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational reporting (`continue-on-error`); known pre-existing drift is reported there, and growth above the baseline is blocked by the fmt/Clippy ratchet step in the formatting job (§8); root README does not make `cargo fmt` a required contributor step |
@@ -47,6 +48,7 @@ for future runs.
 | `rust/tools/tierb-report.sh` | Classifies per-test PASS/SKIP/FAIL from `TIERB_SKIP` markers; summary exit 0/1/2 | B reporting |
 | `.github/scripts/ci-baseline-monitor.sh` | Runs the seven re-recorded R2.2 baseline tests individually; drift or execution error fails | A (part of the `ci.yml` job, `if: always()`) |
 | `.github/scripts/quality-invariants.sh` | Encodes three committed fixtures with the default configuration and checks determinism, ADTS structure, ffmpeg decode, the fixed priming/length relationship and 1600-sample alignment; prints the report-only delivered-bitrate ladder VBR-1..7. Pins no output bytes | B (ffmpeg; part of the `quality-invariants` job, see §7) |
+| `tools/zimtohrli_score.py` | Encodes the three §7 fixtures at VBR-6/2 in five lanes (q31, FPE default, both-on opt-in, tonality-only, ATH-only), decodes with ffmpeg, trims the 1600-sample delay, and scores every cell with Zimtohrli (per-channel distance + approximate MOS, JSON records + Markdown table with ATH/tonality deltas). Report-only; exit 0 on successful scoring, 2 on tooling errors | B (perceptual metric; part of the `zimtohrli-perceptual-lanes` job, see §9) |
 
 ### 1.2 Test categories and which lane owns them
 
@@ -924,3 +926,75 @@ generated 4 warnings”).
   unless the owner explicitly approves a ratchet change.
 - Local check before pushing: `bash .github/scripts/check-ratchet.sh`
   from the repository root.
+
+## 9. Zimtohrli perceptual lanes (2026-12-18)
+
+A second perceptual metric next to ViSQOL, added because ViSQOL's
+Phase-3 matrix could not resolve the tonality/ATH lanes (every lane
+spread ≤ 0.035 MOS-LQO, recorded as "no perceptually resolvable
+difference"). Zimtohrli (Google, Apache-2.0; C++ psychoacoustic DSP
+metric, distance = 1−NSIM ∈ [0, 1] plus an approximate MOS mapping)
+separates the same lanes by 0.07–0.19 MOS — it is the more sensitive
+arbiter for the tonality-on/off and ATH-on/off default decisions.
+This lane is **report-only**: the job is `continue-on-error` and the
+script exits 0 on any successful scoring. It never gates a build; its
+table is the corpus perceptual evidence cited by default-promotion
+decisions (the tonality/ATH defaults-off re-promotion in particular).
+
+**Where it runs.** `ci.yml` job `zimtohrli-perceptual-lanes` (same
+runner type as `quality-invariants`, `ubuntu-latest`; trigger graph
+inherited from the workflow — push/PR/tags via `publish.yml`'s
+reusable call). Steps: checkout, Rust install, ffmpeg install (the
+shared script), release `aac-convert` build, pyohrli provisioning
+(below), then:
+
+```sh
+"$RUNNER_TEMP/zimtohrli-venv/bin/python" \
+  "$GITHUB_WORKSPACE/tools/zimtohrli_score.py" \
+  --conv "$GITHUB_WORKSPACE/rust/target/release/aac-convert" \
+  --out "$RUNNER_TEMP/zimtohrli-report.json"
+```
+
+There is no artifact-upload step (no job in `ci.yml` uses one); the
+printed Markdown table in the step log is the report.
+
+**Provisioning pin.** `google/zimtohrli` at commit
+`bca3c9cdaa505b2c1c2c4ef083c514db9f5f1d94` with Highway submodule
+`7fff3c667fb62475cdfb2b6c441452c8223c1a67`, built from source into a
+venv (`pyohrli==0.2.1` is not published on PyPI; there are no model
+weights to vendor or download — all parameters are in code).
+Python-side pins (locally proven freeze, 2026-12-18): `numpy==2.5.5`,
+`setuptools==84.2.1`, `wheel==0.48.0`. Proven locally on macOS arm64
+with CPython 3.15 (wheel SHA-256
+`1a643a757ffff8494565776bc219f7293762ae83643a9c61bc71edca6979d62b`);
+the Ubuntu runner build (CPython ≥ 3.10, same source path) is
+unproven until the first hosted run — the job being report-only and
+`continue-on-error` absorbs that risk. Runtime per fixture is
+~0.2 s of scoring; the job's cost is the release build plus the
+~1 min pyohrli compile.
+
+**What it scores.** The three §7 fixtures at VBR-6 and VBR-2 in five
+lanes, defined explicitly by flags so each model's effect stays
+isolable under the OD-42 defaults (both models off unless opted in):
+`a_q31` (`--engine q31`), `b_default` (no perceptual flags; both off),
+`c_both_on` (`--ath --tonality 1`; reproduces the pre-OD-42 shipped
+default), `d_tonality_only` (`--tonality 1 --no-ath`),
+`e_ath_only` (`--ath --tonality 0`) — ADTS-encoded, ffmpeg-decoded,
+1600-sample delay trimmed, per-channel 48 kHz float32 scored (the API
+is mono; stereo is scored per channel and averaged). The former
+`c_no_perceptual` lane is dropped: since OD-42 it is identical to
+`b_default` (equivalence asserted by the Rust tests). Printed deltas:
+ATH at tonality on (c−d), ATH at tonality off (e−b), tonality at ATH
+off (d−b).
+
+**Re-promotion bars (owner decision 2026-12-18).**
+
+- **ATH:** ΔMOS (c−d) ≥ −0.02 sustained across the corpus at the
+  claimed bitrate saving. (At the 3198ede absolute-ATH default — the
+  configuration `c_both_on` now reproduces — the measured ΔMOS is
+  −0.07…−0.19, outside the bar; a re-promotion candidate must
+  re-measure under it.)
+- **Tonality:** unresolved by both metrics on the current corpus
+  (|ΔMOS| ≤ 0.005 for d−b in Zimtohrli and ViSQOL alike). Re-promotion
+  evidence needs targeted fixtures where the tonality delta separates,
+  or listening evidence (OD-11) — not more runs of the same matrix.
