@@ -3826,7 +3826,9 @@ mod gate_tests {
             "OD-31 pinned: digest-level (band -1) findings"
         );
         assert!(
-            c.evidences.iter().all(|e| e.band >= 0 || e.status == "OutOfEnvelope"),
+            c.evidences
+                .iter()
+                .all(|e| e.band >= 0 || e.status == "OutOfEnvelope"),
             "band<0 records are exactly the digest-level OutOfEnvelope class"
         );
     }
@@ -4004,109 +4006,109 @@ mod gate_tests {
         // pin exact ADTS content on the reference platform per the
         // production_baseline.rs convention).
         let expected: &[(&str, u32, u32, usize, u64, usize, u64)] = &[
-        // OD-31 re-record (2026-12-07, owner-granted; the complete old
-        // table is retained verbatim in the OD-31 disposition record):
-        // the FPE lane moved with the owner-accepted float migration
-        // (M4.4-M9, OD-12) and the OD-27-recorded movement; the Q31 lane
-        // is unchanged. Old pins recorded 2026-11-21 (pre-float FPE,
-        // f_len/f_hash): sine 3147/0x8921_b76c_2eb4_297e,
-        // onset 2359/0x2a6c_a107_a2f0_ba5d, stepdown 2236/0xc5e3_cf81_d7c9_051d,
-        // multitone 2846/0x12b8_5b86_7b81_65e4, tonal-noise 10645/0x09c8_010f_bb56_535b,
-        // quiet-sine 2709/0x3aaf_db40_df87_98e6, sine-44100 1968/0x3719_4169_f53b_1234,
-        // onset-44100 1220/0x66dc_3820_6189_9ee, silence 120/0x73f8_cdbf_8e69_830d,
-        // panned-48k 686/0xc032_917a_b7b3_ad8f, outphase-48k 672/0xa727_d13c_20dc_a705,
-        // centred-48k 667/0x14d0_9c29_47d2_6449, narrow-48k 1336/0xf9f5_6aed_5d54_7f12,
-        // quiet-48k 1060/0x5e44_589b_6ef2_dc74, panned-44100 717/0xb809_7967_9e42_0962.
-        // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
-        // float M/S energies increment (PR #95) changes the FPE stream on 8
-        // of the 15 materials; the Q31 lane is unchanged on all 15. Old OD-31
-        // f_len/f_hash values retained verbatim here:
-        //   sine-stereo 3217/0xda6d_ff10_b22d_3949,
-        //   stepdown-stereo 2250/0x4b8d_6aa4_d77c_4b4d,
-        //   sine-stereo-44100 2071/0xbd60_f32c_a0fc_7e46,
-        //   probe-panned-48k 676/0x89ea_b96b_15f6_7fa8,
-        //   probe-outphase-48k 689/0x35f0_6f43_3832_478e,
-        //   probe-centred-48k 670/0x5446_792d_2663_1588,
-        //   probe-narrow-48k 1340/0xe160_50cb_221b_0682,
-        //   probe-panned-44100 757/0x013c_31b9_a868_3c4b.
-        // OD-35 re-record (2026-12-13, owner-granted): the Phase 2 P2.2
-        // representation-lane deletion (literal `§4.4` `mdct_scale` rule) plus
-        // the P2.3 float short-block regroup move the FPE stream on 12 of the
-        // 15 materials; `silence-stereo` (all-zero spectrum) is unaffected.
-        // The Q31 lane is unchanged on all 15: every `q_len`/`q_hash` below is
-        // byte-identical to the OD-31 pins, which is the P2.2 non-regression
-        // statement. Old OD-34 f_len/f_hash values retained verbatim here:
-        //   sine-stereo 3224/0xbd98_3c7f_f044_3e74,
-        //   onset-stereo 2396/0x020c_b437_860e_9e83,
-        //   stepdown-stereo 2257/0x3c14_57ac_525e_0582,
-        //   multitone-stereo 2853/0x7ffd_cd50_1a64_114f,
-        //   tonal-noise-stereo 10643/0x3c1b_b138_7375_cf71,
-        //   quiet-sine-stereo 2540/0xf698_c6f4_8693_3cd7,
-        //   sine-stereo-44100 2071/0x9a0f_cbfb_aa9c_c3c4,
-        //   onset-stereo-44100 1227/0xaa8f_2c6c_a723_fdf9,
-        //   silence-stereo 120/0x9602_83cc_693d_c38d (unchanged by P2.2),
-        //   probe-panned-48k 692/0x07d6_7a52_5952_0100,
-        //   probe-outphase-48k 702/0xb182_9629_0cd2_6878,
-        //   probe-centred-48k 668/0xe6bb_a703_5cd3_e4ad,
-        //   probe-narrow-48k 1340/0x26cf_b133_dd24_264a,
-        //   probe-quiet-48k 1051/0x91bf_ac48_3acd_497a,
-        //   probe-panned-44100 779/0x89a4_9343_5320_117f.
-        // OD-36 re-record (2026-12-14, owner-granted): P2.4's native `f64`
-        // TNS estimator moves the FPE stream on 12 of the 15 materials
-        // (`silence-stereo`, `quiet-sine-stereo`, `tonal-noise-stereo` are
-        // unchanged). The Q31 lane is unchanged on all 15 -- every `q_len` /
-        // `q_hash` below is byte-identical to the OD-31 pins, which is P2.4's
-        // non-regression statement. Old OD-35 f_len/f_hash values retained
-        // verbatim here:
-        //   sine-stereo 3208/0x621347093ba5e7a4,
-        //   onset-stereo 2474/0x1632ff42feabf1d7,
-        //   stepdown-stereo 2322/0x888054c99cabb471,
-        //   multitone-stereo 2471/0x46bb89688eecc77b,
-        //   tonal-noise-stereo 10750/0x357d7b36dbafd5ca (unchanged by P2.4),
-        //   quiet-sine-stereo 2543/0xe9d6a158f3a51c8d (unchanged by P2.4),
-        //   sine-stereo-44100 1687/0x571f961de5a2af43,
-        //   onset-stereo-44100 1118/0x7125aae460fa74ab,
-        //   silence-stereo 120/0x960283cc693dc38d (unchanged by P2.4),
-        //   probe-panned-48k 727/0x9d5076d16f5bb296,
-        //   probe-outphase-48k 719/0x8566d2134132d92a,
-        //   probe-centred-48k 677/0x9705b2b2906ae09f,
-        //   probe-narrow-48k 1306/0xdc8be7c7b088574b,
-        //   probe-quiet-48k 1048/0x9c48f3f262aafa47,
-        //   probe-panned-44100 730/0x414a3c154445cc7b.
-        // OD-37 (2026-12-15) macOS-aarch64 RECORDED: the `f_hash` literals
-        // below are the values measured on the reference platform (macOS
-        // aarch64), replacing the OD-35 values that the OD-36 pending note
-        // carried here. Eleven of the fifteen literals moved; each superseded
-        // value is retained verbatim in the dated OD-37 comment beside its
-        // replacement. The four matching materials (`tonal-noise-stereo`,
-        // `quiet-sine-stereo`, `silence-stereo`, `probe-quiet-48k`) were
-        // already correct here and are not re-recorded. OD-36 §4.3/§9 said
-        // twelve moved; the measured count is eleven (OD-37 correction). No
-        // `f_len`, `q_len` or `q_hash` literal is changed. Regenerate with:
-        //   cd rust && cargo test --locked --lib \
-        //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
-        // and read the `R21B-BASELINE ... f_len=... f_hash=...` rows.
+            // OD-31 re-record (2026-12-07, owner-granted; the complete old
+            // table is retained verbatim in the OD-31 disposition record):
+            // the FPE lane moved with the owner-accepted float migration
+            // (M4.4-M9, OD-12) and the OD-27-recorded movement; the Q31 lane
+            // is unchanged. Old pins recorded 2026-11-21 (pre-float FPE,
+            // f_len/f_hash): sine 3147/0x8921_b76c_2eb4_297e,
+            // onset 2359/0x2a6c_a107_a2f0_ba5d, stepdown 2236/0xc5e3_cf81_d7c9_051d,
+            // multitone 2846/0x12b8_5b86_7b81_65e4, tonal-noise 10645/0x09c8_010f_bb56_535b,
+            // quiet-sine 2709/0x3aaf_db40_df87_98e6, sine-44100 1968/0x3719_4169_f53b_1234,
+            // onset-44100 1220/0x66dc_3820_6189_9ee, silence 120/0x73f8_cdbf_8e69_830d,
+            // panned-48k 686/0xc032_917a_b7b3_ad8f, outphase-48k 672/0xa727_d13c_20dc_a705,
+            // centred-48k 667/0x14d0_9c29_47d2_6449, narrow-48k 1336/0xf9f5_6aed_5d54_7f12,
+            // quiet-48k 1060/0x5e44_589b_6ef2_dc74, panned-44100 717/0xb809_7967_9e42_0962.
+            // OD-34 re-record (2026-12-10, owner-granted): the Phase 2 native
+            // float M/S energies increment (PR #95) changes the FPE stream on 8
+            // of the 15 materials; the Q31 lane is unchanged on all 15. Old OD-31
+            // f_len/f_hash values retained verbatim here:
+            //   sine-stereo 3217/0xda6d_ff10_b22d_3949,
+            //   stepdown-stereo 2250/0x4b8d_6aa4_d77c_4b4d,
+            //   sine-stereo-44100 2071/0xbd60_f32c_a0fc_7e46,
+            //   probe-panned-48k 676/0x89ea_b96b_15f6_7fa8,
+            //   probe-outphase-48k 689/0x35f0_6f43_3832_478e,
+            //   probe-centred-48k 670/0x5446_792d_2663_1588,
+            //   probe-narrow-48k 1340/0xe160_50cb_221b_0682,
+            //   probe-panned-44100 757/0x013c_31b9_a868_3c4b.
+            // OD-35 re-record (2026-12-13, owner-granted): the Phase 2 P2.2
+            // representation-lane deletion (literal `§4.4` `mdct_scale` rule) plus
+            // the P2.3 float short-block regroup move the FPE stream on 12 of the
+            // 15 materials; `silence-stereo` (all-zero spectrum) is unaffected.
+            // The Q31 lane is unchanged on all 15: every `q_len`/`q_hash` below is
+            // byte-identical to the OD-31 pins, which is the P2.2 non-regression
+            // statement. Old OD-34 f_len/f_hash values retained verbatim here:
+            //   sine-stereo 3224/0xbd98_3c7f_f044_3e74,
+            //   onset-stereo 2396/0x020c_b437_860e_9e83,
+            //   stepdown-stereo 2257/0x3c14_57ac_525e_0582,
+            //   multitone-stereo 2853/0x7ffd_cd50_1a64_114f,
+            //   tonal-noise-stereo 10643/0x3c1b_b138_7375_cf71,
+            //   quiet-sine-stereo 2540/0xf698_c6f4_8693_3cd7,
+            //   sine-stereo-44100 2071/0x9a0f_cbfb_aa9c_c3c4,
+            //   onset-stereo-44100 1227/0xaa8f_2c6c_a723_fdf9,
+            //   silence-stereo 120/0x9602_83cc_693d_c38d (unchanged by P2.2),
+            //   probe-panned-48k 692/0x07d6_7a52_5952_0100,
+            //   probe-outphase-48k 702/0xb182_9629_0cd2_6878,
+            //   probe-centred-48k 668/0xe6bb_a703_5cd3_e4ad,
+            //   probe-narrow-48k 1340/0x26cf_b133_dd24_264a,
+            //   probe-quiet-48k 1051/0x91bf_ac48_3acd_497a,
+            //   probe-panned-44100 779/0x89a4_9343_5320_117f.
+            // OD-36 re-record (2026-12-14, owner-granted): P2.4's native `f64`
+            // TNS estimator moves the FPE stream on 12 of the 15 materials
+            // (`silence-stereo`, `quiet-sine-stereo`, `tonal-noise-stereo` are
+            // unchanged). The Q31 lane is unchanged on all 15 -- every `q_len` /
+            // `q_hash` below is byte-identical to the OD-31 pins, which is P2.4's
+            // non-regression statement. Old OD-35 f_len/f_hash values retained
+            // verbatim here:
+            //   sine-stereo 3208/0x621347093ba5e7a4,
+            //   onset-stereo 2474/0x1632ff42feabf1d7,
+            //   stepdown-stereo 2322/0x888054c99cabb471,
+            //   multitone-stereo 2471/0x46bb89688eecc77b,
+            //   tonal-noise-stereo 10750/0x357d7b36dbafd5ca (unchanged by P2.4),
+            //   quiet-sine-stereo 2543/0xe9d6a158f3a51c8d (unchanged by P2.4),
+            //   sine-stereo-44100 1687/0x571f961de5a2af43,
+            //   onset-stereo-44100 1118/0x7125aae460fa74ab,
+            //   silence-stereo 120/0x960283cc693dc38d (unchanged by P2.4),
+            //   probe-panned-48k 727/0x9d5076d16f5bb296,
+            //   probe-outphase-48k 719/0x8566d2134132d92a,
+            //   probe-centred-48k 677/0x9705b2b2906ae09f,
+            //   probe-narrow-48k 1306/0xdc8be7c7b088574b,
+            //   probe-quiet-48k 1048/0x9c48f3f262aafa47,
+            //   probe-panned-44100 730/0x414a3c154445cc7b.
+            // OD-37 (2026-12-15) macOS-aarch64 RECORDED: the `f_hash` literals
+            // below are the values measured on the reference platform (macOS
+            // aarch64), replacing the OD-35 values that the OD-36 pending note
+            // carried here. Eleven of the fifteen literals moved; each superseded
+            // value is retained verbatim in the dated OD-37 comment beside its
+            // replacement. The four matching materials (`tonal-noise-stereo`,
+            // `quiet-sine-stereo`, `silence-stereo`, `probe-quiet-48k`) were
+            // already correct here and are not re-recorded. OD-36 §4.3/§9 said
+            // twelve moved; the measured count is eleven (OD-37 correction). No
+            // `f_len`, `q_len` or `q_hash` literal is changed. Regenerate with:
+            //   cd rust && cargo test --locked --lib \
+            //     r21b_p0b_byte_baseline_is_pinned -- --nocapture
+            // and read the `R21B-BASELINE ... f_len=... f_hash=...` rows.
 
-        // OD-38 re-record (2026-12-16, owner-directed by the OD-38 default
-        // promotion): the FPE arm runs both Phase 3 perceptual models by
-        // default (ADR-0006), so the FPE ADTS stream moves on 14 of the 15
-        // materials -- `silence-stereo` is the all-zero shortcut and is
-        // unchanged. The Q31 lane is untouched: every `q_len`/`q_hash`
-        // below is byte-identical to the OD-31 pins, which is the OD-38
-        // non-regression statement for the reference engine.
-        // The pre-OD-38 FPE values are retained verbatim beside each row and
-        // are still asserted, through the explicit opt-out, by
-        // `r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream`.
-        // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
-        // amendment): FPE rows move on 14 of 15 materials again (silence
-        // unchanged); superseded OD-38 values retained verbatim beside
-        // each row. Q31 rows unchanged.
-        // OD-42 re-record (2026-12-18, owner decision reversing OD-38): both
-        // perceptual models are off by default again, so the FPE rows return
-        // to the opt-out stream pinned in
-        // `r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream` (verified
-        // byte-for-byte against that table); superseded ATH values retained
-        // verbatim beside each row. Q31 rows unchanged.
+            // OD-38 re-record (2026-12-16, owner-directed by the OD-38 default
+            // promotion): the FPE arm runs both Phase 3 perceptual models by
+            // default (ADR-0006), so the FPE ADTS stream moves on 14 of the 15
+            // materials -- `silence-stereo` is the all-zero shortcut and is
+            // unchanged. The Q31 lane is untouched: every `q_len`/`q_hash`
+            // below is byte-identical to the OD-31 pins, which is the OD-38
+            // non-regression statement for the reference engine.
+            // The pre-OD-38 FPE values are retained verbatim beside each row and
+            // are still asserted, through the explicit opt-out, by
+            // `r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream`.
+            // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
+            // amendment): FPE rows move on 14 of 15 materials again (silence
+            // unchanged); superseded OD-38 values retained verbatim beside
+            // each row. Q31 rows unchanged.
+            // OD-42 re-record (2026-12-18, owner decision reversing OD-38): both
+            // perceptual models are off by default again, so the FPE rows return
+            // to the opt-out stream pinned in
+            // `r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream` (verified
+            // byte-for-byte against that table); superseded ATH values retained
+            // verbatim beside each row. Q31 rows unchanged.
             (
                 "sine-stereo",
                 48000,
@@ -4501,6 +4503,12 @@ mod gate_tests {
     /// assertion is inverted accordingly. The opt-out configuration and
     /// the pinned table above are unchanged. The Q31 reference arm and
     /// every algorithmic constant remain untouched.
+    ///
+    /// **Removal restatement (2026-12-18).** Both Phase 3 models are
+    /// removed entirely (owner direction 2026-12-18), so the only FPE
+    /// behaviour is the former opt-out stream pinned below; the explicit
+    /// opt-out builders in this test are gone with the models. Pinned
+    /// values are unchanged.
     #[test]
     fn r21b_p0b_od38_opt_out_reproduces_the_pre_od38_stream() {
         const OPT_OUT_POST_P25A4B: [(&str, usize, u64); 15] = [
@@ -4555,9 +4563,7 @@ mod gate_tests {
             let cfg = EncoderConfig::new(m.sample_rate, 2, FRAME_LENGTH, TransportType::Adts)
                 .expect("opt-out cfg")
                 .with_vbr_mode(VbrMode::Vbr5)
-                .with_psy_engine(PsyEngineKind::Fpe)
-                .with_tonality_strength(0.0)
-                .with_ath(false);
+                .with_psy_engine(PsyEngineKind::Fpe);
             let mut opt_out = StreamEncoder::with_config(cfg);
             let mut default_adts: Vec<u8> = Vec::new();
             let mut opt_out_adts: Vec<u8> = Vec::new();
@@ -4866,7 +4872,11 @@ mod gate_tests {
         let sb = unique_evidence_ids(&sorted_evidences(&b.evidences));
         assert_eq!(sa, sb, "unique identifiers identical across runs");
         assert_eq!(sa, evidence_ids, "identifiers stable vs cached corpus");
-        println!("R21B-UNIQUE-IDS rows={} unique={}", evidence_ids.len(), evidence_ids.len());
+        println!(
+            "R21B-UNIQUE-IDS rows={} unique={}",
+            evidence_ids.len(),
+            evidence_ids.len()
+        );
     }
 
     #[test]

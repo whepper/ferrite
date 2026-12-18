@@ -27,6 +27,6 @@
 # Scope bound: shipped libraries only. Bins, tests, examples, and
 # --all-targets are excluded so test-code churn and the known Cargo
 # manifest license/license-file warning cannot move the ratchet.
-FMT_DIFF_HUNKS=190
-CLIPPY_FERRITE_AAC_LIB_WARNINGS=81
+FMT_DIFF_HUNKS=116
+CLIPPY_FERRITE_AAC_LIB_WARNINGS=80
 CLIPPY_AAC_CONVERT_LIB_WARNINGS=4

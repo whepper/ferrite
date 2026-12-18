@@ -6,6 +6,25 @@ the evidence pointer. This ledger does not itself grant authorization or
 acceptance for any change; it records pin movements whose authorizing
 records live in `INDEX.md` / `STATUS.md` and the cited ADRs.
 
+## 2026-12-18 — Perceptual models removed entirely (owner direction)
+
+**Cause.** Owner direction 2026-12-18 (SQAM matrix evidence,
+`corpus-candidates/sqam-matrix/SUMMARY.md`): both Phase 3 models are
+deleted from the library, CLI and GUI — config fields/builders, the
+ATH stage and the tonality component, and the `--ath`, `--no-ath`,
+`--ath-lref`, `--tonality`, `--no-perceptual` flags. The FPE threshold
+lane keeps exactly its former both-off arithmetic (the only behaviour
+since OD-42); the encoder identification is always the bare lane label.
+
+**Pin movement: none.** Every governed pin below retains its OD-42
+value: removal deletes only the opt-in paths that no pinned default
+exercised, so default FPE and Q31 streams are byte-identical to the
+pre-removal defaults (verified by re-encode comparison against the
+1.3.0 defaults on SQAM track 44 and the m7 music fixture, both
+engines). Tests that exercised only the removed opt-ins are deleted
+with the models (listed in the change report); no pin, tolerance or
+golden was re-recorded.
+
 ## 2026-12-18 — Perceptual models off by default (OD-42, reversing OD-38)
 
 **Cause.** Owner decision 2026-12-18 reversing the OD-38 default promotion

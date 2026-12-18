@@ -239,6 +239,9 @@ fn sha256_helper_matches_known_vector() {
 ///   48000 2 VBR-4: 17461/4358dee367880a22d218a3410bc7e40604b970ac26c5d338967097a00a1385fe
 ///   48000 2 VBR-5: 33791/2cf6ad54d76e9a5dfc2ee9ebdb4a51bc660733c295aae93d93a5eb54e60df6ca
 ///   48000 2 VBR-6: 34058/ca2072cd84a69e9565920bf80976bb9da8c1da0a5d01edd7920d9b72ecb8eb57
+/// **Removal (2026-12-18, owner direction):** both models are removed
+/// entirely; the FPE rows below (the both-off stream) are now the only
+/// behaviour and are unchanged.
 /// The table itself follows.
 const VBR_BASELINE: [(u32, u32, PsyEngineKind, u32, usize, &str); 48] = [
     (

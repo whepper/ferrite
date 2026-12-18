@@ -52,7 +52,7 @@ pub(crate) const CLIP_F_SHORT: f64 = (CLIP_ENERGY_Q31 >> 6) as f64 / Q31_DENOM;
 
 /// `PCM_NOISE_f` (`05` §3): per-band PCM quantization floor factor,
 /// `pcm_f[b] = width_b · PCM_NOISE_f` (the −96 dB / 1-bit absolute floor;
-/// FDK's LC model has no ATH table, `docs/fpe/03` §4.5). Upstream:
+/// FDK's LC model has no absolute-threshold table, `docs/fpe/03` §4.5). Upstream:
 /// `psy_configuration.cpp:329`; Q31: `sfb::PCM_QUANT_NOISE_Q31`.
 pub(crate) const PCM_NOISE_F: f64 = PCM_QUANT_NOISE_Q31 as f64 / Q31_DENOM;
 
@@ -79,23 +79,6 @@ pub(crate) const LD_ZERO: f64 = -1.0;
 /// `THR_LD_FLOOR` (`05` §3): threshold-Ld floor −33/64 = −0.515625
 /// (`psy_main.cpp:1071-1075/1124-1128`, `fixMax(LdDataVector, -0.515625)`).
 pub(crate) const THR_LD_FLOOR: f64 = -33.0 / 64.0;
-
-/// MDCT band-energy gain (ADR-0006 §3.4 amendment, 2026-12-17): a band
-/// carrying time-domain power fraction `p_b` (re full scale) has
-/// `E_real[b] ≈ ATH_G_* · p_b` in the shipped MDCT's coefficient-energy
-/// units. Derivation: fold gain 2 (`MDCT_FAC_FL`, `common/mdct.rs`) times
-/// DCT-IV Parseval (`N/2` per folded half) times full-window energy
-/// `Σ_{2N} w² = N` — `G = 2 · (N/2) · N = 2N²`, long `N = 1024` → `2^21`,
-/// short `N = 128` → `2^15`. Both shipped shapes share `Σ_{2N} w² = N`
-/// (sine analytically; KBD from the committed slope tables, measured
-/// identical 2026-12-17), and white-noise ratios against the shipped
-/// `Mdct` kernel measured `2^21.00 ± 0.01` / `2^15.00 ± 0.01` for both
-/// shapes, matching `2N²`. Consumed only by the ATH lane conversion
-/// (`fpe/ath.rs`); not a Q31 tuning literal, hence no `/2^31` image.
-pub(crate) const ATH_G_LONG_F: f64 = 2_097_152.0;
-
-/// Short-window image of [`ATH_G_LONG_F`] (`2·128² = 2^15`).
-pub(crate) const ATH_G_SHORT_F: f64 = 32_768.0;
 
 /// Integer shift counts (`05` §3), re-exported from the Q31 module (not
 /// float constants): `THR_SHIFTBITS = 4` (⇒ /16 in the fraction domain)
@@ -147,12 +130,6 @@ mod tests {
         assert_bits(MAXVAL_F, i32::MAX as f64 / Q31_DENOM, "MAXVAL_F");
         assert_bits(LD_ZERO, -1.0, "LD_ZERO");
         assert_bits(THR_LD_FLOOR, -0.515625, "THR_LD_FLOOR");
-        // ATH MDCT-energy gains are exact powers of two (`2N²`, `2N` =
-        // 1024 long / 128 short), not Q31 images: bit-exact by construction.
-        assert_bits(ATH_G_LONG_F, 2_097_152.0, "ATH_G_LONG_F");
-        assert_bits(ATH_G_SHORT_F, 32_768.0, "ATH_G_SHORT_F");
-        assert_eq!(ATH_G_LONG_F.log2(), 21.0, "ATH_G_LONG_F = 2^21");
-        assert_eq!(ATH_G_SHORT_F.log2(), 15.0, "ATH_G_SHORT_F = 2^15");
         assert_eq!(THR_SHIFTBITS_I32, 4, "THR_SHIFTBITS (A-2 anchor)");
         assert_eq!(PCM_THR_SCALE, 16, "PCM_THR_SCALE (A-2 anchor)");
         // Sanity against the reference derivation comment

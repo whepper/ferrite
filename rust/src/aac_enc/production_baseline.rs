@@ -310,13 +310,43 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
     //   VBR-4 161_386 0x58c7_9807_d205_941c
     let rows: &[(PsyEngineKind, VbrMode, usize, u64)] = &[
         // Q31 VBR-1..4: re-recorded after the short-block dropout fix.
-        (PsyEngineKind::Q31, VbrMode::Vbr1, 128_527, 0x6393_4438_77e0_48d9),
-        (PsyEngineKind::Q31, VbrMode::Vbr2, 123_871, 0x9d67_9728_0104_b0b5),
-        (PsyEngineKind::Q31, VbrMode::Vbr3, 138_392, 0xb8d4_63f1_19da_a596),
-        (PsyEngineKind::Q31, VbrMode::Vbr4, 176_404, 0xa7fc_7321_d762_1008),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr1,
+            128_527,
+            0x6393_4438_77e0_48d9,
+        ),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr2,
+            123_871,
+            0x9d67_9728_0104_b0b5,
+        ),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr3,
+            138_392,
+            0xb8d4_63f1_19da_a596,
+        ),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr4,
+            176_404,
+            0xa7fc_7321_d762_1008,
+        ),
         // Q31 VBR-5/6: untuned upstream pins (byte-identical after fix).
-        (PsyEngineKind::Q31, VbrMode::Vbr5, 250_926, 0x151e_37b9_67d5_2678),
-        (PsyEngineKind::Q31, VbrMode::Vbr6, 256_763, 0xd6fc_9d2c_59cf_5c36),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr5,
+            250_926,
+            0x151e_37b9_67d5_2678,
+        ),
+        (
+            PsyEngineKind::Q31,
+            VbrMode::Vbr6,
+            256_763,
+            0xd6fc_9d2c_59cf_5c36,
+        ),
         // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
         // amendment; docs/fpe/BASELINES.md): the FPE rows below move,
         // Q31 rows unchanged. Superseded FPE pins retained verbatim:
@@ -330,6 +360,8 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
         // perceptual models are off by default again, so the FPE rows return
         // to the pre-OD-38 (both-off) stream on the current chain; Q31 rows
         // unchanged (re-verified below, all six rows byte-identical).
+        // Removal (2026-12-18): both models deleted; the both-off stream
+        // below is now the only behaviour and these pins are unchanged.
         // Superseded ATH-on FPE pins retained verbatim:
         //   VBR-5 175_822 0x6d9f_dbc7_daa4_70a4
         //   VBR-6 175_945 0x92bb_1be8_c5fb_cb42
@@ -338,28 +370,52 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
         //   VBR-3 116_548 0xe644_c568_7af8_7883
         //   VBR-4 126_501 0xc6fb_7eec_d3e4_f88c
         // FPE VBR-5/6: untuned upstream pins.
-        (PsyEngineKind::Fpe, VbrMode::Vbr5, 249_250, 0xd2b4_1a78_3477_161c),
-        (PsyEngineKind::Fpe, VbrMode::Vbr6, 255_079, 0xad39_9832_b407_7489),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr5,
+            249_250,
+            0xd2b4_1a78_3477_161c,
+        ),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr6,
+            255_079,
+            0xad39_9832_b407_7489,
+        ),
         // FPE VBR-1..4: tuned pins (bandwidth 18250/18500/18750/19000 Hz,
         // qual 0.250/0.225/0.200/0.170) — byte-identical after the Q31 fix.
-        (PsyEngineKind::Fpe, VbrMode::Vbr1, 128_153, 0xde6a_4bb9_2f74_eeec),
-        (PsyEngineKind::Fpe, VbrMode::Vbr2, 137_903, 0x6392_cb53_917c_5b2b),
-        (PsyEngineKind::Fpe, VbrMode::Vbr3, 149_153, 0x6e10_e0bc_84ee_81ab),
-        (PsyEngineKind::Fpe, VbrMode::Vbr4, 168_733, 0xbed0_434f_9964_a19c),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr1,
+            128_153,
+            0xde6a_4bb9_2f74_eeec,
+        ),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr2,
+            137_903,
+            0x6392_cb53_917c_5b2b,
+        ),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr3,
+            149_153,
+            0x6e10_e0bc_84ee_81ab,
+        ),
+        (
+            PsyEngineKind::Fpe,
+            VbrMode::Vbr4,
+            168_733,
+            0xbed0_434f_9964_a19c,
+        ),
     ];
     let pcm = testdata::fixture_samples("music-stereo");
     assert_eq!(pcm.len(), 2, "music-stereo: channel count");
     let interleaved = interleave(&pcm);
     for &(engine, mode, want_bytes, want_hash) in rows {
-        let cfg = EncoderConfig::new_with_mode(
-            48_000,
-            2,
-            FRAME_LENGTH,
-            TransportType::Adts,
-            mode,
-        )
-        .expect("cfg")
-        .with_psy_engine(engine);
+        let cfg = EncoderConfig::new_with_mode(48_000, 2, FRAME_LENGTH, TransportType::Adts, mode)
+            .expect("cfg")
+            .with_psy_engine(engine);
         let mut enc = Encoder::new(cfg).expect("encoder");
         let mut adts = Vec::with_capacity(want_bytes);
         for frame in enc.push(&interleaved).expect("push") {
@@ -373,9 +429,7 @@ fn vbr14_tuning_preserves_q31_and_vbr56_bytes() {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(fnv1a64(&adts), want_hash, "{tag}: ADTS hash");
         } else {
-            eprintln!(
-                "{tag}: exact hash not enforced on this target; byte length pinned"
-            );
+            eprintln!("{tag}: exact hash not enforced on this target; byte length pinned");
         }
     }
 }

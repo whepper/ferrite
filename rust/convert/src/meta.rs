@@ -1294,7 +1294,7 @@ fn text_atom(name: &[u8; 4], value: &str) -> Result<Vec<u8>, ConvertError> {
 }
 
 /// Encoder identification atom for every M4A output: `©too` (Tool) with
-/// `Ferrite <version> (<engine><perceptual suffix>)`.
+/// `Ferrite <version> (<engine>)`.
 ///
 /// This is technical output metadata, not a copy of source tags: the value is
 /// built from Cargo package metadata (`CARGO_PKG_VERSION`) and the lane the
@@ -1302,28 +1302,16 @@ fn text_atom(name: &[u8; 4], value: &str) -> Result<Vec<u8>, ConvertError> {
 /// M4A file, including `--no-tags`. Source Vorbis comments cannot produce this
 /// atom (no source key maps to `©too`), so a source `encoder`/`tool` tag can
 /// never overwrite it. ADTS has no metadata container and never carries it.
-///
-/// `perceptual_suffix` is empty when no Phase 3 model is active, so the atom is
-/// byte-identical to the historical value in that case; otherwise it names the
-/// active models (`+tonality=...`, `+ath@...`) and their settings.
-pub(crate) fn encoder_identification_atom(
-    engine: PsyEngineKind,
-    perceptual_suffix: &str,
-) -> Result<Vec<u8>, ConvertError> {
-    text_atom(
-        b"\xa9too",
-        &encoder_identification_labelled(engine, perceptual_suffix),
-    )
+pub(crate) fn encoder_identification_atom(engine: PsyEngineKind) -> Result<Vec<u8>, ConvertError> {
+    text_atom(b"\xa9too", &encoder_identification_labelled(engine))
 }
 
-/// The encoder identity string with an explicit suffix for the active
-/// opt-in perceptual models (empty when none is active).
-pub fn encoder_identification_labelled(engine: PsyEngineKind, suffix: &str) -> String {
+/// The encoder identity string: the bare engine label.
+pub fn encoder_identification_labelled(engine: PsyEngineKind) -> String {
     format!(
-        "Ferrite {} ({}{})",
+        "Ferrite {} ({})",
         env!("CARGO_PKG_VERSION"),
-        engine_label(engine),
-        suffix
+        engine_label(engine)
     )
 }
 

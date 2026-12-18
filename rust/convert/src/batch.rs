@@ -111,7 +111,7 @@ use crate::parallel;
 use crate::progress::{ArtworkSource, LoudnessOutcome, ProgressEvent};
 use crate::{
     convert_file_with_format_tags_and_loudness, AudioProperties, ConvertError, CoverArtMode,
-    DitherMode, OutputFormat, PerceptualOptions, ResampleMode, ResolvedCover, TagDiagnostics,
+    DitherMode, OutputFormat, ResampleMode, ResolvedCover, TagDiagnostics,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -189,7 +189,6 @@ pub(crate) fn category_for(error: &ConvertError) -> &'static str {
         ConvertError::TempWrite(..) => "TempWrite",
         ConvertError::EncoderConfig(..) => "EncoderConfig",
         ConvertError::Encoder(..) => "Encoder",
-        ConvertError::PerceptualModelsRequireFpe => "PerceptualModelsRequireFpe",
         ConvertError::AdtsInvalid(..) => "AdtsInvalid",
         ConvertError::AudioSpecificConfig(..) => "AudioSpecificConfig",
         ConvertError::Muxer(..) => "Muxer",
@@ -512,9 +511,6 @@ pub fn default_jobs() -> usize {
 /// no skip-existing, tags enabled, embedded cover art, and VBR-6 (the Ferrite
 /// default profile).
 ///
-/// `PartialEq` only: [`PerceptualOptions`] carries an `f64` strength, exactly
-/// like `EncoderConfig` since the Phase 3 P3.1 landing.
-///
 /// Construction policy (1.x): the fields are the supported construction
 /// surface. Construct with a struct literal ending in
 /// `..Default::default()` (or mutate a `Default` value) so that fields
@@ -546,9 +542,6 @@ pub struct BatchOptions {
     /// Psychoacoustic engine for encoding (default [`PsyEngineKind::default`],
     /// the FPE production default since the OD-12 promotion).
     pub engine: PsyEngineKind,
-    /// FPE perceptual models (library default since OD-38; the CLI resolves the
-    /// engine-aware pair explicitly rather than relying on this default).
-    pub perceptual: PerceptualOptions,
     /// Reduction policy for sources wider than 16 bits (24-bit integer,
     /// 32-bit integer, 32-bit float). 16-bit input is never affected.
     pub dither: DitherMode,
@@ -572,7 +565,6 @@ impl Default for BatchOptions {
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
-            perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
             resample: ResampleMode::default(),
         }
@@ -736,7 +728,6 @@ pub fn execute_plan_with_tags(
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
-            perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
             resample: ResampleMode::default(),
         },
@@ -829,7 +820,9 @@ where
     F: FnMut(ProgressEvent),
     C: Fn() -> bool + Sync,
 {
-    execute_plan_with_options_events_cancel_and_loudness(plan, format, options, true, canceled, progress)
+    execute_plan_with_options_events_cancel_and_loudness(
+        plan, format, options, true, canceled, progress,
+    )
 }
 
 /// Variant of [`execute_plan_with_options_events_cancel`] with explicit
@@ -1402,7 +1395,6 @@ fn execute_entry(
         options.vbr_mode,
         options.target_bitrate_bps,
         options.engine,
-        options.perceptual,
         options.dither,
         options.resample,
     ) {

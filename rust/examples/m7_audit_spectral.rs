@@ -24,34 +24,8 @@ fn main() {
         let n: u32 = num.parse().expect("mode number");
         let rate: u32 = rate_str.parse().expect("rate");
         let mode = VbrMode::from_number(n).expect("mode");
-        // Phase 3 P3.1 A/B hook: `AAC_WAV_TONALITY` in 0.0..=1.0 (default 0.0,
-        // model off), matching `aac_bench_wav` so both instruments can be run
-        // with identical settings.
-        let tonality: f64 = std::env::var("AAC_WAV_TONALITY")
-            .ok()
-            .map(|v| v.trim().parse().expect("AAC_WAV_TONALITY"))
-            .unwrap_or(0.0);
-        // Phase 3 P3.2 A/B hooks: `AAC_WAV_ATH` (0/1, default off),
-        // `AAC_WAV_ATH_LREF` (dB SPL at 0 dBFS, default 96) and
-        // `AAC_WAV_ATH_CAP` (dB re FS, default -40), matching `aac_bench_wav`.
-        let ath = matches!(
-            std::env::var("AAC_WAV_ATH").as_deref().map(str::trim),
-            Ok("1" | "true" | "on" | "yes")
-        );
-        let ath_lref: f64 = std::env::var("AAC_WAV_ATH_LREF")
-            .ok()
-            .map(|v| v.trim().parse().expect("AAC_WAV_ATH_LREF"))
-            .unwrap_or(96.0);
-        let ath_cap: f64 = std::env::var("AAC_WAV_ATH_CAP")
-            .ok()
-            .map(|v| v.trim().parse().expect("AAC_WAV_ATH_CAP"))
-            .unwrap_or(-40.0);
         let cfg = EncoderConfig::new_with_mode(rate, 2, FRAME_LENGTH, TransportType::Adts, mode)
-            .expect("config")
-            .with_tonality_strength(tonality)
-            .with_ath(ath)
-            .with_ath_level_reference(ath_lref)
-            .with_ath_max_db_re_fs(ath_cap);
+            .expect("config");
         let mut enc = Encoder::new(cfg).expect("encoder");
         let mut bytes = Vec::new();
         let mut segments = Vec::new();

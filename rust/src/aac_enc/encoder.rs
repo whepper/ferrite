@@ -645,7 +645,7 @@ impl Encoder {
         // latter is only the mapped psychoacoustic profile, and routing
         // the re-validation through `new_with_mode` would silently
         // downgrade a CBR request to that VBR profile — the same
-        // silent-no-op failure mode the tonality/ATH carries below guard
+        // silent-no-op failure mode the carried selections below guard
         // against (a CBR stream delivered at VBR rates, indistinguishable
         // unless the caller measures it).
         let cfg = EncoderConfig::new_with_bitrate_mode(
@@ -656,21 +656,7 @@ impl Encoder {
             config.bitrate_mode(),
         )
         .map_err(EncodeError::Config)?
-        .with_psy_engine(config.psy_engine())
-        // Phase 3 P3.1: carried across the re-validation exactly like the
-        // psychoacoustic engine selection. Dropping it here would make
-        // `with_tonality_strength` a silent no-op whose only symptom is
-        // output that matches the default — the failure mode the
-        // default-off design makes invisible.
-        .with_tonality_strength(config.tonality_strength())
-        // Phase 3 P3.2: the absolute-threshold triple rides the same
-        // re-validation. Every one of the three is carried, because a
-        // dropped cap or level reference silently disables the model's
-        // only bandwidth protection while still "looking" enabled —
-        // the P3.1 silent-no-op failure mode, one field wider.
-        .with_ath(config.ath_enabled())
-        .with_ath_level_reference(config.ath_level_reference())
-        .with_ath_max_db_re_fs(config.ath_max_db_re_fs());
+        .with_psy_engine(config.psy_engine());
         // Carried like the engine selection above: dropping it would make
         // `with_adts_crc(true)` a silent no-op emitting the default 7-byte
         // header. The builder rejects CRC+Raw, so a Raw config cannot
@@ -1581,8 +1567,7 @@ mod tests {
         // and refused outside it, exactly like ADTS.
         for (sr, ch) in [(44100, 1), (44100, 2), (48000, 1), (48000, 2)] {
             assert!(
-                Encoder::new(EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap())
-                    .is_ok(),
+                Encoder::new(EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap()).is_ok(),
                 "raw validated cell {sr}/{ch}"
             );
         }
@@ -3036,7 +3021,8 @@ mod tests {
             "failed call must append nothing net to out"
         );
         assert_eq!(
-            flat_lengths, [2],
+            flat_lengths,
+            [2],
             "failed call must append nothing net to frame_lengths"
         );
         assert!(flat_enc.is_finished(), "terminal failure poisons");
@@ -3098,7 +3084,10 @@ mod tests {
             flat_lengths.as_ptr(),
             flat_lengths.capacity(),
         );
-        assert!(flat_cap >= 8192 && flat_len_cap >= 64, "pre-sized capacities");
+        assert!(
+            flat_cap >= 8192 && flat_len_cap >= 64,
+            "pre-sized capacities"
+        );
         for _ in 0..32 {
             assert_eq!(
                 flat_enc

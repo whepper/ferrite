@@ -40,30 +40,20 @@
 //!
 //! Upstream counterpart: `FDKaacEnc_psyMain` (`psy_main.cpp:407-1298`,
 //! FDK-AAC 3.0.0), factored exactly as the Q31 engine factors it
-//! (`docs/fpe/03` §2). FPE adds no PNS; tonality and the absolute threshold of
-//! hearing are FPE-only Phase 3 models (ADR-0006) that are **off by default
-//! since OD-42 (2026-12-18, reversing the OD-38 promotion)** — both are off
-//! on the default path (`with_tonality_strength(0.0)` + `with_ath(false)`,
-//! what both the default and `aac-convert --no-perceptual` resolve to), which
-//! keeps the FDK LC parity path unchanged (`docs/fpe/03` §4.2/§4.5); the
-//! OD-38 default-on configuration remains the explicit opt-in.
+//! (`docs/fpe/03` §2). FPE adds no PNS and follows the FDK LC parity path
+//! (`docs/fpe/03` §4.2/§4.5).
 
-mod ath;
 mod constants;
 mod energy;
 mod orchestrate;
 mod output;
 mod preecho;
 mod thresholds;
-mod tonality;
 
 #[cfg(test)]
 mod tests;
 
 use self::thresholds::FpePreEchoState;
-
-#[cfg(test)]
-pub(crate) use self::thresholds::ath_probe;
 
 pub(crate) use self::output::{stored_from_fraction, FpeChannelOutput, FpeMsOutput};
 use super::psy::{ChannelInput, PsyTables};
@@ -249,98 +239,9 @@ pub(crate) struct FpeScratch {
     /// Stashed long-frame threshold-Ld vectors while a channel runs
     /// short frames.
     tld_spare: [Vec<f64>; 2],
-    /// P3.1 per-band tonality, one entry per active band per window, fully
-    /// overwritten by [`tonality::sfm_tonality_into`] before the threshold
-    /// init loop reads it. Only touched when
-    /// [`tonality::TonalityParams::enabled`] is true.
-    tau_l: Vec<Vec<f64>>,
-    tau_r: Vec<Vec<f64>>,
-    /// P3.1 tonality model configuration (ADR-0006 §2.5). Constant for the
-    /// encoder's lifetime and defaulted to the **library default**
-    /// (`strength = 0.0`) since OD-42; the production path overwrites it from
-    /// [`super::config::EncoderConfig`] via [`Self::set_tonality_strength`],
-    /// so `0.0` (the default) reproduces the pre-Phase-3 law bit-exactly. It
-    /// lives beside the scratch rather than in
-    /// `PsyTables` because `PsyTables` is shared with the Q31 engine and this
-    /// knob is FPE-only.
-    tonality: tonality::TonalityParams,
-    /// P3.2 per-band absolute-threshold floor, one entry per active band, fully
-    /// overwritten by [`ath::AthParams::fractions_into`] before the threshold
-    /// advance reads it. Sized and filled only when [`ath::AthParams::enabled`]
-    /// is true, so the default path allocates nothing.
-    ath_f: Vec<f64>,
-    /// P3.2 absolute-threshold configuration (ADR-0006 §3). Defaulted to the
-    /// **library default** (disabled, `L_ref = 96 dB SPL`) since OD-42 and
-    /// overwritten from the encoder configuration on the production path, so
-    /// `false` (the default) reproduces the pre-Phase-3 law bit-exactly.
-    /// Beside the scratch for the same reason as
-    /// [`Self::tonality`].
-    ath: ath::AthParams,
 }
 
 impl FpeScratch {
-    /// Scratch whose perceptual configuration is the **pre-OD-38** one: both
-    /// Phase 3 models off.
-    ///
-    /// [`Default`] follows the library default since OD-42
-    /// (`tonality = 0.0`, ATH off) — the same configuration the production
-    /// path seeds from the encoder configuration by default. Harnesses that
-    /// pin the pre-Phase-3 /
-    /// Q31-mirror law take this constructor instead, so their premise is stated
-    /// rather than inherited. Test-only by construction: the production path
-    /// always seeds from the encoder configuration.
-    #[cfg(test)]
-    pub(crate) fn without_perceptual_models() -> Self {
-        Self {
-            tonality: tonality::TonalityParams {
-                strength: 0.0,
-                ..tonality::TonalityParams::default()
-            },
-            ath: ath::AthParams {
-                enabled: false,
-                ..ath::AthParams::default()
-            },
-            ..Self::default()
-        }
-    }
-
-    /// Phase 3 P3.1: install the tonality-corrected masking strength
-    /// (ADR-0006). The production path passes the encoder configuration's
-    /// value, `0.0` by default since OD-42 (`1.0` was the OD-38 default);
-    /// `0.0` disables the model, skips its measurement, and leaves the
-    /// threshold lane bit-identical.
-    ///
-    /// Non-finite input is treated as `0.0` and out-of-range values are clamped
-    /// so the model's dB deviation can never leave its documented ±3 dB band.
-    pub(crate) fn set_tonality_strength(&mut self, strength: f64) {
-        self.tonality.strength = if strength.is_finite() {
-            strength.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-    }
-
-    /// Phase 3 P3.2: install the absolute-threshold configuration
-    /// (ADR-0006 §3). The production path passes the encoder configuration's
-    /// value, disabled by default since OD-42 (enabled by default under
-    /// OD-38); `enabled = false` skips the curve conversion entirely and
-    /// leaves the threshold lane bit-identical.
-    ///
-    /// A non-finite `l_ref_db`/`max_db_re_fs` falls back to the ratified default
-    /// and the cap is clamped to `≤ 0 dB re FS`, so a malformed configuration can
-    /// never drive the lane non-finite or above full scale.
-    pub(crate) fn set_ath(&mut self, enabled: bool, l_ref_db: f64, max_db_re_fs: f64) {
-        self.ath = ath::AthParams {
-            enabled,
-            l_ref_db: if l_ref_db.is_finite() { l_ref_db } else { 96.0 },
-            max_db_re_fs: if max_db_re_fs.is_finite() {
-                max_db_re_fs.min(0.0)
-            } else {
-                -40.0
-            },
-        };
-    }
-
     /// Return a consumed MS lane so the next stereo frame refills it in place
     /// instead of reallocating its four per-window float lanes.
     ///
@@ -515,15 +416,26 @@ pub(crate) fn process_pair_reuse_aligned(
     let grouped_saturated = |o: &FpeChannelOutput| -> Vec<bool> {
         o.grouped
             .as_ref()
-            .map(|g| g.energies.iter().map(|&v| v >= constants::MAXVAL_F).collect())
+            .map(|g| {
+                g.energies
+                    .iter()
+                    .map(|&v| v >= constants::MAXVAL_F)
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let sat_l = saturated(&l);
     let sat_r = r.as_ref().map(saturated).unwrap_or_else(|| sat_l.clone());
     let gsat_l = grouped_saturated(&l);
-    let gsat_r = r.as_ref().map(grouped_saturated).unwrap_or_else(|| gsat_l.clone());
+    let gsat_r = r
+        .as_ref()
+        .map(grouped_saturated)
+        .unwrap_or_else(|| gsat_l.clone());
     let spr_l = spread_saturated(&l);
-    let spr_r = r.as_ref().map(spread_saturated).unwrap_or_else(|| spr_l.clone());
+    let spr_r = r
+        .as_ref()
+        .map(spread_saturated)
+        .unwrap_or_else(|| spr_l.clone());
     let right_stored = r
         .as_ref()
         .map(|o| align(o, target_mdct_scale[1], nm1_target_scale[1]));

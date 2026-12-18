@@ -99,19 +99,7 @@ use crate::aac_enc::psy::{self, ChannelInput};
 use crate::aac_enc::q31::shift_int;
 use crate::aac_enc::tns;
 
-use super::thresholds::{advance_thresholds_f, init_threshold_tonal_f};
-use super::tonality;
-
-/// Window count of a short-block sequence, the maximum any FPE per-window
-/// scratch lane has to hold. Keeping the outer lane at this size means a
-/// long/short alternation only ever re-runs the inner `resize` and reuses the
-/// buffers instead of freeing them (the `tau_l` pattern).
-const MAX_WIN: usize = 8;
-
-/// Upper bound on the active band count ([`crate::aac_enc::sfb::MAX_SFB_BANDS`]).
-/// The per-band ATH lane is sized to this once so a long/short block switch,
-/// which changes `sfb_active`, never reallocates it.
-const MAX_ACTIVE: usize = crate::aac_enc::sfb::MAX_SFB_BANDS;
+use super::thresholds::{advance_thresholds_f, init_threshold_f};
 
 /// Per-pair orchestration entry (called by [`super::process_pair_reuse`]).
 ///
@@ -285,8 +273,9 @@ pub(super) fn process_pair(
         .fold(0.0f64, |p, w| p.max(fpe_energy::segment_peak(w)));
     if let Some(spec_r) = spec_r_opt.as_deref() {
         for w in 0..n_win_r {
-            element_peak =
-                element_peak.max(fpe_energy::segment_peak(&spec_r[w * wlen_r..(w + 1) * wlen_r]));
+            element_peak = element_peak.max(fpe_energy::segment_peak(
+                &spec_r[w * wlen_r..(w + 1) * wlen_r],
+            ));
         }
     }
     // All-zero shortcut is element-global (psy_main:732): blanks and
@@ -304,24 +293,6 @@ pub(super) fn process_pair(
     for w in 0..n_win_r {
         ws.t_r[w].clear();
         ws.t_r[w].resize(active_r, 0);
-    }
-    // P3.1 tonality lanes. Sized only when the model is enabled: the feature is
-    // default-off, and sizing these unconditionally costs allocations on every
-    // block-switch frame for lanes that are never read (measured: +412 allocs on
-    // the m7-music fixture). Disabled ⇒ no extra memory and no extra work at all.
-    if ws.tonality.enabled() {
-        // Kept at the short-block maximum so a long/short alternation never
-        // shrinks the outer vector and frees the inner buffers: only the inner
-        // `resize` runs, and that reuses capacity. Entries past `n_win` keep
-        // stale values that no reader reaches.
-        ws.tau_l.resize(MAX_WIN, Vec::new());
-        for lane in ws.tau_l.iter_mut().take(n_win_l) {
-            lane.resize(active_l, 0.0);
-        }
-        ws.tau_r.resize(MAX_WIN, Vec::new());
-        for lane in ws.tau_r.iter_mut().take(n_win_r) {
-            lane.resize(active_r, 0.0);
-        }
     }
     // `e_l`/`e_r` are the stored images of the same fraction energies (the
     // threshold chain, IS and the grouping still consume them); the float
@@ -364,9 +335,6 @@ pub(super) fn process_pair(
         // Value lane: native f64 rescale band energy in the fraction domain
         // (`docs/fpe/05` §6.1). The stored int written alongside is the
         // `05` §7 boundary image of the same float sum.
-        // P3.1: the tonality model is constant for the encoder's lifetime and
-        // copying it keeps the disjoint-field borrows of `ws` intact below.
-        let tonality = ws.tonality;
         for w in 0..n_win_l {
             let win = &spec_l[w * wlen_l..(w + 1) * wlen_l];
             fpe_energy::rescale_band_energy_into(
@@ -377,32 +345,16 @@ pub(super) fn process_pair(
                 &mut ws.ef_l[w],
                 &mut ws.eld_l[w],
             );
-            // P3.1 per-band tonality (ADR-0006 §2.2). Skipped entirely when the
-            // model is off, so the default path is unchanged and costs nothing.
-            if tonality.enabled() {
-                tonality::sfm_tonality_into(win, conf_l.offsets(), active_l, &mut ws.tau_l[w]);
-            }
             for b in 0..active_l {
                 ws.e_l[w][b] = output::fraction_to_stored(ws.ef_l[w][b]);
                 // M4.1 (FPE-4.1a): float threshold init on the native
-                // fraction energy; stored only at the §7 boundary. P3.1 adds
-                // the tonality gain on top (identity when the model is off).
-                let tau = if tonality.enabled() {
-                    ws.tau_l[w][b]
-                } else {
-                    0.0
-                };
-                ws.t_l[w][b] = output::fraction_to_stored(init_threshold_tonal_f(
-                    ws.ef_l[w][b],
-                    &tonality,
-                    tau,
-                ));
+                // fraction energy; stored only at the §7 boundary.
+                ws.t_l[w][b] = output::fraction_to_stored(init_threshold_f(ws.ef_l[w][b]));
             }
         }
         if stereo {
             // Copy Probe flags / spectrum ends before the TNS block reborrows.
             let spec_r = spec_r_opt.as_deref().expect("stereo spectrum");
-            let tonality = ws.tonality;
             for w in 0..n_win_r {
                 let win = &spec_r[w * wlen_r..(w + 1) * wlen_r];
                 fpe_energy::rescale_band_energy_into(
@@ -413,24 +365,10 @@ pub(super) fn process_pair(
                     &mut ws.ef_r[w],
                     &mut ws.eld_r[w],
                 );
-                // P3.1 per-band tonality, right channel.
-                if tonality.enabled() {
-                    tonality::sfm_tonality_into(win, conf_r.offsets(), active_r, &mut ws.tau_r[w]);
-                }
                 for b in 0..active_r {
                     ws.e_r[w][b] = output::fraction_to_stored(ws.ef_r[w][b]);
-                    // M4.1 (FPE-4.1a): same float init, right channel; P3.1
-                    // tonality gain on top (identity when the model is off).
-                    let tau = if tonality.enabled() {
-                        ws.tau_r[w][b]
-                    } else {
-                        0.0
-                    };
-                    ws.t_r[w][b] = output::fraction_to_stored(init_threshold_tonal_f(
-                        ws.ef_r[w][b],
-                        &tonality,
-                        tau,
-                    ));
+                    // M4.1 (FPE-4.1a): same float init, right channel.
+                    ws.t_r[w][b] = output::fraction_to_stored(init_threshold_f(ws.ef_r[w][b]));
                 }
             }
         }
@@ -544,8 +482,9 @@ pub(super) fn process_pair(
             .fold(0.0f64, |p, w| p.max(fpe_energy::segment_peak(w)));
         if let Some(spec_r) = spec_r_opt.as_deref() {
             for w in 0..n_win_r {
-                filtered_peak = filtered_peak
-                    .max(fpe_energy::segment_peak(&spec_r[w * wlen_r..(w + 1) * wlen_r]));
+                filtered_peak = filtered_peak.max(fpe_energy::segment_peak(
+                    &spec_r[w * wlen_r..(w + 1) * wlen_r],
+                ));
             }
         }
         let new_mdct = fpe_energy::peak_exponent(filtered_peak);
@@ -645,22 +584,6 @@ pub(super) fn process_pair(
     if ws.spreadf_l.len() < n_win_l {
         ws.spreadf_l.resize(n_win_l, Vec::new());
     }
-    // P3.2 absolute threshold of hearing (ADR-0006 §3.4). The curve is a
-    // property of the band, not the window, so the conversion is computed once
-    // per channel element and shared by every window of the advance mirror.
-    // Skipped entirely when the model is off: the default path neither sizes
-    // (`ath_f` stays empty ⇒ the kernel's `unwrap_or(0.0)` identity) nor fills
-    // the lane, so it allocates nothing and reads nothing.
-    if ws.ath.enabled() {
-        ws.ath_f.resize(MAX_ACTIVE, 0.0);
-        // Lane scaling at the final element exponent (`m_l`, post-TNS):
-        // `ath_fraction · G(window) · 2^(−2m_l)` — the same normalisation
-        // the energies carry, so the ATH comparison is absolute-level
-        // (ADR-0006 §3.4 amendment, 2026-12-17).
-        ws.ath
-            .fractions_into(conf_l.ath_db(), active_l, &mut ws.ath_f, m_l, short_l);
-    }
-    let ath_l = &ws.ath_f[..active_l.min(ws.ath_f.len())];
     for w in 0..n_win_l {
         ws.spread_l[w].clear();
         ws.spread_l[w].resize(active_l, 0);
@@ -676,7 +599,6 @@ pub(super) fn process_pair(
         &mut ws.spread_l,
         &mut ws.spreadf_l,
         &ws.e_l,
-        ath_l,
         conf_l,
         active_l,
         m_l,
@@ -692,14 +614,6 @@ pub(super) fn process_pair(
         if ws.spreadf_r.len() < n_win_r {
             ws.spreadf_r.resize(n_win_r, Vec::new());
         }
-        // P3.2: per-element conversion again on the right channel's own band
-        // layout (a long/short pair can carry different band counts and centres).
-        if ws.ath.enabled() {
-            ws.ath_f.resize(MAX_ACTIVE, 0.0);
-            ws.ath
-                .fractions_into(conf_r.ath_db(), active_r, &mut ws.ath_f, m_r, short_r);
-        }
-        let ath_r = &ws.ath_f[..active_r.min(ws.ath_f.len())];
         for w in 0..n_win_r {
             ws.spread_r[w].clear();
             ws.spread_r[w].resize(active_r, 0);
@@ -716,7 +630,6 @@ pub(super) fn process_pair(
             &mut ws.spread_r,
             &mut ws.spreadf_r,
             &ws.e_r,
-            ath_r,
             conf_r,
             active_r,
             m_r,

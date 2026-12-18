@@ -50,9 +50,8 @@ fn calc_ms_energies_f(
     );
     // The kernel emits the native fraction energies; the Q31-shaped
     // comparison image is the single §7 seam applied here.
-    let stored = |lane: &[f64]| -> Vec<i32> {
-        lane.iter().map(|&v| fraction_to_stored(v)).collect()
-    };
+    let stored =
+        |lane: &[f64]| -> Vec<i32> { lane.iter().map(|&v| fraction_to_stored(v)).collect() };
     (stored(&mid_f), stored(&side_f), mid_ld, side_ld)
 }
 
@@ -285,7 +284,7 @@ fn m8_threshold_chain_stays_nonnegative_and_finite() {
         }
         let mut es = (rng.next_u64() % 41) as i32 - 20;
         let mut thr_f: Vec<f64> = thr.iter().map(|&t| t as f64 / Q31_DENOM).collect();
-        apply_pcm_floor_f(&mut thr_f, pcm, &[], &mut es);
+        apply_pcm_floor_f(&mut thr_f, pcm, &mut es);
         for (b, &t) in thr_f.iter().enumerate() {
             assert!(t >= 0.0, "case {ci} b{b}: floor lane negative {t}");
         }

@@ -301,7 +301,7 @@ fn stereo_long_frame(
     let mut fpe_l = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe_r = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::without_perceptual_models();
+    let mut ws_f = FpeScratch::default();
     let mut spec_ql = [left; 1024];
     let mut spec_qr = [right; 1024];
     let mut spec_fl = [left; 1024];
@@ -347,7 +347,10 @@ fn stereo_long_frame(
         // not from the Q31 `finalShift` bookkeeping, so the stored view is
         // aligned to this reference's exponent before comparison (an exact
         // power of two; see `process_pair_reuse_aligned`).
-        let target = [ol_q.mdct_scale, or_q.as_ref().expect("q31 right").mdct_scale];
+        let target = [
+            ol_q.mdct_scale,
+            or_q.as_ref().expect("q31 right").mdct_scale,
+        ];
         let aligned = crate::aac_enc::fpe::process_pair_reuse_aligned(
             &mut fpe_l,
             Some(&mut fpe_r),
@@ -362,12 +365,7 @@ fn stereo_long_frame(
         (aligned.left, aligned.right.expect("stereo right output"))
     };
 
-    (
-        ol_q,
-        or_q.expect("stereo right output"),
-        ol_f,
-        or_f,
-    )
+    (ol_q, or_q.expect("stereo right output"), ol_f, or_f)
 }
 
 /// Left/right channels are initialized independently and each matches its Q31
@@ -518,7 +516,7 @@ fn float_init_all_zero_path_is_unchanged() {
     let mut q31 = PsyChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::without_perceptual_models();
+    let mut ws_f = FpeScratch::default();
     let mut spec_q = [0.0f64; 1024];
     let mut spec_f = [0.0f64; 1024];
     let grouping = (1, [1, 0, 0, 0]);

@@ -762,7 +762,7 @@ impl BitrateMode {
                     let profile = candidate.profile();
                     let nominal = f64::from(profile.channel_bitrate(is_mono) * effective);
                     // Log-distance: a 2x miss scores the same up or down
-                    // the ladder, matching perceptual rate scaling.
+                    // the ladder, matching the rate scaling.
                     let score = (nominal / target).ln().abs();
                     let wider_on_tie = score == best_score
                         && profile.bandwidth_hz() > best.profile().bandwidth_hz();
@@ -845,31 +845,6 @@ pub struct EncoderConfig {
     /// [`ConfigError::AdtsCrcRequiresAdts`] under Raw. Default off, keeping
     /// the historical 7-byte header.
     adts_crc: bool,
-    /// Phase 3 P3.1 tonality-corrected masking strength (ADR-0006). `0.0` — the
-    /// library default since OD-42 (2026-12-18, reversing the OD-38 promotion) —
-    /// disables the model, skips its measurement entirely, and keeps the
-    /// threshold lane bit-identical to the pre-Phase-3 law; `1.0`, the OD-38
-    /// default, applies the full Johnston masking deviation. FPE only; the Q31
-    /// reference engine ignores it. The OD-38 promotion was accepted under
-    /// OD-41 (ADR-0006 §11.5) with listening confirmation (OD-11) outstanding;
-    /// OD-42 retains that history and requires corpus validation before any
-    /// re-promotion.
-    tonality_strength: f64,
-    /// Phase 3 P3.2 absolute threshold of hearing (ADR-0006 §3). `false` — the
-    /// library default since OD-42 (2026-12-18, reversing the OD-38 promotion) —
-    /// skips the conversion and keeps the threshold lane bit-identical to the
-    /// pre-Phase-3 law; `true`, the OD-38 default, converts the tabulated
-    /// ISO 226 curve and raises the PCM floor with it. FPE only; the Q31
-    /// reference engine ignores it.
-    ath_enabled: bool,
-    /// Playback level reference for the ATH: `0 dBFS ≡ ath_l_ref_db` dB SPL
-    /// (decision A-1). Meaningless unless `ath_enabled`.
-    ath_l_ref_db: f64,
-    /// Upper bound on the ATH floor in dB re full scale. Measured at 48 kHz it
-    /// is inert at the ratified `-40.0` (the sampled curve peaks at `-49.9 dB`
-    /// re FS in the 47 Hz band) and tightens from `-50` down; see
-    /// `fpe/ath.rs` and ADR-0006 §10.2.
-    ath_max_db_re_fs: f64,
 }
 
 impl EncoderConfig {
@@ -975,19 +950,6 @@ impl EncoderConfig {
         let psy_engine = PsyEngineKind::default();
         let vbr_mode = bitrate_mode.psy_profile(channels, psy_engine);
         Ok(Self {
-            // OD-42 (2026-12-18): the FPE perceptual models are off by
-            // default again, reversing the OD-38 promotion (ADR-0006;
-            // docs/fpe/assessment/
-            // ADR0006-OD42-perceptual-defaults-off-2026-12-18.md).
-            // Superseded OD-38 default: `tonality_strength: 1.0,
-            // ath_enabled: true`. The opt-in path
-            // (`with_tonality_strength(1.0).with_ath(true)`) still reproduces
-            // the OD-38 FPE output byte-for-byte, and the default now
-            // reproduces the pre-OD-38 output.
-            tonality_strength: 0.0,
-            ath_enabled: false,
-            ath_l_ref_db: 96.0,
-            ath_max_db_re_fs: -40.0,
             sample_rate,
             channels,
             frame_length,
@@ -1002,13 +964,6 @@ impl EncoderConfig {
     /// Primary quality target: stereo music at 48 kHz over ADTS (VBR-6).
     pub fn stereo_48k_adts() -> Self {
         Self {
-            // OD-42 (2026-12-18): superseded OD-38 values were
-            // `tonality_strength: 1.0, ath_enabled: true` here as well;
-            // both models are off by default again.
-            tonality_strength: 0.0,
-            ath_enabled: false,
-            ath_l_ref_db: 96.0,
-            ath_max_db_re_fs: -40.0,
             sample_rate: 48000,
             channels: 2,
             frame_length: FRAME_LENGTH,
@@ -1130,93 +1085,6 @@ impl EncoderConfig {
             adts_crc: enable,
             ..self
         })
-    }
-
-    /// Builder: return a copy with an explicit Phase 3 tonality strength
-    /// (ADR-0006), in `0.0..=1.0`.
-    ///
-    /// **FPE only.** `1.0` — the OD-38 default, now the explicit opt-in —
-    /// applies the full Johnston masking deviation, bounded to ±3 dB by the
-    /// model's clamps. `0.0` is the default since OD-42: it skips the
-    /// tonality measurement and reproduces the flat `C_RATIO_F` law bit-exactly,
-    /// so the pre-OD-38 FPE output is the default output again. Values outside the range
-    /// are clamped, and a non-finite value is treated as `0.0`.
-    pub fn with_tonality_strength(self, strength: f64) -> Self {
-        let strength = if strength.is_finite() {
-            strength.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        Self {
-            tonality_strength: strength,
-            ..self
-        }
-    }
-
-    /// Phase 3 tonality strength (constructor value `0.0` since OD-42;
-    /// `1.0` = full strength).
-    pub fn tonality_strength(&self) -> f64 {
-        self.tonality_strength
-    }
-
-    /// Builder: enable the Phase 3 P3.2 absolute threshold of hearing
-    /// (ADR-0006 §3), with the owner-ratified `L_ref = 96 dB SPL` and the
-    /// `-40 dB` re-full-scale cap.
-    ///
-    /// **FPE only.** Both constructors leave the model disabled since OD-42
-    /// (the OD-38 promotion enabled it by default), so `false` is the default
-    /// that skips it entirely and keeps the threshold lane bit-identical to
-    /// the pre-Phase-3 law; `true` is the opt-in. Both knobs are sets of the same
-    /// builder chain ([`Self::with_ath_level_reference`],
-    /// [`Self::with_ath_max_db_re_fs`]).
-    pub fn with_ath(self, enabled: bool) -> Self {
-        Self {
-            ath_enabled: enabled,
-            ..self
-        }
-    }
-
-    /// Builder: playback level reference for the ATH, i.e. the dB SPL assumed
-    /// to correspond to 0 dBFS (decision A-1).
-    ///
-    /// This cannot be derived from the signal — it is a playback assumption — so
-    /// it is explicit rather than tuned. A non-finite value falls back to the
-    /// ratified `96.0`.
-    pub fn with_ath_level_reference(self, l_ref_db: f64) -> Self {
-        Self {
-            ath_l_ref_db: if l_ref_db.is_finite() { l_ref_db } else { 96.0 },
-            ..self
-        }
-    }
-
-    /// Builder: cap on the ATH floor in dB relative to full scale. Values above
-    /// `0.0` are clamped to `0.0` (the curve may never raise a band above full
-    /// scale) and a non-finite value falls back to `-40.0`.
-    pub fn with_ath_max_db_re_fs(self, max_db_re_fs: f64) -> Self {
-        Self {
-            ath_max_db_re_fs: if max_db_re_fs.is_finite() {
-                max_db_re_fs.min(0.0)
-            } else {
-                -40.0
-            },
-            ..self
-        }
-    }
-
-    /// Whether the Phase 3 P3.2 absolute threshold of hearing is enabled
-    /// (constructor value `false` since OD-42).
-    pub fn ath_enabled(&self) -> bool {
-        self.ath_enabled
-    }
-
-    /// ATH playback level reference in dB SPL for `0 dBFS` (default `96.0`).
-    pub fn ath_level_reference(&self) -> f64 {
-        self.ath_l_ref_db
-    }
-
-    /// ATH floor cap in dB re full scale (default `-40.0`).
-    pub fn ath_max_db_re_fs(&self) -> f64 {
-        self.ath_max_db_re_fs
     }
 
     /// Selected psychoacoustic engine (default FPE since OD-12; Q31 is the
@@ -1752,11 +1620,20 @@ mod tests {
         // Ferrite VBR 1–4 FPE tuning (`docs/benchmarks/vbr14-tuning.md`):
         // bandwidth strictly increasing, quality factor strictly decreasing
         // (coarser at low profiles), joining the untouched VBR-5/6 values.
-        let bw: Vec<u32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_bandwidth_hz()).collect();
+        let bw: Vec<u32> = VbrMode::ALL
+            .iter()
+            .map(|m| m.profile().fpe_bandwidth_hz())
+            .collect();
         assert_eq!(bw, vec![18_250, 18_500, 18_750, 19_000, 19_293, 20_000]);
-        let qual: Vec<f32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_qual_factor()).collect();
+        let qual: Vec<f32> = VbrMode::ALL
+            .iter()
+            .map(|m| m.profile().fpe_qual_factor())
+            .collect();
         assert_eq!(qual, vec![0.250, 0.225, 0.200, 0.170, 0.070, 0.070]);
-        let qual_q31: Vec<i32> = VbrMode::ALL.iter().map(|m| m.profile().fpe_qual_q31()).collect();
+        let qual_q31: Vec<i32> = VbrMode::ALL
+            .iter()
+            .map(|m| m.profile().fpe_qual_q31())
+            .collect();
         assert_eq!(
             qual_q31,
             vec![
@@ -1769,9 +1646,14 @@ mod tests {
             ]
         );
         // The Q31/profile table is untouched: upstream values verbatim.
-        let upstream_bw: Vec<u32> =
-            VbrMode::ALL.iter().map(|m| m.profile().bandwidth_hz()).collect();
-        assert_eq!(upstream_bw, vec![13_000, 13_000, 15_750, 16_500, 19_293, 20_000]);
+        let upstream_bw: Vec<u32> = VbrMode::ALL
+            .iter()
+            .map(|m| m.profile().bandwidth_hz())
+            .collect();
+        assert_eq!(
+            upstream_bw,
+            vec![13_000, 13_000, 15_750, 16_500, 19_293, 20_000]
+        );
         // FPE tuning must not alias the upstream values at VBR-1..4.
         for mode in [VbrMode::Vbr1, VbrMode::Vbr2, VbrMode::Vbr3, VbrMode::Vbr4] {
             let p = mode.profile();

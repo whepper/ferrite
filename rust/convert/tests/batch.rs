@@ -1304,64 +1304,6 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
     );
 }
 
-/// The perceptual models are **off by default since OD-42** (they were on
-/// by default under OD-38/OD-41, when this pin was reached only through the
-/// opt-out), so the historical baseline output is now both the default and
-/// the opt-out. This test pins that baseline (1920 bytes for the stereo
-/// fixture after the 36-byte edit-list box; 1884 before it).
-#[test]
-fn cli_batch_no_perceptual_reproduces_the_baseline() {
-    let workspace = TempDir::new("cli-batch-no-perceptual");
-    let input = workspace.join("in");
-    seed_file(&input, "a.flac", "stereo-48k-16.flac");
-    let output = workspace.join("out");
-
-    let result = run_cli(&[
-        "--no-perceptual",
-        input.to_str().unwrap(),
-        output.to_str().unwrap(),
-    ]);
-    assert_eq!(
-        result.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let lines = stdout_lines(&result);
-    assert!(
-        // Bare lane label: no model is active, so the header must not claim one.
-        lines[0].starts_with("batch: 1 files, format M4A, VBR-6, recursive, FPE, "),
-        "{lines:?}"
-    );
-    // OD-34 re-record (2026-12-10, owner-granted): the historical
-    // `--no-perceptual` byte count moves 1884 -> 1886 with the Phase 2 native
-    // float M/S energies increment (PR #95). The 1884 value is retained
-    // verbatim in this comment as the pre-OD-34 documented baseline; the
-    // opt-out still differs from the perceptual-default lane, which is what
-    // this assertion exists to prove.
-    // OD-35 re-record (2026-12-13, owner-granted): P2.2 (native float
-    // `mdct_scale`) + P2.3 (float short-block regroup) move this
-    // 1886 -> 1887; 1884 and 1886 are retained verbatim above and it still
-    // differs from the perceptual-default lane (1830 bytes).
-    // OD-36 re-record (2026-12-14, owner-granted): P2.4 (native float TNS
-    // autocorrelation and detection) moves this 1887 -> 1886; 1884 and 1887
-    // are retained verbatim above, and the perceptual-default lane is 1829
-    // (it also moved, see `cli_batch_reports_ok_lines_and_summary_with_exit_zero`).
-    // OD-39 re-record (owner-granted): P2.5a-4b (native `f64` S1/S2 on the FPE
-    // arm) moves this 1886 -> 1884, which happens to return to the original
-    // pre-OD-34 documented baseline; 1886 is retained verbatim here and the
-    // opt-out still differs from the perceptual-default lane (1827 bytes).
-    // M4A edit-list re-record (2026-12-16): the standard 36-byte `edts`/`elst`
-    // box grows this 1884 -> 1920; 1884 is retained verbatim in the notes
-    // above.
-    assert!(
-        lines
-            .iter()
-            .any(|l| l == "ok a.flac -> a.m4a (14 frames, 1920 bytes)"),
-        "the opt-out must reproduce the pre-perceptual-default byte count: {lines:?}"
-    );
-}
-
 #[test]
 fn cli_batch_writes_live_progress_to_stderr_and_results_to_stdout() {
     let workspace = TempDir::new("cli-batch-progress");

@@ -342,7 +342,10 @@ fn fpe31r1_full_corpus_energy_audit() {
         frames += s.frames_compared;
         println!(
             "PNUM {name} frames={} tns_div={} floor_straddle={} ms_ld_nc={}",
-            s.frames_compared, s.tns_diverged_frames, s.floor_straddle_frames, s.ms_ld_not_comparable_frames
+            s.frames_compared,
+            s.tns_diverged_frames,
+            s.floor_straddle_frames,
+            s.ms_ld_not_comparable_frames
         );
         total.merge(&s.audit);
     }
@@ -488,7 +491,7 @@ fn run_mono_audited(
     let mut q31 = PsyChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut fpe = FpeChannel::new(tables.long_cfg.pcm_quant_q31());
     let mut ws_q = PsyScratch::default();
-    let mut ws_f = FpeScratch::without_perceptual_models();
+    let mut ws_f = FpeScratch::default();
     let mut spec_q = spec;
     let mut spec_f = spec;
     let (out_q, _, _) = psy::process_pair_reuse(
@@ -617,8 +620,7 @@ fn fpe31r1_reachable_class_a_mapping_to_zero() {
         out_float.energies[0][b]
     );
     assert!(
-        out_float.energies[0][b] * super::super::output::pow2_exact(2 * delta)
-            * 2_147_483_648.0
+        out_float.energies[0][b] * super::super::output::pow2_exact(2 * delta) * 2_147_483_648.0
             < 1.5,
         "the physical energy really is below the reference grid"
     );
@@ -675,7 +677,10 @@ fn fpe31r1_reachable_class_b_grouped_and_isolated_16line() {
     // P2.2: the FPE arm runs above the reference on this frame, so the aligned
     // image is a projection onto a `2^(2·delta)`-finer grid; the half-LSB
     // rounding that distinguishes the two arms survives it.
-    assert!(delta > 0, "FPE exponent above the reference (delta {delta})");
+    assert!(
+        delta > 0,
+        "FPE exponent above the reference (delta {delta})"
+    );
     assert!(
         out_float.energies[0][b] > 0.0,
         "the continuous FPE lane resolves the band energy (got {})",

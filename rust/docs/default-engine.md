@@ -33,22 +33,14 @@ Cargo package metadata (`CARGO_PKG_VERSION`), never a hardcoded string, and the
 engine name is the lane the file was actually encoded with — including when it
 differs from the default.
 
-Since 0.5.0, the FPE lane also names the active perceptual models in that
-field when they are opted in — e.g. `Ferrite 1.3.0 (FPE+tonality=1+ath@96)`
-for the explicit opt-in pair. Both models are **off by default since OD-42
-(18 December 2026)**, which reverses the OD-38 promotion of 16 December 2026
-(`EncoderConfig::new` / `stereo_48k_adts`, and `aac-convert`'s
-`PerceptualOptions::default` carried the promoted pair until then), so the
-bare `(FPE)` label is once again both the default and the explicit opt-out
-(`--no-perceptual`); under OD-38/OD-41 it identified only the opt-out.
-Superseded OD-38 wording, retained verbatim:
-*"The models are a property of the tool's FPE default, not of
-`EncoderConfig::default()`, which stays default-off"* — that described the
-pre-OD-38 arrangement, which OD-42 restores as the default. See
-[ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) §11, the
-[OD-38 record](../../docs/fpe/assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md),
-and the
-[OD-42 record](../../docs/fpe/assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md).
+The engine field is always the bare lane label (`Ferrite <version> (FPE)`
+or `(Q31)`). The former Phase 3 models were removed entirely on
+2026-12-18 (owner direction; SQAM matrix evidence in
+`corpus-candidates/sqam-matrix/SUMMARY.md`), including their opt-in
+flags and identification suffixes; they had been off by default since
+OD-42, so default output is unchanged. The historical record of the
+promotion and reversal lives in `docs/fpe/STATUS.md` and the OD-38 /
+OD-41 / OD-42 records it indexes.
 
 **ADTS limitation:** ADTS has no metadata container, so ADTS output carries no
 encoder identity. For `--format adts` the identity appears only in the tool's

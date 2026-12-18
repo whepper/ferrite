@@ -12,6 +12,19 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **BREAKING: ATH and tonality models removed entirely** (`ferrite-aac`,
+  `aac-convert`, GUI; owner direction 2026-12-18, on the SQAM matrix
+  evidence in `corpus-candidates/sqam-matrix/SUMMARY.md` — ATH-only at
+  VBR-5 spent 51.5% fewer bits while scoring worse on 16/16 tracks on
+  both metrics; tonality showed no measurable effect). The CLI flags
+  `--ath`, `--no-ath`, `--ath-lref`, `--tonality` and `--no-perceptual`
+  and the library builders/getters are deleted, the FPE threshold lane
+  keeps only its both-off behaviour, and the encoder identification is
+  always the bare lane label (`Ferrite <version> (FPE)` / `(Q31)`; no
+  suffixed forms). Both models had been off by default since OD-42
+  (1.3.0), so **default output is byte-identical** to 1.3.0 defaults;
+  Q31 is unchanged. Removed flags are now unknown-option usage errors.
+
 - **VBR-7 tuned to quality factor 0.035** (`ferrite-aac`, `aac-convert`, GUI/docs).
   The opt-in top tier shipped in 1.3.0 with quality factor 0.0, which
   delivered ~354 kbit/s stereo music average in the defaults-off regime —

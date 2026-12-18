@@ -37,7 +37,6 @@
 
 mod ac9;
 mod ac9_artifact;
-mod ath_matrix;
 mod audit;
 mod decision;
 mod differential;
@@ -58,26 +57,24 @@ mod m7_2_grouping;
 mod m7_3_tns_integration;
 mod m7_4_output_ld;
 mod m8_numerical_safety;
-mod ms_ath;
 mod m9_tierb_fpe;
 mod phase1_decoupling;
 mod precision;
 mod probe_envelope;
 mod r22_capture;
 mod s4_step3;
-mod sfm_narrow;
 mod trace;
 mod xarch_log2;
 
 use audit::{ChannelEnergyCtx, EnergyAudit};
 
 use crate::aac_enc::block_switch::{BlockSwitch, WindowSequence};
+use crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE;
 use crate::aac_enc::fpe::{FpeChannel, FpeScratch};
 use crate::aac_enc::psy::{
     self, ChannelInput, ChannelOutput, GroupedOutput, MsOutput, PsyChannel, PsyScratch, PsyTables,
 };
 use crate::aac_enc::testdata;
-use crate::aac_enc::fpe::thresholds::PRE_ECHO_SEED_SCALE;
 use crate::aac_enc::tns::{TnsChannel, HI, LO};
 use crate::aac_enc::transform::ChannelTransform;
 
@@ -629,8 +626,18 @@ fn assert_ms_output_eq(
         return;
     }
     for w in 0..got.mid.len() {
-        assert_i32_vec_envelope_at(&got.mid[w], &want.mid[w], &format!("{tag} ms.mid w{w}"), cap);
-        assert_i32_vec_envelope_at(&got.side[w], &want.side[w], &format!("{tag} ms.side w{w}"), cap);
+        assert_i32_vec_envelope_at(
+            &got.mid[w],
+            &want.mid[w],
+            &format!("{tag} ms.mid w{w}"),
+            cap,
+        );
+        assert_i32_vec_envelope_at(
+            &got.side[w],
+            &want.side[w],
+            &format!("{tag} ms.side w{w}"),
+            cap,
+        );
         if !(same_exponent && fresh_ld) {
             continue;
         }
@@ -1130,7 +1137,7 @@ impl DiffStream {
             q31,
             fpe,
             q31_ws: PsyScratch::default(),
-            fpe_ws: FpeScratch::without_perceptual_models(),
+            fpe_ws: FpeScratch::default(),
             fixture: pcm,
             tables,
             channels,

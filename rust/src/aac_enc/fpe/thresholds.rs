@@ -123,9 +123,7 @@
 //!   (`docs/fpe/05` §6.3); float two-pass max-envelope spreading for
 //!   thresholds and spread energy, consuming the **tabulated** f64
 //!   factors (`SfbConfig::mask_factors()`/`mask_factors_spr()`, never
-//!   recomputed in float — `docs/fpe/03` §4.3). Tonality is not
-//!   implemented (PNS-gated upstream, absent in Ferrite; FPE-4.3 asserts
-//!   the absence). **M4.1 swapped the init kernel; M4.2 added the
+//!   recomputed in float — `docs/fpe/03` §4.3). **M4.1 swapped the init kernel; M4.2 added the
 //!   orchestration mirror; M4.3 swapped the clip kernel; M4.4 swapped the
 //!   threshold-spreading kernel; M4.5 swapped the spread-energy call
 //!   site; M5 swapped the PCM-floor call site.**
@@ -133,7 +131,7 @@
 //!   per-window `energyShift` (start 2m, +16/window, cap 31, sign
 //!   branches), `max(T_f/16, pcm_f·2^(∓shift))` (`docs/fpe/05` §6.4) —
 //!   implemented as [`apply_pcm_floor_f`]. The PCM floor is FDK's
-//!   absolute floor; no ATH table is invented (`docs/fpe/03` §4.5).
+//!   absolute floor (`docs/fpe/03` §4.5).
 //! - **M6 (FPE-6.1/6.2/6.3):** float pre-echo temporal masking
 //!   (`docs/fpe/05` §6.5) — implemented as the persistent
 //!   [`FpePreEchoState`] holder advanced by [`FpePreEchoState::control`]; the
@@ -173,31 +171,6 @@ pub(super) const PRE_ECHO_SEED_SCALE: i32 = PCM_QUANT_THR_SCALE >> 1;
 /// (read-only): [`crate::aac_enc::thresholds::init_threshold`].
 pub(super) fn init_threshold_f(energy_f: f64) -> f64 {
     energy_f * C_RATIO_F
-}
-
-/// Tonality-modulated threshold init (P3.1, ADR-0006 §2.3).
-///
-/// `init_threshold_f` applies the flat `C_RATIO_F` masking ratio; this variant
-/// multiplies that base by [`TonalityParams::gain`] so tonal bands get a
-/// tighter threshold and noise-like bands a looser one.
-///
-/// **Bit-identical when disabled.** With `params.enabled()` false this returns
-/// `init_threshold_f(energy_f)` unchanged, and the caller skips the tonality
-/// measurement entirely, so the default path performs exactly the arithmetic it
-/// did before Phase 3 (no extra multiply, no extra load).
-///
-/// Upstream: no counterpart — FDK's tonality is PNS-gated (`tonality.cpp:129`,
-/// `docs/fpe/03` §4.2). The base law remains `psy_main.cpp:702-703`.
-pub(super) fn init_threshold_tonal_f(
-    energy_f: f64,
-    params: &super::tonality::TonalityParams,
-    tau: f64,
-) -> f64 {
-    let base = init_threshold_f(energy_f);
-    if !params.enabled() {
-        return base;
-    }
-    base * params.gain(tau)
 }
 
 /// Proven reachable `mdctScale` range at the clip call sites (M4.3
@@ -335,30 +308,9 @@ pub(super) fn spreading_max_f(n: usize, mask_lo: &[f64], mask_hi: &[f64], x: &mu
 /// as the Q31 kernel does — the inactive tail stays floor-driven exactly
 /// as in Q31.
 ///
-/// **P3.2 absolute threshold of hearing (ADR-0006 §3.4):** `ath_f` raises the
-/// same floor with the per-band ISO 226 curve image, one term per active band
-/// (empty when the model is off, which reproduces the pre-Phase-3 law exactly):
-///
-/// ```text
-/// T_f[b] = max(T_f[b]/16.0, floor_f[b], ath_f[b])
-/// ```
-///
-/// The ATH term is applied **unscaled** — deliberately not multiplied by the
-/// `2^(∓es)` factor the `pcm_f` term inherits. That factor exists because
-/// `pcm_quant` models quantizer noise in the stored domain; the ATH is a
-/// property of the ear and must not inherit block-exponent bookkeeping
-/// (decision A-2). The kernel zips `ath_f` positionally, so an empty slice is
-/// the identity and a shorter one floors fewer bands; the orchestration sizes
-/// it to `active` and passes exactly that prefix.
-///
 /// Upstream: `psy_main.cpp:955-971`. Q31 mirror (read-only):
 /// [`crate::aac_enc::thresholds::apply_pcm_floor`].
-pub(super) fn apply_pcm_floor_f(
-    thr: &mut [f64],
-    pcm_f: &[f64],
-    ath_f: &[f64],
-    energy_shift: &mut i32,
-) {
+pub(super) fn apply_pcm_floor_f(thr: &mut [f64], pcm_f: &[f64], energy_shift: &mut i32) {
     // Note (Phase A.2): this kernel zips `thr` against `pcm_f` and processes
     // min(len) bands, exactly as the Q31 `apply_pcm_floor` does. There is no
     // length invariant to assert here — a shorter pcm table (or a longer thr
@@ -375,229 +327,8 @@ pub(super) fn apply_pcm_floor_f(
         *energy_shift = (-*energy_shift).min(31);
         2f64.powi(*energy_shift)
     };
-    // Characterization-only band accounting (report-only probe, `cfg(test)`;
-    // production takes neither the binding nor the local). The group key is the
-    // window's band count, which identifies the long/short layout of the
-    // calling configuration without threading a flag through the kernel.
-    #[cfg(test)]
-    let probe_bands = thr.len();
-    #[cfg(test)]
-    let mut probe_saw_ath = false;
-    for (i, (t, &p)) in thr.iter_mut().zip(pcm_f.iter()).enumerate() {
-        // `ath_f` is empty when the model is off; `unwrap_or(0.0)` keeps that
-        // the identity rather than a branch on the whole loop.
-        let a = ath_f.get(i).copied().unwrap_or(0.0);
-        #[cfg(test)]
-        {
-            if a > 0.0 {
-                probe_saw_ath = true;
-                let own = (*t / 16.0).max(p * floor_scale);
-                ath_probe::record_band(probe_bands, i, own, a);
-                ath_probe::record_floor_call(i, a > own);
-            }
-        }
-        *t = (*t / 16.0).max(p * floor_scale).max(a);
-    }
-    #[cfg(test)]
-    if probe_saw_ath {
-        ath_probe::record_window(probe_bands);
-    }
-}
-
-/// **Characterization-only probe (P3.2 ATH matrix, report-only, never a
-/// gate).**
-///
-/// The ATH matrix needs "how many bands did the model floor, on which bands,
-/// and by how much" per encode. Reproducing the frontend outside the encoder
-/// would measure a re-implementation, not the shipped chain, so the accounting
-/// is taken at the one site that actually applies the term
-/// ([`apply_pcm_floor_f`]) and is compiled only under `cfg(test)`.
-///
-/// Thread-local for the same reason as [`test_hooks`]: the test binary drives
-/// tests on parallel threads, and only the thread that called [`start`] may
-/// accumulate. Production never reaches this module.
-#[cfg(test)]
-pub(crate) mod ath_probe {
-    use std::cell::RefCell;
-
-    /// Band-index bound for the per-band accumulators (`MAX_SFB_BANDS` is 51;
-    /// the short layouts are smaller, so 64 leaves headroom and costs nothing).
-    pub(crate) const MAX_BANDS: usize = 64;
-    /// Distinct band counts a single encode can present: long plus short
-    /// layouts, with room for a left/right mismatch in a long/short pair.
-    const MAX_GROUPS: usize = 4;
-
-    /// Accumulated ATH evidence for one window layout (one band count).
-    #[derive(Clone, Copy)]
-    pub(crate) struct Group {
-        /// Band count of the accumulating windows (`thr.len()` in the kernel).
-        pub(crate) active: usize,
-        /// Windows observed with at least one non-zero ATH term.
-        pub(crate) windows: u64,
-        /// Bands in which the ATH term was the binding term of the floor.
-        pub(crate) binds: u64,
-        /// Largest threshold raise (dB) the model induced on this layout.
-        pub(crate) raise_max_db: f64,
-        /// Binding count per band index.
-        pub(crate) band_binds: [u64; MAX_BANDS],
-        /// Summed threshold raise (dB) per band index, over binding bands only.
-        pub(crate) band_raise_db_sum: [f64; MAX_BANDS],
-    }
-
-    const EMPTY_GROUP: Group = Group {
-        active: 0,
-        windows: 0,
-        binds: 0,
-        raise_max_db: 0.0,
-        band_binds: [0; MAX_BANDS],
-        band_raise_db_sum: [0.0; MAX_BANDS],
-    };
-
-    #[derive(Clone, Copy)]
-    struct Data {
-        active: bool,
-        groups: [Group; MAX_GROUPS],
-    }
-
-    const EMPTY: Data = Data {
-        active: false,
-        groups: [EMPTY_GROUP; MAX_GROUPS],
-    };
-
-    std::thread_local! {
-        static PROBE: RefCell<Data> = const { RefCell::new(EMPTY) };
-    }
-
-    /// Start (and reset) accumulation on this thread.
-    pub(crate) fn start() {
-        PROBE.with(|p| {
-            *p.borrow_mut() = Data {
-                active: true,
-                ..EMPTY
-            }
-        });
-    }
-
-    /// Stop accumulation and return the layouts observed since [`start`].
-    pub(crate) fn stop() -> Vec<Group> {
-        PROBE.with(|p| {
-            let mut d = p.borrow_mut();
-            let out: Vec<Group> = d.groups.iter().copied().filter(|g| g.active > 0).collect();
-            *d = EMPTY;
-            out
-        })
-    }
-
-    fn group_for(d: &mut Data, active: usize) -> &mut Group {
-        if let Some(i) = d.groups.iter().position(|g| g.active == active) {
-            return &mut d.groups[i];
-        }
-        let i = d
-            .groups
-            .iter()
-            .position(|g| g.active == 0)
-            .expect("ath probe: layout capacity");
-        d.groups[i].active = active;
-        &mut d.groups[i]
-    }
-
-    /// One band with a non-zero ATH term. `own` is the post-`/16` band
-    /// threshold the kernel would keep without the model
-    /// (`max(T_f/16, pcm_f·2^(−es))`), so `ath > own` is exactly "the ATH
-    /// is the binding floor" and `10·log10(ath/own)` is the raise in dB.
-    pub(crate) fn record_band(active: usize, band: usize, own: f64, ath: f64) {
-        if band >= MAX_BANDS {
-            return;
-        }
-        PROBE.with(|p| {
-            let mut d = p.borrow_mut();
-            if !d.active {
-                return;
-            }
-            let binding = ath > own;
-            // A band whose own threshold is exactly zero has an unbounded
-            // raise; record a sentinel instead of an infinity so the summary
-            // stays finite and the case is visible.
-            let gain = if !binding {
-                0.0
-            } else if own > 0.0 {
-                10.0 * (ath / own).log10()
-            } else {
-                999.0
-            };
-            let g = group_for(&mut d, active);
-            if binding {
-                g.binds += 1;
-                g.band_binds[band] += 1;
-                g.band_raise_db_sum[band] += gain;
-            }
-            if gain > g.raise_max_db {
-                g.raise_max_db = gain;
-            }
-        });
-    }
-
-    /// One window that carried at least one non-zero ATH term.
-    pub(crate) fn record_window(active: usize) {
-        PROBE.with(|p| {
-            let mut d = p.borrow_mut();
-            if !d.active {
-                return;
-            }
-            group_for(&mut d, active).windows += 1;
-        });
-    }
-
-    /// Per-band binding tally for the **frame currently being analysed**:
-    /// `binds(band)` counts the visits on which the ATH was the binding floor,
-    /// `calls(band)` counts every visit. Consumed once per stereo M/S decision
-    /// ([`take_floor`]), so it always describes exactly the frame that decision
-    /// sees.
-    #[derive(Clone, Default)]
-    pub(crate) struct Floor {
-        binds: Vec<u16>,
-        calls: Vec<u16>,
-    }
-
-    impl Floor {
-        /// Visits to `band` (`0` when the band never reached the floor kernel).
-        pub(crate) fn calls(&self, band: usize) -> u16 {
-            self.calls.get(band).copied().unwrap_or(0)
-        }
-
-        /// Visits to `band` on which the ATH was the binding floor.
-        pub(crate) fn binds(&self, band: usize) -> u16 {
-            self.binds.get(band).copied().unwrap_or(0)
-        }
-    }
-
-    std::thread_local! {
-        static FRAME_FLOOR: RefCell<Floor> = const {
-            RefCell::new(Floor {
-                binds: Vec::new(),
-                calls: Vec::new(),
-            })
-        };
-    }
-
-    /// One visit to band `band` of the floor kernel with a non-zero ATH term.
-    pub(crate) fn record_floor_call(band: usize, bound: bool) {
-        FRAME_FLOOR.with(|f| {
-            let mut f = f.borrow_mut();
-            if f.calls.len() <= band {
-                f.calls.resize(band + 1, 0);
-                f.binds.resize(band + 1, 0);
-            }
-            f.calls[band] = f.calls[band].saturating_add(1);
-            if bound {
-                f.binds[band] = f.binds[band].saturating_add(1);
-            }
-        });
-    }
-
-    /// Take the frame's binding tally and reset it.
-    pub(crate) fn take_floor() -> Floor {
-        FRAME_FLOOR.with(|f| std::mem::take(&mut *f.borrow_mut()))
+    for (t, &p) in thr.iter_mut().zip(pcm_f.iter()) {
+        *t = (*t / 16.0).max(p * floor_scale);
     }
 }
 
@@ -806,10 +537,7 @@ impl FpePreEchoState {
     /// readout lane (test inspection only).
     #[cfg(test)]
     pub(super) fn prev_stored(&self) -> Vec<i32> {
-        self.prev_f
-            .iter()
-            .map(|&v| fraction_to_stored(v))
-            .collect()
+        self.prev_f.iter().map(|&v| fraction_to_stored(v)).collect()
     }
 
     /// Previous scale (m_nm1).
@@ -841,9 +569,7 @@ impl FpePreEchoState {
 /// **M5 owns the PCM-floor stage** ([`apply_pcm_floor_f`]: the float floor
 /// law on the tabulated `pcm_quant()` fractions and the exact integer
 /// `energyShift` accumulation, which lives here exactly as in the Q31
-/// composite). **P3.2 owns the absolute-threshold term** layered onto that
-/// floor (the per-band ISO 226 `ath_f` image is computed once per element by
-/// the orchestration and passed in; empty when the model is off). **M6 owns the pre-echo stage**
+/// composite). **M6 owns the pre-echo stage**
 /// ([`FpePreEchoState::control`], `05` §6.5) on the persistent float state
 /// that [`super::FpeChannel::preecho`] holds.
 ///
@@ -866,7 +592,6 @@ pub(super) fn advance_thresholds_f(
     spread: &mut [Vec<i32>],
     spread_f: &mut [Vec<f64>],
     energies: &[Vec<i32>],
-    ath_f: &[f64],
     conf: &SfbConfig,
     active: usize,
     mdct_scale: i32,
@@ -904,11 +629,10 @@ pub(super) fn advance_thresholds_f(
         // composite), no boundary round. The fraction /16.0 keeps the
         // sub-LSB bits the C >>THR_SHIFTBITS truncates, so a band with value
         // mod 16 ≥ 8 can sit one stored LSB above the Q31 `>> 4` — the
-        // documented M5 rounding difference. P3.2 raises the same floor with
-        // the per-band ISO 226 image (`ath_f`, empty when the model is off).
+        // documented M5 rounding difference.
         #[cfg(test)]
         test_hooks::record_pcm_floor_f_call();
-        apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), ath_f, &mut energy_shift);
+        apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), &mut energy_shift);
         if !is_lfe {
             if seq == WindowSequence::Stop {
                 preecho.reset_for_transition(active);
@@ -992,7 +716,6 @@ pub(super) fn advance_thresholds(
         spread,
         &mut spread_f,
         energies,
-        &[],
         conf,
         active,
         mdct_scale,

@@ -19,8 +19,7 @@ use aac_convert::batch::{
 use aac_convert::progress::ProgressEvent;
 use aac_convert::settings::{resolve_encoding, EncodingRequest, RateControl};
 use aac_convert::{
-    convert_file_with_options, ConvertOptions, CoverArtMode, DitherMode, OutputFormat,
-    PerceptualOptions, ResampleMode,
+    convert_file_with_options, ConvertOptions, CoverArtMode, DitherMode, OutputFormat, ResampleMode,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -72,7 +71,6 @@ fn gui_default_single_file_path_matches_cli_defaults_byte_for_byte() {
         vbr_mode,
         target_bitrate_bps,
         engine: resolved.engine,
-        perceptual: resolved.perceptual,
         dither: resolved.dither,
         resample: resolved.resample,
     };
@@ -111,7 +109,6 @@ fn gui_default_folder_path_matches_cli_defaults_byte_for_byte() {
         vbr_mode,
         target_bitrate_bps,
         engine: resolved.engine,
-        perceptual: resolved.perceptual,
         dither: resolved.dither,
         resample: resolved.resample,
     };
@@ -157,7 +154,6 @@ fn canceling_a_batch_stops_unstarted_files_and_keeps_completed_outputs() {
         vbr_mode,
         target_bitrate_bps,
         engine: resolved.engine,
-        perceptual: resolved.perceptual,
         dither: resolved.dither,
         resample: resolved.resample,
     };
@@ -203,7 +199,6 @@ fn shared_defaults_name_the_expected_conversion_choices() {
         resolved.engine,
         ferrite_aac::aac_enc::config::PsyEngineKind::Fpe
     );
-    assert_eq!(resolved.perceptual, PerceptualOptions::default());
     assert_eq!(resolved.dither, DitherMode::Tpdf);
     // Intentional default flip (owner decision 2026-12-17): Auto engages
     // only above 48 kHz. Previous expectation: ResampleMode::Off.

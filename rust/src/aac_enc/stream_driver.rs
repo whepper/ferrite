@@ -75,8 +75,8 @@ use super::energy;
 use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
     build_adts_frame_crc_into, build_adts_frame_into, build_raw_block_into, channel_element_write,
-    check_static_agreement,
-    ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput, ID_CPE, ID_SCE,
+    check_static_agreement, ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput,
+    ID_CPE, ID_SCE,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
 use super::ld_float::q31_of_ld_f;
@@ -593,8 +593,6 @@ fn ms_stereo_mirror_into(
     mask.clear();
     mask.extend_from_slice(initial_mask);
     assert_eq!(mask.len(), cnt, "IS mask spans channel bands");
-    #[cfg(test)]
-    let policy = ms_probe::begin(per);
     let mut true_somewhere = false;
     let mut num_false = 0i32;
     for sfb in (0..cnt).step_by(per) {
@@ -623,15 +621,6 @@ fn ms_stereo_mirror_into(
             let tmp = es_ld(b).max(min_tld);
             pnms -= tmp >> 1;
             let use_ms = allow_ms && pnms > pnlr;
-            #[cfg(test)]
-            let excluded = policy.excluded(b);
-            #[cfg(not(test))]
-            let excluded = false;
-            #[cfg(test)]
-            let uncounted = excluded && !policy.counts_as_false();
-            #[cfg(not(test))]
-            let uncounted = false;
-            let use_ms = use_ms && !excluded;
             if use_ms {
                 mask[b] = 1;
                 true_somewhere = true;
@@ -641,9 +630,7 @@ fn ms_stereo_mirror_into(
                 );
             } else {
                 mask[b] = 0;
-                if !uncounted {
-                    num_false += 1;
-                }
+                num_false += 1;
             }
         }
     }
@@ -656,11 +643,7 @@ fn ms_stereo_mirror_into(
                     if b >= cnt {
                         break;
                     }
-                    #[cfg(test)]
-                    let excluded = policy.excluded(b);
-                    #[cfg(not(test))]
-                    let excluded = false;
-                    if is_book.get(b).copied().unwrap_or(0) == 0 && mask[b] == 0 && !excluded {
+                    if is_book.get(b).copied().unwrap_or(0) == 0 && mask[b] == 0 {
                         mask[b] = 1;
                         apply(
                             b, e_l, e_r, t_l, t_r, eld_l, eld_r, tld_l, tld_r, &e_m, &e_s, &em_ld,
@@ -681,132 +664,6 @@ fn ms_stereo_mirror_into(
 // ---------------------------------------------------------------------------
 // Streaming encoder state
 // ---------------------------------------------------------------------------
-
-/// **Test-only M/S-decision candidate hook (P3.2 ATH↔M/S experiment, report-only).**
-///
-/// The P3.2 characterization matrix measured the ISO 226 ATH raising both the
-/// bitrate (+5.50…+11.92 %) and the summed MS-mask population
-/// (+15.3…+35.4 %) on decorrelated tonal stereo. A candidate rule can only be
-/// measured *inside* the shipped chain — re-implementing the decision beside
-/// it would characterize a re-implementation — so the candidates hook the one
-/// `use_ms` site and the one MS_ALL upgrade loop in [`ms_stereo_mirror`] and are
-/// compiled only under `cfg(test)`.
-///
-/// The band facts come from the encoder itself: `fpe::thresholds::ath_probe`
-/// tallies, per band and per frame, how often the ATH was the *binding* term of
-/// the PCM floor, and [`begin`] consumes that tally once per decision. The
-/// default [`Policy::Shipped`] excludes nothing, so a production build never
-/// reaches this module and the shipped bitstream is bit-identical.
-#[cfg(test)]
-pub(crate) mod ms_probe {
-    use std::cell::RefCell;
-
-    use crate::aac_enc::fpe::ath_probe::{self, Floor};
-
-    /// Candidate rule under measurement. Every variant is inert unless the ATH
-    /// model is enabled: with it off the floor kernel records no visits, so no
-    /// band is ever "floored" and the shipped rule runs unchanged.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) enum Policy {
-        /// The shipped rule (`allow_ms && pnms > pnlr`, no exclusion).
-        Shipped,
-        /// A band that sits on the ATH floor in every window and both channels
-        /// is inaudible, so it never becomes an MS band — and, being forced
-        /// off, it does not count toward `numFalse` either (the ATH neither
-        /// creates nor blocks the MS_ALL upgrade).
-        FloorNeutral,
-        /// Same exclusion, but the forced-off bands **do** count toward
-        /// `numFalse`, i.e. the excluded population can block MS_ALL. Isolates
-        /// the mode-switch interaction from the per-band one.
-        FloorNeutralCount,
-        /// Same as [`Policy::FloorNeutral`] with the exclusion widened to "the
-        /// ATH bound in at least one window or channel".
-        FloorNeutralAny,
-    }
-
-    /// One frame's ATH binding tally, mapped onto the decision's band layout,
-    /// together with the policy in force.
-    #[derive(Clone)]
-    pub(crate) struct Decision {
-        policy: Policy,
-        per: usize,
-        floor: Floor,
-    }
-
-    std::thread_local! {
-        static POLICY: RefCell<Policy> = const { RefCell::new(Policy::Shipped) };
-        static LAST: RefCell<Option<Decision>> = const { RefCell::new(None) };
-    }
-
-    /// Select the policy for the encodes that follow on this thread.
-    pub(crate) fn set(policy: Policy) {
-        POLICY.with(|p| *p.borrow_mut() = policy);
-    }
-
-    /// Restore the shipped rule.
-    pub(crate) fn reset() {
-        set(Policy::Shipped);
-    }
-
-    /// Consume the frame's tally and pair it with the active policy. Called
-    /// once per M/S decision, and always — the tally is per frame, so it must
-    /// be drained even when the policy is [`Policy::Shipped`].
-    pub(crate) fn begin(per: usize) -> Decision {
-        let d = Decision {
-            policy: POLICY.with(|p| *p.borrow()),
-            per,
-            floor: ath_probe::take_floor(),
-        };
-        LAST.with(|l| *l.borrow_mut() = Some(d.clone()));
-        d
-    }
-
-    /// The tally the most recent decision consumed (`None` before the first).
-    pub(crate) fn last() -> Option<Decision> {
-        LAST.with(|l| l.borrow().clone())
-    }
-
-    impl Decision {
-        /// The ATH was the binding floor on **every** visit to this band in the
-        /// frame (all windows, both channels).
-        pub(crate) fn floored(&self, b: usize) -> bool {
-            self.on_floor(b, true)
-        }
-
-        /// The ATH was the binding floor on **at least one** visit to this band.
-        pub(crate) fn floored_any(&self) -> impl Fn(usize) -> bool + '_ {
-            |b| self.on_floor(b, false)
-        }
-
-        /// Whether the active policy keeps this band out of M/S coding.
-        pub(crate) fn excluded(&self, b: usize) -> bool {
-            match self.policy {
-                Policy::Shipped => false,
-                Policy::FloorNeutral | Policy::FloorNeutralCount => self.floored(b),
-                Policy::FloorNeutralAny => self.on_floor(b, false),
-            }
-        }
-
-        /// Whether an excluded band still counts toward `numFalse`.
-        pub(crate) fn counts_as_false(&self) -> bool {
-            self.policy == Policy::FloorNeutralCount
-        }
-
-        fn on_floor(&self, b: usize, every: bool) -> bool {
-            let w = b % self.per.max(1);
-            let calls = self.floor.calls(w);
-            if calls == 0 {
-                return false;
-            }
-            let binds = self.floor.binds(w);
-            if every {
-                binds == calls
-            } else {
-                binds > 0
-            }
-        }
-    }
-}
 
 /// Complete pre-decision operands of one stereo MS decision (test-only
 /// diagnostic readout for mask-flip causality analysis). Vectors are
@@ -1953,23 +1810,13 @@ impl StreamEncoder {
         } else {
             QcState::new(init.max_bits)
         };
-        let mut fpe_ws_seeded = FpeScratch::default();
-        // Phase 3 P3.1/P3.2: FPE-only perceptual models (ADR-0006), part of the
-        // FPE library default since OD-38. The Q31 arm never reads this
-        // scratch, so the reference engine is unaffected; the opt-out path
-        // (`tonality_strength = 0.0`, ATH off) leaves the lane untouched.
-        fpe_ws_seeded.set_tonality_strength(cfg.tonality_strength());
-        fpe_ws_seeded.set_ath(
-            cfg.ath_enabled(),
-            cfg.ath_level_reference(),
-            cfg.ath_max_db_re_fs(),
-        );
+        let fpe_ws_seeded = FpeScratch::default();
         let mut ats = AtsElement::for_vbr_mode(cfg.vbr_mode(), super::pe::vbr_pe_offset(ch_br));
         // Engine-aware quality factor: `cfg.vbr_qual_q31()` resolves to the
         // FPE tuned ladder at VBR-1..4 and to the upstream value everywhere
         // else (Q31 any profile; FPE VBR-5/6), where it already equals the
         // `for_vbr_mode` seed. This single assignment is the entire
-        // perceptual-curve half of the VBR 1–4 FPE tuning.
+        // quality-curve half of the VBR 1–4 FPE tuning.
         ats.vbr_qual_factor = cfg.vbr_qual_q31();
         Self {
             sample_rate,
@@ -3884,7 +3731,11 @@ impl StreamEncoder {
             sfb_offsets: &live[ch].offsets,
             noise_nrg: noise,
             is_scale: &self.scratch.scales[ch],
-            tns: if wipeout { &tns_cleared[ch] } else { &live[ch].tns },
+            tns: if wipeout {
+                &tns_cleared[ch]
+            } else {
+                &live[ch].tns
+            },
             mdct_scale: live[ch].mdct_scale,
         };
         let channels_arr = [make_channel_input(0), make_channel_input(ch_second)];
@@ -6843,17 +6694,33 @@ mod phase1_tests {
         );
         // Live transcription reproduces the capture (law determinism).
         let (lmargins, lmask) = ms_first_pass(
-            &mcap.e_l, &mcap.e_r, &mcap.t_l, &mcap.t_r,
-            &mcap.eld_l, &mcap.eld_r, &mcap.tld_l, &mcap.tld_r,
-            &mcap.em, &mcap.es, &mcap.em_ld, &mcap.es_ld,
-            mcap.cnt, mcap.per, mcap.max, mcap.allow_ms,
+            &mcap.e_l,
+            &mcap.e_r,
+            &mcap.t_l,
+            &mcap.t_r,
+            &mcap.eld_l,
+            &mcap.eld_r,
+            &mcap.tld_l,
+            &mcap.tld_r,
+            &mcap.em,
+            &mcap.es,
+            &mcap.em_ld,
+            &mcap.es_ld,
+            mcap.cnt,
+            mcap.per,
+            mcap.max,
+            mcap.allow_ms,
         );
         assert_eq!(lmask, mcap.mask, "live transcription exact");
         for &b in &flips {
             // Artifact signature (f1 bands 45-54 precedent): rule gives 1
             // on the reference's own arrays, live agrees, dump says 0;
             // margins sit exactly on the boundary.
-            assert_eq!((cmask[b], mcap.mask[b], o_mask[b]), (1, 1, 0), "band {b} artifact signature");
+            assert_eq!(
+                (cmask[b], mcap.mask[b], o_mask[b]),
+                (1, 1, 0),
+                "band {b} artifact signature"
+            );
             assert_eq!((lmargins[b], cmargins[b]), (1, 1), "band {b} razor margins");
             // Loaded lanes bit-identical live vs committed; eld/em_ld are
             // max-selected away on all variants (threshold/min dominate),
@@ -6867,8 +6734,14 @@ mod phase1_tests {
             assert_eq!(mcap.t_r[b], p1.thr[0][b], "band {b} t_r");
             assert_eq!(mcap.em[b], ms[0].mid[b], "band {b} em");
             assert_eq!(mcap.es[b], ms[0].side[b], "band {b} es");
-            assert!(mcap.eld_l[b] < mcap.tld_l[b] && mcap.eld_r[b] < mcap.tld_r[b], "band {b} energy below threshold");
-            assert!(mcap.em_ld[b] < mcap.tld_l[b].min(mcap.tld_r[b]), "band {b} mid below min");
+            assert!(
+                mcap.eld_l[b] < mcap.tld_l[b] && mcap.eld_r[b] < mcap.tld_r[b],
+                "band {b} energy below threshold"
+            );
+            assert!(
+                mcap.em_ld[b] < mcap.tld_l[b].min(mcap.tld_r[b]),
+                "band {b} mid below min"
+            );
             // Fresh-vs-committed PTHLD agreement (f1 residue style):
             // fresh C's loaded inputs match within the committed
             // envelope. Bit-identity is NOT required here (fresh differs
@@ -6920,7 +6793,10 @@ mod phase1_tests {
         assert_eq!(dump_pe, 437, "dump PE pins Tier-B delta");
         let cap = snap.s1_cap.as_ref().expect("s1 capture");
         assert_eq!(cap.ats_pre, ats_pre, "ATS history clean");
-        assert_eq!(cap.ms_mask, mcap.mask, "live MS masks agree (oracle delta is band 31 only, classified above)");
+        assert_eq!(
+            cap.ms_mask, mcap.mask,
+            "live MS masks agree (oracle delta is band 31 only, classified above)"
+        );
         assert_eq!(snap.static_bits, 88, "static agrees (NEW-line value)");
         let geo: Vec<(usize, usize, usize, bool)> = penld
             .iter()

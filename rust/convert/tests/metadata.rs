@@ -15,7 +15,6 @@ use std::process::Command;
 use aac_convert::batch::{execute_plan_with_tags, plan_batch, BatchFileOutcome};
 use aac_convert::{
     convert_file, convert_file_with_options, ConvertOptions, CoverArtMode, OutputFormat,
-    PerceptualOptions,
 };
 use common::{
     fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_freeform_text, mp4_ilst_int,
@@ -29,38 +28,11 @@ fn binary() -> &'static str {
 }
 
 /// The encoder identification written to every M4A output by the **library
-/// default**.
-///
-/// `<crate version> (<engine>)`: the lane is named because the encoder and its
-/// psychoacoustic engine both identify the file. The conversions below take the
-/// library default, which is FPE since the OD-12 promotion and, since
-/// **OD-42 (2026-12-18, reversing OD-38)**, again runs neither Phase 3
-/// perceptual model. Superseded OD-38 value, retained verbatim:
-/// `format!("Ferrite {} (FPE+tonality=1+ath@96)", env!("CARGO_PKG_VERSION"))`.
+/// default**: `Ferrite <version> (<engine>)`, the bare lane label (the
+/// former suffixed forms are gone with the removed models, 2026-12-18;
+/// superseded OD-38 value retained verbatim in git history).
 fn encoder_identification() -> String {
     format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
-}
-
-/// The **pre-OD-38 FPE default** identification.
-///
-/// Reachable through the explicit opt-out — `--no-perceptual` on the CLI, or
-/// [`perceptual_off`] at the library boundary — and asserted as its own
-/// expectation rather than folded into [`encoder_identification`], so the
-/// opt-out label stays pinned. (Since OD-42 the opt-out is also the default,
-/// so the two labels coincide again.)
-fn encoder_identification_opt_out() -> String {
-    format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
-}
-
-/// [`PerceptualOptions`] with both Phase 3 models off: the pre-OD-38 FPE
-/// default, the explicit opt-out (what `--no-perceptual` resolves to), and
-/// since OD-42 also the library default.
-fn perceptual_off() -> PerceptualOptions {
-    PerceptualOptions {
-        tonality_strength: 0.0,
-        absolute_threshold: false,
-        ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
-    }
 }
 
 fn run_cli(args: &[&str]) -> std::process::Output {
@@ -947,15 +919,10 @@ fn cli_single_file_tags_by_default_and_warns() {
 fn cli_no_tags_m4a_omits_atoms_and_warnings() {
     let workspace = TempDir::new("cli-meta-notags");
     let output = workspace.join("out.m4a");
-    // `--no-perceptual` selects the pre-OD-38 FPE lane, which is what
-    // `encoder_identification_opt_out()` pins. Since the OD-38 promotion the
-    // CLI's FPE default and the library default are the *same* configuration,
-    // so this test now covers the opt-out label explicitly while the default
-    // label is covered by `encoder_identification()` elsewhere. The subject
-    // here is `--no-tags`.
+    // The subject here is `--no-tags`; the identification is the bare
+    // default label pinned by `encoder_identification()`.
     let result = run_cli(&[
         "--no-tags",
-        "--no-perceptual",
         fixture("tagged-core-48k-16.flac").to_str().unwrap(),
         output.to_str().unwrap(),
     ]);
@@ -979,7 +946,7 @@ fn cli_no_tags_m4a_omits_atoms_and_warnings() {
     let list = root.require("udta").require("meta").require("ilst");
     assert_eq!(
         mp4_ilst_text(&bytes, list, b"\xa9too"),
-        vec![encoder_identification_opt_out()]
+        vec![encoder_identification()]
     );
 }
 
@@ -989,13 +956,11 @@ fn cli_no_tags_adts_is_a_noop() {
     let tagged = fixture("tagged-core-48k-16.flac");
     let untagged = fixture("stereo-48k-16.flac");
 
-    // Arm 1 — the explicit opt-out. The reference is a *library* conversion with
-    // the same opt-out: since OD-38 the library default runs the Phase 3 models,
-    // so a bare `convert_file` reference would no longer describe this arm.
+    // Arm 1 — tagged input. The reference is a *library* conversion of the
+    // untagged input with the same default configuration.
     let output = workspace.join("out.aac");
     let result = run_cli(&[
         "--no-tags",
-        "--no-perceptual",
         "--format",
         "adts",
         tagged.to_str().unwrap(),
@@ -1017,7 +982,6 @@ fn cli_no_tags_adts_is_a_noop() {
             cover_art: CoverArtMode::Embedded,
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::Fpe,
-            perceptual: perceptual_off(),
             ..Default::default()
         },
     )
@@ -1025,12 +989,12 @@ fn cli_no_tags_adts_is_a_noop() {
     assert_eq!(
         fs::read(&output).unwrap(),
         fs::read(&reference).unwrap(),
-        "--no-perceptual: tags never touch ADTS"
+        "tags never touch ADTS"
     );
 
-    // Arm 2 — the promoted default (OD-38). The CLI's FPE default and the
-    // library default are now the same configuration, so `convert_file` *is* the
-    // right reference and the two must agree byte for byte.
+    // Arm 2 — the default. The CLI default and the library default are the
+    // same configuration, so `convert_file` *is* the right reference and the
+    // two must agree byte for byte.
     let output_default = workspace.join("out-default.aac");
     let result = run_cli(&[
         "--no-tags",
@@ -1674,27 +1638,15 @@ fn ffprobe_reads_core_tags() {
 
 /// OD-12 promotion (2 December 2026): the written identification names the
 /// crate version *and* the lane actually used, for both engines — not just
-/// "Ferrite".
-///
-/// OD-42 (2026-12-18) reversed the OD-38 promotion: the default FPE label is
-/// bare again (superseded OD-38 default label retained verbatim:
-/// `"FPE+tonality=1+ath@96"`). The bare `(FPE)` label is asserted both as the
-/// default and as its own explicit opt-out case, and the Q31 case passes the
-/// opt-out too because the library rejects an active perceptual set on the
-/// reference lane.
+/// "Ferrite". The label is always the bare lane (the former suffixed forms
+/// were removed with the models, 2026-12-18).
 #[test]
 fn encoder_identification_names_the_lane_actually_used() {
     let cases = [
-        (
-            "FPE default",
-            PsyEngineKind::Fpe,
-            PerceptualOptions::default(),
-            "FPE",
-        ),
-        ("FPE opt-out", PsyEngineKind::Fpe, perceptual_off(), "FPE"),
-        ("Q31", PsyEngineKind::Q31, perceptual_off(), "Q31"),
+        ("FPE default", PsyEngineKind::Fpe, "FPE"),
+        ("Q31", PsyEngineKind::Q31, "Q31"),
     ];
-    for (index, (case, engine, perceptual, label)) in cases.iter().enumerate() {
+    for (index, (case, engine, label)) in cases.iter().enumerate() {
         let directory = TempDir::new(&format!("meta-engine-{index}"));
         let output = directory.join("out.m4a");
         convert_file_with_options(
@@ -1706,7 +1658,6 @@ fn encoder_identification_names_the_lane_actually_used() {
                 cover_art: CoverArtMode::Embedded,
                 vbr_mode: VbrMode::Vbr6,
                 engine: *engine,
-                perceptual: *perceptual,
                 ..Default::default()
             },
         )
@@ -1720,88 +1671,6 @@ fn encoder_identification_names_the_lane_actually_used() {
             mp4_ilst_text(&bytes, list, b"\xa9too"),
             vec![want],
             "{case}: the ©too atom must name the engine and the crate version"
-        );
-    }
-}
-
-/// Phase 3 perceptual models are recorded in the `\u00a9too` identification.
-///
-/// The tag is a property of the *encode*, not a user tag, so an A/B pair is
-/// distinguishable from the files alone: the opt-out case is byte-identical to
-/// the historical `Ferrite <version> (<engine>)`, and each active model appends
-/// its own settings. OD-42 (2026-12-18) moved the *library default* back to
-/// the bare `(FPE)` label (under OD-38 it was `(FPE+tonality=1+ath@96)`, the
-/// superseded expectation retained verbatim in the case table below); the
-/// bare label is both the default and the explicit opt-out.
-#[test]
-fn encoder_identification_records_the_active_perceptual_models() {
-    // The pre-OD-38 default / explicit opt-out, spelt out rather than taken
-    // from `Default` (both off since OD-42, on under OD-38).
-    let off = PerceptualOptions {
-        tonality_strength: 0.0,
-        absolute_threshold: false,
-        ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
-    };
-    let cases = [
-        (off, "(FPE)"),
-        // Superseded OD-38 default case, now spelt out: the promoted pair.
-        (
-            PerceptualOptions {
-                tonality_strength: 1.0,
-                absolute_threshold: true,
-                ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
-            },
-            "(FPE+tonality=1+ath@96)",
-        ),
-        (
-            PerceptualOptions {
-                tonality_strength: 0.75,
-                ..off
-            },
-            "(FPE+tonality=0.75)",
-        ),
-        (
-            PerceptualOptions {
-                absolute_threshold: true,
-                ..off
-            },
-            "(FPE+ath@96)",
-        ),
-        (
-            PerceptualOptions {
-                tonality_strength: 1.0,
-                absolute_threshold: true,
-                ath_level_reference: 80.0,
-            },
-            "(FPE+tonality=1+ath@80)",
-        ),
-    ];
-    for (index, (perceptual, want_suffix)) in cases.iter().enumerate() {
-        let directory = TempDir::new(&format!("meta-perceptual-{index}"));
-        let output = directory.join("out.m4a");
-        convert_file_with_options(
-            &fixture("stereo-48k-16.flac"),
-            &output,
-            &ConvertOptions {
-                format: OutputFormat::M4a,
-                write_tags: true,
-                cover_art: CoverArtMode::Embedded,
-                vbr_mode: VbrMode::Vbr6,
-                engine: PsyEngineKind::Fpe,
-                perceptual: *perceptual,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
-        let bytes = fs::read(&output).unwrap();
-        let root = parse_mp4(&bytes);
-        let list = root.require("udta").require("meta").require("ilst");
-        let want = format!("Ferrite {} {want_suffix}", env!("CARGO_PKG_VERSION"));
-        assert_eq!(
-            mp4_ilst_text(&bytes, list, b"\xa9too"),
-            vec![want],
-            "case {index}: the (c)too atom must name the active models"
         );
     }
 }

@@ -26,7 +26,7 @@ use std::path::Path;
 use aac_convert::batch::{execute_plan_with_options, plan_batch, BatchFileOutcome, BatchOptions};
 use aac_convert::{
     convert_file_with_options, ConvertError, ConvertOptions, CoverArtMode, DitherMode,
-    OutputFormat, PerceptualOptions, ResampleMode,
+    OutputFormat, ResampleMode,
 };
 use common::{
     fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_stts, parse_adts, parse_mp4,
@@ -44,7 +44,6 @@ fn options(format: OutputFormat, resample: ResampleMode) -> ConvertOptions {
         vbr_mode: VbrMode::Vbr6,
         target_bitrate_bps: None,
         engine: PsyEngineKind::default(),
-        perceptual: PerceptualOptions::default(),
         dither: DitherMode::Tpdf,
         resample,
     }
@@ -414,8 +413,10 @@ fn golden_m4a(input: &str) -> String {
 /// by default again (owner decision reversing OD-38/OD-41), so every golden
 /// below moves to the both-off stream (default == `--no-perceptual`
 /// byte-for-byte; the explicit opt-in `--ath --tonality 1` still reproduces
-/// the superseded recording below). Superseded 1.3.0 hashes retained
-/// verbatim:
+/// the superseded recording below). **Removal (2026-12-18, owner
+/// direction):** both models are deleted entirely, so the both-off stream
+/// above is now the only behaviour and these goldens are unchanged.
+/// Superseded 1.3.0 hashes retained verbatim:
 ///
 /// - `stereo-48k-16.flac` ADTS: `e31f152f587e9ea22701aaff51b49bf3f92f7b77b17ca180632a4d2fdfd54ca7`
 /// - `stereo-48k-16.flac` M4A: `f957171112200c4063b8eb2d712ce500262e67213063309c41ec087f5c14ee27`
@@ -596,7 +597,6 @@ fn batch_resamples_only_the_hires_members() {
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
-            perceptual: PerceptualOptions::default(),
             dither: DitherMode::Tpdf,
             resample: ResampleMode::Auto,
         },
@@ -650,10 +650,7 @@ fn default_resample_policy_is_auto() {
     assert_eq!(ConvertOptions::default().resample, ResampleMode::Auto);
     assert_eq!(BatchOptions::default().resample, ResampleMode::Auto);
     // The shared settings constant the CLI/GUI resolve through agrees.
-    assert_eq!(
-        aac_convert::settings::DEFAULT_RESAMPLE,
-        ResampleMode::Auto
-    );
+    assert_eq!(aac_convert::settings::DEFAULT_RESAMPLE, ResampleMode::Auto);
 }
 
 #[test]
@@ -671,7 +668,9 @@ fn dry_run_probes_hires_input_and_reports_planned_resample() {
     );
     assert_eq!(
         probe_planned_input(&fixture("stereo-48k-16.flac"), ResampleMode::Auto),
-        PlannedInput::Passthrough { sample_rate: 48_000 }
+        PlannedInput::Passthrough {
+            sample_rate: 48_000
+        }
     );
 
     let directory = TempDir::new("dry-run-hires");

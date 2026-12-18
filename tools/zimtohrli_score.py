@@ -2,7 +2,7 @@
 """zimtohrli_score.py — Zimtohrli perceptual lane matrix (report-only).
 
 Encodes the three committed 48 kHz stereo fixtures at VBR-6 and VBR-2 in
-five lanes, decodes with ffmpeg, and scores every cell with Zimtohrli
+two lanes, decodes with ffmpeg, and scores every cell with Zimtohrli
 (google/zimtohrli, Apache-2.0; Python binding `pyohrli`). Zimtohrli is a
 psychoacoustic DSP metric (no model weights): full-reference distance in
 [0, 1] (0 = identical) plus an approximate MOS mapping. It runs as a
@@ -12,22 +12,12 @@ MOS-LQO), Zimtohrli separates them by an order of magnitude more. This
 script is REPORT-ONLY: it always exits 0 when scoring succeeded, however
 large the lane deltas are; it never gates the build.
 
-Lanes (per fixture, per profile), defined explicitly by flags so each
-model's effect is isolable under the post-OD-42 defaults (both models
-off unless opted in):
+Lanes (per fixture, per profile):
   a_q31            --engine q31
-  b_default        (no perceptual flags: both models off since OD-42;
-                    identical to explicit `--no-perceptual`, whose
-                    equivalence the Rust tests assert)
-  c_both_on        --ath --tonality 1 (both opted in; reproduces the
-                    pre-OD-42 shipped default, the old b_default)
-  d_tonality_only  --tonality 1 --no-ath (tonality on, ATH off;
-                    reproduces the old d_no_ath)
-  e_ath_only       --ath --tonality 0 (ATH on, tonality off)
-Derived deltas printed per fixture/profile:
-  ATH effect (at tonality on)   = c_both_on - d_tonality_only
-  ATH effect (at tonality off)  = e_ath_only - b_default
-  tonality effect (ATH off)     = d_tonality_only - b_default
+  b_default        (the FPE default; the former Phase 3 model lanes were
+                    removed with the models on 2026-12-18, and their
+                    historical deltas are recorded in
+                    docs/validation-lanes.md §9 / the SQAM matrix SUMMARY)
 
 Method (identical to the scratch harness that produced the reference
 matrix, so numbers reproduce):
@@ -88,11 +78,8 @@ FIXTURES = (
 LANES = {
     "a_q31": ("--engine", "q31"),
     "b_default": (),
-    "c_both_on": ("--ath", "--tonality", "1"),
-    "d_tonality_only": ("--tonality", "1", "--no-ath"),
-    "e_ath_only": ("--ath", "--tonality", "0"),
 }
-LANE_ORDER = ("a_q31", "b_default", "c_both_on", "d_tonality_only", "e_ath_only")
+LANE_ORDER = ("a_q31", "b_default")
 PROFILES = (6, 2)
 
 
@@ -170,8 +157,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="zimtohrli_score.py",
         description="Zimtohrli perceptual lane matrix (report-only): "
-                    "q31 / FPE default (both off) / both-on opt-in / "
-                    "tonality-only / ATH-only at VBR-6 and VBR-2.")
+                    "q31 / FPE default at VBR-6 and VBR-2.")
     parser.add_argument("--conv", help="aac-convert binary "
                         "(default: <repo>/rust/target/release/aac-convert)")
     parser.add_argument("--ffmpeg", default="ffmpeg",
@@ -273,52 +259,20 @@ def main(argv):
 
         say("")
         say("=== Zimtohrli lane matrix (report-only; distance 0 = identical, MOS ~5 max) ===")
-        show_ath_cd = "c_both_on" in args.lanes and "d_tonality_only" in args.lanes
-        show_ath_eb = "e_ath_only" in args.lanes and "b_default" in args.lanes
-        show_ton_db = "d_tonality_only" in args.lanes and "b_default" in args.lanes
         header = "| Fixture | VBR | Lane | kbps | Distance | MOS |"
-        if show_ath_cd:
-            header += " ΔMOS ATH (c−d) |"
-        if show_ath_eb:
-            header += " ΔMOS ATH (e−b) |"
-        if show_ton_db:
-            header += " ΔMOS tonality (d−b) |"
         say(header)
-        say("|---|---:|---|---:|---:|---:|"
-            + ("---:|" if show_ath_cd else "")
-            + ("---:|" if show_ath_eb else "")
-            + ("---:|" if show_ton_db else ""))
+        say("|---|---:|---|---:|---:|---:|")
         for name in FIXTURES:
             for vbr in PROFILES:
                 row = cells[(name, vbr)]
-                ath_cd = ""
-                if "c_both_on" in row and "d_tonality_only" in row:
-                    ath_cd = "%+.4f" % (row["c_both_on"]["mos"]
-                                       - row["d_tonality_only"]["mos"])
-                ath_eb = ""
-                if "e_ath_only" in row and "b_default" in row:
-                    ath_eb = "%+.4f" % (row["e_ath_only"]["mos"]
-                                       - row["b_default"]["mos"])
-                ton_db = ""
-                if "d_tonality_only" in row and "b_default" in row:
-                    ton_db = "%+.4f" % (row["d_tonality_only"]["mos"]
-                                        - row["b_default"]["mos"])
                 for lane in args.lanes:
                     rec = row[lane]
                     line = "| %s | %d | %s | %.2f | %.6f | %.4f |" % (
                         name, vbr, lane, rec["kbps"], rec["distance_mean"], rec["mos"])
-                    if ath_cd:
-                        line += " %s |" % ath_cd
-                    if ath_eb:
-                        line += " %s |" % ath_eb
-                    if ton_db:
-                        line += " %s |" % ton_db
                     say(line)
         say("")
-        say("REPORT-ONLY: lane deltas above are evidence for the tonality/ATH "
-            "default decisions, not a build gate. ATH re-promotion bar: "
-            "ΔMOS ATH (c−d) >= -0.02 sustained across the corpus at the claimed "
-            "bitrate saving (see docs/validation-lanes.md).")
+        say("REPORT-ONLY: scores above are evidence, not a build gate "
+            "(see docs/validation-lanes.md).")
         return EXIT_PASS
     finally:
         if args.keep_work:

@@ -220,89 +220,6 @@ impl fmt::Display for CoverArtMode {
     }
 }
 
-/// FPE-only Phase 3 perceptual options ([ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md)).
-///
-/// Both models live in the float psychoacoustic engine and change its threshold
-/// lane, so they are only meaningful on [`PsyEngineKind::Fpe`]; the Q31
-/// reference arm ignores them and rejects an active set. `Default` is
-/// **both models off since OD-42** (2026-12-18, reversing the OD-38
-/// promotion; `tonality_strength = 0.0`, ATH off, `L_ref = 96 dB SPL` kept
-/// for opt-in), matching `ferrite_aac::aac_enc::config::EncoderConfig`'s own
-/// constructors, so a default-constructed value continues to be an identity
-/// on the configuration. The default (`tonality_strength = 0.0`,
-/// `absolute_threshold = false`) is also what `aac-convert --no-perceptual`
-/// resolves to and leaves the output **bit-identical** to the pre-OD-38 FPE
-/// default; the OD-38 pair remains the explicit opt-in.
-///
-/// Nothing here is a quality claim: neither model has decoder-backed
-/// validation yet (ADR-0006 D-6). They exist so A/B material can be produced.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PerceptualOptions {
-    /// Tonality-corrected masking strength in `0.0..=1.0` (ADR-0006 §2).
-    /// `0.0` (the default since OD-42) disables the model and skips its
-    /// measurement; `1.0` (the OD-38 default) applies the full deviation.
-    pub tonality_strength: f64,
-    /// Frequency-dependent absolute threshold of hearing (ADR-0006 §3).
-    /// `false` (the default since OD-42; `true` was the OD-38 default).
-    pub absolute_threshold: bool,
-    /// Playback level reference for the ATH: the dB SPL assumed for `0 dBFS`
-    /// (ADR-0006 decision A-1). Only read when `absolute_threshold` is set.
-    pub ath_level_reference: f64,
-}
-
-impl Default for PerceptualOptions {
-    fn default() -> Self {
-        Self {
-            // OD-42 (2026-12-18): demoted from the OD-38 promotion back to
-            // `0.0` / `false` — the pre-OD-38 default, also the explicit
-            // opt-out — so this type follows the encoder library's
-            // perceptual default (both models opt-in).
-            tonality_strength: 0.0,
-            absolute_threshold: false,
-            ath_level_reference: Self::DEFAULT_ATH_LEVEL_REFERENCE,
-        }
-    }
-}
-
-impl PerceptualOptions {
-    /// Owner-ratified `0 dBFS ≡ 96 dB SPL` (ADR-0006 decision A-1).
-    pub const DEFAULT_ATH_LEVEL_REFERENCE: f64 = 96.0;
-
-    /// True when at least one model is switched on.
-    pub fn is_active(&self) -> bool {
-        self.tonality_strength > 0.0 || self.absolute_threshold
-    }
-
-    /// Identification suffix naming the active models, or `""` when off.
-    ///
-    /// Appended to the `<engine>` field of the `©too` encoder identification
-    /// and of the CLI summary, so an A/B pair is distinguishable from the
-    /// files themselves. The values are the ones actually used (strength and
-    /// level reference), printed with `{}` so `1.0` reads as `1`.
-    pub fn identification_suffix(&self) -> String {
-        let mut suffix = String::new();
-        if self.tonality_strength > 0.0 {
-            suffix.push_str(&format!("+tonality={}", self.tonality_strength));
-        }
-        if self.absolute_threshold {
-            suffix.push_str(&format!("+ath@{}", self.ath_level_reference));
-        }
-        suffix
-    }
-
-    /// Apply the options to a configuration.
-    ///
-    /// Every field is always set, including the defaults, because each setter
-    /// writes exactly the value the constructor already uses: the default
-    /// instance is therefore an identity on the configuration.
-    fn apply(self, config: EncoderConfig) -> EncoderConfig {
-        config
-            .with_tonality_strength(self.tonality_strength)
-            .with_ath(self.absolute_threshold)
-            .with_ath_level_reference(self.ath_level_reference)
-    }
-}
-
 impl std::str::FromStr for CoverArtMode {
     type Err = String;
 
@@ -423,7 +340,7 @@ pub struct TagDiagnostics {
 /// Everything one conversion can be asked to do.
 ///
 /// This is the option bundle behind `aac-convert`'s CLI: format, metadata and
-/// cover-art handling, VBR profile, psychoacoustic engine, FPE perceptual
+/// cover-art handling, VBR profile and psychoacoustic engine
 /// models, the 16-bit reduction policy, and the Hi-Res resampling
 /// policy. [`Default`] is the historical behavior in every field except
 /// `resample`, which defaults to [`ResampleMode::Auto`]: `Auto` engages
@@ -465,8 +382,6 @@ pub struct ConvertOptions {
     pub target_bitrate_bps: Option<u32>,
     /// Psychoacoustic engine for encoding.
     pub engine: PsyEngineKind,
-    /// FPE perceptual models (FPE-only; off by default since OD-42).
-    pub perceptual: PerceptualOptions,
     /// Reduction policy for sources wider than 16 bits.
     pub dither: DitherMode,
     /// Hi-Res resampling (`--resample`). The default,
@@ -485,7 +400,6 @@ impl Default for ConvertOptions {
             vbr_mode: VbrMode::Vbr6,
             target_bitrate_bps: None,
             engine: PsyEngineKind::default(),
-            perceptual: PerceptualOptions::default(),
             dither: DitherMode::default(),
             resample: ResampleMode::default(),
         }
@@ -537,11 +451,6 @@ pub enum ConvertError {
     EncoderConfig(ConfigError),
     /// The encoder failed while processing a frame.
     Encoder(EncodeError),
-    /// A perceptual model was requested for the Q31 engine, which ignores both.
-    ///
-    /// Refused rather than ignored: encoding would otherwise produce Q31
-    /// baseline output while the `©too` atom named models that never ran.
-    PerceptualModelsRequireFpe,
     /// The encoder produced a frame that is not valid ADTS.
     AdtsInvalid(&'static str),
     /// The AAC decoder configuration could not be derived.
@@ -633,11 +542,6 @@ impl fmt::Display for ConvertError {
             Self::Encoder(err) => write!(
                 f,
                 "AAC encoding failed: {err}; the temporary output was discarded and no output file was published"
-            ),
-            Self::PerceptualModelsRequireFpe => write!(
-                f,
-                "tonality and the absolute threshold of hearing require the FPE engine: \
-                 the Q31 reference engine ignores both models"
             ),
             Self::AdtsInvalid(reason) => {
                 write!(f, "the encoder produced an invalid ADTS stream ({reason})")
@@ -741,7 +645,6 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
         VbrMode::Vbr6,
         None,
         PsyEngineKind::default(),
-        PerceptualOptions::default(),
         DitherMode::default(),
         ResampleMode::Off,
     )
@@ -761,7 +664,6 @@ fn convert_file_with_artwork(
     vbr_mode: VbrMode,
     target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
-    perceptual: PerceptualOptions,
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
@@ -861,7 +763,6 @@ fn convert_file_with_artwork(
         vbr_mode,
         target_bitrate_bps,
         engine,
-        perceptual,
         dither,
         resample,
     )?;
@@ -922,7 +823,6 @@ pub fn convert_file_with_options_and_loudness(
         options.vbr_mode,
         options.target_bitrate_bps,
         options.engine,
-        options.perceptual,
         options.dither,
         options.resample,
     )
@@ -952,7 +852,6 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     vbr_mode: VbrMode,
     target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
-    perceptual: PerceptualOptions,
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
@@ -973,7 +872,6 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
         vbr_mode,
         target_bitrate_bps,
         engine,
-        perceptual,
         dither,
         resample,
     )
@@ -992,15 +890,9 @@ fn convert_inner(
     vbr_mode: VbrMode,
     target_bitrate_bps: Option<u32>,
     engine: PsyEngineKind,
-    perceptual: PerceptualOptions,
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, u64, TagDiagnostics), ConvertError> {
-    // Guard before any path resolution or file creation, so a rejected request
-    // cannot leave a temporary or published output behind.
-    if engine == PsyEngineKind::Q31 && perceptual.is_active() {
-        return Err(ConvertError::PerceptualModelsRequireFpe);
-    }
     let paths = output::resolve_paths(input, output)?;
     // `AudioSource::open` validates the source envelope against the same
     // policy, so a Hi-Res source is admitted only when it can be converted and
@@ -1042,7 +934,6 @@ fn convert_inner(
     }
     .map_err(ConvertError::EncoderConfig)?
     .with_psy_engine(engine);
-    let config = perceptual.apply(config);
     let mut encoder = Encoder::new(config).map_err(ConvertError::Encoder)?;
     let mut sink = Sink::create(format, &paths.output, properties, config)?;
 
@@ -1203,10 +1094,7 @@ fn convert_inner(
     // of the generated file. It is inserted before user atoms so it cannot be
     // displaced by any source-derived metadata, and ADTS writes none.
     if is_m4a {
-        tag_ilst.insert(
-            0,
-            meta::encoder_identification_atom(engine, &perceptual.identification_suffix())?,
-        );
+        tag_ilst.insert(0, meta::encoder_identification_atom(engine)?);
     }
     if let Some(precomputed) = loudness {
         debug_assert!(
@@ -1435,194 +1323,19 @@ impl Sink {
 mod tests {
     use super::*;
 
-    /// The opt-out instance of [`PerceptualOptions`] — both models off. This is
-    /// the pre-OD-38 default and still the byte-identical baseline; it is spelt
-    /// out here instead of relying on `Default` (both-off since OD-42;
-    /// perceptual-on under OD-38).
-    fn off() -> PerceptualOptions {
-        PerceptualOptions {
-            tonality_strength: 0.0,
-            absolute_threshold: false,
-            ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
-        }
-    }
-
-    /// The perceptual suffix is the whole `\u00a9too`/summary contract: empty
-    /// when nothing is active (so the historical string is reproduced
-    /// byte-for-byte) and naming every active model with its settings.
+    /// The `\u00a9too`/summary identification is the bare engine label: no
+    /// model suffix exists any more (the models were removed 2026-12-18;
+    /// the former suffixed forms are gone).
     #[test]
-    fn perceptual_suffix_names_exactly_the_active_models() {
-        let none = off();
-        assert!(!none.is_active());
-        assert_eq!(none.identification_suffix(), "");
-
-        let tonality = PerceptualOptions {
-            tonality_strength: 0.75,
-            ..off()
-        };
-        assert!(tonality.is_active());
-        assert_eq!(tonality.identification_suffix(), "+tonality=0.75");
-
-        let ath = PerceptualOptions {
-            absolute_threshold: true,
-            ..off()
-        };
-        assert!(ath.is_active());
-        assert_eq!(ath.identification_suffix(), "+ath@96");
-
-        let both = PerceptualOptions {
-            tonality_strength: 1.0,
-            absolute_threshold: true,
-            ath_level_reference: 80.0,
-        };
+    fn encoder_identification_is_the_bare_engine_label() {
         assert_eq!(
-            both.identification_suffix(),
-            "+tonality=1+ath@80",
-            "a whole-number strength must not print a trailing .0"
-        );
-        assert!(both.is_active());
-
-        // OD-42 (2026-12-18): the library default is both models off, so it
-        // identifies neither. Superseded OD-38 expectation retained verbatim:
-        // default active with suffix "+tonality=1+ath@96".
-        assert!(!PerceptualOptions::default().is_active());
-        assert_eq!(PerceptualOptions::default().identification_suffix(), "");
-
-        // The suffix is a property of the settings, not of the engine: the CLI
-        // refuses the Q31 combination before anything is encoded.
-        assert_eq!(
-            meta::encoder_identification_labelled(
-                PsyEngineKind::Fpe,
-                &none.identification_suffix()
-            ),
+            meta::encoder_identification_labelled(PsyEngineKind::Fpe),
             format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
         );
-    }
-
-    /// The default instance must be an identity on the encoder configuration.
-    ///
-    /// `apply` always sets all three fields, so this checks the *values* it
-    /// writes against a configuration built without them: that is what makes
-    /// "the default is the library default" a property of the code rather than
-    /// of the callers happening not to pass anything. Since OD-42 that default
-    /// is both models off (the OD-38 promoted pair superseded), so `Default`
-    /// and the encoder's own constructors must agree field for field.
-    #[test]
-    fn default_perceptual_options_do_not_change_the_configuration() {
-        let base = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts)
-            .unwrap()
-            .with_psy_engine(PsyEngineKind::Fpe);
-        let applied = PerceptualOptions::default().apply(base);
-        assert_eq!(applied, base);
-        assert_eq!(applied.tonality_strength(), 0.0);
-        assert!(!applied.ath_enabled());
         assert_eq!(
-            applied.ath_level_reference(),
-            PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE
+            meta::encoder_identification_labelled(PsyEngineKind::Q31),
+            format!("Ferrite {} (Q31)", env!("CARGO_PKG_VERSION"))
         );
-        assert_eq!(
-            applied.ath_max_db_re_fs(),
-            base.ath_max_db_re_fs(),
-            "the cap is the encoder's own default; the CLI does not override it"
-        );
-
-        // The opt-out is the pre-OD-38 configuration; since OD-42 it *is*
-        // the library default (under OD-38 it was not). The explicit opt-in
-        // pair is the configuration that now differs from the default.
-        let opted_out = off().apply(base);
-        assert_eq!(opted_out, base);
-        assert_eq!(opted_out.tonality_strength(), 0.0);
-        assert!(!opted_out.ath_enabled());
-        let opted_in = PerceptualOptions {
-            tonality_strength: 1.0,
-            absolute_threshold: true,
-            ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
-        }
-        .apply(base);
-        assert_ne!(opted_in, base);
-    }
-
-    /// HIGH-4: the library used to accept `Q31` together with active
-    /// `PerceptualOptions`, which encoded the Q31 baseline while stamping a
-    /// `©too` atom naming models that never ran. The CLI has always refused
-    /// that combination; `convert_inner` now enforces it for library callers
-    /// too, before any path is resolved or file is created.
-    #[test]
-    fn q31_rejects_active_perceptual_options_without_writing_output() {
-        let dir =
-            std::env::temp_dir().join(format!("aac-convert-q31-perceptual-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stereo-48k-16.flac");
-
-        let run = |output: &Path, perceptual: PerceptualOptions| {
-            convert_file_with_options(
-                &input,
-                output,
-                &ConvertOptions {
-                    format: OutputFormat::M4a,
-                    write_tags: true,
-                    cover_art: CoverArtMode::Embedded,
-                    vbr_mode: VbrMode::Vbr6,
-                    engine: PsyEngineKind::Q31,
-                    perceptual,
-                    ..Default::default()
-                },
-            )
-        };
-
-        for (case, perceptual) in [
-            (
-                "tonality",
-                PerceptualOptions {
-                    tonality_strength: 1.0,
-                    ..off()
-                },
-            ),
-            (
-                "ath",
-                PerceptualOptions {
-                    absolute_threshold: true,
-                    ..off()
-                },
-            ),
-            (
-                "both",
-                PerceptualOptions {
-                    tonality_strength: 1.0,
-                    absolute_threshold: true,
-                    ath_level_reference: 96.0,
-                },
-            ),
-        ] {
-            let output = dir.join(format!("rejected-{case}.m4a"));
-            let err = run(&output, perceptual)
-                .expect_err("Q31 with active perceptual models must be rejected");
-            assert!(
-                matches!(err, ConvertError::PerceptualModelsRequireFpe),
-                "unexpected error for {case}: {err}"
-            );
-            assert!(
-                !output.exists(),
-                "a rejected request must leave no output file"
-            );
-        }
-
-        // Control: the Q31 reference arm with the models off is still valid.
-        // The opt-out is written out explicitly here.
-        let control = dir.join("q31-baseline.m4a");
-        run(&control, off()).expect("plain Q31 must keep working through the library");
-        assert!(control.exists(), "the control conversion must write output");
-
-        // OD-42 (2026-12-18): the default instance is both-models-off, so it
-        // is a valid Q31 request now (under OD-38 the perceptual-on default
-        // was rejected here by design; that expectation is superseded).
-        let default_arm = dir.join("q31-default.m4a");
-        run(&default_arm, PerceptualOptions::default())
-            .expect("the both-off default is a valid Q31 request");
-        assert!(default_arm.exists());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn encode(pcm: &[i16], chunked: bool) -> Vec<Vec<u8>> {

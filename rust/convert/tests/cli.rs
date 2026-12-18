@@ -544,14 +544,9 @@ fn vbr_mono_and_stereo_report_nominal_bitrates() {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3 perceptual models: engine-aware defaults and opt-outs
-//
-// FPE — the production lane — runs both models **by default** since the
-// perceptual-default decision of 2026-12-09 (`tonality = 1`, `ath@96`). Q31 stays
-// exactly as the reference engine always did, and an explicit request for either
-// model on Q31 is refused. These tests pin the default per engine, every opt-out
-// spelling, the conflicts between them, and the fact that an opt-out restores
-// the pre-decision bytes.
+// Removed model flags (2026-12-18): the former Phase 3 opt-in flags are
+// deleted entirely. These tests pin the bare engine labels by default, the
+// absence of the flags from help, and their rejection as unknown options.
 // ---------------------------------------------------------------------------
 
 /// Run one conversion and return (stdout, stderr, exit code, output bytes).
@@ -590,7 +585,7 @@ fn successful(label: &str, extra: &[&str]) -> (String, Vec<u8>) {
 }
 
 #[test]
-fn help_documents_the_perceptual_flags() {
+fn help_does_not_document_the_removed_model_flags() {
     let output = Command::new(binary()).arg("--help").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     for needle in [
@@ -599,42 +594,27 @@ fn help_documents_the_perceptual_flags() {
         "--no-ath",
         "--ath-lref",
         "--no-perceptual",
-        "Perceptual models",
-        "FPE only",
-        "OFF by default",
     ] {
         assert!(
-            stdout.contains(needle),
-            "help must document {needle}: {stdout}"
+            !stdout.contains(needle),
+            "help must not document the removed flag {needle}: {stdout}"
         );
     }
 }
 
-/// The defaults are a function of the engine: since OD-42 (2026-12-18)
-/// both engines default both models off (under OD-38 the FPE default named
-/// both models — superseded expectation retained in git history).
+/// Both engines identify with the bare lane label by default.
 #[test]
-fn perceptual_defaults_are_engine_aware() {
-    let (fpe_out, fpe) = successful("cli-perceptual-default-fpe", &[]);
+fn engine_defaults_are_bare_labels() {
+    let (fpe_out, fpe) = successful("cli-default-fpe", &[]);
     assert!(
         fpe_out.contains("(FPE)"),
-        "the FPE default must claim no model since OD-42: {fpe_out}"
+        "the FPE default label: {fpe_out}"
     );
 
-    let (q31_out, q31) = successful("cli-perceptual-default-q31", &["--engine", "q31"]);
+    let (q31_out, q31) = successful("cli-default-q31", &["--engine", "q31"]);
     assert!(
         q31_out.contains("(Q31)"),
-        "the Q31 default must claim no model: {q31_out}"
-    );
-
-    // The explicit spelling of the Q31 default must agree byte for byte.
-    let (_, q31_explicit) = successful(
-        "cli-perceptual-default-q31-explicit",
-        &["--engine", "q31", "--tonality", "0", "--no-ath"],
-    );
-    assert_eq!(
-        q31, q31_explicit,
-        "--engine q31 must ignore the explicit no-op opt-outs"
+        "the Q31 default label: {q31_out}"
     );
     assert_ne!(
         fpe, q31,
@@ -642,234 +622,49 @@ fn perceptual_defaults_are_engine_aware() {
     );
 }
 
-/// `--no-perceptual` is the one-flag opt-out to baseline FPE, and it is exactly
-/// equivalent to spelling the opt-out flag by flag.
+/// The removed model flags are unknown options now (usage error, no output),
+/// in every former spelling.
 #[test]
-fn no_perceptual_reproduces_baseline_fpe() {
-    let (no_perceptual_out, no_perceptual) =
-        successful("cli-perceptual-optout", &["--no-perceptual"]);
-    let (spelled_out_out, spelled_out) = successful(
-        "cli-perceptual-optout-spelled",
-        &["--tonality", "0", "--no-ath"],
-    );
-    assert_eq!(
-        no_perceptual, spelled_out,
-        "--no-perceptual and --tonality 0 --no-ath must be the same output"
-    );
-    for out in [&no_perceptual_out, &spelled_out_out] {
-        assert!(
-            out.contains("(FPE)"),
-            "the full opt-out must not claim a model: {out}"
-        );
-    }
-    // Since OD-42 the opt-out *is* the default, so the two encodings are
-    // byte-identical (superseded OD-38 expectation retained verbatim:
-    // `assert_ne!(no_perceptual, default)` with the comment "it is genuinely
-    // different from the default, which is what makes the opt-out meaningful").
-    let (_, default) = successful("cli-perceptual-optout-ref", &[]);
-    assert_eq!(no_perceptual, default);
-}
-
-/// `--ath --tonality 0` disables the tonality model only; the explicit ATH
-/// opt-in stays on. This is the behaviour that keeps the flag's historical
-/// meaning intact. (Under OD-38 the ATH was on by default and `--tonality 0`
-/// alone sufficed; since OD-42 it is off unless opted in.)
-#[test]
-fn tonality_zero_disables_only_tonality() {
-    let (out, bytes) = successful("cli-perceptual-ton0", &["--ath", "--tonality", "0"]);
-    assert!(
-        out.contains("(FPE+ath@96)"),
-        "disabling tonality must leave the ATH active and named: {out}"
-    );
-    let (_, default) = successful("cli-perceptual-ton0-ref", &[]);
-    assert_ne!(bytes, default, "tonality 0 must change the default stream");
-}
-
-/// `--tonality 1 --no-ath` disables the ATH only (tonality explicitly on),
-/// and it is a distinct state from the full opt-out. (Under OD-38 tonality
-/// was on by default and `--no-ath` alone sufficed; since OD-42 it is off
-/// unless opted in.)
-#[test]
-fn no_ath_disables_only_the_ath() {
-    let (out, bytes) = successful("cli-perceptual-noath", &["--tonality", "1", "--no-ath"]);
-    assert!(
-        out.contains("(FPE+tonality=1)"),
-        "the ATH must be gone and tonality kept: {out}"
-    );
-    let (_, default) = successful("cli-perceptual-noath-ref", &[]);
-    assert_ne!(bytes, default);
-    let (_, no_perceptual) = successful("cli-perceptual-noath-ref2", &["--no-perceptual"]);
-    assert_ne!(bytes, no_perceptual);
-}
-
-/// The level reference is a real knob: with ATH opted in, its default is 96,
-/// an explicit 96 is the identity, and any other value changes both the label
-/// and the stream. (Since OD-42 the ATH is off unless `--ath` is given, and
-/// `--ath-lref` alone is a usage error.)
-#[test]
-fn level_reference_is_reported_and_applied() {
-    let (_, default) = successful("cli-perceptual-lref-ref", &["--ath"]);
-    let (_, explicit_default) =
-        successful("cli-perceptual-lref-96", &["--ath", "--ath-lref", "96"]);
-    assert_eq!(
-        default, explicit_default,
-        "--ath-lref 96 is the ATH default level and must be the identity"
-    );
-
-    let (out, custom) = successful("cli-perceptual-lref-108", &["--ath", "--ath-lref", "108"]);
-    assert!(
-        out.contains("(FPE+ath@108)"),
-        "a custom level reference must be named: {out}"
-    );
-    assert_ne!(default, custom);
-    assert_eq!(
-        custom,
-        successful("cli-perceptual-lref-108-eq", &["--ath", "--ath-lref=108"]).1,
-        "the =value form must behave identically"
-    );
-}
-
-/// `--ath` is the FPE opt-in since OD-42 (superseded OD-38 premise retained
-/// verbatim: "`--ath` is already the FPE default, so asking for it changes
-/// nothing"). Asking for it must change the stream vs the both-off default,
-/// be *accepted*, and be idempotent against spelling its companion defaults
-/// out (`--tonality 0`, `--ath-lref 96`).
-#[test]
-fn explicit_ath_is_idempotent_on_fpe() {
-    let (_, default) = successful("cli-perceptual-ath-ref", &[]);
-    let (out, explicit) = successful("cli-perceptual-ath", &["--ath"]);
-    assert_ne!(
-        default, explicit,
-        "--ath opt-in must differ from the both-off default"
-    );
-    assert!(out.contains("(FPE+ath@96)"), "{out}");
-    assert_eq!(
-        explicit,
-        successful("cli-perceptual-ath-spelled", &["--ath", "--tonality", "0"]).1,
-        "explicit tonality 0 must not change the --ath arm"
-    );
-    assert_eq!(
-        explicit,
-        successful("cli-perceptual-ath-lref96", &["--ath", "--ath-lref", "96"]).1,
-        "explicit --ath-lref 96 must not change the --ath arm"
-    );
-}
-
-/// Q31 is the numerical reference: it ignores both models, so an explicit
-/// request is a usage error rather than a silently inert flag.
-#[test]
-fn perceptual_flags_are_rejected_on_the_q31_engine() {
+fn removed_model_flags_are_unknown_options() {
     for extra in [
+        vec!["--ath"],
+        vec!["--no-ath"],
+        vec!["--no-perceptual"],
+        vec!["--tonality", "1"],
+        vec!["--tonality=1"],
+        vec!["--ath-lref", "96"],
+        vec!["--ath-lref=96"],
+        vec!["--ath", "--no-ath"],
         vec!["--engine", "q31", "--ath"],
         vec!["--engine", "q31", "--tonality", "0.25"],
-        vec!["--tonality=1", "--engine=q31"],
-        vec!["--engine", "q31", "--ath-lref", "80"],
     ] {
-        let (_, stderr, code, bytes) = convert_with("cli-perceptual-q31-reject", &extra);
+        let (_, stderr, code, bytes) = convert_with("cli-removed-flags", &extra);
         assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
         assert!(
-            stderr.contains("FPE-only") && stderr.contains("--engine q31"),
-            "args {extra:?} must explain the constraint: {stderr}"
-        );
-        assert!(
-            bytes.is_none(),
-            "args {extra:?} must not write output: a refused combination produced a file"
-        );
-    }
-}
-
-/// The opt-out flags contradict each other and the full opt-out contradicts
-/// every explicit perceptual flag; all of it is refused instead of resolved by
-/// silent precedence.
-#[test]
-fn opt_out_conflicts_are_usage_errors() {
-    for (extra, needle) in [
-        (vec!["--ath", "--no-ath"], "--ath and --no-ath conflict"),
-        (
-            vec!["--ath-lref", "108", "--no-ath"],
-            "--ath-lref requires the ATH to be on",
-        ),
-        (
-            vec!["--ath-lref=108", "--no-perceptual"],
-            "--no-perceptual conflicts",
-        ),
-        (
-            vec!["--no-perceptual", "--ath"],
-            "--no-perceptual conflicts",
-        ),
-        (
-            vec!["--no-perceptual", "--tonality", "1"],
-            "--no-perceptual conflicts",
-        ),
-        (
-            vec!["--no-perceptual", "--no-ath"],
-            "--no-perceptual conflicts",
-        ),
-        (
-            vec!["--no-perceptual", "--ath-lref", "96"],
-            "--no-perceptual conflicts",
-        ),
-    ] {
-        let (_, stderr, code, bytes) = convert_with("cli-perceptual-conflict", &extra);
-        assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
-        assert!(
-            stderr.contains(needle),
-            "args {extra:?} must report {needle}: {stderr}"
+            stderr.contains("unknown option"),
+            "args {extra:?} must report an unknown option: {stderr}"
         );
         assert!(bytes.is_none(), "args {extra:?} must not write output");
     }
-}
-
-#[test]
-fn invalid_perceptual_values_are_usage_errors() {
-    for (extra, needle) in [
-        (vec!["--tonality", "1.5"], "invalid --tonality value"),
-        (vec!["--tonality", "-0.1"], "invalid --tonality value"),
-        (vec!["--tonality", "nan"], "invalid --tonality value"),
-        (vec!["--tonality", "loud"], "invalid --tonality value"),
-        (vec!["--ath-lref", "nan"], "invalid --ath-lref value"),
-        (vec!["--ath-lref", "inf"], "invalid --ath-lref value"),
-        (vec!["--ath-lref", "eighty"], "invalid --ath-lref value"),
-    ] {
-        let (_, stderr, code, bytes) = convert_with("cli-perceptual-bad", &extra);
-        assert_eq!(code, Some(2), "args {extra:?} must be a usage error");
-        assert!(
-            stderr.contains(needle),
-            "args {extra:?} must report {needle}: {stderr}"
-        );
-        assert!(bytes.is_none(), "args {extra:?} must not write output");
-    }
-    // A separated option missing its value is also a usage error.
+    // A separated removed flag missing its value is still a usage error.
     for flag in ["--tonality", "--ath-lref"] {
         let result = Command::new(binary()).arg(flag).output().unwrap();
         assert_eq!(result.status.code(), Some(2), "{flag} without a value");
     }
 }
 
-/// The batch header (and therefore `--dry-run`) names the active models, so a
+/// The batch header (and therefore `--dry-run`) names the engine lane, so a
 /// planned A/B run is identifiable before anything is encoded.
 #[test]
-fn batch_header_names_the_active_models() {
-    let directory = TempDir::new("cli-perceptual-batch");
+fn batch_header_names_the_engine() {
+    let directory = TempDir::new("cli-batch-header");
     let input = directory.join("in");
     let output = directory.join("out");
     fs::create_dir(&input).unwrap();
     fs::copy(fixture("stereo-48k-16.flac"), input.join("track.flac")).unwrap();
 
     for (extra, needle) in [
-        // Since OD-42 the default names neither model (bare label), exactly
-        // like the explicit full opt-out; superseded OD-38 expectation:
-        // plain `--dry-run` printed ", FPE+tonality=1+ath@96, ".
         (vec!["--dry-run"], ", FPE, ".to_string()),
-        (vec!["--dry-run", "--no-perceptual"], ", FPE, ".to_string()),
-        (
-            vec!["--dry-run", "--tonality", "1", "--no-ath"],
-            ", FPE+tonality=1, ".to_string(),
-        ),
-        (
-            vec!["--dry-run", "--ath", "--tonality", "0.5"],
-            "FPE+tonality=0.5+ath@96".to_string(),
-        ),
         (vec!["--dry-run", "--engine", "q31"], ", Q31, ".to_string()),
     ] {
         let mut command = Command::new(binary());
@@ -925,7 +720,9 @@ fn no_loudness_flag_omits_loudness_atoms_but_keeps_tags() {
     );
     let bytes = fs::read(&output).unwrap();
     assert!(
-        !bytes.windows(b"REPLAYGAIN_".len()).any(|w| w == b"REPLAYGAIN_"),
+        !bytes
+            .windows(b"REPLAYGAIN_".len())
+            .any(|w| w == b"REPLAYGAIN_"),
         "no ReplayGain atoms expected"
     );
     assert!(
@@ -960,7 +757,9 @@ fn no_loudness_flag_in_batch_mode_omits_loudness_atoms() {
     for name in ["a.m4a", "b.m4a"] {
         let bytes = fs::read(output.join(name)).unwrap();
         assert!(
-            !bytes.windows(b"REPLAYGAIN_".len()).any(|w| w == b"REPLAYGAIN_"),
+            !bytes
+                .windows(b"REPLAYGAIN_".len())
+                .any(|w| w == b"REPLAYGAIN_"),
             "{name}: no ReplayGain atoms expected"
         );
         assert!(

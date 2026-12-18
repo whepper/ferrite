@@ -327,6 +327,7 @@ impl BlockSwitch {
     }
 
     /// Minimum attack energy this instance gates on.
+    #[cfg(test)]
     pub(crate) fn min_attack_nrg(&self) -> f32 {
         self.min_attack_nrg
     }

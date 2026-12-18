@@ -146,10 +146,6 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 | `--format adts` | Write an ADTS AAC stream. |
 | `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.035, tuned to ~256 kbit/s music average, much larger files). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
-| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `0.0`, off; `1.0` is the full-strength opt-in). |
-| `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. Off by default; `--ath` opts in, `--no-ath` disables an opted-in ATH (an explicit `--tonality` is unaffected). |
-| `--ath-lref <dB SPL>` | Playback level assumed for 0 dBFS (default `96.0`). Requires the ATH to be on (`--ath`). |
-| `--no-perceptual` | Baseline FPE (`tonality 0`, ATH off) — also the default since OD-42; byte-identical to the pre-OD-38 FPE output. |
 | `--no-tags` | Omit user metadata from M4A. Encoder identification is retained. Accepted for ADTS as a no-op. |
 | `--cover-art embedded` | Embed selected cover art in the M4A (default). |
 | `--cover-art external` | Do not embed; write `cover.jpg`, `cover.png` or `cover.webp` beside the output. |
@@ -394,7 +390,7 @@ An output root inside the input tree is allowed because generated `.m4a` and `.a
 
 M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output carries no tags.
 
-Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.3.0 (FPE)` or `Ferrite 1.3.0 (Q31)`. Active FPE perceptual models are appended to the engine field, so the default FPE lane reads bare `Ferrite 1.3.0 (FPE)` (both models off by default since OD-42), while opting in appends them — e.g. `Ferrite 1.3.0 (FPE+tonality=1+ath@96)` with `--ath --tonality 1`. This identifies the encoder, the engine lane, and the models that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
+Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.3.0 (FPE)` or `Ferrite 1.3.0 (Q31)`: the engine field is always the bare lane label. This identifies the encoder and the engine lane that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
 ### Text tags
 

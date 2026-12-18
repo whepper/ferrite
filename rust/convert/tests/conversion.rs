@@ -6,7 +6,7 @@ use std::thread;
 
 use aac_convert::{
     convert_file, convert_file_with_options, ConvertError, ConvertOptions, CoverArtMode,
-    DitherMode, OutputFormat, PerceptualOptions,
+    DitherMode, OutputFormat,
 };
 use common::{
     fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_itunsmpb, mp4_mdhd,
@@ -147,7 +147,6 @@ fn convert_adts_with_dither(input: &std::path::Path, output: &std::path::Path, d
             cover_art: CoverArtMode::Embedded,
             vbr_mode: VbrMode::Vbr6,
             engine: PsyEngineKind::default(),
-            perceptual: PerceptualOptions::default(),
             dither: dither,
             ..Default::default()
         },
@@ -321,7 +320,6 @@ fn dither_none_restores_truncation_and_16_bit_output_is_unchanged() {
                 cover_art: CoverArtMode::Embedded,
                 vbr_mode: VbrMode::Vbr6,
                 engine: PsyEngineKind::default(),
-                perceptual: PerceptualOptions::default(),
                 dither: DitherMode::None,
                 ..Default::default()
             },
@@ -412,7 +410,6 @@ fn accepts_32_bit_int_and_float_aiff() {
                     cover_art: CoverArtMode::Embedded,
                     vbr_mode: VbrMode::Vbr6,
                     engine: PsyEngineKind::default(),
-                    perceptual: PerceptualOptions::default(),
                     dither: DitherMode::None,
                     ..Default::default()
                 },

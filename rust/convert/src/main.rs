@@ -11,13 +11,12 @@ use aac_convert::batch::{
 };
 use aac_convert::progress::ProgressEvent;
 use aac_convert::settings::{
-    resolve_encoding, validate_ath_level_reference, validate_bitrate_kbps, validate_jobs,
-    validate_tonality, EncodingRequest, PerceptualRequest, RateControl, BITRATE_MAX_KBPS,
-    BITRATE_MIN_KBPS,
+    resolve_encoding, validate_bitrate_kbps, validate_jobs, EncodingRequest, RateControl,
+    BITRATE_MAX_KBPS, BITRATE_MIN_KBPS,
 };
 use aac_convert::{
     convert_file_with_options_and_loudness, ConvertOptions, CoverArtAction, CoverArtMode,
-    CoverArtReport, DitherMode, OutputFormat, PerceptualOptions, ResampleMode,
+    CoverArtReport, DitherMode, OutputFormat, ResampleMode,
 };
 use ferrite_aac::aac_enc::config::{
     EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
@@ -35,12 +34,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// (crate-private since 1.0). The binary and the M4A `©too` atom must report
 /// the same version and lane, so keep this in sync with `meta` in the
 /// library crate; the metadata and CLI tests pin both strings.
-fn encoder_identification_labelled(engine: PsyEngineKind, suffix: &str) -> String {
+fn encoder_identification_labelled(engine: PsyEngineKind) -> String {
     format!(
-        "Ferrite {} ({}{})",
+        "Ferrite {} ({})",
         env!("CARGO_PKG_VERSION"),
-        engine_label(engine),
-        suffix
+        engine_label(engine)
     )
 }
 
@@ -56,14 +54,12 @@ fn engine_label(engine: PsyEngineKind) -> &'static str {
 
 const USAGE: &str = "\
 Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
-                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
-                   [--no-perceptual] [--dither tpdf|none]
+                   [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--cover-art embedded|external|both] [--no-tags] [--no-loudness]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
        aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
-                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
-                   [--no-perceptual] [--dither tpdf|none]
+                   [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--recursive|--no-recursive] [--dry-run]
                    [--skip-existing] [--no-tags] [--no-loudness] [--jobs N]
@@ -125,29 +121,6 @@ Both engines are production-supported. Every M4A file records the encoder
 identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
 independent of --no-tags. ADTS has no metadata container, so for ADTS output
 the identity appears only in this tool's summary line.
-
-Perceptual models (FPE only; OFF by default for both engines):
-  --tonality <0.0..=1.0>  Tonality-corrected masking strength. Tonal bands get
-                          tighter thresholds and noise-like bands looser ones,
-                          bounded to +/-3 dB. Off by default (0.0); 1.0 enables
-                          full strength on --engine fpe.
-  --ath                   Enable the frequency-dependent absolute threshold of
-                          hearing (ISO 226:2003), so bands below the threshold
-                          at the assumed playback level stop receiving bits.
-                          Off by default; this flag enables it on --engine fpe.
-  --no-ath                Disable the ATH on FPE (already off by default);
-                          an explicit --tonality is unaffected.
-  --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0).
-                          Requires the ATH to be on.
-  --no-perceptual         One-flag opt-out: baseline FPE (tonality 0, ATH off),
-                          byte-identical to the engine's own default. Same as
-                          --tonality 0 --no-ath.
---engine q31 keeps both models off and rejects an explicit request for them
-(exit 2), because the Q31 reference engine ignores them. Active models are
-named in the M4A (c)too tag and in this tool's summary and batch header lines,
-e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
-decoder-backed quality validation yet, so both are off by default (OD-42);
---no-perceptual selects the same historical baseline explicitly.
 
 16-bit reduction (sources wider than 16 bits):
   --dither tpdf   Triangular-PDF dither (default): reproducible noise of 2 LSB
@@ -398,46 +371,6 @@ fn parse_jobs(value: &OsStr) -> Result<usize, CliError> {
     Ok(jobs)
 }
 
-/// Parse `--tonality <0.0..=1.0>`: the Phase 3 tonality-corrected masking
-/// strength (ADR-0006 §2). `0.0` is the default and disables the model.
-fn parse_tonality(value: &OsStr) -> Result<f64, CliError> {
-    let text = value
-        .to_str()
-        .ok_or_else(|| CliError::Usage("--tonality requires a number in 0.0..=1.0".to_string()))?;
-    let parsed = text.parse::<f64>().map_err(|_| {
-        CliError::Usage(format!(
-            "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
-        ))
-    })?;
-    if validate_tonality(parsed).is_err() {
-        return Err(CliError::Usage(format!(
-            "invalid --tonality value: {text} (expected a number in 0.0..=1.0)"
-        )));
-    }
-    Ok(parsed)
-}
-
-/// Parse `--ath-lref <dB SPL>`: the playback level assumed for `0 dBFS` by the
-/// absolute threshold of hearing (ADR-0006 decision A-1). The library clamps
-/// nothing here beyond rejecting non-finite values: the level reference is a
-/// playback assumption, not a range this tool can know better than the caller.
-fn parse_ath_lref(value: &OsStr) -> Result<f64, CliError> {
-    let text = value
-        .to_str()
-        .ok_or_else(|| CliError::Usage("--ath-lref requires a finite dB SPL value".to_string()))?;
-    let parsed = text.parse::<f64>().map_err(|_| {
-        CliError::Usage(format!(
-            "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
-        ))
-    })?;
-    if validate_ath_level_reference(parsed).is_err() {
-        return Err(CliError::Usage(format!(
-            "invalid --ath-lref value: {text} (expected a finite dB SPL value)"
-        )));
-    }
-    Ok(parsed)
-}
-
 struct Cli {
     explicit_format: Option<OutputFormat>,
     vbr_mode: VbrMode,
@@ -457,11 +390,6 @@ struct Cli {
     jobs: Option<usize>,
     verbose: bool,
     quiet: bool,
-    /// FPE perceptual models. The CLI always resolves all three fields from the
-    /// engine-aware defaults below, so this value never comes from
-    /// `PerceptualOptions::default()` (which is both-models-off since
-    /// OD-42).
-    perceptual: PerceptualOptions,
     input: PathBuf,
     output: PathBuf,
 }
@@ -512,16 +440,6 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut vbr_seen = false;
     let mut target_bitrate_bps: Option<u32> = None;
     let mut engine = PsyEngineKind::default();
-    // The perceptual models are *engine-aware* defaults: both engines run
-    // neither by default since OD-42 (FPE opt-in; Q31 ignores them). Only
-    // what the caller actually asked for is recorded here; the resolution
-    // happens after the whole argument list is known, so flag order is
-    // irrelevant.
-    let mut tonality_strength = None;
-    let mut ath_enable = false;
-    let mut ath_disable = false;
-    let mut no_perceptual = false;
-    let mut ath_level_reference = None;
     let mut jobs = None;
     let mut verbose = false;
     let mut quiet = false;
@@ -753,51 +671,6 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     index += 1;
                     continue;
                 }
-                Some("--tonality") => {
-                    index += 1;
-                    let value = arguments.get(index).ok_or_else(|| {
-                        CliError::Usage("--tonality requires a number in 0.0..=1.0".into())
-                    })?;
-                    tonality_strength = Some(parse_tonality(value)?);
-                    index += 1;
-                    continue;
-                }
-                Some(value) if value.starts_with("--tonality=") => {
-                    tonality_strength =
-                        Some(parse_tonality(OsStr::new(&value["--tonality=".len()..]))?);
-                    index += 1;
-                    continue;
-                }
-                Some("--ath") => {
-                    ath_enable = true;
-                    index += 1;
-                    continue;
-                }
-                Some("--no-ath") => {
-                    ath_disable = true;
-                    index += 1;
-                    continue;
-                }
-                Some("--no-perceptual") => {
-                    no_perceptual = true;
-                    index += 1;
-                    continue;
-                }
-                Some("--ath-lref") => {
-                    index += 1;
-                    let value = arguments.get(index).ok_or_else(|| {
-                        CliError::Usage("--ath-lref requires a finite dB SPL value".into())
-                    })?;
-                    ath_level_reference = Some(parse_ath_lref(value)?);
-                    index += 1;
-                    continue;
-                }
-                Some(value) if value.starts_with("--ath-lref=") => {
-                    ath_level_reference =
-                        Some(parse_ath_lref(OsStr::new(&value["--ath-lref=".len()..]))?);
-                    index += 1;
-                    continue;
-                }
                 Some("--jobs") => {
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
@@ -887,40 +760,21 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
             "--vbr and --bitrate are mutually exclusive: choose one rate-control mode".to_string(),
         ));
     }
-    if ath_enable && ath_disable {
-        return Err(CliError::Usage(
-            "--ath and --no-ath conflict; choose one".to_string(),
-        ));
-    }
-    // Every perceptual default, opt-out, engine-aware rule, and conflict is
-    // resolved by the shared settings layer so the CLI and GUI apply the same
-    // rules. Flag-presence conflicts (--vbr/--bitrate, --ath/--no-ath) stay
-    // here because only a command line can express both.
+    // Rate-control resolution stays in the shared settings layer so the CLI
+    // and GUI apply the same rules. Flag-presence conflicts (--vbr/--bitrate)
+    // stay here because only a command line can express both.
     let rate_control = match target_bitrate_bps {
         Some(target_bitrate_bps) => RateControl::Cbr { target_bitrate_bps },
         None => RateControl::Vbr(vbr_mode),
     };
-    let absolute_threshold = if ath_enable {
-        Some(true)
-    } else if ath_disable {
-        Some(false)
-    } else {
-        None
-    };
     let resolved = resolve_encoding(EncodingRequest {
         rate_control,
         engine,
-        perceptual: PerceptualRequest {
-            disabled: no_perceptual,
-            tonality_strength,
-            absolute_threshold,
-            ath_level_reference,
-        },
         dither,
         resample,
     })
     .map_err(|err| CliError::Usage(err.to_string()))?;
-    let perceptual = resolved.perceptual;
+    let _ = &resolved;
 
     Ok(Some(Cli {
         explicit_format,
@@ -938,7 +792,6 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
         jobs,
         verbose,
         quiet,
-        perceptual,
         input: input_path,
         output: output_path,
     }))
@@ -1088,7 +941,6 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         vbr_mode: cli.vbr_mode,
         target_bitrate_bps: cli.target_bitrate_bps,
         engine: cli.engine,
-        perceptual: cli.perceptual,
         dither: cli.dither,
         resample: cli.resample,
     };
@@ -1123,21 +975,20 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
     } else {
         cli.output.clone()
     };
-    let (summary, diagnostics, cover_reports) =
-        convert_file_with_options_and_loudness(
-            &convert_input,
-            &convert_output,
-            &options,
-            !cli.no_loudness,
-        )
-        .map_err(|error| {
-            let (error, input) = if cli.input_is_stdin() {
-                (sanitize_stdin_error(error), PathBuf::from("stdin"))
-            } else {
-                (error, cli.input.clone())
-            };
-            CliError::Conversion { input, error }
-        })?;
+    let (summary, diagnostics, cover_reports) = convert_file_with_options_and_loudness(
+        &convert_input,
+        &convert_output,
+        &options,
+        !cli.no_loudness,
+    )
+    .map_err(|error| {
+        let (error, input) = if cli.input_is_stdin() {
+            (sanitize_stdin_error(error), PathBuf::from("stdin"))
+        } else {
+            (error, cli.input.clone())
+        };
+        CliError::Conversion { input, error }
+    })?;
     for warning in &diagnostics.warnings {
         eprintln!("warning: {}: {warning}", cli.input_label());
     }
@@ -1197,7 +1048,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         mode_label,
         nominal,
         active_bandwidth,
-        encoder_identification_labelled(cli.engine, &cli.perceptual.identification_suffix())
+        encoder_identification_labelled(cli.engine)
     );
     // Strict stdout hygiene: when stdout carries encoded audio the summary
     // is a diagnostic and belongs on stderr; file-to-file runs keep the
@@ -1434,7 +1285,6 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         vbr_mode: cli.vbr_mode,
         target_bitrate_bps: cli.target_bitrate_bps,
         engine: cli.engine,
-        perceptual: cli.perceptual,
         dither: cli.dither,
         resample: cli.resample,
     };
@@ -1450,34 +1300,34 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
         !cli.no_loudness,
         || false,
         |event| {
-        // Dry runs report the plan on stdout and must not pretend to
-        // encode; failures keep their detailed stderr diagnostic.
-        if dry_run {
-            if let ProgressEvent::FileFailed { item, message, .. } = &event {
-                eprintln!("error: {}: {message}", item.relative_input.display());
+            // Dry runs report the plan on stdout and must not pretend to
+            // encode; failures keep their detailed stderr diagnostic.
+            if dry_run {
+                if let ProgressEvent::FileFailed { item, message, .. } = &event {
+                    eprintln!("error: {}: {message}", item.relative_input.display());
+                }
+                return;
             }
-            return;
-        }
-        display.handle(&event);
-        match &event {
-            ProgressEvent::FileConverted { item, tags } => {
-                // Warnings surface as soon as the file finishes, not after
-                // the whole batch.
-                for warning in &tags.warnings {
+            display.handle(&event);
+            match &event {
+                ProgressEvent::FileConverted { item, tags } => {
+                    // Warnings surface as soon as the file finishes, not after
+                    // the whole batch.
+                    for warning in &tags.warnings {
+                        display.diagnostic(&format!(
+                            "warning: {}: {warning}",
+                            item.relative_input.display()
+                        ));
+                    }
+                }
+                ProgressEvent::FileFailed { item, message, .. } => {
                     display.diagnostic(&format!(
-                        "warning: {}: {warning}",
+                        "error: {}: {message}",
                         item.relative_input.display()
                     ));
                 }
+                _ => {}
             }
-            ProgressEvent::FileFailed { item, message, .. } => {
-                display.diagnostic(&format!(
-                    "error: {}: {message}",
-                    item.relative_input.display()
-                ));
-            }
-            _ => {}
-        }
         },
     )
     .map_err(|err| CliError::Setup(err.to_string()))?;
@@ -1493,14 +1343,10 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
     };
     if !cli.quiet {
         let workers = jobs_label(jobs);
-        // The header names the lane *and* the active opt-in models, so a dry
-        // run shows what would be produced and an A/B pair is distinguishable
-        // from the command output as well as from the files.
-        let engine = format!(
-            "{}{}",
-            engine_label(cli.engine),
-            cli.perceptual.identification_suffix()
-        );
+        // The header names the lane, so a dry run shows what would be
+        // produced and an A/B pair is distinguishable from the command
+        // output as well as from the files.
+        let engine = engine_label(cli.engine);
         // The resampling policy is named only when it differs from the
         // default `auto`: with the default the header keeps its historical
         // shape (auto never touches 44.1/48 kHz output).

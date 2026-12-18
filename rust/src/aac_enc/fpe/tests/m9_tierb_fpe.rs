@@ -47,23 +47,20 @@ fn run_fpe_to_frame(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_drive
     snaps
 }
 
-// Parity-arm comparison: `EncoderConfig::new` defaults enable the
-// perceptual models (OD-38), which legitimately diverge from the C
-// oracle (no tonality/ATH upstream). This Tier-B envelope is the
-// parity arm's, so pin both models off explicitly. S2-only helper;
-// other stages keep using `run_fpe_to_frame`.
-fn run_fpe_to_frame_s2_parity(short: &str, frame: u32) -> Vec<crate::aac_enc::stream_driver::FrameSnapshot> {
+// Parity-arm comparison against the C oracle: this Tier-B envelope is
+// the parity arm's. S2-only helper; other stages keep using
+// `run_fpe_to_frame`.
+fn run_fpe_to_frame_s2_parity(
+    short: &str,
+    frame: u32,
+) -> Vec<crate::aac_enc::stream_driver::FrameSnapshot> {
     let pcm = testdata::fixture_samples(short);
     let channels = pcm.len();
     let samples = pcm[0].len();
     let cfg = EncoderConfig::new(48000, channels as u32, FRAME_LENGTH, TransportType::Adts)
         .expect("cfg")
         .with_vbr_mode(VbrMode::Vbr5)
-        .with_psy_engine(PsyEngineKind::Fpe)
-        .with_tonality_strength(0.0)
-        .with_ath(false);
-    assert_eq!(cfg.tonality_strength(), 0.0, "S2 parity arm: tonality off");
-    assert!(!cfg.ath_enabled(), "S2 parity arm: ATH off");
+        .with_psy_engine(PsyEngineKind::Fpe);
     let mut feeder = PcmFeeder::new(cfg);
     let mut interleaved = Vec::with_capacity(samples * channels);
     for i in 0..samples {
@@ -139,18 +136,11 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
         "m2-sine-stereo-48k",
     );
 
-    // Parity-arm comparison: `EncoderConfig::new` defaults enable the
-    // perceptual models (OD-38), which legitimately diverge from the C
-    // oracle (no tonality/ATH upstream). This Tier-B envelope is the
-    // parity arm's, so pin both models off explicitly.
+    // Parity-arm comparison against the C oracle, as above.
     let cfg = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
         .expect("config")
         .with_vbr_mode(VbrMode::Vbr5)
-        .with_psy_engine(PsyEngineKind::Fpe)
-        .with_tonality_strength(0.0)
-        .with_ath(false);
-    assert_eq!(cfg.tonality_strength(), 0.0, "S1 parity arm: tonality off");
-    assert!(!cfg.ath_enabled(), "S1 parity arm: ATH off");
+        .with_psy_engine(PsyEngineKind::Fpe);
     let mut enc = StreamEncoder::with_config(cfg);
     let pcm = testdata::fixture_samples("sine-stereo");
     let mut fe_opt = None;
@@ -191,9 +181,10 @@ fn tierb_fpe_s1_frontend_agreement_sine_f5() {
             if t.starts_with("FRAME 5 CH 0") {
                 in_frame = true;
             } else if in_frame && t.starts_with("PSY mdctScale=") {
-                found = t
-                    .split_whitespace()
-                    .find_map(|w| w.strip_prefix("mdctScale=").and_then(|v| v.parse::<i32>().ok()));
+                found = t.split_whitespace().find_map(|w| {
+                    w.strip_prefix("mdctScale=")
+                        .and_then(|v| v.parse::<i32>().ok())
+                });
                 break;
             }
         }
@@ -315,7 +306,10 @@ fn s2_oracle_frame(dump: &str, frame: u32) -> S2Oracle {
         .filter(|ln| ln.starts_with("PSY mdctScale="))
         .map(|ln| {
             ln.split_whitespace()
-                .find_map(|w| w.strip_prefix("finalShift=").and_then(|v| v.parse::<i32>().ok()))
+                .find_map(|w| {
+                    w.strip_prefix("finalShift=")
+                        .and_then(|v| v.parse::<i32>().ok())
+                })
                 .expect("finalShift value")
         })
         .collect();
@@ -370,7 +364,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         "m2-sine-stereo-48k",
     );
 
-    // S2 parity arm (S1-style): same tonality/ATH-off pin as the S1 test,
+    // S2 parity arm (S1-style): same parity-arm pin as the S1 test,
     // scoped to this comparison only. Bounds unchanged.
     let snaps = run_fpe_to_frame_s2_parity("sine-stereo", 5);
     let snap = &snaps[5];
@@ -393,9 +387,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         let cfg_fe = EncoderConfig::new(48000, 2, FRAME_LENGTH, TransportType::Adts)
             .expect("config")
             .with_vbr_mode(VbrMode::Vbr5)
-            .with_psy_engine(PsyEngineKind::Fpe)
-            .with_tonality_strength(0.0)
-            .with_ath(false);
+            .with_psy_engine(PsyEngineKind::Fpe);
         let mut enc_fe = StreamEncoder::with_config(cfg_fe);
         let pcm_fe = testdata::fixture_samples("sine-stereo");
         let mut fe_opt = None;
@@ -423,9 +415,10 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 if t.starts_with("FRAME 5 CH 0") {
                     in_frame = true;
                 } else if in_frame && t.starts_with("PSY mdctScale=") {
-                    found = t
-                        .split_whitespace()
-                        .find_map(|w| w.strip_prefix("mdctScale=").and_then(|v| v.parse::<i32>().ok()));
+                    found = t.split_whitespace().find_map(|w| {
+                        w.strip_prefix("mdctScale=")
+                            .and_then(|v| v.parse::<i32>().ok())
+                    });
                     break;
                 }
             }
@@ -506,11 +499,7 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         // as within-envelope); every other out-of-envelope row fails the
         // audit. FPE mask is element-global; seeds are per channel.
         let scale_step_spread: Vec<bool> = (0..cnt)
-            .map(|b| {
-                delta != 0
-                    && r22.s1.ms_mask[b] != 0
-                    && r22.s1.ch[c].energy_lin[b].abs() <= 1
-            })
+            .map(|b| delta != 0 && r22.s1.ms_mask[b] != 0 && r22.s1.ch[c].energy_lin[b].abs() <= 1)
             .collect();
         // No-op adaptation rows (§3.14): FPE MINSNR1 == FPE MINSNR0 means the
         // adaptation ignored the scaled energies on this band (config
@@ -540,9 +529,12 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                     "tierb_fpe_s2 DECISION-FLIP: ch{c} band {b} avoid-hole \
                      C={} FPE={} (C MINSNR0->MINSNR1 {}->{}; FPE {}->{}); \
                      downstream outputs on this band recorded, not value-asserted",
-                    ah_c[b], ah_r[b],
-                    o.minsnr0[c][b], o.minsnr1[c][b],
-                    r22.s2.ch[c].min_snr0[b], r22.s2.min_snr_ld[c][b]
+                    ah_c[b],
+                    ah_r[b],
+                    o.minsnr0[c][b],
+                    o.minsnr1[c][b],
+                    r22.s2.ch[c].min_snr0[b],
+                    r22.s2.min_snr_ld[c][b]
                 );
             }
         }
@@ -592,7 +584,15 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                     ld_to_e(rust[b]) * energy_factor
                 };
                 let ec = ld_to_e(cref[b]);
-                let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], ec, &mut unsupported) else {
+                let Some(tol) = tol_c_fpe(
+                    x_q31,
+                    &offsets,
+                    b,
+                    fs,
+                    o.max_scale[c][b],
+                    ec,
+                    &mut unsupported,
+                ) else {
                     continue;
                 };
                 let d = (er - ec).abs();
@@ -652,10 +652,25 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
                 );
             }
         };
-        cmp_ld(&r22.s1.thresholds[c], &o.pthld[c], 0, "S1 threshold Ld (PTHLD)");
+        cmp_ld(
+            &r22.s1.thresholds[c],
+            &o.pthld[c],
+            0,
+            "S1 threshold Ld (PTHLD)",
+        );
         cmp_ld(&r22.s2.thr_exp[c], &o.threxp[c], 1, "S2 thrExp (THREXP)");
-        cmp_ld(&r22.s2.min_snr_ld[c], &o.minsnr1[c], 2, "S2 minSnr (MINSNR1)");
-        cmp_ld(&r22.s2.threshold_ld[c], &o.thrv[c], 3, "S2 threshold Ld (THRV)");
+        cmp_ld(
+            &r22.s2.min_snr_ld[c],
+            &o.minsnr1[c],
+            2,
+            "S2 minSnr (MINSNR1)",
+        );
+        cmp_ld(
+            &r22.s2.threshold_ld[c],
+            &o.thrv[c],
+            3,
+            "S2 threshold Ld (THRV)",
+        );
 
         // Linear stored vectors: spread energy in and out of S2.
         // Exponent-aligned like the Ld vectors above.
@@ -665,7 +680,15 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         ] {
             for b in 0..cnt {
                 let rc = cref[b] as f64;
-                let Some(tol) = tol_c_fpe(x_q31, &offsets, b, fs, o.max_scale[c][b], rc, &mut unsupported) else {
+                let Some(tol) = tol_c_fpe(
+                    x_q31,
+                    &offsets,
+                    b,
+                    fs,
+                    o.max_scale[c][b],
+                    rc,
+                    &mut unsupported,
+                ) else {
                     continue;
                 };
                 let d = (rust[b] as f64 * energy_factor - rc).abs();
@@ -699,7 +722,11 @@ fn tierb_fpe_s2_threshold_adjustment_sine_f5() {
         "tierb_fpe_s2 sine f5: worst utilisation {worst_util:.4} of tol_C_FPE; \
          max |ΔLd| per vector: PTHLD {} THREXP {} MINSNR1 {} THRV {} spread {}; \
          unsupported envelope bands: {} (recorded, not counted as passing)",
-        worst_ld[0].0, worst_ld[1].0, worst_ld[2].0, worst_ld[3].0, worst_ld[4].0,
+        worst_ld[0].0,
+        worst_ld[1].0,
+        worst_ld[2].0,
+        worst_ld[3].0,
+        worst_ld[4].0,
         unsupported.len()
     );
     for u in &unsupported {
@@ -762,13 +789,19 @@ fn tierb_q31_s2_control_sine_f5() {
                     "tierb_q31_s2 CONTROL DECISION-FLIP: ch{c} band {b} avoid-hole \
                      C={ah_c} Q31={ah_q} (C {}->{}; Q31 {}->{}); \
                      engine-independent C↔Ferrite difference, recorded",
-                    o.minsnr0[c][b], o.minsnr1[c][b],
-                    r22.s2.ch[c].min_snr0[b], r22.s2.min_snr_ld[c][b]
+                    o.minsnr0[c][b],
+                    o.minsnr1[c][b],
+                    r22.s2.ch[c].min_snr0[b],
+                    r22.s2.min_snr_ld[c][b]
                 );
             }
         }
         let maxd = |a: &[i32], b: &[i32]| {
-            a.iter().zip(b.iter()).map(|(x, y)| (*x as i64 - *y as i64).abs()).max().unwrap_or(0)
+            a.iter()
+                .zip(b.iter())
+                .map(|(x, y)| (*x as i64 - *y as i64).abs())
+                .max()
+                .unwrap_or(0)
         };
         println!(
             "tierb_q31_s2 CONTROL ch{c}: maxd(min_snr0,MINSNR0)={} maxd(thr_exp,THREXP)={} maxd(thrv,THRV)={}",
@@ -911,7 +944,8 @@ fn tierb_s3_quantizer_kernel_parity_sine_f5() {
         assert_eq!(spec.len(), 1024, "spec span");
         for sfb_offs in (0..cnt).step_by(o.per) {
             for sfb in o.max..o.per {
-                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                for line in
+                    o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
                 {
                     spec[line] = 0;
                 }
@@ -924,7 +958,9 @@ fn tierb_s3_quantizer_kernel_parity_sine_f5() {
         let fpe_spec = s1.ch[c].spec_q31.clone();
         for (gi, (g, oq)) in o.q.iter().enumerate() {
             let mut out = vec![0i16; 1024];
-            quantize_spectrum(cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut out, false);
+            quantize_spectrum(
+                cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut out, false,
+            );
             for (i, (got, want)) in out.iter().zip(oq.iter()).enumerate() {
                 assert_eq!(*got as i32, *want, "ch{c} g={g} line {i} quantized");
             }
@@ -952,7 +988,17 @@ fn tierb_s3_quantizer_kernel_parity_sine_f5() {
 
             // FPE-input census: same kernels on the FPE live spectrum.
             let mut fpe_out = vec![0i16; 1024];
-            quantize_spectrum(cnt, o.max, o.per, &o.offsets, &fpe_spec, *g, &scf0, &mut fpe_out, false);
+            quantize_spectrum(
+                cnt,
+                o.max,
+                o.per,
+                &o.offsets,
+                &fpe_spec,
+                *g,
+                &scf0,
+                &mut fpe_out,
+                false,
+            );
             for i in 0..1024 {
                 let d = (fpe_out[i] as i64 - oq[i] as i64).abs();
                 if d > 0 {
@@ -1117,7 +1163,8 @@ fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
         assert_eq!(spec.len(), 1024, "spec span");
         for sfb_offs in (0..cnt).step_by(o.per) {
             for sfb in o.max..o.per {
-                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                for line in
+                    o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
                 {
                     spec[line] = 0;
                 }
@@ -1148,7 +1195,10 @@ fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
             for (i, (got, want)) in out.quant_spec.iter().zip(o_q.iter()).enumerate() {
                 assert_eq!(*got as i32, *want, "ch{c} inv={inv} line {i} quantized");
             }
-            assert_eq!(&out.mutated_spectrum, o_spec, "ch{c} inv={inv} mutated spectrum");
+            assert_eq!(
+                &out.mutated_spectrum, o_spec,
+                "ch{c} inv={inv} mutated spectrum"
+            );
         }
 
         // FPE-input census at inv = 2 (informational, recorded for triage):
@@ -1157,7 +1207,8 @@ fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
         let mut fpe_spec = s1.ch[c].spec_q31.clone();
         for sfb_offs in (0..cnt).step_by(o.per) {
             for sfb in o.max..o.per {
-                for line in o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
+                for line in
+                    o.offsets[sfb_offs + sfb] as usize..o.offsets[sfb_offs + sfb + 1] as usize
                 {
                     fpe_spec[line] = 0;
                 }
@@ -1198,7 +1249,6 @@ fn tierb_s4_scalefactor_kernel_parity_sine_f5() {
         );
     }
 }
-
 
 /// The Nth (zero-based channel) occurrence of a per-channel vector tag
 /// inside one S1FRAME block.
@@ -1399,7 +1449,11 @@ fn tierb_s5_bitcount_kernel_parity_sine_f5() {
         };
         let (sd, dyn_bits) = dyn_bit_count(&input);
         let (ob, onsec, oside, ohuff, oscfb, onoise, ofirst, odyn) = o.bits;
-        assert_eq!(o.sections.len(), onsec as usize, "ch{c} section count parses");
+        assert_eq!(
+            o.sections.len(),
+            onsec as usize,
+            "ch{c} section count parses"
+        );
         assert_eq!(sd.sections.len(), o.sections.len(), "ch{c} nsec");
         for (i, (oi, obook, ostart, osfb_cnt, obits)) in o.sections.iter().enumerate() {
             assert_eq!(i, *oi, "ch{c} section order");
@@ -1543,7 +1597,8 @@ fn s1_element_pe(dump: &str, frame: u32) -> i32 {
     for ln in &lines[start..] {
         let t = ln.trim();
         if t.starts_with("PE ") {
-            return t.split_whitespace()
+            return t
+                .split_whitespace()
                 .nth(1)
                 .and_then(|w| w.parse().ok())
                 .expect("PE value");
@@ -1665,7 +1720,11 @@ fn tierb_s6_qc_kernel_parity_sine_f5() {
             }
         }
         let (s8s, s8u, s8f, s8a, s8t) = s8.expect("S8FINAL present");
-        assert_eq!((s8s, s8u, s8f, s8a, s8t), (o.static_bits, o.useddyn, o.totfill, o.align, o.total), "S8FINAL reuses the saved S6 fill/align/total");
+        assert_eq!(
+            (s8s, s8u, s8f, s8a, s8t),
+            (o.static_bits, o.useddyn, o.totfill, o.align, o.total),
+            "S8FINAL reuses the saved S6 fill/align/total"
+        );
     }
 
     // FPE stream accounting census at frame 5 (informational, recorded for
@@ -1729,7 +1788,10 @@ fn s3_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
     };
     let o = s3_oracle_frame(dump, frame, ch);
     if o.q.len() != 4 {
-        out.push(format!("f{frame} ch{ch}: S3 gain-grid points {}", o.q.len()));
+        out.push(format!(
+            "f{frame} ch{ch}: S3 gain-grid points {}",
+            o.q.len()
+        ));
         return;
     }
     let mut spec: Vec<i32> = dump_ints(dump, frame, &format!("SPEC ch={ch}"));
@@ -1741,10 +1803,15 @@ fn s3_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
     let scf0 = vec![0i32; o.cnt];
     for (gi, (g, oq)) in o.q.iter().enumerate() {
         let mut qv = vec![0i16; 1024];
-        quantize_spectrum(o.cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut qv, false);
+        quantize_spectrum(
+            o.cnt, o.max, o.per, &o.offsets, &spec, *g, &scf0, &mut qv, false,
+        );
         for (i, (got, want)) in qv.iter().zip(oq.iter()).enumerate() {
             if *got as i32 != *want {
-                out.push(format!("f{frame} ch{ch} S3Q g={g} line {i}: {} != {want}", *got));
+                out.push(format!(
+                    "f{frame} ch{ch} S3Q g={g} line {i}: {} != {want}",
+                    *got
+                ));
                 break;
             }
         }
@@ -1756,7 +1823,10 @@ fn s3_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
             let mut scratch = vec![0i16; stop - start];
             let d = calc_sfb_dist_scalar(&spec[start..stop], *g, false, &mut scratch);
             if d != odi[b] {
-                out.push(format!("f{frame} ch{ch} S3DIST g={g} band {b}: {d} != {}", odi[b]));
+                out.push(format!(
+                    "f{frame} ch{ch} S3DIST g={g} band {b}: {d} != {}",
+                    odi[b]
+                ));
             }
             let (e, d2) = calc_sfb_quant_energy_and_dist(&spec[start..stop], &qv[start..stop], *g);
             if e != oen[b] || d2 != oed[b] {
@@ -1807,11 +1877,7 @@ fn s4_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
         };
         let res = estimate_channel_with_inv(&mut input, *inv);
         if res.scf != *o_scf {
-            let first = res
-                .scf
-                .iter()
-                .zip(o_scf.iter())
-                .position(|(a, b)| a != b);
+            let first = res.scf.iter().zip(o_scf.iter()).position(|(a, b)| a != b);
             out.push(format!(
                 "f{frame} ch{ch} S4SCF inv={inv}: first delta at {first:?}"
             ));
@@ -1824,12 +1890,17 @@ fn s4_check(dump: &str, frame: u32, ch: usize, out: &mut Vec<String>) {
         }
         for (i, (got, want)) in res.quant_spec.iter().zip(o_q.iter()).enumerate() {
             if *got as i32 != *want {
-                out.push(format!("f{frame} ch{ch} S4Q inv={inv} line {i}: {} != {want}", *got));
+                out.push(format!(
+                    "f{frame} ch{ch} S4Q inv={inv} line {i}: {} != {want}",
+                    *got
+                ));
                 break;
             }
         }
         if res.mutated_spectrum != *o_spec {
-            out.push(format!("f{frame} ch{ch} S4SPEC inv={inv}: mutated spectrum differs"));
+            out.push(format!(
+                "f{frame} ch{ch} S4SPEC inv={inv}: mutated spectrum differs"
+            ));
         }
     }
 }
@@ -1930,11 +2001,10 @@ fn dump_frames(dump: &str) -> u32 {
         .find_map(|ln| ln.trim_start_matches("# ").parse::<u32>().ok())
         .or_else(|| {
             dump.lines().next().and_then(|h| {
-                h.split_whitespace()
-                    .find_map(|w| {
-                        w.strip_prefix("frames=")
-                            .and_then(|v| v.parse::<u32>().ok())
-                    })
+                h.split_whitespace().find_map(|w| {
+                    w.strip_prefix("frames=")
+                        .and_then(|v| v.parse::<u32>().ok())
+                })
             })
         })
         .expect("frames in dump header")
@@ -2021,7 +2091,10 @@ fn tierb_s345s6_kernel_parity_corpus() {
             compared += 1;
             if findings.len() > before {
                 fx_findings += findings.len() - before;
-                println!("tierb_corpus {fx} f{f}: {} finding rows", findings.len() - before);
+                println!(
+                    "tierb_corpus {fx} f{f}: {} finding rows",
+                    findings.len() - before
+                );
             }
             fx_rows += 1;
         }
@@ -2038,9 +2111,8 @@ fn tierb_s345s6_kernel_parity_corpus() {
     // artifact and pinned by owner disposition (a): rows inside the
     // signature are KNOWN-DIVERGENCE(oracle-platform), recorded loudly;
     // anything outside fails the sweep.
-    let (known, other): (Vec<&String>, Vec<&String>) = findings
-        .iter()
-        .partition(|r| in_oracle_fmult_signature(r));
+    let (known, other): (Vec<&String>, Vec<&String>) =
+        findings.iter().partition(|r| in_oracle_fmult_signature(r));
     let s3 = known
         .iter()
         .filter(|r| r.contains("S3DIST") || r.contains("S3EN"))
