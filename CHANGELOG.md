@@ -22,6 +22,16 @@ every release, including 1.1.0, live there too).
   Bandwidth (20 kHz), nominal bitrates, defaults, and the CBR mapping are
   unchanged.
 
+- **FPE CBR high targets now resolve to VBR-7** (`ferrite-aac`,
+  `aac-convert`, GUI). CBR psychoacoustic-profile resolution is
+  engine-aware: on the FPE engine, targets at or above 96 kbit/s per
+  effective channel (e.g. 192/256 kbit/s stereo, 96/128 kbit/s mono) now
+  use the tuned VBR-7 parameters instead of the nearest VBR-1..6 profile,
+  so high FPE CBR encodes leave the VBR-6 quality plateau at the same
+  delivered target rate. `VbrMode::ALL` stays at profiles 1–6 (public
+  type unchanged) and the Q31 mapping is untouched — Q31 CBR output is
+  byte-identical to before.
+
 ## [1.3.0] - 2026-12-18
 
 - **`--resample auto` is now the default** (`aac-convert`, GUI). Hi-Res
