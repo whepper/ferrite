@@ -95,7 +95,6 @@ use super::psy::{
 };
 use super::psy_config::load_cfg_for_profile;
 use super::q31::calc_ld_data;
-#[cfg(test)]
 use super::rate::QcFrameOutput;
 use super::rate::{
     adjust_bitrate, calc_bits_per_frame, cbr_max_raw_bits, derive_qc_init, derive_qc_init_cbr,
@@ -2242,6 +2241,52 @@ enum Lane {
 
 /// Shared `GroupedMs` construction with the stride-span check.
 
+/// S1 outputs crossing from [`StreamEncoder::frame_s1_stage`] back to the
+/// frame orchestrator: static bits, the pooled native-float PE result on the
+/// FPE arm, and the test-only R2.2 replay capture.
+struct S1StageOut {
+    static_bits: i32,
+    pe_f: Option<PeResultF64>,
+    #[cfg(test)]
+    r22_s1: Option<R22S1Cap>,
+}
+
+/// S2 outputs crossing from [`StreamEncoder::frame_s2_stage`]: the pooled
+/// native-float S2 result on the FPE arm plus the test-only replay capture.
+struct S2StageOut {
+    s2_f: Option<AdaptResultF64>,
+    #[cfg(test)]
+    r22_s2: Option<R22S2Cap>,
+}
+
+/// S4 outputs crossing from [`StreamEncoder::frame_s4_stage`]. Production
+/// state lives in the `FrameScratch` slots; only the test-only replay capture
+/// crosses the stage boundary.
+struct S4StageOut {
+    #[cfg(test)]
+    r22_s4: Option<R22S4Cap>,
+}
+
+/// S5/S6 outputs crossing from [`StreamEncoder::frame_qc_stage`] to the S8
+/// write stage: the converged QC frame output and the raw-block bit bounds.
+struct QcStageOut {
+    qc_out: QcFrameOutput,
+    raw_min_bits: i32,
+    raw_max_bits: i32,
+}
+
+/// Test-only S1/S2/S4 replay captures carried from their stage helpers into
+/// the frame-level R2.2 capture assembled at S6. Production builds use a
+/// zero-sized empty carrier so the stage signature stays uniform.
+struct R22EarlyCaptures {
+    #[cfg(test)]
+    s1: Option<R22S1Cap>,
+    #[cfg(test)]
+    s2: Option<R22S2Cap>,
+    #[cfg(test)]
+    s4: Option<R22S4Cap>,
+}
+
 impl StreamEncoder {
     /// M2 frontend + sync, M3 transform + psy, and live Q31 working-set
     /// construction (pre-MS). Returns `Err(note)` on structural mismatch
@@ -2569,6 +2614,12 @@ impl StreamEncoder {
     /// Shared encode body behind `step_frame`/`step_frame_into`. The only
     /// difference between the wrappers is the destination of the finished
     /// ADTS frame; every decision above the append is the same code.
+    ///
+    /// Orchestrates the per-frame stages in FDK order: M2/M3 frontend, IS/MS,
+    /// S1 PE + static bits, S2 VBR thresholds, S4 scalefactor estimation, S5/S6
+    /// QC gain loop, and S8 raw/transport write. Each stage lives in a focused
+    /// private method below; all arithmetic, mutation order and state handling
+    /// stay in those methods unchanged.
     fn step_frame_inner(
         &mut self,
         frame: u32,
@@ -2601,10 +2652,160 @@ impl StreamEncoder {
             ms,
             mut live,
             max_common,
-            mut ms_grouped_l,
-            mut ms_grouped_r,
+            ms_grouped_l,
+            ms_grouped_r,
         } = fe;
 
+        let (digest, mask_vec) = self.frame_is_ms_stage(
+            &mut snap,
+            &seqs,
+            &mut live,
+            max_common,
+            ms,
+            &ms_grouped_l,
+            &ms_grouped_r,
+        );
+
+        let s1_out = self.frame_s1_stage(&mut snap, &mut live, digest, max_common, mask_vec);
+        let s1static = s1_out.static_bits;
+        let mut pe_f = s1_out.pe_f;
+        #[cfg(test)]
+        let r22_s1 = s1_out.r22_s1;
+
+        let s2_out = self.frame_s2_stage(&mut snap, &live, &seqs, &groupings, max_common, &pe_f);
+        let mut s2_f = s2_out.s2_f;
+        #[cfg(test)]
+        let r22_s2 = s2_out.r22_s2;
+
+        let s4_out = self.frame_s4_stage(&live, max_common, &pe_f, &s2_f);
+        #[cfg(test)]
+        let r22_s4 = s4_out.r22_s4;
+        #[cfg(not(test))]
+        let _ = s4_out;
+
+        // Step 3b: return pooled float S1/S2 results (last reads were the
+        // S4 estimates + test clones above; fully overwritten next frame).
+        if let Some(pf) = pe_f.take() {
+            self.scratch.pe_lane.pe_f_pool = Some(pf);
+        }
+        if let Some(sf) = s2_f.take() {
+            self.scratch.pe_lane.s2_f_pool = Some(sf);
+        }
+
+        #[cfg(test)]
+        let r22_early = R22EarlyCaptures {
+            s1: r22_s1,
+            s2: r22_s2,
+            s4: r22_s4,
+        };
+        #[cfg(not(test))]
+        let r22_early = R22EarlyCaptures {};
+
+        let QcStageOut {
+            qc_out,
+            raw_min_bits,
+            raw_max_bits,
+        } = match self.frame_qc_stage(
+            &mut snap, &live, &seqs, max_common, digest, s1static, r22_early,
+        ) {
+            Ok(out) => out,
+            Err(()) => return (None, snap),
+        };
+
+        // Multi-pass outer gain loop: C's `do..while (!quantizationDone)`
+        // (`qc_main.cpp:903-1112`) is a bit-budget retry, not an error. Pass 1
+        // quantizes at the S4 gain; when the frame exceeds the budget the exit
+        // matrix clears the constraint flags and pass 2 bumps the gain, then
+        // re-quantizes. C emits the final pass, and the loop only exits after
+        // a pass is under budget (the direct exit requires
+        // `sumBits < totalAvailableBits`; the retry branch forces
+        // `quantizationDone = 0` when it is over). Ferrite implements the same
+        // loop and exports the final-pass gain/spectrum/sections, so
+        // `npass > 1` is a converged frame, not a skipped one. Rejecting it
+        // here dropped valid frames on real content (dogfooding, 2026-11-10).
+        // The final pass remains checked by `finalize_bit_consumption`
+        // (budget) and by the static/dyn agreement and frame-write paths
+        // below; nothing about the single-pass case changes.
+        if snap.crash != -1 {
+            // Crash recovery (FDK `qc_main.cpp:1141-1158` + `crashRecovery`):
+            // the gain loop reduced `maxSfbPerGroup` and re-quantized under
+            // it, and `qc_main_frame` returned converged output within
+            // budget. Like the C encoder, emit the frame with reduced
+            // bandwidth instead of failing: `final_max_sfb`,
+            // `final_sections`, `final_gains`, and `final_quants` below are
+            // already the post-crash values, and `qc_out.static_bits_used`
+            // is the post-crash recount (MS mask included; tools/TNS cleared
+            // only on full wipeout, `sfb == 0`).
+            // `snap.crash` records the event; no blocking note is pushed so
+            // the frame proceeds to S8.
+        }
+        // Final-pass QC results (M5.18): the gain loop's own last
+        // quantization is reused instead of re-deriving it. Equivalence
+        // with the former driver-side re-quantization (clone of the S4
+        // spectrum + `zero_inactive_bands` at `final_max` +
+        // `quantize_spectrum` at `final_gains` + `calc_max_value_in_sfb`):
+        // (a) `reduce_bit_consumption` sets `recalc[ch]` on every gain
+        //     adjustment (and for all channels on the crash path), so the
+        //     last constraints-checked pass always quantized at
+        //     `final_gains[ch]`; (b) crash recovery reduces `max_sfb`
+        //     before that re-quant, so it ran under `final_max_sfb[ch]`;
+        //     (c) for bands before `final_max` per group stride the
+        //     zeroing never applies and the spectrum, scalefactors, gain,
+        //     and traversal are identical, so the values are
+        //     bit-identical; (d) at/after `final_max` the loop's spectrum
+        //     buffer is the `vec![0i16; len]` initialization (quantize
+        //     never visits those bands), which equals the q == 0 result of
+        //     quantizing the zeroed spectrum. Multi-pass gain loops and
+        //     crash-recovery frames emit the loop's final pass (reduced
+        //     `maxSfbPerGroup` on crash) per FDK, and the argument above
+        //     covers them regardless.
+        self.scratch.final_max[..self.channels].copy_from_slice(&qc_out.final_max_sfb);
+        #[cfg(test)]
+        {
+            snap.section_books = qc_out
+                .final_sections
+                .iter()
+                .map(|s| s.sections.iter().map(|sec| sec.code_book).collect())
+                .collect();
+        }
+
+        let adts_len = match self.frame_write_stage(
+            &mut snap,
+            out,
+            live,
+            ms_grouped_l,
+            ms_grouped_r,
+            &seqs,
+            &groupings,
+            digest,
+            qc_out,
+            raw_min_bits,
+            raw_max_bits,
+        ) {
+            Some(n) => n,
+            None => return (None, snap),
+        };
+        (Some(adts_len), snap)
+    }
+
+    /// Intensity-stereo decision and in-place MS mirror for one frame.
+    ///
+    /// Refills the pooled IS book/scale and mask vectors, runs
+    /// [`intensity_stereo_into`] on stereo, then applies the canonical MS
+    /// mirror ([`ms_stereo_mirror_into`]) with the grouped short-block vectors
+    /// or the long-block MS lane, updating `snap` and recycling the MS lane
+    /// scratch. Returns the final MS digest and per-band mask.
+    #[allow(clippy::too_many_arguments)]
+    fn frame_is_ms_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        seqs: &[WindowSequence; MAX_CHANNELS],
+        live: &mut [LiveChannel],
+        max_common: usize,
+        ms: Option<MsLane>,
+        ms_grouped_l: &Option<GroupedMs>,
+        ms_grouped_r: &Option<GroupedMs>,
+    ) -> (i32, Vec<i32>) {
         let cnt = live[0].cnt;
         for ch in 0..self.channels {
             self.scratch.books[ch].clear();
@@ -2755,7 +2956,21 @@ impl StreamEncoder {
             Some(MsLane::Q31(o)) => self.psy_ws.recycle_ms(o),
             None => {}
         }
+        (digest, mask_vec)
+    }
 
+    /// S1 for one frame: pooled IS diagnostics, form factor, PE calculation
+    /// (native f64 on the FPE arm, Q31 otherwise), test captures, and static
+    /// bit count. Returns the static bits, the pooled float PE result (FPE
+    /// arm only), and the test-only R2.2 replay snapshot.
+    fn frame_s1_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &mut [LiveChannel],
+        digest: i32,
+        max_common: usize,
+        mask_vec: Vec<i32>,
+    ) -> S1StageOut {
         // --- S1: form factor + PE + static bits ---
         // The IS decision is carried on the right channel only; the left
         // book/scale vectors remain zero, exactly as C does.
@@ -3022,7 +3237,42 @@ impl StreamEncoder {
             static_bits_sce(live[0].short, &live[0].tns)
         };
         snap.static_bits = s1static;
+        #[cfg(test)]
+        let out = S1StageOut {
+            static_bits: s1static,
+            pe_f,
+            r22_s1,
+        };
+        #[cfg(not(test))]
+        let out = S1StageOut {
+            static_bits: s1static,
+            pe_f,
+        };
+        out
+    }
 
+    /// S2 for one frame: VBR threshold adjustment on the selected engine arm.
+    /// Updates the ATS state and `snap.s2_cap` (test), and returns the pooled
+    /// float S2 result (FPE arm only) with the test-only replay snapshot.
+    fn frame_s2_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &[LiveChannel],
+        seqs: &[WindowSequence; MAX_CHANNELS],
+        groupings: &[(u8, [u8; 4]); MAX_CHANNELS],
+        max_common: usize,
+        pe_f: &Option<PeResultF64>,
+    ) -> S2StageOut {
+        #[cfg(not(test))]
+        let _ = snap;
+        let pe = self
+            .scratch
+            .pe_lane
+            .mirror_pe
+            .as_ref()
+            .expect("PE result produced on every arm");
+        let pe_second = if self.channels == 2 { 1 } else { 0 };
+        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
         // --- S2: VBR threshold adjustment ---
         for (ch, (_, gl)) in groupings[..self.channels].iter().enumerate() {
             let out = &mut self.scratch.group_lens[ch];
@@ -3167,6 +3417,7 @@ impl StreamEncoder {
             );
             self.scratch.pe_lane.mirror_s2 = Some(dst);
         }
+        #[cfg(test)]
         let s2 = self
             .scratch
             .pe_lane
@@ -3245,7 +3496,29 @@ impl StreamEncoder {
             ms_tweaks: s2_ms_tweaks,
             ats_pre,
         });
+        #[cfg(test)]
+        let out = S2StageOut { s2_f, r22_s2 };
+        #[cfg(not(test))]
+        let out = S2StageOut { s2_f };
+        out
+    }
 
+    /// S4 for one frame: per-channel scalefactor estimation on the S3-contract
+    /// spectrum (inactive bands zeroed), filling the pooled `s4_*` slots and
+    /// returning the test-only R2.2 replay snapshot.
+    fn frame_s4_stage(
+        &mut self,
+        live: &[LiveChannel],
+        max_common: usize,
+        pe_f: &Option<PeResultF64>,
+        s2_f: &Option<AdaptResultF64>,
+    ) -> S4StageOut {
+        let s2 = self
+            .scratch
+            .pe_lane
+            .mirror_s2
+            .as_ref()
+            .expect("S2 result produced on every arm");
         // --- S4: scalefactor estimation (inv=2) on the S3-contract spectrum ---
         // Step 3b: per-channel outputs live in pooled `s4_{scf,gain,quant,
         // mutated}` slots (copied from the borrowed workspace lanes after
@@ -3369,15 +3642,39 @@ impl StreamEncoder {
         } else {
             None
         };
+        #[cfg(test)]
+        let out = S4StageOut { r22_s4 };
+        #[cfg(not(test))]
+        let out = S4StageOut {};
+        out
+    }
 
-        // Step 3b: return pooled float S1/S2 results (last reads were the
-        // S4 estimates + test clones above; fully overwritten next frame).
-        if let Some(pf) = pe_f.take() {
-            self.scratch.pe_lane.pe_f_pool = Some(pf);
-        }
-        if let Some(sf) = s2_f.take() {
-            self.scratch.pe_lane.s2_f_pool = Some(sf);
-        }
+    /// S5 noise vector + S6 QC gain loop and frame accounting for one frame.
+    ///
+    /// Adjusts the bitrate/padding carrier, builds the QC inputs and budget
+    /// (CBR or VBR), runs [`super::rate::qc_main_frame_slice`], records the
+    /// snapshot fields and test-only replay capture, and returns the QC output
+    /// with the raw-block bit bounds needed by S8. On a structured QC error it
+    /// records the note/typed step error in `snap` and returns `Err(())`.
+    #[allow(clippy::too_many_arguments)]
+    fn frame_qc_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &[LiveChannel],
+        seqs: &[WindowSequence; MAX_CHANNELS],
+        max_common: usize,
+        digest: i32,
+        s1static: i32,
+        r22_early: R22EarlyCaptures,
+    ) -> Result<QcStageOut, ()> {
+        #[cfg(test)]
+        let R22EarlyCaptures {
+            s1: r22_s1,
+            s2: r22_s2,
+            s4: r22_s4,
+        } = r22_early;
+        #[cfg(not(test))]
+        let _ = r22_early;
         // --- S5: QMAX + sectioning (R1a: dead stage removed) ---
         // The per-channel `calc_max_value_in_sfb` + `dyn_bit_count_reuse`
         // computations formerly performed here were never consumed:
@@ -3520,7 +3817,13 @@ impl StreamEncoder {
         // discarded, so no later frame can observe the partially mutated
         // `qc`/`dist` state. Expected `QcError`s stay structured skips.
         let hdr_bits = self.header_bits();
-        let mut qc_out = match super::rate::qc_main_frame_slice(
+        let pe = self
+            .scratch
+            .pe_lane
+            .mirror_pe
+            .as_ref()
+            .expect("PE result produced on every arm");
+        let qc_out = match super::rate::qc_main_frame_slice(
             &mut self.qc,
             &mut self.dist,
             &qc_inputs[..self.channels],
@@ -3545,7 +3848,7 @@ impl StreamEncoder {
             Err(e) => {
                 snap.notes.push(format!("qc error: {e:?}"));
                 snap.step_error = Some(StepError::Qc(e));
-                return (None, snap);
+                return Err(());
             }
         };
         self.qc.bit_res_tot = qc_out.bit_res_tot;
@@ -3676,65 +3979,34 @@ impl StreamEncoder {
                 });
             }
         }
-        // Multi-pass outer gain loop: C's `do..while (!quantizationDone)`
-        // (`qc_main.cpp:903-1112`) is a bit-budget retry, not an error. Pass 1
-        // quantizes at the S4 gain; when the frame exceeds the budget the exit
-        // matrix clears the constraint flags and pass 2 bumps the gain, then
-        // re-quantizes. C emits the final pass, and the loop only exits after
-        // a pass is under budget (the direct exit requires
-        // `sumBits < totalAvailableBits`; the retry branch forces
-        // `quantizationDone = 0` when it is over). Ferrite implements the same
-        // loop and exports the final-pass gain/spectrum/sections, so
-        // `npass > 1` is a converged frame, not a skipped one. Rejecting it
-        // here dropped valid frames on real content (dogfooding, 2026-11-10).
-        // The final pass remains checked by `finalize_bit_consumption`
-        // (budget) and by the static/dyn agreement and frame-write paths
-        // below; nothing about the single-pass case changes.
-        if snap.crash != -1 {
-            // Crash recovery (FDK `qc_main.cpp:1141-1158` + `crashRecovery`):
-            // the gain loop reduced `maxSfbPerGroup` and re-quantized under
-            // it, and `qc_main_frame` returned converged output within
-            // budget. Like the C encoder, emit the frame with reduced
-            // bandwidth instead of failing: `final_max_sfb`,
-            // `final_sections`, `final_gains`, and `final_quants` below are
-            // already the post-crash values, and `qc_out.static_bits_used`
-            // is the post-crash recount (MS mask included; tools/TNS cleared
-            // only on full wipeout, `sfb == 0`).
-            // `snap.crash` records the event; no blocking note is pushed so
-            // the frame proceeds to S8.
-        }
-        // Final-pass QC results (M5.18): the gain loop's own last
-        // quantization is reused instead of re-deriving it. Equivalence
-        // with the former driver-side re-quantization (clone of the S4
-        // spectrum + `zero_inactive_bands` at `final_max` +
-        // `quantize_spectrum` at `final_gains` + `calc_max_value_in_sfb`):
-        // (a) `reduce_bit_consumption` sets `recalc[ch]` on every gain
-        //     adjustment (and for all channels on the crash path), so the
-        //     last constraints-checked pass always quantized at
-        //     `final_gains[ch]`; (b) crash recovery reduces `max_sfb`
-        //     before that re-quant, so it ran under `final_max_sfb[ch]`;
-        //     (c) for bands before `final_max` per group stride the
-        //     zeroing never applies and the spectrum, scalefactors, gain,
-        //     and traversal are identical, so the values are
-        //     bit-identical; (d) at/after `final_max` the loop's spectrum
-        //     buffer is the `vec![0i16; len]` initialization (quantize
-        //     never visits those bands), which equals the q == 0 result of
-        //     quantizing the zeroed spectrum. Multi-pass gain loops and
-        //     crash-recovery frames emit the loop's final pass (reduced
-        //     `maxSfbPerGroup` on crash) per FDK, and the argument above
-        //     covers them regardless.
-        self.scratch.final_max[..self.channels].copy_from_slice(&qc_out.final_max_sfb);
+        Ok(QcStageOut {
+            qc_out,
+            raw_min_bits,
+            raw_max_bits,
+        })
+    }
+
+    /// S8 element/raw-block write, transport append, and frame pool recycling
+    /// for one frame. Returns the appended byte count, or `None` for an
+    /// error/skip (with the note and typed step error recorded in `snap`).
+    #[allow(clippy::too_many_arguments)]
+    fn frame_write_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        out: &mut Vec<u8>,
+        mut live: Vec<LiveChannel>,
+        mut ms_grouped_l: Option<GroupedMs>,
+        mut ms_grouped_r: Option<GroupedMs>,
+        seqs: &[WindowSequence; MAX_CHANNELS],
+        groupings: &[(u8, [u8; 4]); MAX_CHANNELS],
+        digest: i32,
+        mut qc_out: QcFrameOutput,
+        raw_min_bits: i32,
+        raw_max_bits: i32,
+    ) -> Option<usize> {
         let final_quants: Vec<Vec<i16>> = qc_out.final_quants;
         let final_qmaxs: Vec<Vec<u32>> = qc_out.final_qmaxs;
-        #[cfg(test)]
-        {
-            snap.section_books = qc_out
-                .final_sections
-                .iter()
-                .map(|s| s.sections.iter().map(|sec| sec.code_book).collect())
-                .collect();
-        }
-
+        let noise = &self.scratch.noise;
         // --- S8 + transport ---
         for ch in 0..self.channels {
             self.scratch.shapes[ch] = if seqs[ch] == WindowSequence::Short {
@@ -3751,7 +4023,7 @@ impl StreamEncoder {
             };
         }
         if !snap.notes.is_empty() {
-            return (None, snap);
+            return None;
         }
         for (ch, (n, gl)) in groupings[..self.channels].iter().enumerate() {
             self.scratch.gmasks[ch] = grouping_mask(*n, gl);
@@ -3819,7 +4091,7 @@ impl StreamEncoder {
                 Err(e) => {
                     snap.notes.push(format!("element write: {e:?}"));
                     snap.step_error = Some(StepError::Frame(e));
-                    return (None, snap);
+                    return None;
                 }
             }
         };
@@ -3832,7 +4104,7 @@ impl StreamEncoder {
         if let Err(e) = check_static_agreement(el_bits, static_expected, qc_out.used_dyn_bits) {
             snap.notes.push(format!("static agreement: {e:?}"));
             snap.step_error = Some(StepError::Frame(e));
-            return (None, snap);
+            return None;
         }
         let el_owned = ElementFrameInput {
             el_type,
@@ -3875,7 +4147,7 @@ impl StreamEncoder {
                     self.scratch.ms_grouped_e[1] = g.energies;
                     self.scratch.ms_grouped_ld[1] = g.ld;
                 }
-                return (None, snap);
+                return None;
             }
         };
         // Transport write: ADTS prepends its 7-byte header to the raw
@@ -3924,7 +4196,7 @@ impl StreamEncoder {
                     self.scratch.ms_grouped_e[1] = g.energies;
                     self.scratch.ms_grouped_ld[1] = g.ld;
                 }
-                return (None, snap);
+                return None;
             }
         };
         snap.adts_len = adts_len;
@@ -3962,7 +4234,7 @@ impl StreamEncoder {
         self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
         self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
         self.qc.passes_pool = std::mem::take(&mut qc_out.passes);
-        (Some(adts_len), snap)
+        Some(adts_len)
     }
 }
 
