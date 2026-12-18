@@ -691,6 +691,7 @@ Ferrite 2.0.0 is deliberately focused:
 - [Rust workspace README](../README.md)
 - [aac-convert detailed behavior and metadata reference](../convert/README.md)
 - [Ferrite encoder API integration guide](encoder-integration.md)
+- [How Ferrite's encoder pipeline works](encoder-pipeline.md)
 - [VBR profile reference](vbr-profiles.md)
 - [aac-convert integration contract](aac-convert-integration-contract.md)
 - [Ferrite 2.0.0 release notes](releases/v2.0.0.md)
