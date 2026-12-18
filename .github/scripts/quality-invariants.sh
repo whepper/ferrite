@@ -108,6 +108,7 @@ ALIGN_SEARCH_SAMPLES = 64
 ALIGN_MIN_NCC = 0.9
 SUMMARY_RE = re.compile(
     r"\((\d+) AAC frames, (\d+) bytes, ADTS, VBR-(\d+), nominal (\d+) bit/s, "
+    r"(?:delivered \d+ bit/s, )?"
     r"(\d+) Hz bandwidth, encoder Ferrite (\S+) \((FPE|Q31)([^)]*)\)\)")
 
 EXIT_PASS, EXIT_FAIL, EXIT_TOOLING = 0, 1, 2
