@@ -36,9 +36,6 @@ export const SettingsPanel = memo(function SettingsPanel({
   const artworkDisabled = metadataDisabled || !settings.writeTags;
 
   const engineIsFpe = settings.engine === "fpe";
-  const perceptualOn = engineIsFpe && settings.usePerceptual;
-  const perceptualControlsDisabled = disabled || !perceptualOn;
-  const athDisabled = perceptualControlsDisabled || !settings.ath;
   const isDefault = JSON.stringify(settings) === JSON.stringify(defaults);
 
   return (
@@ -149,97 +146,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             <p className="hint">
               {engineIsFpe
                 ? "Floating-point psychoacoustic engine. This is the production default."
-                : "Fixed-point reference engine. Perceptual models stay off."}
+                : "Fixed-point numerical reference engine."}
             </p>
-
-            <div
-              className={`subgroup ${perceptualControlsDisabled ? "is-muted" : ""}`}
-              aria-label="Perceptual models"
-            >
-              <div className="subgroup-head">
-                <div>
-                  <div className="subgroup-title">Perceptual models</div>
-                  <div className="subgroup-caption">
-                    {!engineIsFpe
-                      ? "Unavailable with Q31 — both models stay off."
-                      : settings.usePerceptual
-                        ? "On by default for FPE. Tune or switch both off."
-                        : "Both models are off (baseline FPE output)."}
-                  </div>
-                </div>
-                <Switch
-                  label="Use perceptual models"
-                  checked={perceptualOn}
-                  disabled={disabled || !engineIsFpe}
-                  onChange={(usePerceptual) => onChange({ usePerceptual })}
-                />
-              </div>
-
-              <div className="subgroup-field">
-                <div className="field-label-row">
-                  <label className="field-label" htmlFor="tonality-slider">
-                    Tonality strength
-                  </label>
-                  <NumberField
-                    label="Tonality strength"
-                    value={settings.tonality}
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    compact
-                    disabled={perceptualControlsDisabled}
-                    errorText="Use 0.0–1.0."
-                    onChange={(tonality) => onChange({ tonality })}
-                  />
-                </div>
-                <input
-                  id="tonality-slider"
-                  className="slider"
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={settings.tonality}
-                  disabled={perceptualControlsDisabled}
-                  aria-label="Tonality strength slider"
-                  onChange={(event) => onChange({ tonality: Number(event.target.value) })}
-                />
-                <div className="slider-ends" aria-hidden="true">
-                  <span>0.0 · off</span>
-                  <span>1.0 · full</span>
-                </div>
-              </div>
-
-              <div className="subgroup-row">
-                <div>
-                  <div className="field-label">Absolute threshold (ATH)</div>
-                  <div className="subgroup-caption">Frequency-dependent hearing threshold.</div>
-                </div>
-                <Switch
-                  label="Use absolute threshold of hearing"
-                  checked={perceptualOn && settings.ath}
-                  disabled={perceptualControlsDisabled}
-                  onChange={(ath) => onChange({ ath })}
-                />
-              </div>
-
-              <div className="subgroup-row">
-                <div>
-                  <span className="field-label">Playback reference</span>
-                  <div className="subgroup-caption">Level assumed for digital full scale.</div>
-                </div>
-                <NumberField
-                  label="ATH playback reference level in dB SPL"
-                  value={settings.athLref}
-                  step={1}
-                  suffix="dB SPL"
-                  compact
-                  disabled={athDisabled}
-                  errorText="Enter a finite number."
-                  onChange={(athLref) => onChange({ athLref })}
-                />
-              </div>
-            </div>
           </div>
         </section>
 

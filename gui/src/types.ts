@@ -13,10 +13,6 @@ export interface GuiSettings {
   vbrProfile: number;
   bitrateKbps: number;
   engine: Engine;
-  usePerceptual: boolean;
-  tonality: number;
-  ath: boolean;
-  athLref: number;
   writeTags: boolean;
   coverArt: CoverArt;
   dither: Dither;

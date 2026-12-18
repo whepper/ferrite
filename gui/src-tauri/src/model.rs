@@ -3,8 +3,7 @@
 
 use aac_convert::batch::{default_jobs, BatchOptions};
 use aac_convert::settings::{
-    default_perceptual_for, resolve_encoding, validate_ath_level_reference, validate_jobs,
-    validate_tonality, EncodingRequest, PerceptualRequest, PsyEngineKind, RateControl,
+    resolve_encoding, validate_jobs, EncodingRequest, PsyEngineKind, RateControl,
     ResolvedEncoding, VbrMode, DEFAULT_BATCH_FORMAT, DEFAULT_COVER_ART, DEFAULT_DITHER,
     DEFAULT_RECURSIVE, DEFAULT_RESAMPLE, DEFAULT_SKIP_EXISTING, DEFAULT_VBR_MODE,
     DEFAULT_WRITE_TAGS,
@@ -162,10 +161,6 @@ pub struct GuiSettings {
     pub vbr_profile: u8,
     pub bitrate_kbps: u32,
     pub engine: EngineDto,
-    pub use_perceptual: bool,
-    pub tonality: f64,
-    pub ath: bool,
-    pub ath_lref: f64,
     pub write_tags: bool,
     pub cover_art: CoverArtDto,
     pub dither: DitherDto,
@@ -179,7 +174,6 @@ pub struct GuiSettings {
 
 impl Default for GuiSettings {
     fn default() -> Self {
-        let perceptual = default_perceptual_for(PsyEngineKind::default());
         Self {
             format: Self::default_format(),
             rate_mode: RateModeDto::Vbr,
@@ -192,10 +186,6 @@ impl Default for GuiSettings {
                 PsyEngineKind::Q31 => EngineDto::Q31,
                 _ => EngineDto::Fpe,
             },
-            use_perceptual: perceptual.is_active(),
-            tonality: perceptual.tonality_strength,
-            ath: perceptual.absolute_threshold,
-            ath_lref: perceptual.ath_level_reference,
             write_tags: DEFAULT_WRITE_TAGS,
             cover_art: match DEFAULT_COVER_ART {
                 CoverArtMode::External => CoverArtDto::External,
@@ -234,9 +224,6 @@ impl GuiSettings {
     /// Resolve, validate, and translate this UI state through the shared
     /// converter settings layer.
     pub fn resolve(&self) -> Result<ResolvedGuiSettings, String> {
-        validate_tonality(self.tonality).map_err(|err| err.to_string())?;
-        validate_ath_level_reference(self.ath_lref).map_err(|err| err.to_string())?;
-
         let engine = self.engine.to_engine();
         let rate_control = match self.rate_mode {
             RateModeDto::Vbr => {
@@ -265,28 +252,9 @@ impl GuiSettings {
             }
         };
 
-        // Q31 ignores both perceptual models. The GUI shows them as off for
-        // Q31, so it sends the neutral request the CLI spells "--engine q31".
-        let perceptual_active = self.use_perceptual && engine == PsyEngineKind::Fpe;
-        let perceptual_request = if !self.use_perceptual || engine == PsyEngineKind::Q31 {
-            PerceptualRequest {
-                disabled: true,
-                ..PerceptualRequest::default()
-            }
-        } else {
-            debug_assert!(perceptual_active);
-            PerceptualRequest {
-                disabled: false,
-                tonality_strength: Some(self.tonality),
-                absolute_threshold: Some(self.ath),
-                ath_level_reference: self.ath.then_some(self.ath_lref),
-            }
-        };
-
         let encoding = resolve_encoding(EncodingRequest {
             rate_control,
             engine,
-            perceptual: perceptual_request,
             dither: self.dither.to_mode(),
             resample: self.resample.to_mode(),
         })
@@ -336,7 +304,6 @@ impl ResolvedGuiSettings {
             vbr_mode,
             target_bitrate_bps,
             engine: self.encoding.engine,
-            perceptual: self.encoding.perceptual,
             dither: self.encoding.dither,
             resample: self.encoding.resample,
         }
@@ -353,7 +320,6 @@ impl ResolvedGuiSettings {
             vbr_mode,
             target_bitrate_bps,
             engine: self.encoding.engine,
-            perceptual: self.encoding.perceptual,
             dither: self.encoding.dither,
             resample: self.encoding.resample,
         }
@@ -373,7 +339,6 @@ pub fn validate_destination(destination: &Option<String>) -> Result<Option<Strin
 mod tests {
     use super::*;
     use aac_convert::batch::default_jobs;
-    use aac_convert::PerceptualOptions;
 
     #[test]
     fn defaults_match_the_cli() {
@@ -382,13 +347,6 @@ mod tests {
         assert_eq!(settings.rate_mode, RateModeDto::Vbr);
         assert_eq!(settings.vbr_profile, 6);
         assert_eq!(settings.engine, EngineDto::Fpe);
-        // OD-42 (2026-12-18): both perceptual models off by default in the
-        // GUI as in the CLI (superseded OD-38 expectations retained verbatim:
-        // use_perceptual true, tonality 1.0, ath true).
-        assert!(!settings.use_perceptual);
-        assert_eq!(settings.tonality, 0.0);
-        assert!(!settings.ath);
-        assert_eq!(settings.ath_lref, 96.0);
         assert!(settings.write_tags);
         assert_eq!(settings.cover_art, CoverArtDto::Embedded);
         assert_eq!(settings.dither, DitherDto::Tpdf);
@@ -401,38 +359,33 @@ mod tests {
 
         let resolved = settings.resolve().unwrap();
         assert_eq!(resolved.format, OutputFormat::M4a);
+        assert_eq!(resolved.encoding.engine, PsyEngineKind::Fpe);
         assert_eq!(
             resolved.encoding.rate_control,
             RateControl::Vbr(VbrMode::Vbr6)
         );
-        assert_eq!(resolved.encoding.perceptual, PerceptualOptions::default());
+        assert_eq!(resolved.encoding.dither, DitherMode::Tpdf);
+        assert_eq!(resolved.encoding.resample, ResampleMode::Auto);
         assert_eq!(resolved.jobs, default_jobs());
     }
 
     #[test]
-    fn q31_resolves_perceptual_off_even_if_controls_were_left_on() {
-        let settings = GuiSettings {
-            engine: EngineDto::Q31,
-            use_perceptual: true,
-            tonality: 0.75,
-            ath: true,
-            ..GuiSettings::default()
-        };
-        let resolved = settings.resolve().unwrap();
-        assert_eq!(resolved.encoding.engine, PsyEngineKind::Q31);
-        assert_eq!(resolved.encoding.perceptual.tonality_strength, 0.0);
-        assert!(!resolved.encoding.perceptual.absolute_threshold);
-    }
-
-    #[test]
-    fn disabling_perceptual_maps_to_the_full_opt_out() {
-        let settings = GuiSettings {
-            use_perceptual: false,
-            ..GuiSettings::default()
-        };
-        let resolved = settings.resolve().unwrap();
-        assert_eq!(resolved.encoding.perceptual.tonality_strength, 0.0);
-        assert!(!resolved.encoding.perceptual.absolute_threshold);
+    fn both_engines_resolve_as_requested() {
+        for (engine, expected) in [
+            (EngineDto::Fpe, PsyEngineKind::Fpe),
+            (EngineDto::Q31, PsyEngineKind::Q31),
+        ] {
+            let settings = GuiSettings {
+                engine,
+                ..GuiSettings::default()
+            };
+            let resolved = settings.resolve().unwrap();
+            assert_eq!(resolved.encoding.engine, expected);
+            assert_eq!(
+                resolved.encoding.rate_control,
+                RateControl::Vbr(VbrMode::Vbr6)
+            );
+        }
     }
 
     #[test]

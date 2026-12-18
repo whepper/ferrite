@@ -14,12 +14,6 @@ const defaults: GuiSettings = {
   vbrProfile: 6,
   bitrateKbps: 128,
   engine: "fpe",
-  // OD-42 (2026-12-18): both perceptual models off by default (superseded
-  // OD-38 fixture values: usePerceptual true, tonality 1, ath true).
-  usePerceptual: false,
-  tonality: 0,
-  ath: false,
-  athLref: 96,
   writeTags: true,
   coverArt: "embedded",
   dither: "tpdf",
@@ -68,10 +62,6 @@ describe("planInputsKey", () => {
         rateMode: "bitrate",
         bitrateKbps: 192,
         engine: "q31",
-        usePerceptual: false,
-        tonality: 0.25,
-        ath: false,
-        athLref: 84,
         writeTags: false,
         coverArt: "both",
         dither: "none",

@@ -202,8 +202,8 @@ export default function App() {
   }, [cancelPendingRowFlush, changePhase]);
 
   // Re-plan only when the inputs, destination, or a planning-relevant setting
-  // changes. Quality/engine/perceptual/dither/resample/log changes do not
-  // affect file mapping, so they must not trigger filesystem scans.
+  // changes. Quality/engine/dither/resample/log changes do not affect file
+  // mapping, so they must not trigger filesystem scans.
   useEffect(() => {
     const requestId = ++planRequestRef.current;
     if (!settings || !destination || sources.length === 0) {

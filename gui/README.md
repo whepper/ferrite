@@ -17,8 +17,8 @@ CLI as a subprocess.
   collisions, and ignored entries are shown before anything is written. The
   queue is the live `--dry-run` preview.
 - Full option coverage in the settings inspector: format, VBR/bitrate, engine,
-  perceptual models, metadata, cover art, dither, resampling, recursion,
-  skip-existing, worker count, and activity-log detail.
+  metadata, cover art, dither, resampling, recursion, skip-existing, worker
+  count, and activity-log detail.
 - Background conversion with structured progress, cooperative cancellation,
   per-file results, warnings/errors in the activity log, and Finder reveal.
   Standalone files queued together run concurrently up to the worker limit;
@@ -96,8 +96,7 @@ for the distributed app.
   with eight workers (about 5.8× faster).
 - **No redundant planning:** the plan is rebuilt only when sources,
   destination, format, recursion, or skip-existing change. Quality, engine,
-  perceptual, dither, resampling, and log settings do not trigger filesystem
-  scans.
+  dither, resampling, and log settings do not trigger filesystem scans.
 - **Batched UI work:** file progress events are committed once per animation
   frame, activity logs no longer live in React state while the log sheet is
   closed, and the settings panel, source pane, source entries, and queue rows
@@ -156,9 +155,6 @@ gh workflow run gui.yml --ref <branch>
 | `--vbr 1..6` | Quality → VBR profile | VBR-6 |
 | `--bitrate <kbps>` | Quality → Bitrate → Target bitrate | VBR mode; 128 kbps offered when switched |
 | `--engine fpe\|q31` | Engine | FPE |
-| `--no-perceptual` | Perceptual models master switch off | Off for both engines (OD-42) |
-| `--tonality <0..1>` | Perceptual models → Tonality strength | 0.0 |
-| `--ath`, `--no-ath`, `--ath-lref` | Perceptual models → ATH switch and Playback reference | Off, 96 dB SPL |
 | `--no-tags` | Metadata & artwork → Write metadata tags off | On |
 | `--cover-art embedded\|external\|both` | Metadata & artwork → Cover art | Embedded |
 | `--dither tpdf\|none` | Sample handling → Dither | TPDF |
@@ -169,10 +165,11 @@ gh workflow run gui.yml --ref <branch>
 | `--dry-run` | Automatic live plan + Plan details | Always on before Convert |
 | `-v`, `-q` | Activity log → Log detail | Normal |
 
-`Q31` resolves both perceptual models off in the GUI and disables their
-controls, matching plain `--engine q31`. Switching back to FPE restores the
-previous GUI choices. ADTS and disabled metadata visibly disable the controls
-that do not apply.
+The engine field is always the bare lane label (`FPE` or `Q31`). The former
+Phase 3 perceptual-model controls (`--no-perceptual`, `--tonality`, `--ath`,
+`--no-ath`, `--ath-lref`) were removed entirely in Ferrite 2.0.0; there are no
+perceptual-model settings in the GUI. ADTS and disabled metadata visibly
+disable the controls that do not apply.
 
 Not exposed in the GUI: stdin/stdout piping (`-`, `-o -`). The GUI always
 converts named files or folders into a chosen destination folder.
