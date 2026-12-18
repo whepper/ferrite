@@ -20,8 +20,8 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::dither::{DitherMode, WideTo16};
-use crate::resample::ResampleMode;
+use crate::dither::{ClipStats, DitherMode, WideTo16};
+use crate::resample::{ResampleMode, StreamResampler};
 use crate::{AudioProperties, ConvertError};
 
 /// Probe hint for a supported input extension, or `None` to let Symphonia
@@ -535,6 +535,13 @@ impl AudioSource {
         self.properties
     }
 
+    /// Clamping accounting accumulated by the 16-bit reduction so far.
+    /// Only the passthrough encode path reduces through this source; the
+    /// resampled path accounts in its `StreamResampler` instead.
+    pub(crate) fn clip_stats(&self) -> ClipStats {
+        self.reduction.clip_stats()
+    }
+
     /// Source width as reported to the user (`16-bit`, `24-bit`,
     /// `32-bit integer`, `32-bit float`), for the per-file precision notice.
     pub(crate) fn depth_label(&self) -> &'static str {
@@ -632,6 +639,29 @@ impl AudioSource {
         }
         Ok(())
     }
+}
+
+/// Probe one input for planning (dry runs, GUI plan preview): open and
+/// validate it exactly as a conversion would, without decoding audio, and
+/// also construct the resampler when a target applies so a resampling
+/// failure is predicted too. Returns the source properties and the
+/// resample target (`None` = passthrough).
+pub(crate) fn probe_input(
+    path: &Path,
+    resample: ResampleMode,
+) -> Result<(AudioProperties, Option<u32>), ConvertError> {
+    let source = AudioSource::open(path, DitherMode::None, resample)?;
+    let properties = source.properties();
+    let target = resample.target_rate(properties.sample_rate);
+    if let Some(target_rate) = target {
+        StreamResampler::new(
+            properties.sample_rate,
+            target_rate,
+            properties.channels,
+            DitherMode::None,
+        )?;
+    }
+    Ok((properties, target))
 }
 
 #[cfg(test)]

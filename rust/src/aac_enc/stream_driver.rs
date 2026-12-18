@@ -66,7 +66,7 @@
 use super::adts::{ADTS_HEADER_BITS, ADTS_HEADER_BITS_CRC};
 use super::bitcount::NO_NOISE_PNS;
 use super::bitenc::BitWriter;
-use super::block_switch::{BlockSwitch, WindowSequence};
+use super::block_switch::{BlockSwitch, WindowSequence, MIN_ATTACK_NRG_FPE};
 use super::channel_map::ChannelMode;
 use super::config::{
     BitrateMode, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
@@ -1871,7 +1871,20 @@ impl StreamEncoder {
         .expect("tables build");
         let long_ac = tables.long_cfg.sfb_active();
         let short_sp = tables.short_cfg.sfb_count();
-        let switches = (0..channels).map(|_| BlockSwitch::new()).collect();
+        let psy_engine = cfg.psy_engine();
+        // Engine-aware attack gate: quiet attacks below the FDK minimum
+        // energy never switch to short blocks on the Q31 reference lane, so
+        // the FPE lane lowers the gate by 100x (see `MIN_ATTACK_NRG_FPE`);
+        // Q31 keeps the exact FDK value via `BlockSwitch::new()`.
+        let switches = (0..channels)
+            .map(|_| {
+                if psy_engine == PsyEngineKind::Fpe {
+                    BlockSwitch::new_with_min_attack_nrg(MIN_ATTACK_NRG_FPE)
+                } else {
+                    BlockSwitch::new()
+                }
+            })
+            .collect();
         let transforms = (0..channels).map(|_| ChannelTransform::new()).collect();
         // FPE selection seam (ADR-0001, docs/fpe/06 §1/§3): the engine is
         // chosen here from the additive config knob (default FPE since OD-12;
@@ -1879,7 +1892,6 @@ impl StreamEncoder {
         // per-channel state is allocated. Both state types are initialized
         // identically (FpeChannel mirrors PsyChannel::new), so selection is a
         // config choice, not a rebuild.
-        let psy_engine = cfg.psy_engine();
         let psy_ch = if psy_engine == PsyEngineKind::Q31 {
             (0..channels)
                 .map(|_| PsyChannel::new(tables.long_cfg.pcm_quant_q31()))
@@ -4313,6 +4325,7 @@ mod phase1_tests {
     /// (observed 2.2M; near-zero-band sentinel flips are a known
     /// float-lane limitation, not asserted here).
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1_frontend_agreement_sine_f5() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5273,6 +5286,7 @@ mod phase1_tests {
     /// MSM0/MSS0/MSMLD0/MSSLD0); the S1 dump path copies the same arrays,
     /// so the dump MSD is C-faithful here.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1e_sine_f5_band16_residue() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5413,6 +5427,7 @@ mod phase1_tests {
     /// live and reference *inputs* are bit-identical there, the rule
     /// gives 1 on both, yet the dump says 0.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1e_onset_f24_bands_causality() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5698,6 +5713,7 @@ mod phase1_tests {
     /// (bands 45-54) are reference artifacts: the rule gives 1 on the
     /// reference's own arrays while the dump says 0.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1f_multitone_f1_no_live_divergence() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -5829,6 +5845,7 @@ mod phase1_tests {
     /// multitone committed-vs-dump ISB agreement above). Per-window ms_
     /// and grouped L/R vectors are committed.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1f_stepdown_f1_no_live_divergence() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6183,6 +6200,7 @@ mod phase1_tests {
     /// exact `calc_ld_data` on residue-shifted stored sums (SHORT) or
     /// the float log-lane vs integer lane (LONG energy/MS Ld).
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1g_long_flips_residue() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6702,6 +6720,7 @@ mod phase1_tests {
     /// input noise through the exact (sl-sr) substitution (reported with
     /// values, not envelope-asserted); all decision inputs bounded.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1i_sine44_f5_tier_b() {
         let s1 = testdata::load_s1("sine-stereo-44100", 5);
         assert_eq!(s1.ch.len(), 2);
@@ -6768,6 +6787,7 @@ mod phase1_tests {
     /// sides (diag/ms-band31-probe). The flip list is pinned; any other
     /// flip, any other signature, or any input divergence fails loudly.
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR; run in Tier-B with --include-ignored"]
     fn phase1i_multitone_f5_tier_b() {
         let o_dir = env_dir(
             "PHASE1_ORACLE_DIR",
@@ -6977,6 +6997,7 @@ mod phase1_tests {
     }
 
     #[test]
+    #[ignore = "requires PHASE1_ORACLE_DIR and PHASE1_C_DIR; run in Tier-B with --include-ignored"]
     fn phase1_full_stream_parity() {
         // QC-init agreement: live derived constants must equal the
         // committed oracle S6INIT on all three operating points.
@@ -8086,6 +8107,7 @@ mod m52_tests {
     }
 
     #[test]
+    #[ignore = "requires M55_C_DIR; run in Tier-B with --include-ignored"]
     fn m55_streams_match_c_reference() {
         let out_dir = m52_out_dir();
         let c_dir = m55_c_dir();
@@ -9179,6 +9201,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires IS_PROBE_WAV (retained probe WAV); run in Tier-B with --include-ignored"]
     fn intensity_probe_wav_parity() {
         let Ok(path) = std::env::var("IS_PROBE_WAV") else {
             // Tier-B status marker (see rust/tools/tierb-report.sh): this
@@ -9413,6 +9436,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires IS_PROBE_WAV and IS_C_ORACLE; run in Tier-B with --include-ignored"]
     fn intensity_probe_c_oracle_parity() {
         // Environment-gated: the retained probe WAV and C oracle are outside
         // the repository. Exact oracle-domain band vectors are compared below;
@@ -9763,6 +9787,7 @@ mod is_integration_tests {
     }
 
     #[test]
+    #[ignore = "requires AAC_DEC_BIN; run in decode-validation CI or Tier-B with --include-ignored"]
     fn intensity_probe_adts_decodes() {
         let dec = std::env::var("AAC_DEC_BIN").expect(
             "intensity_probe_adts_decodes requires AAC_DEC_BIN (decode-validation CI / Tier-B)",
@@ -10580,6 +10605,48 @@ mod fpe_seam_tests {
             assert_eq!(enc.psy_engine(), PsyEngineKind::Q31);
             assert_eq!(enc.psy_ch.len(), ch);
             assert!(enc.fpe_ch.is_empty());
+        }
+    }
+
+    #[test]
+    fn attack_gate_is_lowered_only_on_fpe_lane() {
+        use super::super::block_switch::{MIN_ATTACK_NRG, MIN_ATTACK_NRG_FPE};
+        assert_eq!(MIN_ATTACK_NRG_FPE, MIN_ATTACK_NRG / 100.0);
+        for (sr, ch) in [(48000u32, 2usize), (48000, 1), (44100, 2)] {
+            let enc =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Fpe));
+            assert!(
+                enc.switches
+                    .iter()
+                    .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG_FPE),
+                "FPE {sr}/{ch} must carry the /100 gate"
+            );
+            let enc =
+                StreamEncoder::with_config(cfg_with_engine(sr, ch as u32, PsyEngineKind::Q31));
+            assert!(
+                enc.switches
+                    .iter()
+                    .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG),
+                "Q31 {sr}/{ch} must carry the exact FDK gate"
+            );
+            // The Q31 reference constructors keep the FDK gate, and the
+            // default-config path (FPE since OD-12) carries the lowered gate.
+            assert!(StreamEncoder::new(sr, ch)
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG));
+            assert!(StreamEncoder::with_mode(sr, ch, VbrMode::Vbr5)
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG));
+            let enc = StreamEncoder::with_config(
+                EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts).expect("cfg"),
+            );
+            assert_eq!(enc.psy_engine(), PsyEngineKind::Fpe);
+            assert!(enc
+                .switches
+                .iter()
+                .all(|sw| sw.min_attack_nrg() == MIN_ATTACK_NRG_FPE));
         }
     }
 

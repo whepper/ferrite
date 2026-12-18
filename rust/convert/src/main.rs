@@ -55,13 +55,13 @@ fn engine_label(engine: PsyEngineKind) -> &'static str {
 }
 
 const USAGE: &str = "\
-Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
+Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
                    [--cover-art embedded|external|both] [--no-tags] [--no-loudness]
                    <input.flac|.wav|.aiff|.aif|.m4a> <output>
-       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>] [--engine fpe|q31]
+       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
                    [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
                    [--no-perceptual] [--dither tpdf|none]
                    [--resample off|auto|44100|48000]
@@ -79,7 +79,8 @@ default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
 encoding (one warning per file) with deterministic TPDF dither by default;
 --dither none restores plain truncation. Other bit depths (8-bit, 64-bit
 float) are rejected. Higher sample rates (88.2, 96, 176.4, 192 kHz, ...) are
-rejected unless --resample asks for them to be converted. MP4
+converted under the default --resample auto, or rejected with
+--resample off. MP4
 files are accepted only when their audio track is ALAC — an AAC `.m4a`
 input is rejected.
 
@@ -98,9 +99,11 @@ Output destination:
                   and -o<output> glued is accepted too.
 
 VBR profile:
-  --vbr 1..6     Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are the
+  --vbr 1..7     Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are the
                  upstream FDK AAC profiles; VBR-6 is the Ferrite default
                  (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
+                 VBR-7 is an opt-in Ferrite top tier (VBR-6 settings with
+                 quality factor 0.0) that spends substantially more bits.
 
 CBR target bitrate (mutually exclusive with --vbr):
   --bitrate <kbps>
@@ -122,16 +125,17 @@ identity as \"Ferrite <version> (<engine>)\" in its container (c)too atom,
 independent of --no-tags. ADTS has no metadata container, so for ADTS output
 the identity appears only in this tool's summary line.
 
-Perceptual models (FPE only; ON by default for FPE, OFF for Q31):
+Perceptual models (FPE only; OFF by default for both engines):
   --tonality <0.0..=1.0>  Tonality-corrected masking strength. Tonal bands get
                           tighter thresholds and noise-like bands looser ones,
-                          bounded to +/-3 dB. Default 1.0 for --engine fpe;
-                          0.0 disables the model.
+                          bounded to +/-3 dB. Off by default (0.0); 1.0 enables
+                          full strength on --engine fpe.
   --ath                   Enable the frequency-dependent absolute threshold of
                           hearing (ISO 226:2003), so bands below the threshold
                           at the assumed playback level stop receiving bits.
-                          Already on by default for --engine fpe.
-  --no-ath                Disable the ATH on FPE; tonality stays on.
+                          Off by default; this flag enables it on --engine fpe.
+  --no-ath                Disable the ATH on FPE (already off by default);
+                          an explicit --tonality is unaffected.
   --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0).
                           Requires the ATH to be on.
   --no-perceptual         One-flag opt-out: baseline FPE (tonality 0, ATH off),
@@ -141,8 +145,8 @@ Perceptual models (FPE only; ON by default for FPE, OFF for Q31):
 (exit 2), because the Q31 reference engine ignores them. Active models are
 named in the M4A (c)too tag and in this tool's summary and batch header lines,
 e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
-decoder-backed quality validation yet; --no-perceptual restores the historical
-baseline output.
+decoder-backed quality validation yet, so both are off by default (OD-42);
+--no-perceptual selects the same historical baseline explicitly.
 
 16-bit reduction (sources wider than 16 bits):
   --dither tpdf   Triangular-PDF dither (default): reproducible noise of 2 LSB
@@ -154,11 +158,12 @@ baseline output.
 16-bit input is never dithered, so --dither has no effect on it; loudness
 measurement always uses the undithered reduction.
 
-Hi-Res resampling (optional; off by default):
-  --resample off      Reject anything outside 44.1/48 kHz (default, unchanged)
+Hi-Res resampling (auto by default):
+  --resample off      Reject anything outside 44.1/48 kHz (unchanged)
   --resample auto     Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to
                       44.1 kHz and every other rate above 48 kHz (96, 192
                       kHz, ...) to 48 kHz; rates below 44.1 kHz are rejected
+                      (default)
   --resample 44100    Convert any source not already at 44.1 kHz to 44.1 kHz
   --resample 48000    Convert any source not already at 48 kHz to 48 kHz
 Resampling runs a streaming windowed-sinc converter on the decoded samples at
@@ -168,7 +173,8 @@ and edit-list duration all use the target rate and the exact resampled frame
 count. One notice
 per converted file names both rates, e.g. 96000 Hz -> 48000 Hz (resampled).
 A file already at the target rate is never resampled, so its output stays
-byte-identical; loudness is measured on the source stream at its own rate.
+byte-identical; loudness is measured on the resampled stream at the target
+rate, through the same resampler as the encode path.
 
 Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
 other extension selects ADTS. Existing output files are never overwritten.
@@ -195,7 +201,10 @@ Standard streams (stdin/stdout piping, single stream only):
 Batch (directory) mode: --format defaults to m4a and selects the output
 extension (.m4a or .aac). Traversal is recursive by default; --no-recursive
 converts only top-level files (last of the two flags wins). --dry-run prints
-the plan without writing anything. --skip-existing skips destinations that
+the plan without writing anything, probing each input's header so planned
+resampling is reported and inputs the conversion would reject (for example
+an unsupported sample rate) fail in the plan instead of mid-batch.
+--skip-existing skips destinations that
 already exist instead of failing on them; it never overwrites anything.
 --no-tags omits user metadata from M4A output (accepted for ADTS as a no-op).
 -v/--verbose adds per-file detail, including why entries were ignored;
@@ -299,10 +308,10 @@ fn parse_cover_art(value: &OsStr) -> Result<CoverArtMode, CliError> {
 fn parse_vbr(value: &OsStr) -> Result<VbrMode, CliError> {
     let text = value
         .to_str()
-        .ok_or_else(|| CliError::Usage("--vbr requires 1, 2, 3, 4, 5, or 6".into()))?;
+        .ok_or_else(|| CliError::Usage("--vbr requires 1, 2, 3, 4, 5, 6, or 7".into()))?;
     text.parse::<VbrMode>().map_err(|_| {
         CliError::Usage(format!(
-            "invalid --vbr value: {text} (expected 1, 2, 3, 4, 5, or 6)"
+            "invalid --vbr value: {text} (expected 1, 2, 3, 4, 5, 6, or 7)"
         ))
     })
 }
@@ -449,8 +458,8 @@ struct Cli {
     quiet: bool,
     /// FPE perceptual models. The CLI always resolves all three fields from the
     /// engine-aware defaults below, so this value never comes from
-    /// `PerceptualOptions::default()` (which is the library default since
-    /// OD-38).
+    /// `PerceptualOptions::default()` (which is both-models-off since
+    /// OD-42).
     perceptual: PerceptualOptions,
     input: PathBuf,
     output: PathBuf,
@@ -502,8 +511,8 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
     let mut vbr_seen = false;
     let mut target_bitrate_bps: Option<u32> = None;
     let mut engine = PsyEngineKind::default();
-    // The perceptual models are *engine-aware* defaults: FPE runs both models,
-    // Q31 runs neither (it is the numerical reference and ignores them). Only
+    // The perceptual models are *engine-aware* defaults: both engines run
+    // neither by default since OD-42 (FPE opt-in; Q31 ignores them). Only
     // what the caller actually asked for is recorded here; the resolution
     // happens after the whole argument list is known, so flag order is
     // irrelevant.
@@ -681,7 +690,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     }
                     index += 1;
                     let value = arguments.get(index).ok_or_else(|| {
-                        CliError::Usage("--vbr requires 1, 2, 3, 4, 5, or 6".into())
+                        CliError::Usage("--vbr requires 1, 2, 3, 4, 5, 6, or 7".into())
                     })?;
                     vbr_mode = parse_vbr(value)?;
                     vbr_seen = true;
@@ -1491,9 +1500,10 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
             engine_label(cli.engine),
             cli.perceptual.identification_suffix()
         );
-        // The resampling policy is named only when it can change output: with
-        // the default `off` the header keeps its historical shape.
-        let resample = if cli.resample == ResampleMode::Off {
+        // The resampling policy is named only when it differs from the
+        // default `auto`: with the default the header keeps its historical
+        // shape (auto never touches 44.1/48 kHz output).
+        let resample = if cli.resample == ResampleMode::Auto {
             String::new()
         } else {
             format!(", resample {}", cli.resample)
@@ -1536,6 +1546,9 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
                         );
                         for key in &tags.unmapped {
                             println!("unmapped {}: {key}", result.relative_input.display());
+                        }
+                        for name in &tags.freeform {
+                            println!("freeform {}: {name}", result.relative_input.display());
                         }
                     }
                 }
@@ -1586,6 +1599,22 @@ fn run_batch(cli: &Cli) -> Result<(), CliError> {
                         .expect("planned items always have a destination");
                     println!(
                         "plan {} -> {}",
+                        result.relative_input.display(),
+                        relative_output.display()
+                    );
+                }
+            }
+            BatchFileOutcome::PlannedResample {
+                source_rate,
+                target_rate,
+            } => {
+                if !cli.quiet {
+                    let relative_output = result
+                        .relative_output
+                        .as_ref()
+                        .expect("planned items always have a destination");
+                    println!(
+                        "plan {} -> {} ({source_rate} Hz \u{2192} {target_rate} Hz, resampled)",
                         result.relative_input.display(),
                         relative_output.display()
                     );

@@ -49,10 +49,12 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown --lib
 
-      # The shared script owns the Lane A skip list (14 external-artifact
-      # Tier-B tests plus the six r21b_p0b tests the baseline monitor runs
-      # individually below) so ci.yml, avx2-native-validation.yml, and the
-      # macOS reference-platform job cannot drift.
+      # The 14 external-artifact Tier-B tests are #[ignore]d in source
+      # (each naming its required env/dir and lane); the shared script's
+      # only remaining --skip list is the six r21b_p0b tests the baseline
+      # monitor runs individually below, so ci.yml,
+      # avx2-native-validation.yml, and the macOS reference-platform job
+      # cannot drift.
       # `probe_envelope::g1_probe_corpus_aggregate` is deliberately NOT
       # skipped (OD-33): drift is enforced in this batch.
       - name: Run self-contained encoder tests
@@ -108,6 +110,113 @@ jobs:
       - name: Test conversion app
         run: cargo test --locked -p aac-convert
 
+  # Tier-1 quality invariants on the shipped default encoder configuration
+  # (default engine, default VBR-6, ADTS), checked through an independent
+  # ffmpeg build. No output bytes are pinned: an intentional encoder
+  # improvement changes the bytes and still passes, while a stream that
+  # stops decoding, leaves the fixed priming/length relationship, or stops
+  # being deterministic fails the job. The delivered-bitrate ladder is a
+  # report-only property: its step is `continue-on-error`, so a
+  # non-monotonic ladder is surfaced (step warning and annotation) without
+  # failing the job. Script: .github/scripts/quality-invariants.sh.
+  quality-invariants:
+    name: "Quality invariants (default VBR-6: decode, length, determinism)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
+
+      - name: Install ffmpeg
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
+
+      # No other job in this workflow builds the release converter binary
+      # (`aac-convert` builds debug; avx2-native-validation.yml builds
+      # `ferrite-aac` only), so this job pays one release build of the two
+      # crates and runs no tests.
+      - name: Build conversion app (release)
+        run: cargo build --locked --release -p aac-convert
+
+      - name: Quality invariants (blocking)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only invariants
+
+      - name: Delivered-bitrate ladder VBR-1..7 (report-only, non-blocking)
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only ladder
+
+  # Zimtohrli perceptual lanes (report-only, never gating): a second
+  # psychoacoustic metric next to ViSQOL, chosen because it resolves the
+  # tonality/ATH lane deltas that ViSQOL's Phase-3 matrix could not
+  # (all spreads <= 0.035 MOS-LQO). Encodes the three invariant fixtures
+  # at VBR-6/VBR-2 in five lanes defined by explicit flags (q31, FPE
+  # default with both models off, both-on opt-in, tonality-only,
+  # ATH-only), decodes with ffmpeg, and prints the distance/MOS table
+  # with ATH (both-on - tonality-only, and ATH-only - default) and
+  # tonality (tonality-only - default) deltas. The job is
+  # `continue-on-error` and the script exits 0 on any
+  # successful scoring: the table is evidence for the tonality/ATH
+  # default decisions, not a build gate (see docs/validation-lanes.md).
+  # Provisioning builds the pyohrli Python binding from the pinned
+  # google/zimtohrli source commit (Apache-2.0; no model weights; the
+  # package is not published on PyPI). No artifact upload: this file
+  # uses no upload-artifact step anywhere, so the printed table and the
+  # JSON written under $RUNNER_TEMP are the report.
+  # Script: tools/zimtohrli_score.py.
+  zimtohrli-perceptual-lanes:
+    name: "Zimtohrli perceptual lanes (report-only)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
+
+      - name: Install ffmpeg
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/install-ffmpeg.sh"
+
+      - name: Build conversion app (release)
+        run: cargo build --locked --release -p aac-convert
+
+      # Pinned provisioning (proven on macOS arm64 with Python 3.15;
+      # the same source build on the Ubuntu runner's Python >= 3.10
+      # is the report-only job's expected path). numpy/setuptools/
+      # wheel pins are the locally proven freeze; pyohrli itself is
+      # built from the pinned google/zimtohrli commit (Highway
+      # submodule included). See tools/zimtohrli_score.py docstring.
+      - name: Provision Zimtohrli (pyohrli pinned source build)
+        run: |
+          set -euo pipefail
+          g++ --version | head -1
+          git clone https://github.com/google/zimtohrli.git "$RUNNER_TEMP/zimtohrli"
+          git -C "$RUNNER_TEMP/zimtohrli" checkout bca3c9cdaa505b2c1c2c4ef083c514db9f5f1d94
+          git -C "$RUNNER_TEMP/zimtohrli" submodule update --init
+          python3 -m venv "$RUNNER_TEMP/zimtohrli-venv"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -m pip install \
+            "numpy==2.5.5" "setuptools==84.2.1" "wheel==0.48.0"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -m pip install "$RUNNER_TEMP/zimtohrli"
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" -c "import pyohrli, numpy; print('pyohrli ok, numpy', numpy.__version__)"
+
+      - name: Zimtohrli lane matrix (report-only)
+        run: |
+          "$RUNNER_TEMP/zimtohrli-venv/bin/python" \
+            "$GITHUB_WORKSPACE/tools/zimtohrli_score.py" \
+            --conv "$GITHUB_WORKSPACE/rust/target/release/aac-convert" \
+            --out "$RUNNER_TEMP/zimtohrli-report.json"
+
   # Independent ffprobe/ffmpeg verification of M4A tag, cover-art, gapless
   # behaviour, and decoded-waveform encoder fidelity. The tests themselves
   # stay #[ignore]d so a plain local `cargo test` needs no ffmpeg; this job
@@ -136,13 +245,22 @@ jobs:
       - name: Run decoded-waveform fidelity regressions
         run: cargo test --locked --test decoded_fidelity -- --ignored --nocapture
 
-  # Formatting and Clippy are informational baselines only. Both report
+  # Formatting and Clippy are informational baselines. Both report
   # known pre-existing repository drift and do not determine the workflow
   # result. They run as separate jobs so that a formatting failure cannot
   # skip Clippy. Only the formatting command itself is continue-on-error:
   # checkout/toolchain failures still fail the job.
+  #
+  # On top of that reporting, the formatting job ends with the blocking
+  # fmt/Clippy ratchet (.github/scripts/check-ratchet.sh): it fails only
+  # if fmt diff hunks or library Clippy warnings increase above
+  # .github/ratchet-baseline.txt (docs/validation-lanes.md section 8).
+  # Reusing this job's checkout/toolchain setup bounds the extra cost
+  # (the ratchet's fmt check is seconds; its Clippy scope is the two
+  # shipped libraries only, unlike the informational --all-targets run
+  # in the Clippy job below, which stays report-only).
   format-informational:
-    name: Formatting (informational, non-gating)
+    name: Formatting (informational) and fmt/Clippy ratchet (blocking)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -153,10 +271,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust (from rust-toolchain.toml) with rustfmt
+      - name: Install Rust (from rust-toolchain.toml) with rustfmt and Clippy
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Check formatting (informational)
         continue-on-error: true
@@ -178,6 +296,13 @@ jobs:
             echo
             echo "$fmt_detail"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Blocking ratchet: no continue-on-error, so an increase in fmt
+      # diff hunks or library Clippy warnings above the baseline in
+      # .github/ratchet-baseline.txt fails this job (and the workflow).
+      # Decreases pass with a hint to lower the baseline in the same PR.
+      - name: Check fmt/Clippy ratchet (blocking)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/check-ratchet.sh"
 
   clippy-informational:
     name: Clippy (informational, non-gating)

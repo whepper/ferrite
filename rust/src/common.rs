@@ -97,22 +97,10 @@ amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
 //! Common utility functions, types and constants shared across multiple modules
 
-pub mod aot;
-pub mod autocorr2nd;
-pub mod bitbuffer;
-pub mod bitstream;
-pub mod channel_map_descr;
-pub mod channel_order;
 mod checked_cast;
-pub mod crc;
 pub mod dct;
 pub mod enums;
 pub mod fft;
-pub mod hybrid;
 pub mod mdct;
-pub mod mpeg_id;
-pub mod pow;
-pub mod qmf;
-pub mod quantize;
 pub mod samplerate_index;
 pub mod tables;

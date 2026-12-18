@@ -264,6 +264,27 @@ T_f[b]       = max( T_f[b]/16.0, floor_band_f * 2^(-+es) )
 > quantizer noise in the stored domain, which does not apply here. This is the one
 > place where "just reuse the existing max" is the wrong answer for a subtle reason.
 
+> **Amendment (2026-12-17, owner-authorised staged ATH fix): A-2 SUPERSEDED.**
+> The unscaled insertion shipped on the premise that `E_f` is a power fraction of
+> full scale. It is not: after Phase 2 P2.2 (OD-35) the exponent is the native
+> float peak rule, `E_f = E_real·2^(-2m)` with `m = mdct_scale` over the whole
+> element spectrum, so the unscaled ATH was referenced to the frame peak —
+> measured 2026-12-17: a −80 dBFS 16 kHz tone coded in full alone yet removed
+> (−49 dB) next to a −6 dBFS 1 kHz tone (and restored by `--no-ath`), white noise
+> at near-constant bitrate from −80 to −20 dBFS RMS. §3.1 above already flagged
+> that absolute level is "recoverable but not currently plumbed"; this amendment
+> plumbs it. Corrected lane conversion, once per element at the final post-TNS
+> `m`: `ath_lane[b] = ath_fraction[b] · G · 2^(-2m)`, with `G = 2N²` the shipped
+> MDCT's band-energy gain (`2^21` long, `2^15` short; `fpe/constants.rs`,
+> derived by Parseval and verified against the shipped kernel on white noise for
+> both window shapes). The `−40 dB` cap still applies to `ath_fraction` in the FS
+> domain before scaling; the floor kernel (`apply_pcm_floor_f`) is unchanged, and
+> the ATH still does not track the per-window `energy_shift` accumulator — only
+> the element exponent the energies themselves carry. The physical crossover
+> (band power `16·ath_fraction/C_RATIO_F`, e.g. −64.6 dBFS at 1 kHz @ `L_ref` 96)
+> is now invariant at every frame peak. The original A-2 text above is retained
+> verbatim as history.
+
 ---
 
 ## 4. Interaction with the rest of the threshold chain

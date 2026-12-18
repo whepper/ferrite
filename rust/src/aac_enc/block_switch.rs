@@ -175,7 +175,11 @@ const INV_ATTACK_RATIO: f32 = 0.1;
 /// Minimum mean-square energy for attacks: `1e6 * (1/32768)^2 / 128`
 /// (see module docs; `block_switch.cpp:143-145`). The Q31 integer is exactly
 /// 15625, so this is `15625 / 2^31`.
-const MIN_ATTACK_NRG: f32 = 15_625.0 / 2_147_483_648.0;
+pub(crate) const MIN_ATTACK_NRG: f32 = 15_625.0 / 2_147_483_648.0;
+/// FPE-only lowered attack gate: the FDK minimum divided by 100, so quiet
+/// attacks (down to -60 dBFS bursts) still switch to short blocks on the
+/// float lane. The Q31 reference lane keeps `MIN_ATTACK_NRG` unchanged.
+pub(crate) const MIN_ATTACK_NRG_FPE: f32 = MIN_ATTACK_NRG / 100.0;
 /// Energy saturation matching `fMin(sum, MAXVAL_DBL)`: the Q31 cap is
 /// `(2^31 - 1) / 2^31`, which rounds to exactly 1.0 in `f32`. Real window
 /// energies cannot exceed ~1.0 anyway (full-scale square wave), so the cap
@@ -287,6 +291,7 @@ pub struct BlockSwitch {
     window_nrg_f: [[f32; SWITCH_WINDOWS]; 2],
     acc_window_nrg: f32,
     iir: [f32; 2],
+    min_attack_nrg: f32,
 }
 
 impl BlockSwitch {
@@ -308,7 +313,22 @@ impl BlockSwitch {
             window_nrg_f: [[0.0; SWITCH_WINDOWS]; 2],
             acc_window_nrg: 0.0,
             iir: [0.0; 2],
+            min_attack_nrg: MIN_ATTACK_NRG,
         }
+    }
+
+    /// Initial LC state with an explicit minimum attack energy, for the
+    /// engine-aware gate selection in `StreamEncoder::with_config` (the
+    /// FPE lane passes `MIN_ATTACK_NRG_FPE`; Q31 keeps the FDK value).
+    pub fn new_with_min_attack_nrg(min_attack_nrg: f32) -> Self {
+        let mut bs = Self::new();
+        bs.min_attack_nrg = min_attack_nrg;
+        bs
+    }
+
+    /// Minimum attack energy this instance gates on.
+    pub(crate) fn min_attack_nrg(&self) -> f32 {
+        self.min_attack_nrg
     }
 
     /// Window sequence decided for the current frame.
@@ -378,7 +398,7 @@ impl BlockSwitch {
             en_m1 = self.window_nrg_f[1][i];
             en_max = en_max.max(en_m1);
         }
-        if en_max < MIN_ATTACK_NRG {
+        if en_max < self.min_attack_nrg {
             self.attack = false;
         }
 
@@ -531,6 +551,45 @@ mod tests {
             assert!(!bs.has_attack());
             assert_eq!(bs.sequence(), WindowSequence::Long);
         }
+    }
+
+    #[test]
+    fn quiet_burst_attacks_only_with_lowered_gate() {
+        // One 128-sample window of a quiet 1 kHz sine (peak 100 LSB) after
+        // silence: its high-pass window energy sits between the FPE gate
+        // (FDK/100) and the FDK gate, so only the lowered gate attacks.
+        fn burst_frame() -> [i16; 1024] {
+            let mut out = [0i16; 1024];
+            for i in 0..128 {
+                let t = (256 + i) as f32 / 48000.0;
+                out[256 + i] = (100.0 * (2.0 * core::f32::consts::PI * 1000.0 * t).sin()) as i16;
+            }
+            out
+        }
+        fn attacks(bs: BlockSwitch) -> bool {
+            let mut bs = bs;
+            let silence = [0i16; 1024];
+            for _ in 0..3 {
+                bs.process(&silence, false);
+                bs.synchronize_mono();
+                assert!(!bs.has_attack());
+            }
+            bs.process(&burst_frame(), false);
+            bs.has_attack()
+        }
+        assert_eq!(BlockSwitch::new().min_attack_nrg(), MIN_ATTACK_NRG);
+        assert_eq!(
+            BlockSwitch::new_with_min_attack_nrg(MIN_ATTACK_NRG_FPE).min_attack_nrg(),
+            MIN_ATTACK_NRG_FPE
+        );
+        assert!(
+            !attacks(BlockSwitch::new()),
+            "FDK gate must reject the quiet burst"
+        );
+        assert!(
+            attacks(BlockSwitch::new_with_min_attack_nrg(MIN_ATTACK_NRG_FPE)),
+            "FPE /100 gate must attack on the quiet burst"
+        );
     }
 
     #[test]

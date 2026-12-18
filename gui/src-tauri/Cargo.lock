@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aac-convert"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "ebur128",
  "ferrite-aac",
@@ -49,12 +49,6 @@ name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
-
-[[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "async-channel"
@@ -477,7 +471,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -803,13 +797,10 @@ dependencies = [
 
 [[package]]
 name = "ferrite-aac"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
- "arrayvec",
- "bitflags 2.13.2",
  "itertools",
  "num-complex",
- "paste",
 ]
 
 [[package]]
@@ -2170,12 +2161,6 @@ dependencies = [
  "smallvec",
  "windows-link 0.2.1",
 ]
-
-[[package]]
-name = "paste"
-version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "percent-encoding"

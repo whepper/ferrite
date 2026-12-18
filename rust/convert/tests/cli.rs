@@ -21,7 +21,7 @@ fn help_succeeds() {
     assert!(output.stderr.is_empty(), "help is requested output");
     assert!(
         stdout.contains(
-            "Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6 | --bitrate <kbps>]"
+            "Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>]"
         ),
         "{stdout}"
     );
@@ -489,7 +489,7 @@ fn explicit_vbr_equals_form_reports_profile() {
 
 #[test]
 fn invalid_vbr_is_a_usage_error() {
-    for bad in ["0", "7", "vbr", "high"] {
+    for bad in ["0", "8", "vbr", "high"] {
         let directory = TempDir::new("cli-bad-vbr");
         let output = directory.join("out.aac");
         let result = Command::new(binary())
@@ -601,7 +601,7 @@ fn help_documents_the_perceptual_flags() {
         "--no-perceptual",
         "Perceptual models",
         "FPE only",
-        "ON by default",
+        "OFF by default",
     ] {
         assert!(
             stdout.contains(needle),
@@ -610,14 +610,15 @@ fn help_documents_the_perceptual_flags() {
     }
 }
 
-/// The defaults are a function of the engine, not a single global default: FPE
-/// runs both models, Q31 runs neither.
+/// The defaults are a function of the engine: since OD-42 (2026-12-18)
+/// both engines default both models off (under OD-38 the FPE default named
+/// both models — superseded expectation retained in git history).
 #[test]
 fn perceptual_defaults_are_engine_aware() {
     let (fpe_out, fpe) = successful("cli-perceptual-default-fpe", &[]);
     assert!(
-        fpe_out.contains("(FPE+tonality=1+ath@96)"),
-        "the FPE default must name both models: {fpe_out}"
+        fpe_out.contains("(FPE)"),
+        "the FPE default must claim no model since OD-42: {fpe_out}"
     );
 
     let (q31_out, q31) = successful("cli-perceptual-default-q31", &["--engine", "q31"]);
@@ -661,18 +662,21 @@ fn no_perceptual_reproduces_baseline_fpe() {
             "the full opt-out must not claim a model: {out}"
         );
     }
-    // And it is genuinely different from the default, which is what makes the
-    // opt-out meaningful.
+    // Since OD-42 the opt-out *is* the default, so the two encodings are
+    // byte-identical (superseded OD-38 expectation retained verbatim:
+    // `assert_ne!(no_perceptual, default)` with the comment "it is genuinely
+    // different from the default, which is what makes the opt-out meaningful").
     let (_, default) = successful("cli-perceptual-optout-ref", &[]);
-    assert_ne!(no_perceptual, default);
+    assert_eq!(no_perceptual, default);
 }
 
-/// `--tonality 0` disables the tonality model only; the ATH stays on because it
-/// is the FPE default. This is the behaviour that keeps the flag's historical
-/// meaning intact.
+/// `--ath --tonality 0` disables the tonality model only; the explicit ATH
+/// opt-in stays on. This is the behaviour that keeps the flag's historical
+/// meaning intact. (Under OD-38 the ATH was on by default and `--tonality 0`
+/// alone sufficed; since OD-42 it is off unless opted in.)
 #[test]
 fn tonality_zero_disables_only_tonality() {
-    let (out, bytes) = successful("cli-perceptual-ton0", &["--tonality", "0"]);
+    let (out, bytes) = successful("cli-perceptual-ton0", &["--ath", "--tonality", "0"]);
     assert!(
         out.contains("(FPE+ath@96)"),
         "disabling tonality must leave the ATH active and named: {out}"
@@ -681,11 +685,13 @@ fn tonality_zero_disables_only_tonality() {
     assert_ne!(bytes, default, "tonality 0 must change the default stream");
 }
 
-/// `--no-ath` disables the ATH only, and it is a distinct state from the full
-/// opt-out.
+/// `--tonality 1 --no-ath` disables the ATH only (tonality explicitly on),
+/// and it is a distinct state from the full opt-out. (Under OD-38 tonality
+/// was on by default and `--no-ath` alone sufficed; since OD-42 it is off
+/// unless opted in.)
 #[test]
 fn no_ath_disables_only_the_ath() {
-    let (out, bytes) = successful("cli-perceptual-noath", &["--no-ath"]);
+    let (out, bytes) = successful("cli-perceptual-noath", &["--tonality", "1", "--no-ath"]);
     assert!(
         out.contains("(FPE+tonality=1)"),
         "the ATH must be gone and tonality kept: {out}"
@@ -696,38 +702,57 @@ fn no_ath_disables_only_the_ath() {
     assert_ne!(bytes, no_perceptual);
 }
 
-/// The level reference is a real knob: the default is 96, an explicit 96 is the
-/// identity, and any other value changes both the label and the stream.
+/// The level reference is a real knob: with ATH opted in, its default is 96,
+/// an explicit 96 is the identity, and any other value changes both the label
+/// and the stream. (Since OD-42 the ATH is off unless `--ath` is given, and
+/// `--ath-lref` alone is a usage error.)
 #[test]
 fn level_reference_is_reported_and_applied() {
-    let (_, default) = successful("cli-perceptual-lref-ref", &[]);
-    let (_, explicit_default) = successful("cli-perceptual-lref-96", &["--ath-lref", "96"]);
+    let (_, default) = successful("cli-perceptual-lref-ref", &["--ath"]);
+    let (_, explicit_default) =
+        successful("cli-perceptual-lref-96", &["--ath", "--ath-lref", "96"]);
     assert_eq!(
         default, explicit_default,
-        "--ath-lref 96 is the default and must be the identity"
+        "--ath-lref 96 is the ATH default level and must be the identity"
     );
 
-    let (out, custom) = successful("cli-perceptual-lref-108", &["--ath-lref", "108"]);
+    let (out, custom) = successful("cli-perceptual-lref-108", &["--ath", "--ath-lref", "108"]);
     assert!(
-        out.contains("(FPE+tonality=1+ath@108)"),
+        out.contains("(FPE+ath@108)"),
         "a custom level reference must be named: {out}"
     );
     assert_ne!(default, custom);
     assert_eq!(
         custom,
-        successful("cli-perceptual-lref-108-eq", &["--ath-lref=108"]).1,
+        successful("cli-perceptual-lref-108-eq", &["--ath", "--ath-lref=108"]).1,
         "the =value form must behave identically"
     );
 }
 
-/// `--ath` is already the FPE default, so asking for it changes nothing — but it
-/// must stay *accepted* rather than becoming an error.
+/// `--ath` is the FPE opt-in since OD-42 (superseded OD-38 premise retained
+/// verbatim: "`--ath` is already the FPE default, so asking for it changes
+/// nothing"). Asking for it must change the stream vs the both-off default,
+/// be *accepted*, and be idempotent against spelling its companion defaults
+/// out (`--tonality 0`, `--ath-lref 96`).
 #[test]
 fn explicit_ath_is_idempotent_on_fpe() {
     let (_, default) = successful("cli-perceptual-ath-ref", &[]);
     let (out, explicit) = successful("cli-perceptual-ath", &["--ath"]);
-    assert_eq!(default, explicit);
-    assert!(out.contains("(FPE+tonality=1+ath@96)"), "{out}");
+    assert_ne!(
+        default, explicit,
+        "--ath opt-in must differ from the both-off default"
+    );
+    assert!(out.contains("(FPE+ath@96)"), "{out}");
+    assert_eq!(
+        explicit,
+        successful("cli-perceptual-ath-spelled", &["--ath", "--tonality", "0"]).1,
+        "explicit tonality 0 must not change the --ath arm"
+    );
+    assert_eq!(
+        explicit,
+        successful("cli-perceptual-ath-lref96", &["--ath", "--ath-lref", "96"]).1,
+        "explicit --ath-lref 96 must not change the --ath arm"
+    );
 }
 
 /// Q31 is the numerical reference: it ignores both models, so an explicit
@@ -832,15 +857,17 @@ fn batch_header_names_the_active_models() {
     fs::copy(fixture("stereo-48k-16.flac"), input.join("track.flac")).unwrap();
 
     for (extra, needle) in [
-        // The default now names both models; the bare label is the opt-out.
-        (vec!["--dry-run"], ", FPE+tonality=1+ath@96, ".to_string()),
+        // Since OD-42 the default names neither model (bare label), exactly
+        // like the explicit full opt-out; superseded OD-38 expectation:
+        // plain `--dry-run` printed ", FPE+tonality=1+ath@96, ".
+        (vec!["--dry-run"], ", FPE, ".to_string()),
         (vec!["--dry-run", "--no-perceptual"], ", FPE, ".to_string()),
         (
-            vec!["--dry-run", "--no-ath"],
+            vec!["--dry-run", "--tonality", "1", "--no-ath"],
             ", FPE+tonality=1, ".to_string(),
         ),
         (
-            vec!["--dry-run", "--tonality", "0.5"],
+            vec!["--dry-run", "--ath", "--tonality", "0.5"],
             "FPE+tonality=0.5+ath@96".to_string(),
         ),
         (vec!["--dry-run", "--engine", "q31"], ", Q31, ".to_string()),

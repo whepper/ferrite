@@ -8,16 +8,19 @@
 //! Owner rules (L0 frozen, L2 finalized):
 //!
 //! - Fixed reference: **−18.0 LUFS**. Track and album gains are
-//!   `−18.0 − integrated`, measured sample peaks verbatim.
+//!   `−18.0 − integrated`, measured true peaks verbatim.
 //! - Easy-mode-equivalent positive-only clipping protection, applied
-//!   independently to track gain (vs track peak) and album gain (vs album
-//!   peak); adjusted gains never drop below `+0.00 dB`; AAC samples are never
-//!   modified; `iTunNORM` derives from the clipping-adjusted track gain.
-//! - Peaks are source **sample** peaks (rsgain Easy-mode compatible); no
-//!   true-peak (inter-sample) analysis is performed. Protection therefore
-//!   bounds the predicted *source* peak — decoded AAC peaks can overshoot
-//!   the source peak slightly, so full-scale material may still clip
-//!   marginally when a player applies the full tagged gain.
+//!   independently to track gain (vs track true peak) and album gain (vs
+//!   album true peak); adjusted gains never drop below `+0.00 dB`; AAC
+//!   samples are never modified; `iTunNORM` derives from the
+//!   clipping-adjusted track gain.
+//! - Peaks are **true peaks** (4×-oversampled inter-sample peaks from
+//!   `ebur128`'s TRUE_PEAK mode at the encoder rate), and protection caps
+//!   the predicted true peak at **−1 dBTP** (retaining the Easy-mode
+//!   `+0.00 dB` floor: when the floor binds, the written gain is `+0.00 dB`
+//!   and the predicted true peak can remain above −1 dBTP). Decoded AAC
+//!   peaks can still overshoot the source true peak slightly, which the
+//!   −1 dBTP ceiling is meant to absorb.
 //! - `iTunNORM` uses the verified original conversion pipeline with
 //!   round-half-even integer conversion (never Rust's half-away `round`).
 //! - Unmeasurable tracks (silence / below the gating threshold) and analysis
@@ -35,7 +38,7 @@ use crate::audio::AudioSource;
 use crate::dither::DitherMode;
 use crate::gapless::boxed;
 use crate::progress::LoudnessOutcome;
-use crate::resample::ResampleMode;
+use crate::resample::{ResampleMode, StreamResampler};
 use crate::ConvertError;
 
 /// Fixed v1 reference level (L0 D2, frozen).
@@ -54,9 +57,11 @@ const ALBUM_GAIN_KEY: &str = "REPLAYGAIN_ALBUM_GAIN";
 const ALBUM_PEAK_KEY: &str = "REPLAYGAIN_ALBUM_PEAK";
 const ITUNNORM_KEY: &str = "iTunNORM";
 
-/// Analyzer modes for v1 (L2 §6 item 8): integrated + sample peak, HISTOGRAM.
+/// Analyzer modes: integrated + true peak, HISTOGRAM. `TRUE_PEAK` includes
+/// the `SAMPLE_PEAK` bits in `ebur128` 0.1.11, and `true_peak()` returns
+/// `max(sample peak, 4×-oversampled interpolated peak)` below 96 kHz.
 fn analyzer_modes() -> Mode {
-    Mode::I | Mode::SAMPLE_PEAK | Mode::HISTOGRAM
+    Mode::I | Mode::TRUE_PEAK | Mode::HISTOGRAM
 }
 
 /// Precomputed loudness output for one converted file.
@@ -75,34 +80,67 @@ struct TrackMeasurement {
     /// Integrated loudness in LUFS; `None` when undefined (silence / below
     /// the gating threshold).
     integrated: Option<f64>,
-    /// Maximum sample peak as a linear 0…1 fraction of full scale.
-    peak: f64,
+    /// Maximum true peak (linear, relative to full scale; may exceed 1.0
+    /// for inter-sample peaks above full scale).
+    true_peak: f64,
+}
+
+/// One analysis stream: the validated source plus, when a resample target
+/// applies, the same `StreamResampler` the encode path uses.
+struct AnalysisStream {
+    source: AudioSource,
+    resampler: Option<StreamResampler>,
+    /// Effective sample rate the analyzer runs at: the resample target when
+    /// one applies, otherwise the source rate.
+    rate: u32,
+    channels: u32,
 }
 
 /// Open a source for analysis: validated properties plus a fresh track
 /// analyzer.
 ///
-/// Analysis always measures the **source** rate, never the resampled stream:
-/// loudness and sample peak are rate-conversion-invariant measures, and
-/// `ebur128` derives its K-weighting filters per sample rate (it accepts any
-/// rate from 16 Hz to 2 822 400 Hz, so 88.2/96/176.4/192 kHz are all valid).
-/// The rate gate is therefore the same one the conversion uses, so a Hi-Res
-/// source is analyzable exactly when the request can convert it.
-fn open_track(path: &Path, resample: ResampleMode) -> Option<(AudioSource, EbuR128)> {
-    // Analysis measures the source, so the pre-dither (truncating) reduction is
-    // used: loudness atoms must not depend on `--dither`, which is an output
-    // quantization policy.
+/// Analysis measures the signal actually fed to the encoder. When the
+/// resampling policy yields a target rate, the source PCM runs through the
+/// same `StreamResampler` and the same `DitherMode::None` reduction as the
+/// encode path (the `None` reduction keeps loudness atoms independent of
+/// `--dither`), and the analyzer runs at the target rate. Loudness is
+/// therefore **not** rate-conversion-invariant in general: ultrasonic
+/// energy a Hi-Res source carries above the target Nyquist is removed by
+/// the anti-aliasing filter before measurement, exactly as it is before
+/// encoding. When no target applies (the native 44.1/48 kHz path), the
+/// stream is the untouched source-rate `i16` reduction, byte-identical to
+/// the historical analysis. `ebur128` true-peak oversampling is then 4× at
+/// the encoder rate.
+fn open_track(path: &Path, resample: ResampleMode) -> Option<(AnalysisStream, EbuR128)> {
     let source = AudioSource::open(path, DitherMode::None, resample).ok()?;
     let properties = source.properties();
     let channels = map_channels(properties.channels)?;
-    let mut track = EbuR128::new(
-        properties.channels,
-        properties.sample_rate,
-        analyzer_modes(),
-    )
-    .ok()?;
+    let (rate, resampler) = match resample.target_rate(properties.sample_rate) {
+        Some(target) => (
+            target,
+            Some(
+                StreamResampler::new(
+                    properties.sample_rate,
+                    target,
+                    properties.channels,
+                    DitherMode::None,
+                )
+                .ok()?,
+            ),
+        ),
+        None => (properties.sample_rate, None),
+    };
+    let mut track = EbuR128::new(properties.channels, rate, analyzer_modes()).ok()?;
     track.set_channel_map(&channels).ok()?;
-    Some((source, track))
+    Some((
+        AnalysisStream {
+            source,
+            resampler,
+            rate,
+            channels: properties.channels,
+        },
+        track,
+    ))
 }
 
 /// Shared album-analyzer state across one album's members.
@@ -149,7 +187,7 @@ struct MemberResult {
 /// album state is poisoned so no album value can be computed from the subset
 /// (D4), while the member keeps its own track measurement.
 fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -> MemberResult {
-    let (mut source, mut track) = match open_track(path, resample) {
+    let (mut stream, mut track) = match open_track(path, resample) {
         Some(opened) => opened,
         None => {
             return MemberResult {
@@ -159,19 +197,18 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
             };
         }
     };
-    let properties = source.properties();
-    let spec = (properties.sample_rate, properties.channels);
+    // Album membership is keyed on the effective (post-resample) layout: a
+    // Hi-Res member resampled to 48 kHz joins a native 48 kHz member.
+    let spec = (stream.rate, stream.channels);
 
     // Ensure a live analyzer when possible, poisoning on layout mismatch.
     let mut caused_poison = false;
     match album {
         AlbumState::Absent => {
-            if let Some(map) = map_channels(properties.channels) {
-                if let Ok(mut state) = EbuR128::new(
-                    properties.channels,
-                    properties.sample_rate,
-                    analyzer_modes(),
-                ) {
+            if let Some(map) = map_channels(stream.channels) {
+                if let Ok(mut state) =
+                    EbuR128::new(stream.channels, stream.rate, analyzer_modes())
+                {
                     if state.set_channel_map(&map).is_ok() {
                         *album = AlbumState::Live(Box::new(state), spec);
                     }
@@ -199,18 +236,37 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
         ),
     };
 
+    let mut wide = Vec::new();
     let mut pcm = Vec::new();
     let mut failed = false;
-    loop {
-        let more = match source.next_pcm(&mut pcm) {
-            Ok(more) => more,
-            Err(_) => {
-                failed = true;
-                break;
+    'stream: loop {
+        // Feed the analyzers the encoder's signal: source-rate `i16` on the
+        // passthrough path, resampled `i16` (with the filter tail flushed)
+        // when a resample target applies — mirroring `convert_inner`.
+        if let Some(resampler) = stream.resampler.as_mut() {
+            match stream.source.next_pcm_wide(&mut wide) {
+                Ok(true) => {
+                    pcm.clear();
+                    if resampler.push(&wide, &mut pcm).is_err() {
+                        failed = true;
+                        break 'stream;
+                    }
+                }
+                Ok(false) => break 'stream,
+                Err(_) => {
+                    failed = true;
+                    break 'stream;
+                }
             }
-        };
-        if !more {
-            break;
+        } else {
+            match stream.source.next_pcm(&mut pcm) {
+                Ok(true) => {}
+                Ok(false) => break 'stream,
+                Err(_) => {
+                    failed = true;
+                    break 'stream;
+                }
+            }
         }
         if track.add_frames_i16(&pcm).is_err() {
             failed = true;
@@ -220,6 +276,20 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
             if state.add_frames_i16(&pcm).is_err() {
                 failed = true;
                 break;
+            }
+        }
+    }
+    if !failed {
+        if let Some(resampler) = stream.resampler.as_mut() {
+            pcm.clear();
+            if resampler.flush(&mut pcm).is_err() {
+                failed = true;
+            } else if track.add_frames_i16(&pcm).is_err() {
+                failed = true;
+            } else if let Some(state) = feed.as_mut() {
+                if state.add_frames_i16(&pcm).is_err() {
+                    failed = true;
+                }
             }
         }
     }
@@ -238,10 +308,10 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
         // cleared the gating threshold (notably all-silence input).
         Err(_) => None,
     };
-    let mut peak = 0.0f64;
-    for channel in 0..properties.channels {
-        match track.sample_peak(channel) {
-            Ok(channel_peak) => peak = peak.max(channel_peak),
+    let mut true_peak = 0.0f64;
+    for channel in 0..stream.channels {
+        match track.true_peak(channel) {
+            Ok(channel_peak) => true_peak = true_peak.max(channel_peak),
             Err(_) => {
                 return MemberResult {
                     measurement: None,
@@ -251,7 +321,7 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
             }
         }
     }
-    if !peak.is_finite() {
+    if !true_peak.is_finite() {
         return MemberResult {
             measurement: None,
             join: JoinStatus::Detached,
@@ -259,7 +329,10 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
         };
     }
     MemberResult {
-        measurement: Some(TrackMeasurement { integrated, peak }),
+        measurement: Some(TrackMeasurement {
+            integrated,
+            true_peak,
+        }),
         join,
         outcome: if integrated.is_some() {
             LoudnessOutcome::Analyzed
@@ -278,17 +351,28 @@ fn map_channels(channels: u32) -> Option<Vec<Channel>> {
     }
 }
 
-/// Positive-only clipping protection (verified Easy-mode `rsgain` behavior).
+/// Predicted-true-peak ceiling for clipping protection: **−1 dBTP**
+/// (`10^(−1/20)` ≈ 0.891251 linear). The 1 dB of headroom absorbs the
+/// overshoot decoded AAC can add beyond the source true peak.
+fn true_peak_limit() -> f64 {
+    10f64.powf(-1.0 / 20.0)
+}
+
+/// Positive-only clipping protection (Easy-mode behavior, true-peak cap).
 ///
-/// Gains at or below `+0.00 dB` pass through. A positive gain whose predicted
-/// peak (`peak · 10^(gain/20)`) exceeds full scale is reduced by the excess
-/// in dB — equivalently to exactly `−20·log10(peak)` — and never below
-/// `+0.00 dB`. Returns `(written_gain, adjusted)`.
-fn protect_gain(measured_gain: f64, peak: f64) -> (f64, bool) {
+/// Gains at or below `+0.00 dB` pass through. A positive gain whose
+/// predicted true peak (`true_peak · 10^(gain/20)`) exceeds −1 dBTP is
+/// reduced by the excess in dB — equivalently to exactly
+/// `−1 − 20·log10(true_peak)` — and never below `+0.00 dB` (the Easy-mode
+/// floor is retained: when it binds, the written gain is `+0.00 dB` and
+/// the predicted true peak remains above −1 dBTP). Returns
+/// `(written_gain, adjusted)`.
+fn protect_gain(measured_gain: f64, true_peak: f64) -> (f64, bool) {
     if measured_gain > 0.0 {
-        let predicted = peak * 10f64.powf(measured_gain / 20.0);
-        if predicted > 1.0 {
-            let adjusted = measured_gain - 20.0 * predicted.log10();
+        let predicted = true_peak * 10f64.powf(measured_gain / 20.0);
+        let limit = true_peak_limit();
+        if predicted > limit {
+            let adjusted = measured_gain - 20.0 * (predicted / limit).log10();
             return (adjusted.max(0.0), true);
         }
     }
@@ -508,7 +592,7 @@ fn analyze_one_album(
     // incomplete (L2 §7).
     let mut album = AlbumState::Absent;
     let mut album_complete = true;
-    let mut album_peak = 0.0f64;
+    let mut album_true_peak = 0.0f64;
     let mut measurements: Vec<Option<TrackMeasurement>> = Vec::with_capacity(indices.len());
     let mut incomplete_members: Vec<PathBuf> = Vec::new();
     for &index in indices {
@@ -524,7 +608,7 @@ fn analyze_one_album(
         let mut incomplete = result.join == JoinStatus::CausedPoison;
         match result.measurement {
             Some(measured) if measured.integrated.is_some() => {
-                album_peak = album_peak.max(measured.peak);
+                album_true_peak = album_true_peak.max(measured.true_peak);
             }
             // Unmeasurable (silence / below the gating threshold) or
             // unanalyzable: track atoms omitted and the album is incomplete.
@@ -571,14 +655,14 @@ fn analyze_one_album(
     let (album_gain, album_gain_warned) = match (album_complete, album_integrated) {
         (true, Some(integrated)) => {
             let measured = REFERENCE_LUFS - integrated;
-            let (written, adjusted) = protect_gain(measured, album_peak);
+            let (written, adjusted) = protect_gain(measured, album_true_peak);
             let warning = adjusted.then(|| {
                 format!(
                     "loudness: clipping protection adjusted album gain from {measured:.2} dB \
                      to {written:.2} dB"
                 )
             });
-            (Some((written, album_peak)), warning)
+            (Some((written, album_true_peak)), warning)
         }
         _ => (None, None),
     };
@@ -592,7 +676,7 @@ fn analyze_one_album(
                 Some(integrated) => {
                     let track_measured = REFERENCE_LUFS - integrated;
                     let (track_written, track_adjusted) =
-                        protect_gain(track_measured, measured.peak);
+                        protect_gain(track_measured, measured.true_peak);
                     if track_adjusted {
                         loudness.warnings.push(format!(
                             "loudness: clipping protection adjusted track gain from \
@@ -602,7 +686,7 @@ fn analyze_one_album(
                     if let Some(warning) = &album_gain_warned {
                         loudness.warnings.push(warning.clone());
                     }
-                    match track_atoms(track_written, measured.peak, album_gain) {
+                    match track_atoms(track_written, measured.true_peak, album_gain) {
                         Ok(atoms) => loudness.atoms = atoms,
                         Err(_) => {
                             // Atom serialization is fail-closed and total on
@@ -661,34 +745,41 @@ mod tests {
 
     #[test]
     fn positive_gain_without_clip_risk_passes_through() {
-        // +5.00 dB against peak 0.5: predicted peak ≈ 0.8891 < 1.0.
+        // +5.00 dB against true peak 0.5: predicted ≈ 0.8891, just under the
+        // −1 dBTP limit (0.891251), so no adjustment.
         let (written, adjusted) = protect_gain(5.00, 0.5);
         assert!(!adjusted);
         assert_close(written, 5.00);
     }
 
     #[test]
-    fn positive_gain_with_clip_risk_is_reduced_to_full_scale() {
-        // T-clip vectors from the verified original behavior (L2 §8). The raw
-        // adjusted gains are exact full-scale solutions; the rendered strings
-        // carry the 2-decimal values the original workflow writes.
+    fn positive_gain_with_clip_risk_is_reduced_to_minus_one_dbtp() {
+        // True-peak cap vectors. The raw adjusted gain is exactly
+        // −1 − 20·log10(true_peak) before the Easy-mode +0.00 dB floor.
+        // Previous behavior (0 dBFS sample-peak cap, retained for
+        // provenance): protect_gain(5.00, 0.9) = 0.915149811213503
+        // ("0.92 dB") and protect_gain(6.00, 0.7) = 3.098039199714864
+        // ("3.10 dB").
         let (written, adjusted) = protect_gain(5.00, 0.9);
         assert!(adjusted);
-        assert_close(written, 0.915149811213503);
-        assert_eq!(gain_string(written), "0.92 dB");
-        // Exactly −20·log10(peak): only the gain number changes, never audio.
-        assert_close(written, -20.0 * 0.9f64.log10());
+        // −1 − 20·log10(0.9) ≈ −0.0849 dB, floored to +0.00 dB: only the
+        // gain number changes, never audio.
+        assert_close(-1.0 - 20.0 * 0.9f64.log10(), -0.084850188786496);
+        assert_eq!(written, 0.0);
+        assert_eq!(gain_string(written), "0.00 dB");
 
         let (album_written, album_adjusted) = protect_gain(6.00, 0.7);
         assert!(album_adjusted);
-        assert_close(album_written, 3.098039199714864);
-        assert_eq!(gain_string(album_written), "3.10 dB");
+        assert_close(album_written, 2.098039199714864);
+        assert_close(album_written, -1.0 - 20.0 * 0.7f64.log10());
+        assert_eq!(gain_string(album_written), "2.10 dB");
     }
 
     #[test]
     fn adjustment_never_drives_gain_below_zero() {
-        // A peak above full scale (unreachable from i16 PCM, reachable only
-        // through the unit under test) binds the mode-p cap at +0.00 dB.
+        // A true peak above full scale (reachable through inter-sample
+        // peaks) binds the Easy-mode floor at +0.00 dB even though the
+        // −1 dBTP solution (−1 − 20·log10(1.5) ≈ −4.52 dB) is negative.
         let (written, adjusted) = protect_gain(5.00, 1.5);
         assert!(adjusted);
         assert_eq!(written, 0.0);
@@ -698,10 +789,11 @@ mod tests {
     #[test]
     fn boundary_gain_at_zero_is_not_positive() {
         assert_eq!(protect_gain(0.0, 1.0), (0.0, false));
-        assert_eq!(
-            protect_gain(f64::MIN_POSITIVE, 1.0),
-            (f64::MIN_POSITIVE, false)
-        );
+        // The smallest positive gain against a 0 dBTP true peak now adjusts:
+        // predicted ≈ 0 dBTP exceeds the −1 dBTP limit, and the solution
+        // (−1.00 dB) floors to +0.00 dB. Previous behavior (0 dBFS cap)
+        // passed it through as `(f64::MIN_POSITIVE, false)`.
+        assert_eq!(protect_gain(f64::MIN_POSITIVE, 1.0), (0.0, true));
     }
 
     #[test]

@@ -362,6 +362,15 @@ pub enum BatchFileOutcome {
     },
     /// Dry run: the destination is free and the file would be converted.
     Planned,
+    /// Dry run: the destination is free and the file would be converted
+    /// after resampling from `source_rate` to `target_rate` (probed from
+    /// the input header; no audio is decoded).
+    PlannedResample {
+        /// Source sample rate in Hz.
+        source_rate: u32,
+        /// Resample target rate in Hz.
+        target_rate: u32,
+    },
     /// Skipped under `skip_existing`: the destination already existed when
     /// checked, so the conversion pass does not decode the source and
     /// nothing is written. Never a conversion, never a failure.
@@ -379,6 +388,54 @@ pub enum BatchFileOutcome {
         /// User-facing detail for stderr.
         message: String,
     },
+}
+
+/// What a conversion of one input would do, as predicted by probing its
+/// header (no audio decoded). Shared by `--dry-run` batch execution and
+/// the GUI plan preview so both predict the same outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlannedInput {
+    /// The input converts at its own rate (44.1/48 kHz passthrough).
+    Passthrough {
+        /// Source sample rate in Hz.
+        sample_rate: u32,
+    },
+    /// The input converts after resampling to the target rate.
+    Resample {
+        /// Source sample rate in Hz.
+        source_rate: u32,
+        /// Resample target rate in Hz.
+        target_rate: u32,
+    },
+    /// The input would be rejected before encoding (unsupported sample
+    /// rate, channels, bit depth, or a resampler that cannot be built).
+    Unsupported {
+        /// Stable failure category (same vocabulary as
+        /// [`BatchFileOutcome::Failed`]).
+        category: &'static str,
+        /// User-facing detail, as the conversion error would report it.
+        message: String,
+    },
+}
+
+/// Probe one input file for planning: validate its envelope under
+/// `resample` and construct the resampler when a target applies, without
+/// decoding audio. See [`PlannedInput`].
+pub fn probe_planned_input(path: &Path, resample: ResampleMode) -> PlannedInput {
+    match crate::audio::probe_input(path, resample) {
+        Ok((properties, None)) => PlannedInput::Passthrough {
+            sample_rate: properties.sample_rate,
+        },
+        Ok((properties, Some(target_rate))) => PlannedInput::Resample {
+            source_rate: properties.sample_rate,
+            target_rate,
+        },
+        Err(err) => PlannedInput::Unsupported {
+            category: category_for(&err),
+            message: err.to_string(),
+        },
+    }
 }
 
 /// Ordered per-item batch result.
@@ -476,7 +533,7 @@ pub struct BatchOptions {
     /// Global worker limit for preparation and encoding. `1` is strictly
     /// sequential. Values below one are treated as one.
     pub jobs: usize,
-    /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    /// VBR profile for encoding (VBR-1 through VBR-7; default VBR-6).
     /// Used only when `target_bitrate_bps` is `None`.
     pub vbr_mode: VbrMode,
     /// CBR target bitrate in bit/s (total, all channels), or `None`
@@ -495,11 +552,12 @@ pub struct BatchOptions {
     /// Reduction policy for sources wider than 16 bits (24-bit integer,
     /// 32-bit integer, 32-bit float). 16-bit input is never affected.
     pub dither: DitherMode,
-    /// Optional Hi-Res resampling for the whole batch. The default,
-    /// [`ResampleMode::Off`], rejects any input outside the 44.1/48 kHz
-    /// envelope; `Auto`/`Fixed` admit higher rates and convert them. The policy
-    /// is per file, so one batch may mix Hi-Res and 44.1/48 kHz inputs and only
-    /// the Hi-Res members are resampled.
+    /// Hi-Res resampling for the whole batch. The default,
+    /// [`ResampleMode::Auto`], keeps 44.1/48 kHz untouched and resamples
+    /// only rates above 48 kHz; [`ResampleMode::Off`] rejects any input
+    /// outside the 44.1/48 kHz envelope. The policy is per file, so one
+    /// batch may mix Hi-Res and 44.1/48 kHz inputs and only the Hi-Res
+    /// members are resampled.
     pub resample: ResampleMode,
 }
 
@@ -610,7 +668,10 @@ pub fn plan_batch(
 ///   [`default_jobs`] workers.
 /// - Dry runs create nothing and decode nothing (and never read tags); they
 ///   report `Planned` for free destinations and `Failed` (`OutputExists`)
-///   for taken ones. Dry runs do not start worker threads.
+///   for taken ones. Each free destination's input header is probed (see
+///   [`probe_planned_input`]): a planned resample reports `PlannedResample`,
+///   and an input the conversion would reject fails in the plan with the
+///   conversion's own category. Dry runs do not start worker threads.
 /// - Discovery failures are reported as failures in both modes.
 /// - With `skip_existing`, a destination that already exists is skipped: the
 ///   conversion pass never decodes the source, no temporary file is created,
@@ -1259,11 +1320,31 @@ fn execute_entry(
                     }
                 }
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => BatchFileResult {
-                relative_input: entry.relative_input.clone(),
-                relative_output: relative_output(),
-                outcome: BatchFileOutcome::Planned,
-            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                // Probe the input header (no decode) so the plan predicts
+                // the conversion: planned resampling is reported, and an
+                // input the conversion would reject fails here instead of
+                // mid-batch. Destination-exists outcomes above keep their
+                // historical precedence (a known skip never probes).
+                let outcome = match probe_planned_input(&entry.input, options.resample) {
+                    PlannedInput::Passthrough { .. } => BatchFileOutcome::Planned,
+                    PlannedInput::Resample {
+                        source_rate,
+                        target_rate,
+                    } => BatchFileOutcome::PlannedResample {
+                        source_rate,
+                        target_rate,
+                    },
+                    PlannedInput::Unsupported { category, message } => {
+                        BatchFileOutcome::Failed { category, message }
+                    }
+                };
+                BatchFileResult {
+                    relative_input: entry.relative_input.clone(),
+                    relative_output: relative_output(),
+                    outcome,
+                }
+            }
             Err(_) => BatchFileResult {
                 relative_input: entry.relative_input.clone(),
                 relative_output: relative_output(),
@@ -1379,7 +1460,9 @@ where
             item,
             tags: tags.clone(),
         }),
-        BatchFileOutcome::Planned => progress(ProgressEvent::FilePlanned(item)),
+        BatchFileOutcome::Planned | BatchFileOutcome::PlannedResample { .. } => {
+            progress(ProgressEvent::FilePlanned(item))
+        }
         BatchFileOutcome::Skipped => progress(ProgressEvent::FileSkipped(item)),
         BatchFileOutcome::Failed { category, message } => progress(ProgressEvent::FileFailed {
             item,
@@ -1400,7 +1483,9 @@ fn summarize(results: &[BatchFileResult], ignored: u64) -> BatchSummary {
     };
     for result in results {
         match &result.outcome {
-            BatchFileOutcome::Converted { .. } | BatchFileOutcome::Planned => {
+            BatchFileOutcome::Converted { .. }
+            | BatchFileOutcome::Planned
+            | BatchFileOutcome::PlannedResample { .. } => {
                 summary.converted += 1;
             }
             BatchFileOutcome::Skipped => summary.skipped += 1,

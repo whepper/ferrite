@@ -15,10 +15,12 @@
 //! Apple-style brand so honoring decoders present exactly the source audio.
 //! `mvhd`/`tkhd` report the trimmed source presentation duration while `mdhd`
 //! keeps the encoded media timeline; two-frame streams omit the edit list and
-//! rely on `iTunSMPB` only. M4A additionally carries the G0-approved core
-//! Vorbis-comment text tags (title, artist, album, track and disc numbers with
-//! totals, album artist, date/year, genre, composer, comment) and at most one
-//! JPEG/PNG cover image. Cover art can be embedded in the `covr` atom,
+//! rely on `iTunSMPB` only. M4A additionally carries the core Vorbis-comment
+//! text tags (title, artist, album, track and disc numbers with totals, album
+//! artist, date/year, genre, composer, comment), the extended native atoms
+//! (lyrics, grouping, copyright, compilation flag, BPM, sort-order fields), a
+//! `----` freeform atom for every other text tag, and at most one JPEG/PNG
+//! cover image. Cover art can be embedded in the `covr` atom,
 //! extracted as `cover.jpg`/`cover.png`, or both; ADTS carries no tags or
 //! cover art. See the README.
 //!
@@ -222,25 +224,26 @@ impl fmt::Display for CoverArtMode {
 ///
 /// Both models live in the float psychoacoustic engine and change its threshold
 /// lane, so they are only meaningful on [`PsyEngineKind::Fpe`]; the Q31
-/// reference arm ignores them and rejects an active set. `Default` is the
-/// **library default since the OD-38 promotion** (`tonality_strength = 1.0`,
-/// ATH on, `L_ref = 96 dB SPL`), matching `ferrite_aac::aac_enc::config::
-/// EncoderConfig`'s own constructors, so a default-constructed value continues
-/// to be an identity on the configuration. The explicit opt-out
-/// (`tonality_strength = 0.0`, `absolute_threshold = false`) is what
-/// `aac-convert --no-perceptual` resolves to and leaves the output
-/// **bit-identical** to the pre-OD-38 FPE default.
+/// reference arm ignores them and rejects an active set. `Default` is
+/// **both models off since OD-42** (2026-12-18, reversing the OD-38
+/// promotion; `tonality_strength = 0.0`, ATH off, `L_ref = 96 dB SPL` kept
+/// for opt-in), matching `ferrite_aac::aac_enc::config::EncoderConfig`'s own
+/// constructors, so a default-constructed value continues to be an identity
+/// on the configuration. The default (`tonality_strength = 0.0`,
+/// `absolute_threshold = false`) is also what `aac-convert --no-perceptual`
+/// resolves to and leaves the output **bit-identical** to the pre-OD-38 FPE
+/// default; the OD-38 pair remains the explicit opt-in.
 ///
 /// Nothing here is a quality claim: neither model has decoder-backed
 /// validation yet (ADR-0006 D-6). They exist so A/B material can be produced.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerceptualOptions {
     /// Tonality-corrected masking strength in `0.0..=1.0` (ADR-0006 §2).
-    /// `1.0` (the default since OD-38) applies the full deviation; `0.0`
-    /// disables the model and skips its measurement.
+    /// `0.0` (the default since OD-42) disables the model and skips its
+    /// measurement; `1.0` (the OD-38 default) applies the full deviation.
     pub tonality_strength: f64,
     /// Frequency-dependent absolute threshold of hearing (ADR-0006 §3).
-    /// `true` (the default since OD-38).
+    /// `false` (the default since OD-42; `true` was the OD-38 default).
     pub absolute_threshold: bool,
     /// Playback level reference for the ATH: the dB SPL assumed for `0 dBFS`
     /// (ADR-0006 decision A-1). Only read when `absolute_threshold` is set.
@@ -250,11 +253,12 @@ pub struct PerceptualOptions {
 impl Default for PerceptualOptions {
     fn default() -> Self {
         Self {
-            // OD-38 (2026-12-16): promoted from `0.0` / `false` — the
-            // pre-OD-38 default, which is now the explicit opt-out — so this
-            // type follows the encoder library's perceptual default.
-            tonality_strength: 1.0,
-            absolute_threshold: true,
+            // OD-42 (2026-12-18): demoted from the OD-38 promotion back to
+            // `0.0` / `false` — the pre-OD-38 default, also the explicit
+            // opt-out — so this type follows the encoder library's
+            // perceptual default (both models opt-in).
+            tonality_strength: 0.0,
+            absolute_threshold: false,
             ath_level_reference: Self::DEFAULT_ATH_LEVEL_REFERENCE,
         }
     }
@@ -387,19 +391,27 @@ pub struct ConversionSummary {
 
 /// Per-file user-metadata diagnostics for an M4A conversion.
 ///
-/// Counts what the G0 core mapping produced for one input: mapped atoms
-/// actually written, unmapped (deferred or unknown) keys seen, and warnings
+/// Counts what the mapping produced for one input: native atoms actually
+/// written, freeform atoms written, keys not copied in any form, and warnings
 /// for malformed, invalid, unsupported, or genuinely lossy values. Missing
 /// optional fields (including absent artwork) are silent. Warnings never fail
 /// the conversion. ADTS conversions and `--no-tags` M4A conversions report no
-/// mapped atoms; `--no-tags` additionally suppresses warnings while unmapped
-/// keys are still counted.
+/// mapped atoms; `--no-tags` additionally suppresses warnings while keys
+/// that would not be copied are still counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TagDiagnostics {
-    /// Number of M4A metadata atoms written (`0`–`10`).
+    /// Number of native M4A metadata atoms written (`0`–`20`): the text,
+    /// `trkn`/`disk`, `tmpo` and `cpil` atoms. Freeform atoms and cover art
+    /// are not counted here.
     pub mapped: usize,
-    /// Distinct unmapped Vorbis keys seen, lowercased and sorted.
+    /// Freeform `----` atom names written (`mean com.apple.iTunes`), sorted.
+    pub freeform: Vec<String>,
+    /// Distinct source keys that were not written in any form, lowercased
+    /// and sorted. This includes the converter-owned keys (`encoder` and
+    /// the ReplayGain/iTunNORM names), which the output replaces with its
+    /// own values; the `tags not copied` warning in [`Self::warnings`]
+    /// names the keys that are genuinely lost.
     pub unmapped: Vec<String>,
     /// Per-file warnings for invalid or unsupported values, lossy numeric
     /// reductions, and invalid/unsupported artwork; plus the precision notice
@@ -412,10 +424,14 @@ pub struct TagDiagnostics {
 ///
 /// This is the option bundle behind `aac-convert`'s CLI: format, metadata and
 /// cover-art handling, VBR profile, psychoacoustic engine, FPE perceptual
-/// models, the 16-bit reduction policy, and the optional Hi-Res resampling
-/// policy. [`Default`] is the historical behavior in every field — including
-/// [`ResampleMode::Off`] for `resample` — so a default-constructed value
-/// reproduces the pre-resampling output exactly.
+/// models, the 16-bit reduction policy, and the Hi-Res resampling
+/// policy. [`Default`] is the historical behavior in every field except
+/// `resample`, which defaults to [`ResampleMode::Auto`]: `Auto` engages
+/// only above 48 kHz, so a default-constructed value still reproduces the
+/// pre-resampling output exactly for every input that used to succeed
+/// (44.1/48 kHz passes through untouched), while Hi-Res input that used to
+/// be rejected now converts. Set [`ResampleMode::Off`] explicitly to
+/// restore the historical rejection.
 ///
 /// Construction policy (1.x): the fields are the supported construction
 /// surface. Construct with a struct literal ending in
@@ -430,7 +446,7 @@ pub struct ConvertOptions {
     pub write_tags: bool,
     /// Cover-art handling for M4A output with tags enabled.
     pub cover_art: CoverArtMode,
-    /// VBR profile for encoding (VBR-1 through VBR-6; default VBR-6).
+    /// VBR profile for encoding (VBR-1 through VBR-7; default VBR-6).
     /// Used only when `target_bitrate_bps` is `None`; see that field.
     pub vbr_mode: VbrMode,
     /// CBR target bitrate in bit/s (total, all channels), or `None`
@@ -449,13 +465,14 @@ pub struct ConvertOptions {
     pub target_bitrate_bps: Option<u32>,
     /// Psychoacoustic engine for encoding.
     pub engine: PsyEngineKind,
-    /// FPE perceptual models (FPE-only; the library default since OD-38).
+    /// FPE perceptual models (FPE-only; off by default since OD-42).
     pub perceptual: PerceptualOptions,
     /// Reduction policy for sources wider than 16 bits.
     pub dither: DitherMode,
-    /// Optional Hi-Res resampling (`--resample`). The default,
-    /// [`ResampleMode::Off`], rejects anything but 44.1/48 kHz exactly as
-    /// before.
+    /// Hi-Res resampling (`--resample`). The default,
+    /// [`ResampleMode::Auto`], keeps 44.1/48 kHz untouched and resamples
+    /// only rates above 48 kHz; [`ResampleMode::Off`] rejects anything but
+    /// 44.1/48 kHz exactly as before resampling existed.
     pub resample: ResampleMode,
 }
 
@@ -668,10 +685,11 @@ impl AudioProperties {
     /// Validate the input envelope under the selected resampling policy.
     ///
     /// 44.1 and 48 kHz are always accepted. Every other rate is accepted only
-    /// when `resample` can convert it, so [`ResampleMode::Off`] (the default)
-    /// keeps rejecting Hi-Res input with
-    /// [`ConvertError::UnsupportedSampleRate`], and a rate that is already the
-    /// chosen target stays on the untouched passthrough path.
+    /// when `resample` can convert it, so [`ResampleMode::Off`] keeps
+    /// rejecting Hi-Res input with
+    /// [`ConvertError::UnsupportedSampleRate`], the default `Auto` accepts
+    /// every rate above 48 kHz, and a rate that is already the chosen target
+    /// stays on the untouched passthrough path.
     fn validate(self, resample: ResampleMode) -> Result<(), ConvertError> {
         if !resample.admits(self.sample_rate) {
             return Err(ConvertError::UnsupportedSampleRate(self.sample_rate));
@@ -693,10 +711,12 @@ impl AudioProperties {
 
 /// Convert one FLAC, WAV, AIFF, or ALAC file to one ADTS file.
 ///
-/// This keeps the original M7.3 behavior. Use
-/// [`convert_file_with_options`] to select M4A or any other option; its
-/// [`Default`] value for every field reproduces this function's conversion
-/// apart from the output format.
+/// This keeps the original M7.3 behavior (including an explicit
+/// [`ResampleMode::Off`]). Use [`convert_file_with_options`] to select M4A
+/// or any other option; its [`Default`] value for every field except
+/// `resample` reproduces this function's conversion apart from the output
+/// format, and `Auto` resampling leaves every 44.1/48 kHz conversion
+/// byte-identical to it.
 ///
 /// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
 /// are not returned by this function; use [`convert_file_with_options`] to
@@ -869,8 +889,9 @@ fn convert_file_with_artwork(
 /// **target** rate and the exact resampled frame count. A per-file notice
 /// (`96000 Hz → 48000 Hz (resampled)`) is prepended to the tag diagnostics.
 ///
-/// With [`ConvertOptions::resample`] at [`ResampleMode::Off`] (the default),
-/// nothing in this function differs from the path above.
+/// With [`ConvertOptions::resample`] at [`ResampleMode::Off`], nothing in
+/// this function differs from the pre-resampling converter; `Off` is no
+/// longer the default (`Auto` is), but it remains available explicitly.
 pub fn convert_file_with_options(
     input: &Path,
     output: &Path,
@@ -1139,9 +1160,14 @@ fn convert_inner(
                 }
                 None => meta::read_tags(&paths.input, true)?,
             };
+            // Keys that no atom can carry are reported once per file, after
+            // the tag and cover warnings and before the loudness warnings.
+            let not_copied = set.not_copied_warnings(loudness.is_some());
+            set.warnings.extend(not_copied);
             let diagnostics = TagDiagnostics {
                 mapped: set.mapped_count(),
-                unmapped: set.unmapped.clone(),
+                freeform: set.freeform_names(),
+                unmapped: set.unmapped(),
                 warnings: set.warnings.clone(),
             };
             // External-only mode still selects artwork so invalid/unsupported
@@ -1160,7 +1186,8 @@ fn convert_inner(
                 Vec::new(),
                 TagDiagnostics {
                     mapped: 0,
-                    unmapped: set.unmapped,
+                    freeform: Vec::new(),
+                    unmapped: set.unmapped(),
                     warnings: Vec::new(),
                 },
             )
@@ -1192,8 +1219,9 @@ fn convert_inner(
             .extend(precomputed.warnings.iter().cloned());
     }
     // Per-file notices, up front. Sources wider than 16 bits reach the encoder
-    // as reduced 16-bit PCM via the decode path, and a resampled source changes
-    // sample rate; both are named once per converted file. They are emitted in
+    // as reduced 16-bit PCM via the decode path, a resampled source changes
+    // sample rate, and hot input may have been clamped to full scale; each is
+    // named once per converted file. They are emitted in
     // single-file and batch runs alike (`convert_inner` runs once per file,
     // never per PCM chunk); dry runs never reach here. These are not tag
     // warnings, so `--no-tags` does not suppress them, and ADTS output carries
@@ -1205,6 +1233,16 @@ fn convert_inner(
     }
     if properties.bits_per_sample > 16 {
         notices.push(dither::precision_notice(source.depth_label(), dither));
+    }
+    // Hot input clamped to full scale during the encode reduction (or the
+    // resampler's pre-filter clamp) warns exactly once per file, alongside
+    // the precision notice; the accounting never alters encoded bytes.
+    let clip_warning = match resampler.as_ref() {
+        Some(stream) => stream.clip_stats().warning(),
+        None => source.clip_stats().warning(),
+    };
+    if let Some(warning) = clip_warning {
+        notices.push(warning);
     }
     if !notices.is_empty() {
         diagnostics.warnings.splice(0..0, notices);
@@ -1399,8 +1437,8 @@ mod tests {
 
     /// The opt-out instance of [`PerceptualOptions`] — both models off. This is
     /// the pre-OD-38 default and still the byte-identical baseline; it is spelt
-    /// out here instead of relying on `Default`, which is perceptual-on since
-    /// OD-38.
+    /// out here instead of relying on `Default` (both-off since OD-42;
+    /// perceptual-on under OD-38).
     fn off() -> PerceptualOptions {
         PerceptualOptions {
             tonality_strength: 0.0,
@@ -1444,13 +1482,11 @@ mod tests {
         );
         assert!(both.is_active());
 
-        // OD-38 (2026-12-16): the library default is the promoted pair, and it
-        // identifies both models.
-        assert!(PerceptualOptions::default().is_active());
-        assert_eq!(
-            PerceptualOptions::default().identification_suffix(),
-            "+tonality=1+ath@96"
-        );
+        // OD-42 (2026-12-18): the library default is both models off, so it
+        // identifies neither. Superseded OD-38 expectation retained verbatim:
+        // default active with suffix "+tonality=1+ath@96".
+        assert!(!PerceptualOptions::default().is_active());
+        assert_eq!(PerceptualOptions::default().identification_suffix(), "");
 
         // The suffix is a property of the settings, not of the engine: the CLI
         // refuses the Q31 combination before anything is encoded.
@@ -1468,9 +1504,9 @@ mod tests {
     /// `apply` always sets all three fields, so this checks the *values* it
     /// writes against a configuration built without them: that is what makes
     /// "the default is the library default" a property of the code rather than
-    /// of the callers happening not to pass anything. Since OD-38 that default
-    /// is the promoted perceptual pair, so `Default` and the encoder's own
-    /// constructors must agree field for field.
+    /// of the callers happening not to pass anything. Since OD-42 that default
+    /// is both models off (the OD-38 promoted pair superseded), so `Default`
+    /// and the encoder's own constructors must agree field for field.
     #[test]
     fn default_perceptual_options_do_not_change_the_configuration() {
         let base = EncoderConfig::new(48_000, 2, FRAME_LENGTH, TransportType::Adts)
@@ -1478,8 +1514,8 @@ mod tests {
             .with_psy_engine(PsyEngineKind::Fpe);
         let applied = PerceptualOptions::default().apply(base);
         assert_eq!(applied, base);
-        assert_eq!(applied.tonality_strength(), 1.0);
-        assert!(applied.ath_enabled());
+        assert_eq!(applied.tonality_strength(), 0.0);
+        assert!(!applied.ath_enabled());
         assert_eq!(
             applied.ath_level_reference(),
             PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE
@@ -1490,12 +1526,20 @@ mod tests {
             "the cap is the encoder's own default; the CLI does not override it"
         );
 
-        // The opt-out is the pre-OD-38 configuration, and it is *not* the
-        // library default any more.
+        // The opt-out is the pre-OD-38 configuration; since OD-42 it *is*
+        // the library default (under OD-38 it was not). The explicit opt-in
+        // pair is the configuration that now differs from the default.
         let opted_out = off().apply(base);
-        assert_ne!(opted_out, base);
+        assert_eq!(opted_out, base);
         assert_eq!(opted_out.tonality_strength(), 0.0);
         assert!(!opted_out.ath_enabled());
+        let opted_in = PerceptualOptions {
+            tonality_strength: 1.0,
+            absolute_threshold: true,
+            ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
+        }
+        .apply(base);
+        assert_ne!(opted_in, base);
     }
 
     /// HIGH-4: the library used to accept `Q31` together with active
@@ -1565,19 +1609,18 @@ mod tests {
         }
 
         // Control: the Q31 reference arm with the models off is still valid.
-        // The opt-out is written out explicitly: the *default* instance is
-        // perceptual-on since OD-38 and is rejected on Q31 by design.
+        // The opt-out is written out explicitly here.
         let control = dir.join("q31-baseline.m4a");
         run(&control, off()).expect("plain Q31 must keep working through the library");
         assert!(control.exists(), "the control conversion must write output");
 
-        // The default instance is a Q31 rejection too — the promotion must not
-        // have opened a path that stamps models the reference lane ignores.
+        // OD-42 (2026-12-18): the default instance is both-models-off, so it
+        // is a valid Q31 request now (under OD-38 the perceptual-on default
+        // was rejected here by design; that expectation is superseded).
         let default_arm = dir.join("q31-default.m4a");
-        let err = run(&default_arm, PerceptualOptions::default())
-            .expect_err("the perceptual default is not a valid Q31 request");
-        assert!(matches!(err, ConvertError::PerceptualModelsRequireFpe));
-        assert!(!default_arm.exists());
+        run(&default_arm, PerceptualOptions::default())
+            .expect("the both-off default is a valid Q31 request");
+        assert!(default_arm.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

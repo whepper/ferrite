@@ -150,6 +150,7 @@ pub(crate) mod m5a_tests {
     }
 
     #[test]
+    #[ignore = "requires AAC_DEC_BIN; run in decode-validation CI or Tier-B with --include-ignored"]
     fn m5a_decode_check() {
         let bin = dec_bin();
         assert!(bin.is_file(), "M5.a: AAC_DEC_BIN={bin:?} is not a file");

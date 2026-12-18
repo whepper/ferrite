@@ -1927,6 +1927,9 @@ struct OpCov {
     pad_changed: bool,
     diff_n: [u32; 6],
     diff_first: [Option<(String, u32)>; 6],
+    /// Frames where the FPE/Q31 window sequences differ (FPE-ahead only;
+    /// see the frontend premise in `op_step_frame`).
+    seq_divergent: u32,
 }
 
 impl OpCov {
@@ -1959,6 +1962,7 @@ impl OpCov {
             pad_changed: false,
             diff_n: [0; 6],
             diff_first: [None, None, None, None, None, None],
+            seq_divergent: 0,
         }
     }
 }
@@ -2024,10 +2028,27 @@ fn op_step_frame(
     let qb = qb.unwrap_or_else(|| panic!("{tag} Q31 must emit ADTS"));
     let fb = fb.unwrap_or_else(|| panic!("{tag} FPE must emit ADTS"));
     let _ = (qb, fb);
-    // Engine-independent frontend agreement (integer lane + block switch on
-    // identical PCM): the window sequence must agree across arms. Value
-    // fields are never asserted equal here.
-    assert_eq!(qs.seq, fs.seq, "{tag} window sequence agreement");
+    // Frontend window sequences are engine-dependent by design: the FPE
+    // lane carries a lowered (/100) block-switch attack gate so quiet
+    // attacks switch to short blocks, while the Q31 reference lane keeps
+    // the exact FDK gate unchanged (OD-12 numerical-reference rationale).
+    // Every divergence must therefore be FPE-led -- FPE at Start/Short/Stop
+    // while Q31 is still Long, or FPE at Short while Q31 is only at Start;
+    // a Q31-ahead frame fails here. (Supersedes the former
+    // engine-independent agreement assert: divergent frames were 0 before
+    // the gate; measured FPE-ahead kinds are (Long,Start) x11, (Long,Short)
+    // x10, (Long,Stop) x9, (Start,Short) x2 per OP-3/OP-4 corpus set, with
+    // zero Q31-ahead and zero grouping-only frames.) Value fields are
+    // never asserted equal here.
+    if qs.seq != fs.seq {
+        assert!(
+            matches!((qs.seq, fs.seq), (0, 1) | (0, 2) | (0, 3) | (1, 2)),
+            "{tag} window sequence divergence must be FPE-ahead, got Q31={} FPE={}",
+            qs.seq,
+            fs.seq
+        );
+        cov.seq_divergent += 1;
+    }
     let seq = qs.seq;
     assert!((0..=3).contains(&seq), "{tag} seq range");
     // MS path execution follows channel mode, every frame (OP-6 verifies
@@ -2641,6 +2662,14 @@ mod group_c_tests {
         let cov = run_op_standalone("OP-3", VbrMode::Vbr5, 2, &mats);
         assert_eq!(cov.frames, 3 * 471, "OP-3: three-WAV frame count");
         assert_eq!(cov.materials.len(), 3, "OP-3: material accounting");
+        // FPE-only /100 attack gate: exactly 32 FPE-ahead divergent frames
+        // (was 0 under the superseded engine-independent-frontend premise;
+        // old agreement assert retained at `op_step_frame`). Speech-pauses
+        // f209-211, f244-246, f270-272, f438-440 and speech-clean f0-5,
+        // f64-66, f139-141, f191-193, f395-397, f437-438; kinds per corpus
+        // set: (Long,Start) x11, (Long,Short) x10, (Long,Stop) x9,
+        // (Start,Short) x2. Q31-ahead: 0; grouping-only: 0.
+        assert_eq!(cov.seq_divergent, 32, "OP-3: FPE-ahead divergent frames");
     }
 
     #[test]
@@ -2656,6 +2685,14 @@ mod group_c_tests {
         ];
         let cov = run_op4_chain("OP-4", &wavs);
         assert_eq!(cov.frames, 1884, "OP-4: chained frame count");
+        // FPE-only /100 attack gate: exactly 32 FPE-ahead divergent frames
+        // (was 0 under the superseded engine-independent-frontend premise;
+        // same episodes as OP-3 at chain offsets: speech-pauses global
+        // f680-682, f715-717, f741-743, f909-911 and speech-clean global
+        // f942-947, f1006-1008, f1081-1083, f1133-1135, f1337-1339,
+        // f1379-1380; kinds: (Long,Start) x11, (Long,Short) x10,
+        // (Long,Stop) x9, (Start,Short) x2. Q31-ahead: 0; grouping-only: 0.
+        assert_eq!(cov.seq_divergent, 32, "OP-4: FPE-ahead divergent frames");
         // Vbr1 stereo takes the peOffset branch (20 kbit/s per channel):
         // the frame-0 ATS asserts inside the driver pin this at 50 via the
         // production rule; re-state the expectation here for the rim.

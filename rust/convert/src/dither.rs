@@ -127,9 +127,67 @@ impl TpdfDither {
     }
 }
 
+/// Clamping accounting for one track's wide-sample stream.
+///
+/// [`WideTo16::reduce`] (and the resampler's pre-filter clamp) fold every
+/// reduced sample through [`ClipStats::record`]: finite samples beyond
+/// `±1.0` count as clamped hot input and raise `max_abs`; `±Inf` counts
+/// without a finite overshoot figure (`max_abs` becomes infinite). NaN is
+/// not counted — its `0.0` rendering is unchanged and is not clipping. The
+/// accounting never alters samples: encoded bytes are identical with or
+/// without it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct ClipStats {
+    clipped: u64,
+    max_abs: f64,
+}
+
+impl ClipStats {
+    /// Fold one normalized sample into the accounting.
+    pub(crate) fn record(&mut self, sample: f64) {
+        let magnitude = sample.abs();
+        if magnitude > 1.0 {
+            self.clipped += 1;
+            if magnitude > self.max_abs {
+                self.max_abs = magnitude;
+            }
+        }
+    }
+
+    /// Fold a sample block into the accounting.
+    pub(crate) fn record_slice(&mut self, samples: &[f64]) {
+        for sample in samples {
+            self.record(*sample);
+        }
+    }
+
+    /// Sum two stages' accounting (counts add, overshoot takes the max).
+    pub(crate) fn merged(self, other: Self) -> Self {
+        Self {
+            clipped: self.clipped + other.clipped,
+            max_abs: self.max_abs.max(other.max_abs),
+        }
+    }
+
+    /// The one per-file warning for clamped hot input, or `None` when
+    /// nothing clamped. Overshoot is `20·log10(max_abs)` in dBFS.
+    pub(crate) fn warning(&self) -> Option<String> {
+        if self.clipped == 0 {
+            return None;
+        }
+        let overshoot_db = 20.0 * self.max_abs.log10();
+        Some(format!(
+            "input clipping: {} sample(s) exceeded full scale (0 dBFS) and were \
+             clamped to full scale (maximum overshoot +{overshoot_db:.2} dB)",
+            self.clipped
+        ))
+    }
+}
+
 /// Wide-source to `i16` reduction with the selected dither policy.
 pub(crate) struct WideTo16 {
     dither: Option<TpdfDither>,
+    clip: ClipStats,
 }
 
 impl WideTo16 {
@@ -138,13 +196,20 @@ impl WideTo16 {
     pub(crate) fn new(mode: DitherMode) -> Self {
         Self {
             dither: mode.is_enabled().then(|| TpdfDither::new(SEED)),
+            clip: ClipStats::default(),
         }
+    }
+
+    /// Clamping accounting accumulated by [`Self::reduce`] so far.
+    pub(crate) fn clip_stats(&self) -> ClipStats {
+        self.clip
     }
 
     /// Replace `out` with the 16-bit rendering of `samples`, where each sample
     /// is the decoder's normalized value (`1.0` is full scale, matching
     /// Symphonia's integer-to-float scaling).
     pub(crate) fn reduce(&mut self, samples: &[f64], out: &mut Vec<i16>) {
+        self.clip.record_slice(samples);
         out.clear();
         out.reserve(samples.len());
         match self.dither.as_mut() {
@@ -381,6 +446,30 @@ mod tests {
             accumulated.extend_from_slice(&chunked);
         }
         assert_eq!(whole, accumulated);
+    }
+
+    #[test]
+    fn clip_stats_counts_hot_samples_and_formats_one_warning() {
+        // NaN renders as silence (unchanged) and never counts as clipping;
+        // in-range samples never count; hot finite samples count with the
+        // largest overshoot winning.
+        let mut reduction = WideTo16::new(DitherMode::None);
+        let hot = 10f64.powf(2.8 / 20.0);
+        let mut out = Vec::new();
+        reduction.reduce(&[0.5, f64::NAN, -1.0, hot, -hot, 1.0], &mut out);
+        let stats = reduction.clip_stats();
+        assert_eq!(stats.clipped, 2);
+        let warning = stats.warning().expect("hot input must warn");
+        assert!(warning.contains("2 sample(s) exceeded full scale"), "{warning}");
+        assert!(warning.contains("+2.80 dB"), "{warning}");
+        // Encoded bytes are unaffected by the accounting: hot samples clamp
+        // exactly as before.
+        assert_eq!(out, vec![16384, 0, -32768, 32767, -32768, 32767]);
+
+        // Nothing clamped: no warning.
+        let mut quiet = WideTo16::new(DitherMode::Tpdf);
+        quiet.reduce(&[0.0, -1.0, 0.25], &mut out);
+        assert_eq!(quiet.clip_stats().warning(), None);
     }
 
     #[test]

@@ -11,7 +11,7 @@ warning:
 - **ADTS** — engineering/test output, retained for encoder validation.
 
 The native Rust encoder runs in VBR ADTS mode by default (VBR-6; select
-VBR-1 through VBR-6 with `--vbr`), or in constrained CBR target-bitrate
+VBR-1 through VBR-7 with `--vbr`), or in constrained CBR target-bitrate
 mode with `--bitrate <kbps>` (mutually exclusive with `--vbr`). For M4A, each
 frame's validated raw access-unit payload (`AdtsFrame::raw_payload`) and the
 configuration's AudioSpecificConfig (`EncoderConfig::audio_specific_config`)
@@ -48,13 +48,18 @@ none` restores the pre-dither truncation. The reduction is described under
 [16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input). Sample rates,
 channel counts, and other bit depths — 8-bit integer, 64-bit float, and
 exotic widths — are rejected with `UnsupportedBitDepth`. Downmixing is out of
-scope. Sample-rate conversion is opt-in and off by default: without
-`--resample`, any rate other than 44.1/48 kHz is rejected with
-`UnsupportedSampleRate`.
+scope. Sample-rate conversion defaults to `auto`, which engages only
+above 48 kHz: rates above 48 kHz are resampled to 44.1/48 kHz, while
+44.1/48 kHz input passes through untouched (byte-identical to the
+pre-resampling converter). `--resample off` restores the historical
+rejection of any rate other than 44.1/48 kHz.
 
 Out-of-range float samples are clamped to full scale (`[-1.0, 1.0]`), and
 non-finite values (NaN, ±Inf) resolve to silence (`0.0`), so a malformed
-float stream can never wrap into a full-scale artefact.
+float stream can never wrap into a full-scale artefact. Clamping is not
+silent: each converted file with clamped samples emits one warning naming
+the clamped sample count and the maximum overshoot in dB (see
+[16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input)).
 
 Integrity verification uses the FLAC StreamInfo MD5 when one is present. A
 present-but-mismatched checksum fails the conversion without publishing output.
@@ -93,8 +98,8 @@ cargo run -p aac-convert -- --cover-art external input.flac output.m4a
 # Embed the artwork and also write the external file
 cargo run -p aac-convert -- --cover-art both input.flac output.m4a
 
-# FPE perceptual models (Phase 3 / ADR-0006) are on by default; tune or opt out
-cargo run -p aac-convert -- --ath-lref 80 input.flac ath-80.m4a
+# FPE perceptual models (Phase 3 / ADR-0006) are off by default; opt in or tune
+cargo run -p aac-convert -- --ath --ath-lref 80 input.flac ath-80.m4a
 cargo run -p aac-convert -- --tonality 0.5 input.flac softer.m4a
 cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
 
@@ -102,7 +107,7 @@ cargo run -p aac-convert -- --no-perceptual input.flac baseline.m4a
 cargo run -p aac-convert -- --dither tpdf input-float.wav out.m4a
 cargo run -p aac-convert -- --dither none input-24bit.flac legacy.aac
 
-# Hi-Res input: resampling is opt-in (off by default)
+# Hi-Res input: resampling is on by default (auto); --resample off rejects it
 cargo run -p aac-convert -- --resample auto input-96k.wav out.m4a
 cargo run -p aac-convert -- --resample 44100 input-88k2.flac out-44k.m4a
 cargo run -p aac-convert -- --resample=48000 input-44k.flac out-48k.m4a
@@ -114,7 +119,7 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 1.2.0 (FPE+tonality=1+ath@96))
+converted input.flac -> output.m4a (14 AAC frames, 1829 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 1.3.0 (FPE))
 ```
 
 ### Piping: stdin (`-`) and stdout (`-o -`)
@@ -167,9 +172,11 @@ aac-convert song.wav -o - --format m4a > song.m4a
   `--no-tags` still work). Empty or unrecognizable stdin fails as a conversion
   error (exit 1) naming `stdin`, with no output written.
 
-`--vbr` accepts `1` through `6` (also `VBR-1`..`VBR-6`, `vbr1`..). Default is
+`--vbr` accepts `1` through `7` (also `VBR-1`..`VBR-7`, `vbr1`..). Default is
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
-default (VBR-5 with 20 kHz bandwidth). Invalid values fail with exit 2.
+default (VBR-5 with 20 kHz bandwidth) and VBR-7 is an opt-in Ferrite top tier
+(VBR-6 with quality factor 0.0, spending substantially more bits). Invalid
+values fail with exit 2.
 See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/rust/docs/vbr-profiles.md) for the full table.
 
 `--bitrate <kbps>` selects constrained CBR mode at a total target bitrate
@@ -222,19 +229,24 @@ Determinism is a contract, not a side effect:
 
 Both policies emit one per-file notice naming the source width and the policy
 actually used, for ADTS and M4A alike, and `--no-tags` does not suppress it.
+Hot float input beyond full scale is clamped by the reduction; exactly one
+further per-file warning then reports how many samples were clamped and the
+maximum overshoot in dB (for example `input clipping: 96000 sample(s)
+exceeded full scale (0 dBFS) and were clamped to full scale (maximum
+overshoot +2.80 dB)`). The accounting never changes encoded bytes.
 Loudness analysis always uses the undithered reduction, so `--dither` never
 changes `iTunNORM` or ReplayGain values.
 
 ### Hi-Res resampling (`--resample`)
 
-`--resample` is the opt-in sample-rate policy for sources above the encoder's
+`--resample` is the sample-rate policy for sources above the encoder's
 44.1/48 kHz envelope (both the separate and the `--resample=<value>` forms are
 accepted):
 
 | Value | Effect |
 |---|---|
-| `off` | Default. Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
-| `auto` | Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below 44.1 kHz are rejected under `auto` — pass an explicit `44100`/`48000` to upsample those. |
+| `off` | Never resample: any rate other than 44.1/48 kHz fails with `UnsupportedSampleRate`. Output is byte-identical to previous releases. |
+| `auto` | **Default.** Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to 44.1 kHz and every other rate above 48 kHz (96, 192 kHz, …) to 48 kHz. Rates below 44.1 kHz are rejected under `auto` — pass an explicit `44100`/`48000` to upsample those. Because `auto` engages only above 48 kHz — rates `off` rejected outright — no previously succeeding conversion changes a byte. |
 | `48000` | Resample anything not already at 48 kHz to 48 kHz. |
 | `44100` | Resample anything not already at 44.1 kHz to 44.1 kHz. |
 
@@ -273,65 +285,75 @@ oversampled sinc points). Fixed properties, not implementation details:
   rates, e.g. `96000 Hz → 48000 Hz (resampled)`, ahead of the precision notice
   for wide sources. `--no-tags` does not suppress it. Batch runs add
   `resample <value>` to the header line (batch mode only, and only when the
-  policy is not `off`).
+  policy differs from the default `auto`).
 
-Loudness analysis runs on the **source** stream at its own rate
-(`ebur128` accepts 88.2/96/176.4/192 kHz and derives its K-weighting filters
-per rate), so ReplayGain/`iTunNORM` values do not depend on the resampling
-target. Only Hi-Res members of a mixed batch are resampled.
+Loudness analysis measures the signal actually fed to the encoder: when a
+resample target applies, the analysis stream runs through the same sinc
+resampler (with the undithered reduction) and `ebur128` runs at the target
+rate, so energy the anti-aliasing filter removes — for example an
+ultrasonic tone in a 96 kHz source — is excluded from the tags exactly as
+it is excluded from the encoded audio. The native 44.1/48 kHz path is
+untouched. Only Hi-Res members of a mixed batch are resampled.
 
-### Perceptual models (FPE only; on by default for FPE, off for Q31)
+### Perceptual models (FPE only; off by default since OD-42)
 
-Both models are part of the **encoder library's** default since the OD-38
-promotion (16 December 2026), not just this tool's; the opt-out below is the
-byte-identical route back to the pre-OD-38 output at both levels.
+Neither model is part of the default configuration since OD-42
+(18 December 2026), which reverses the OD-38 promotion (16 December 2026)
+in the **encoder library** and this tool alike; the explicit opt-out below
+is now identical to the default at both levels, and opting in reproduces
+the OD-38 default stream byte-for-byte.
 
-The two Phase 3 models (ADR-0006) are **part of the default FPE configuration**:
-`--engine fpe` runs tonality at full strength plus the absolute threshold of
-hearing at a `96 dB SPL` level reference. `--engine q31` — the numerical
-reference — keeps both off, exactly as it always did.
+The two Phase 3 models (ADR-0006) are **opt-in on FPE**: `--engine fpe`
+runs neither by default; `--ath` enables the absolute threshold of hearing
+at a `96 dB SPL` level reference (absolute level since the 2026-12-17 fix)
+and `--tonality 1` enables tonality at full strength. `--engine q31` —
+the numerical reference — keeps both off, exactly as it always did, and
+refuses explicit requests for them.
 
-The defaults are therefore a function of the engine, not of a single global
-switch:
+The defaults are therefore the same for both engines — both off — with
+FPE-only opt-ins:
 
 | Flag | `--engine fpe` (default lane) | `--engine q31` |
 |---|---|---|
-| `--tonality <0.0..=1.0>` | `1.0` | `0.0` |
-| `--ath` / `--no-ath` | on | off |
-| `--ath-lref <dB SPL>` | `96.0` | n/a (ATH is off) |
+| `--tonality <0.0..=1.0>` | `0.0` (opt-in to `1.0`) | `0.0` |
+| `--ath` / `--no-ath` | off (opt-in via `--ath`) | off |
+| `--ath-lref <dB SPL>` | `96.0` (requires `--ath`) | n/a (ATH is off) |
 
 | Flag | Effect |
 |---|---|
-| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength: tonal bands get tighter thresholds, noise-like bands looser ones, bounded to ±3 dB. `1.0` is the full deviation, `0.0` disables the model (the ATH stays on). |
-| `--ath` | Enable the frequency-dependent absolute threshold of hearing (ISO 226:2003), so bands below the threshold at the assumed playback level stop receiving bits. Already on for FPE; accepted as an explicit no-op. |
-| `--no-ath` | Disable the ATH on FPE. Tonality stays on. |
-| `--ath-lref <dB SPL>` | Playback level assumed for `0 dBFS`, which is what turns a dB SPL threshold into a full-scale fraction. Requires the ATH to be on. |
-| `--no-perceptual` | One-flag opt-out to baseline FPE (`tonality 0`, ATH off). Identical to `--tonality 0 --no-ath`, and byte-identical to the pre-decision output. |
+| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength: tonal bands get tighter thresholds, noise-like bands looser ones, bounded to ±3 dB. `1.0` is the full-strength opt-in, `0.0` (the default) disables the model. |
+| `--ath` | Enable the frequency-dependent absolute threshold of hearing (ISO 226:2003), so bands below the threshold at the assumed playback level stop receiving bits. Off by default; this flag opts in on FPE. |
+| `--no-ath` | Disable an opted-in ATH on FPE (already off by default). An explicit `--tonality` is unaffected. |
+| `--ath-lref <dB SPL>` | Playback level assumed for `0 dBFS`, which is what turns a dB SPL threshold into a full-scale fraction. Requires the ATH to be on (`--ath`). |
+| `--no-perceptual` | Baseline FPE (`tonality 0`, ATH off) — also the default since OD-42. Identical to `--tonality 0 --no-ath`, and byte-identical to the pre-decision output. |
 
 Active models are named in the M4A `©too` atom and in the summary and batch
 header lines, so an A/B pair is distinguishable from the files themselves:
 
 | Command (FPE) | `©too` / summary label |
 |---|---|
-| *(default)* | `Ferrite 1.2.0 (FPE+tonality=1+ath@96)` |
-| `--ath-lref 108` | `Ferrite 1.2.0 (FPE+tonality=1+ath@108)` |
-| `--no-ath` | `Ferrite 1.2.0 (FPE+tonality=1)` |
-| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 1.2.0 (FPE)` |
-| `--engine q31` | `Ferrite 1.2.0 (Q31)` |
+| *(default)* | `Ferrite 1.3.0 (FPE)` |
+| `--ath --ath-lref 108` | `Ferrite 1.3.0 (FPE+ath@108)` |
+| `--tonality 1 --no-ath` | `Ferrite 1.3.0 (FPE+tonality=1)` |
+| `--no-perceptual` or `--tonality 0 --no-ath` | `Ferrite 1.3.0 (FPE)` |
+| `--engine q31` | `Ferrite 1.3.0 (Q31)` |
 
 Notes and limits:
 
-- **The encoder library's default now matches.** Since the OD-38 promotion
-  (16 December 2026) `ferrite-aac`'s default constructors
-  (`EncoderConfig::new` / `stereo_48k_adts`) and `aac_convert`'s
-  `PerceptualOptions::default` enable both models, so a library caller gets the
-  same perceptual lane this CLI defaults to. The opt-out remains available at
-  both levels: `PerceptualOptions` with `tonality_strength = 0.0` and
-  `absolute_threshold = false`, which is exactly what `--no-perceptual`
-  resolves to. Superseded wording, retained verbatim: *"the default comes from
-  this tool's CLI, so a library caller opting out is not affected by this
+- **The encoder library's default matches.** Since OD-42 (18 December 2026)
+  `ferrite-aac`'s default constructors (`EncoderConfig::new` /
+  `stereo_48k_adts`) and `aac_convert`'s `PerceptualOptions::default` leave
+  both models off, so a library caller gets the same lane this CLI defaults
+  to; the opt-in remains available at both levels (`with_ath(true)` /
+  `with_tonality_strength(1.0)`, `--ath` / `--tonality 1`), and the explicit
+  opt-out (`tonality_strength = 0.0`, `absolute_threshold = false`, exactly
+  what `--no-perceptual` resolves to) is now identical to the default.
+  Superseded OD-38 wording, retained verbatim: *"the default comes from this
+  tool's CLI, so a library caller opting out is not affected by this
   choice."* See the
-  [OD-38 record](../../docs/fpe/assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md).
+  [OD-38 record](../../docs/fpe/assessment/Phase2-OD38-library-perceptual-default-2026-12-16.md)
+  and the
+  [OD-42 record](../../docs/fpe/assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md).
 - **These are not quality claims, and neither model is decoder-validated yet.**
   See [ADR-0006](../../docs/fpe/adr/0006-fpe-perceptual-upgrades.md) for the
   models, the measured bitrate deltas and the open validation item, and
@@ -371,7 +393,7 @@ change. See `docs/aac-convert-m9.2-parallel-batch-design.md`.
 
 `--resample` applies to single-file and batch runs alike, per file: a mixed
 batch resamples only the members that are not already at the target rate, and
-the batch header names the policy when it is not `off` (see
+the batch header names the policy when it differs from the default `auto` (see
 [Hi-Res resampling](#hi-res-resampling---resample)).
 
 `--help`, `--version`, and `--` are supported. `--help` prints the
@@ -457,7 +479,12 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   codec-sniffed as non-ALAC at discovery and tallied as ignored, so they
   are never rediscovered as inputs on a rerun. `--dry-run` performs this planning and
   the destination-collision checks while creating no files or directories and
-  decoding no audio.
+  decoding no audio. It also probes each input's header (still without
+  decoding): a file that would be resampled is reported as
+  `plan <in> -> <out> (<source> Hz → <target> Hz, resampled)`, and a file the
+  conversion would reject (for example an unsupported sample rate under the
+  selected policy) is reported as a failure in the plan — with the summary's
+  failed count, and a non-zero exit — instead of failing mid-batch.
 - **Existing outputs and safe reruns.** Existing destinations are never
   overwritten, truncated, or replaced. Without `--skip-existing` they are
   reported as failures (and tallied separately as `existing`), so rerunning a
@@ -520,8 +547,8 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   trailing skipped count (`…, <ignored> ignored, <skipped> skipped (…)`).
   `--verbose` adds per-file audio detail,
   per-file `tags <in>: <n> mapped, <m> unmapped` lines,
-  `unmapped <in>: <key>` lines (see Metadata), and
-  `ignore <path> (<reason>)` lines. `--quiet` suppresses live progress and
+  `unmapped <in>: <key>` lines, `freeform <in>: <name>` lines (see Metadata),
+  and `ignore <path> (<reason>)` lines. `--quiet` suppresses live progress and
   per-file result lines, leaving the final summary on stdout; failures and
   warnings remain on stderr. Dry runs print the stdout plan only and emit no
   fake `encoding...` progress. The same preparation and encoding information is
@@ -633,8 +660,8 @@ universal gapless playback.
 ## Metadata
 
 M4A output carries a standard `©too` (Tool) atom identifying the generating
-encoder, plus the G0-approved core Vorbis-comment text tags read from the
-source file.
+encoder, plus the source tags: the core Vorbis-comment text tags, a set of
+extended native atoms, and a freeform atom for every other text tag.
 
 | Encoder metadata | M4A atom | Value |
 |---|---|---|
@@ -643,11 +670,11 @@ source file.
 `<version>` comes from Cargo package metadata (`CARGO_PKG_VERSION`); there is
 no separately maintained version constant. `<engine>` is the lane the file was
 actually encoded with — `FPE` or `Q31` — so the atom reads e.g.
-`Ferrite 1.2.0 (FPE)` and never changes when the default does but the flag
+`Ferrite 1.3.0 (FPE)` and never changes when the default does but the flag
 does. The Phase 3 models (see Perceptual models) append their settings to the
-engine field — `Ferrite 1.2.0 (FPE+tonality=1+ath@96)` for the default FPE lane
-— and are omitted entirely when inactive, so the historical value is what
-`--no-perceptual` still produces. This atom is
+engine field — `Ferrite 1.3.0 (FPE+tonality=1+ath@96)` when both models are
+opted in — and are omitted entirely when inactive, so the bare historical
+value is both the default lane's label and what `--no-perceptual` produces. This atom is
 technical output metadata, not a copy of source tags: it is
 written for every M4A file, including with `--no-tags`, and no source Vorbis
 comment is mapped to `©too`, so a source `encoder` or `tool` tag can never
@@ -667,7 +694,19 @@ The source Vorbis-comment mapping is:
 | `date`, then `year` | `©day` |
 | `genre` | `©gen` |
 | `composer` | `©wrt` |
-| `comment` | `©cmt` |
+| `comment`, `description` | `©cmt` (both keys share the atom) |
+| `grouping` | `©grp` |
+| `lyrics`, `unsyncedlyrics`, `lyrics-<language>` | `©lyr` |
+| `copyright` | `cprt` |
+| `compilation`, `tcmp` | `cpil` (written as `1` when true; `1`/`true`/`yes`, `0`/`false`/`no`) |
+| `bpm` | `tmpo` (16-bit integer) |
+| `titlesort`, `artistsort`, `albumartistsort`, `albumsort`, `composersort` | `sonm`, `soar`, `soaa`, `soal`, `soco` |
+| any other text key | `----` freeform atom, mean `com.apple.iTunes` (see below) |
+
+`description` is listed because it is what ffmpeg and `oggenc` write as the
+comment of a FLAC/Vorbis file; both spellings are read. For the sort-order
+keys, `-`, `_` and spaces between the words are ignored (`TITLE-SORT`,
+`artist_sort` and `Artistsort` are the same key).
 
 Rules (revised metadata policy):
 
@@ -679,12 +718,15 @@ Rules (revised metadata policy):
   unsupported, or genuinely lossy metadata.
 - **Multiple values in one text atom.** Vorbis comments may repeat a key. For
   fields mapped to one M4A text atom (`©nam`, `©ART`, `©alb`, `aART`, `©day`,
-  `©gen`, `©wrt`, `©cmt`), distinct non-empty values are preserved in source
+  `©gen`, `©wrt`, `©cmt`, `©grp`, `cprt` and the sort-order atoms), distinct
+  non-empty values are preserved in source
   order and joined with `; ` (semicolon and one space). Exact duplicate values
   are removed while retaining their first occurrence; empty values are
   ignored. Example: `ARTIST=Artist A` plus `ARTIST=Artist B` becomes
   `Artist A; Artist B`. This is a pragmatic, readable single-atom mapping, not
-  a lossless representation of the original Vorbis comment list.
+  a lossless representation of the original Vorbis comment list. Lyrics are
+  the one exception: they are multi-line text, so distinct `lyrics` values
+  (for example two languages) are separated by a blank line.
 - `date` still wins over `year` for `©day`; the two keys are never joined with
   each other. Multiple values of the selected key follow the same `; ` rule,
   and the atom is stored verbatim (no reformatting).
@@ -695,48 +737,74 @@ Rules (revised metadata policy):
   `tracktotal`/`totaltracks` and `disctotal`/`totaldiscs`, else `0` (unknown).
   Unparseable numbers skip the atom with a warning, never a failure. A
   multi-valued numeric total likewise keeps the first parseable value and
-  warns.
+  warns. `bpm` follows the same rules (an integer up to 65535; anything else
+  skips `tmpo` with a warning), and so does `compilation`.
 - Unsupported opaque values warn. If a recognized text key has both usable
   text and an opaque value, the text is kept and the opaque value warns.
-- All text atoms use M4A data type UTF-8. No integer or boolean text atoms
-  are written (loudness freeform atoms are documented under Loudness below).
-- Deferred or unknown keys (BPM, compilation, sort fields, grouping, lyrics,
-  MusicBrainz IDs, ISRC, label, catalogue number, barcode, `encoder`, and
-  anything else outside the table) are ignored for output, counted in the
-  verbose-only `unmapped` diagnostic, and never an error. These deferred
-  keys remain **unmapped in 1.2.0**: they are not written to M4A output in
-  any form (including freeform atoms), so values such as ISRC or
-  MusicBrainz IDs survive only in the source file. The always-present
-  `©too` encoder identification is generated independently and is never
-  derived from these keys.
-- There is no stable, universally read core M4A atom for ISRC, barcode,
-  publisher/label, catalogue number, or copyright in the supported tag
-  subset. They are therefore not guessed into freeform atoms. A future
-  explicit freeform mapping (`----:com.apple.iTunes:...`) would need its own
-  compatibility tests and a documented conflict policy; until then, keep
-  those identifiers in the source file and read them from there.
+- Text atoms use the M4A UTF-8 data type; `tmpo` and `cpil` use the integer
+  data type with a 2-byte (`tmpo`) or 1-byte (`cpil`) big-endian value, the
+  layout iTunes and mutagen write.
+- **Freeform fallback.** Every text key that has no atom in the table above is
+  written as a `----` freeform atom with the mean `com.apple.iTunes` (the
+  layout mutagen, Picard, beets and FFmpeg read). The freeform name is the
+  uppercased key (`ISRC`, `LABEL`, `BARCODE`, `CATALOGNUMBER`, `LANGUAGE` …),
+  except for the MusicBrainz and friends family, which uses the spelling
+  Picard and TagLib read: `MusicBrainz Track Id`, `MusicBrainz Album Id`,
+  `MusicBrainz Artist Id`, `MusicBrainz Album Artist Id`,
+  `MusicBrainz Release Track Id`, `MusicBrainz Release Group Id`,
+  `MusicBrainz Disc Id`, `MusicBrainz Work Id`, `MusicBrainz TRM Id`,
+  `MusicBrainz Album Status`, `MusicBrainz Album Release Country`,
+  `MusicBrainz Album Type`, `Acoustid Id`, `Acoustid Fingerprint`,
+  `MusicIP PUID`, and lowercase `initialkey`. Repeated values are kept, each
+  in its own `data` box. A freeform value larger than 1 MiB is skipped with a
+  warning, and the key is reported as not copied when it has no other value.
+- **Keys that are never copied.** The output owns two names and never copies
+  them from the source: `encoder` (every M4A carries the Ferrite `©too`
+  identification) and `replaygain_track_gain`, `replaygain_track_peak`,
+  `replaygain_album_gain`, `replaygain_album_peak`, `iTunNORM` and `iTunSMPB`
+  (written only from the converter's own loudness analysis). Source loudness
+  tags are therefore replaced by fresh values instead of being copied, which
+  matters when the source was tagged against the old ReplayGain 1.0
+  reference. They stay in the `unmapped` diagnostic, and under
+  `--no-loudness` (when nothing replaces them) they are reported like any
+  other key that is not copied.
+- **Keys that cannot be copied are reported.** A key is left out only when it
+  has no text form: binary values, a key that cannot name an atom (for
+  example one that is not printable ASCII), or an oversized freeform value.
+  Every mode that writes tags (single-file, batch, the GUI) then prints one
+  `tags not copied: <keys> (<reason>)` warning per file, so a lost tag is
+  never silent. `--verbose` in batch mode additionally lists
+  `tags <in>: <n> mapped, <m> unmapped`, each `unmapped <in>: <key>` and each
+  `freeform <in>: <name>`.
+- The always-present `©too` encoder identification is generated
+  independently and is never derived from a source tag.
 
 **WAV and AIFF tag sources.** The same G0 atom set is filled from each
 format's native metadata, with format-specific limits:
 
 - **WAV:** the RIFF `LIST`/`INFO` chunk (`INAM`→title, `IART`→artist,
   `IPRD`→album, `IPRT`/`ITRK`→tracknumber, `ICRD`→date, `IGNR`→genre,
-  `IMUS`→composer, `ICMT`→comment; `ISFT` and `ICOP` stay deferred like
-  FLAC's `encoder`/copyright). Symphonia 0.6.1's WAV reader parses INFO
-  but does not expose it through its metadata log, so `aac-convert`
-  reads `LIST`/`INFO` directly with a bounded reader. An ID3 chunk
-  inside a WAV file is not read. WAV has no standard embedded-picture
+  `IMUS`→composer, `ICMT`→comment, `ICOP`→copyright; `ISFT` is the encoder
+  string and is never copied, like FLAC's `encoder`). Any other `INFO`
+  id becomes a freeform atom named after the id. Symphonia 0.6.1's WAV reader
+  parses INFO but does not expose it through its metadata log, so
+  `aac-convert` reads `LIST`/`INFO` directly with a bounded reader. An ID3
+  chunk inside a WAV file is not read. WAV has no standard embedded-picture
   source in this release; external album artwork discovery still applies.
-- **AIFF:** native chunks `NAME`→title and `ANNO`→comment enter the G0
-  set; `AUTH` (author) and `(c) ` (copyright) are deferred/unmapped,
-  matching ffprobe's semantics. An AIFF `ID3 ` chunk, when present and
+- **AIFF:** native chunks `NAME`→title and `ANNO`→comment enter the core
+  set; `(c) ` (copyright) maps to `cprt`, and `AUTH` (author), which has no
+  native atom, is kept as the freeform atom `AUTHOR`. An AIFF `ID3 ` chunk,
+  when present and
   readable by Symphonia, is merged with the native chunks into the same
   pair stream (repeat text values then follow the multi-value join rules
   above; numeric fields keep the first value).
-- **ALAC (`.m4a`):** MP4 `ilst` atoms map back into the same G0 set
+- **ALAC (`.m4a`):** MP4 `ilst` atoms map back into the same set
   (`©nam`→title, `©ART`→artist, `©alb`→album, `aART`→albumartist,
-  `©day`→date, `©gen`→genre, `©wrt`→composer, `©cmt`→comment, `trkn`/
-  `disk` number+total; the source `©too` stays deferred as `encoder`).
+  `©day`→date, `©gen`→genre, `©wrt`→composer, `©cmt`/`desc`→comment,
+  `©grp`→grouping, `©lyr`→lyrics, `cprt`/`©cpy`→copyright, `cpil`→compilation,
+  `tmpo`→bpm, `sonm`/`soar`/`soaa`/`soal`/`soco`→the sort-order keys,
+  `trkn`/`disk` number+total; the source `©too` is the `encoder` key and is
+  never copied).
   Embedded `covr` JPEG/PNG art is selected and re-embedded exactly like
   FLAC pictures, and external album artwork discovery applies unchanged.
   (ALAC bit depth is read from the ALAC magic cookie, which Symphonia's
@@ -843,8 +911,10 @@ with or without cover art, and gapless signalling is unchanged.
 ## Loudness
 
 M4A output carries native ReplayGain 2.0 and iTunes Sound Check loudness
-metadata, analyzed from the source PCM with the `ebur128` R128
-implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
+metadata, analyzed from the PCM actually fed to the encoder — the
+post-resample stream at the target rate when `--resample` applies (see
+[Hi-Res resampling](#hi-res-resampling---resample)) — with the `ebur128`
+R128 implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
 
 - `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` (`"±X.XX dB"`, `"%.6f"`),
   `REPLAYGAIN_ALBUM_GAIN` / `REPLAYGAIN_ALBUM_PEAK`, and `iTunNORM`,
@@ -855,13 +925,15 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   Easy-mode-equivalent positive-only clipping protection, applied
   independently and never below `+0.00 dB`; measured peaks are written
   verbatim and AAC samples are never modified.
-- Peaks are **sample peaks of the source**, matching rsgain Easy mode; no
-  true-peak (inter-sample) analysis is performed. Clipping protection
-  therefore bounds the predicted *source* peak: after AAC encoding and
-  decoding, reconstructed peaks can exceed the source peak slightly, so
-  playback at the tagged gain can still clip marginally on material whose
-  peak sits at full scale. The tags only advise the player; the samples
-  themselves are never gained.
+- Peaks are **true peaks**: 4×-oversampled inter-sample peaks measured with
+  `ebur128`'s TRUE_PEAK mode at the encoder rate (2× between 96 and
+  192 kHz; the analysis stream is at the target rate after resampling, so
+  4× in practice). Clipping protection caps the predicted **true peak at
+  −1 dBTP**, retaining the Easy-mode `+0.00 dB` floor (when the floor
+  binds, the written gain is `+0.00 dB` and the predicted true peak can
+  remain above −1 dBTP). The 1 dB of headroom absorbs the overshoot decoded
+  AAC can add beyond the source true peak. The tags only advise the
+  player; the samples themselves are never gained.
 - Silence (or otherwise unmeasurable input) omits loudness atoms with a
   warning; an album with any unanalyzable member omits album-level atoms
   with an album-level warning, never a subset result presented as complete.
@@ -871,7 +943,8 @@ implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   dry-run skip analysis entirely; analysis
   failures warn and the audio conversion still succeeds. Measurement always
   uses the undithered (truncating) reduction, so loudness atoms do not depend
-  on `--dither`.
+  on `--dither`; when resampling applies, measurement runs through the same
+  resampler as the encode path at the target rate.
 
 ## Edit lists
 
@@ -981,15 +1054,20 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
 
 ## Scope limits
 
-- Core text tags (from FLAC Vorbis comments, WAV RIFF `INFO`, or AIFF
-  native chunks — see Metadata for per-format limits) and single JPEG/PNG
-  cover art are supported for M4A. Text fields are single M4A atoms: multiple distinct
-  source values are joined with `; ` in source order, while numeric
-  track/disc fields keep the first value and warn about the reduction. ISRC,
-  barcode, publisher/label, catalogue number, copyright, and MusicBrainz IDs
-  are not mapped. Loudness tagging (ReplayGain 2.0 and
+- Core and extended text tags (from FLAC Vorbis comments, WAV RIFF `INFO`,
+  AIFF native chunks, or ALAC `ilst` atoms — see Metadata for per-format
+  limits) and single JPEG/PNG cover art are supported for M4A. Text fields
+  are single M4A atoms: multiple distinct source values are joined with `; `
+  in source order (lyrics are separated by a blank line instead), while the
+  numeric track/disc fields, `tmpo` and `cpil` keep the first value and warn
+  about the reduction. Every other text key (ISRC, barcode, label, catalogue
+  number, MusicBrainz IDs, …) is written as a `----` freeform atom with the
+  mean `com.apple.iTunes`, so it is no longer dropped; see Metadata for the
+  name rule and the keys that are deliberately never copied. Loudness
+  tagging (ReplayGain 2.0 and
   `iTunNORM`) is implemented and shipped for M4A (see Loudness). Still out
-  of scope: preserving the original multi-entry Vorbis structure, multi-image
+  of scope: preserving the original multi-entry Vorbis structure for native
+  atoms, multi-image
   galleries, downmixing, and intra-file or frame-level parallelism (only
   independent files are processed concurrently). Sample-rate conversion is
   limited to the opt-in `--resample` targets above; there is no rate change to

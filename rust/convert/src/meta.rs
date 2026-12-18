@@ -1,8 +1,13 @@
-//! Core-9 M4A text metadata (M1 slice) plus cover art (S1.3).
+//! Core-9 M4A text metadata (M1 slice) plus cover art (S1.3), extended
+//! native-atom mappings, and the freeform fallback.
 //!
 //! Reads Vorbis comments through Symphonia's metadata log and maps the
-//! G0-approved core keys to M4A text atoms plus `trkn`/`disk` tuples.
-//! Everything else is counted as unmapped, never an error.
+//! G0-approved core keys to M4A text atoms plus `trkn`/`disk` tuples. The
+//! tag-mapping completion adds the widely read native atoms for comment
+//! (`DESCRIPTION` too), lyrics, grouping, copyright, the compilation flag,
+//! BPM and the sort-order fields, and preserves every other text key as a
+//! `----` freeform atom instead of dropping it. Only keys with no
+//! representable form are not copied, and those are reported.
 //!
 //! Cover art (S1.3): at most one JPEG/PNG image from the probed source
 //! pictures (`revision.media.visuals`) is serialized as a `covr` ilst child.
@@ -33,12 +38,34 @@
 //!   stored verbatim (no reformatting). Multiple values of the selected key
 //!   follow the same `; ` text-atom rule; `date` and `year` are never joined
 //!   with each other.
-//! - All text atoms use M4A data type UTF-8. No integer/boolean/freeform
-//!   encoding in this slice.
+//! - All text atoms use M4A data type UTF-8. The extended native mappings
+//!   follow the same rules: `description`/`comment` share `©cmt`; `lyrics`
+//!   (and `unsyncedlyrics`, and `lyrics-<language>` variants) map to `©lyr`,
+//!   where distinct values are separated by a blank line instead of `; `;
+//!   `grouping` maps to `©grp` and `copyright` to `cprt`; `compilation`/`tcmp`
+//!   maps to the `cpil` flag (written as `1` only when true); `bpm` maps to
+//!   the 16-bit `tmpo` integer; and the five `*sort` keys map to the
+//!   `sonm`/`soar`/`soaa`/`soal`/`soco` sort-order atoms. Numeric and boolean
+//!   fields keep the first value and skip the atom with a warning when it
+//!   does not parse, exactly like `tracknumber`/`discnumber`.
+//! - Every remaining text key is written as a `----` freeform atom (mean
+//!   `com.apple.iTunes`, mutagen/Picard layout) rather than dropped. The
+//!   freeform name is the uppercased key, except for the MusicBrainz and
+//!   friends family, which uses the spelling Picard and TagLib read (for
+//!   example `MusicBrainz Track Id`). One `data` box is written per value.
+//! - Converter-owned names are never copied: `encoder` (the output always
+//!   carries the Ferrite `©too` identification) and the ReplayGain/iTunNORM
+//!   keys (written only from the converter's own loudness analysis). They
+//!   stay in the `unmapped` diagnostic, and the loudness keys are reported
+//!   as not copied when `--no-loudness` means nothing replaces them.
+//! - A key is not copied only when it has no text form (opaque values, a key
+//!   that cannot name an atom, or a value over [`FREEFORM_MAX_VALUE_BYTES`]
+//!   where no native atom applies). Those keys are listed once per file in a
+//!   `tags not copied` warning, in every mode that writes tags.
 //! - Absent artwork is silent. Invalid, unsupported, empty, or oversized
 //!   artwork candidates still warn; selection never fails a conversion.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -63,7 +90,7 @@ pub(crate) enum TagValue {
     Opaque,
 }
 
-/// Approved core metadata for one file, plus reporting.
+/// Source metadata for one file, plus reporting.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TagSet {
     pub(crate) title: Option<String>,
@@ -75,18 +102,77 @@ pub(crate) struct TagSet {
     pub(crate) date: Option<String>,
     pub(crate) genre: Option<String>,
     pub(crate) composer: Option<String>,
+    /// `©cmt`: `comment` and `description` values, in source order.
     pub(crate) comment: Option<String>,
+    /// `©grp`: `grouping`.
+    pub(crate) grouping: Option<String>,
+    /// `©lyr`: `lyrics` values separated by a blank line.
+    pub(crate) lyrics: Option<String>,
+    /// `cprt`: `copyright`.
+    pub(crate) copyright: Option<String>,
+    /// `cpil` is written (as `1`) only when `compilation`/`tcmp` is true.
+    pub(crate) compilation: bool,
+    /// `tmpo`: `bpm`, a 16-bit integer.
+    pub(crate) bpm: Option<u16>,
+    /// `sonm`: title sort order.
+    pub(crate) sort_title: Option<String>,
+    /// `soar`: artist sort order.
+    pub(crate) sort_artist: Option<String>,
+    /// `soaa`: album artist sort order.
+    pub(crate) sort_album_artist: Option<String>,
+    /// `soal`: album sort order.
+    pub(crate) sort_album: Option<String>,
+    /// `soco`: composer sort order.
+    pub(crate) sort_composer: Option<String>,
     /// Selected cover art, if any. Excluded from [`mapped_count`](TagSet::mapped_count):
-    /// `mapped` remains a text-tag count (0–10).
+    /// `mapped` counts native tag atoms only.
     pub(crate) cover: Option<CoverArt>,
-    /// Distinct unmapped (deferred or unknown) keys, lowercased and sorted.
-    pub(crate) unmapped: Vec<String>,
+    /// Freeform `----` atoms to write: `(freeform name, values)` in name
+    /// order. Every text key without a native atom lands here.
+    pub(crate) freeform: Vec<(String, Vec<String>)>,
+    /// Keys that are not written in any form, lowercased and sorted, each
+    /// with the reason. Drives [`TagSet::unmapped`].
+    not_copied: BTreeMap<String, NotCopied>,
     /// Per-file warnings. Warnings never fail the conversion.
     pub(crate) warnings: Vec<String>,
 }
 
-/// Vorbis keys that feed a mapped atom (lowercased). Anything else counts as
-/// unmapped, including every deferred key from G0 §6.
+/// Why a source key is not written to the M4A output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotCopied {
+    /// Superseded by the `©too` encoder identification every M4A carries;
+    /// a source `encoder` value never appears in the output.
+    EncoderIdentification,
+    /// A ReplayGain/iTunNORM key. Superseded when the converter writes its
+    /// own loudness atoms; genuinely lost under `--no-loudness`.
+    Loudness,
+    /// No text form: opaque (binary) values only, or a key that cannot name
+    /// a freeform atom.
+    Unrepresentable,
+    /// A freeform value larger than [`FREEFORM_MAX_VALUE_BYTES`], with no
+    /// text value small enough to write.
+    TooLarge,
+}
+
+impl NotCopied {
+    /// Short reason for the per-file `tags not copied` warning.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::EncoderIdentification => {
+                "superseded by the converter's own encoder identification"
+            }
+            Self::Loudness => {
+                "source loudness tags are never copied; only the converter's own \
+                 loudness analysis is written"
+            }
+            Self::Unrepresentable => "binary values or a key that cannot name an atom",
+            Self::TooLarge => "value larger than 1 MiB",
+        }
+    }
+}
+
+/// Keys that feed a native M4A atom (lowercased canonical names, after
+/// [`canonical_key`]). Every other text key becomes a freeform atom.
 const RECOGNIZED_KEYS: &[&str] = &[
     "title",
     "artist",
@@ -103,11 +189,29 @@ const RECOGNIZED_KEYS: &[&str] = &[
     "genre",
     "composer",
     "comment",
+    "description",
+    "lyrics",
+    "grouping",
+    "copyright",
+    "compilation",
+    "tcmp",
+    "bpm",
+    "titlesort",
+    "artistsort",
+    "albumartistsort",
+    "albumsort",
+    "composersort",
 ];
 
+/// Source keys that are artwork and are handled by cover selection: the
+/// standard `METADATA_BLOCK_PICTURE` and the legacy `COVERART`/`COVERARTMIME`
+/// pair never become text atoms.
+const ARTWORK_KEYS: &[&str] = &["metadata_block_picture", "coverart", "coverartmime"];
+
 impl TagSet {
-    /// Number of M4A text atoms this set will write (each `Some` text field
-    /// is one). Cover art is excluded: `mapped` stays a 0–10 text-tag count.
+    /// Number of native M4A tag atoms this set will write (each present text
+    /// field, numeric tuple, integer, or flag is one; at most 20). Cover art
+    /// and freeform atoms are excluded.
     pub(crate) fn mapped_count(&self) -> usize {
         let mut count = 0;
         for present in [
@@ -121,6 +225,16 @@ impl TagSet {
             self.genre.is_some(),
             self.composer.is_some(),
             self.comment.is_some(),
+            self.grouping.is_some(),
+            self.lyrics.is_some(),
+            self.copyright.is_some(),
+            self.compilation,
+            self.bpm.is_some(),
+            self.sort_title.is_some(),
+            self.sort_artist.is_some(),
+            self.sort_album_artist.is_some(),
+            self.sort_album.is_some(),
+            self.sort_composer.is_some(),
         ] {
             if present {
                 count += 1;
@@ -129,9 +243,61 @@ impl TagSet {
         count
     }
 
-    /// Serialize every mapped atom as a complete `ilst` child box, in G0
-    /// table order with `covr` last. An empty set yields an empty vector
-    /// (no container change).
+    /// Distinct keys not written in any form, lowercased and sorted.
+    pub(crate) fn unmapped(&self) -> Vec<String> {
+        self.not_copied.keys().cloned().collect()
+    }
+
+    /// Freeform names written, in the order [`Self::ilst_children`] writes
+    /// them (name order).
+    pub(crate) fn freeform_names(&self) -> Vec<String> {
+        self.freeform.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Keys that are lost in the output, with the reason, lowercased and
+    /// sorted. A superseded key is not lost: the `©too` atom always replaces
+    /// `encoder`, and the converter's loudness atoms replace the source
+    /// loudness tags whenever `loudness_written` is true.
+    pub(crate) fn lost_keys(&self, loudness_written: bool) -> Vec<(String, NotCopied)> {
+        self.not_copied
+            .iter()
+            .filter(|(_, reason)| match reason {
+                NotCopied::EncoderIdentification => false,
+                NotCopied::Loudness => !loudness_written,
+                NotCopied::Unrepresentable | NotCopied::TooLarge => true,
+            })
+            .map(|(key, reason)| (key.clone(), *reason))
+            .collect()
+    }
+
+    /// One `tags not copied` warning per reason for the keys that are lost,
+    /// so every mode that writes tags reports each lost key exactly once.
+    pub(crate) fn not_copied_warnings(&self, loudness_written: bool) -> Vec<String> {
+        const REASONS: &[NotCopied] = &[
+            NotCopied::Unrepresentable,
+            NotCopied::TooLarge,
+            NotCopied::Loudness,
+        ];
+        let lost = self.lost_keys(loudness_written);
+        REASONS
+            .iter()
+            .filter_map(|reason| {
+                let keys: Vec<&str> = lost
+                    .iter()
+                    .filter(|(_, lost_reason)| *lost_reason == *reason)
+                    .map(|(key, _)| key.as_str())
+                    .collect();
+                (!keys.is_empty())
+                    .then(|| format!("tags not copied: {} ({})", keys.join(", "), reason.reason()))
+            })
+            .collect()
+    }
+
+    /// Serialize every mapped atom as a complete `ilst` child box: the G0
+    /// core order, then the extended native atoms (`©grp`, `©lyr`, `cprt`,
+    /// `cpil`, `tmpo`, the five sort-order atoms), then `covr`, then the
+    /// freeform atoms in name order. An empty set yields an empty vector (no
+    /// container change).
     pub(crate) fn ilst_children(&self) -> Result<Vec<Vec<u8>>, ConvertError> {
         let mut children = Vec::new();
         if let Some(value) = &self.title {
@@ -164,8 +330,41 @@ impl TagSet {
         if let Some(value) = &self.comment {
             children.push(text_atom(b"\xa9cmt", value)?);
         }
+        if let Some(value) = &self.grouping {
+            children.push(text_atom(b"\xa9grp", value)?);
+        }
+        if let Some(value) = &self.lyrics {
+            children.push(text_atom(b"\xa9lyr", value)?);
+        }
+        if let Some(value) = &self.copyright {
+            children.push(text_atom(b"cprt", value)?);
+        }
+        if self.compilation {
+            children.push(integer_atom(b"cpil", &[1])?);
+        }
+        if let Some(bpm) = self.bpm {
+            children.push(integer_atom(b"tmpo", &bpm.to_be_bytes())?);
+        }
+        if let Some(value) = &self.sort_title {
+            children.push(text_atom(b"sonm", value)?);
+        }
+        if let Some(value) = &self.sort_artist {
+            children.push(text_atom(b"soar", value)?);
+        }
+        if let Some(value) = &self.sort_album_artist {
+            children.push(text_atom(b"soaa", value)?);
+        }
+        if let Some(value) = &self.sort_album {
+            children.push(text_atom(b"soal", value)?);
+        }
+        if let Some(value) = &self.sort_composer {
+            children.push(text_atom(b"soco", value)?);
+        }
         if let Some(cover) = &self.cover {
             children.push(covr_atom(cover)?);
+        }
+        for (name, values) in &self.freeform {
+            children.push(freeform_atom(name, values)?);
         }
         Ok(children)
     }
@@ -177,6 +376,120 @@ impl TagSet {
 /// images are skipped with a warning instead of reaching the serializer.
 /// Everything that passes this check fits `u32` box arithmetic trivially.
 pub(crate) const COVER_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Largest single value written to a freeform atom. A larger value has no
+/// native atom to fall back on, so its key is reported as not copied instead
+/// of inflating the output.
+pub(crate) const FREEFORM_MAX_VALUE_BYTES: usize = 1024 * 1024;
+
+/// Canonical lowercased key for a normalized source key.
+///
+/// Vorbis field names are free-form, so a few fields appear under several
+/// spellings: separators (`-`, `_`, space) are ignored when matching the
+/// multi-word names below, `lyrics-<language>` variants count as lyrics,
+/// and the MP4 atom names of the extended mappings (an ALAC source carries
+/// `cpil`, `tmpo`, `©lyr`, ...) translate back to the same canonical keys.
+/// Anything else keeps its lowercased spelling.
+fn canonical_key(lowered: &str) -> String {
+    match lowered {
+        // MP4 `ilst` atom names as surfaced by Symphonia's isomp4 reader
+        // (raw keys keep the © byte, lowercased by the caller).
+        "\u{a9}lyr" => return "lyrics".to_string(),
+        "\u{a9}grp" => return "grouping".to_string(),
+        "cprt" => return "copyright".to_string(),
+        "cpil" => return "compilation".to_string(),
+        "tmpo" => return "bpm".to_string(),
+        "desc" => return "description".to_string(),
+        "sonm" => return "titlesort".to_string(),
+        "soar" => return "artistsort".to_string(),
+        "soaa" => return "albumartistsort".to_string(),
+        "soal" => return "albumsort".to_string(),
+        "soco" => return "composersort".to_string(),
+        _ => {}
+    }
+    // `LYRICS-ENG`, `lyrics_de`, `Lyrics (fr)`: a language suffix never
+    // changes what the value is.
+    if let Some(rest) = lowered.strip_prefix("lyrics") {
+        if matches!(rest.as_bytes().first(), Some(b'-' | b'_' | b' ')) {
+            return "lyrics".to_string();
+        }
+    }
+    let folded: String = lowered
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .collect();
+    match folded.as_str() {
+        "albumartist" => "albumartist".to_string(),
+        "titlesort" => "titlesort".to_string(),
+        "artistsort" => "artistsort".to_string(),
+        "albumartistsort" => "albumartistsort".to_string(),
+        "albumsort" => "albumsort".to_string(),
+        "composersort" => "composersort".to_string(),
+        "unsyncedlyrics" => "lyrics".to_string(),
+        // Converter-owned names take one canonical spelling, so the
+        // `unmapped` diagnostic does not depend on how the source spelled
+        // them and [`owned_output`] can match exactly.
+        "replaygaintrackgain" => "replaygain_track_gain".to_string(),
+        "replaygaintrackpeak" => "replaygain_track_peak".to_string(),
+        "replaygainalbumgain" => "replaygain_album_gain".to_string(),
+        "replaygainalbumpeak" => "replaygain_album_peak".to_string(),
+        _ => lowered.to_string(),
+    }
+}
+
+/// The converter-owned output a source key collides with, if any.
+///
+/// `lowered` is a canonical key ([`canonical_key`]).
+fn owned_output(lowered: &str) -> Option<NotCopied> {
+    match lowered {
+        "encoder" => Some(NotCopied::EncoderIdentification),
+        "replaygain_track_gain"
+        | "replaygain_track_peak"
+        | "replaygain_album_gain"
+        | "replaygain_album_peak"
+        | "itunnorm"
+        | "itunsmpb" => Some(NotCopied::Loudness),
+        _ => None,
+    }
+}
+
+/// Freeform atom name for a canonical key: the uppercased key, except for
+/// the MusicBrainz and friends family, which uses the spelling Picard and
+/// TagLib write and read (`----:com.apple.iTunes:MusicBrainz Track Id`), so
+/// a round trip through either tool keeps the identifier.
+fn freeform_name(lowered: &str) -> String {
+    let name = match lowered {
+        "musicbrainz_trackid" => "MusicBrainz Track Id",
+        "musicbrainz_artistid" => "MusicBrainz Artist Id",
+        "musicbrainz_albumid" => "MusicBrainz Album Id",
+        "musicbrainz_albumartistid" => "MusicBrainz Album Artist Id",
+        "musicbrainz_releasetrackid" => "MusicBrainz Release Track Id",
+        "musicbrainz_releasegroupid" => "MusicBrainz Release Group Id",
+        "musicbrainz_discid" => "MusicBrainz Disc Id",
+        "musicbrainz_workid" => "MusicBrainz Work Id",
+        "musicbrainz_trmid" => "MusicBrainz TRM Id",
+        "releasestatus" => "MusicBrainz Album Status",
+        "releasecountry" => "MusicBrainz Album Release Country",
+        "releasetype" => "MusicBrainz Album Type",
+        "acoustid_id" => "Acoustid Id",
+        "acoustid_fingerprint" => "Acoustid Fingerprint",
+        "musicip_puid" => "MusicIP PUID",
+        // Picard's MP4 spelling of the initial key is lowercase.
+        "initialkey" => "initialkey",
+        _ => return lowered.to_ascii_uppercase(),
+    };
+    name.to_string()
+}
+
+/// Whether `name` can serve as a freeform atom name: 1 to 255 bytes of
+/// printable ASCII without `=` (the Vorbis field-name rule).
+fn is_freeform_name_valid(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name
+            .bytes()
+            .all(|byte| (0x20..=0x7e).contains(&byte) && byte != b'=')
+}
 
 /// Image formats accepted for M4A cover art (S1.3): JPEG and PNG only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -361,6 +674,43 @@ fn normalized_tag_key(raw_key: &str, std: &Option<StandardTag>) -> String {
             StandardTag::TrackTotal(_) => Some("tracktotal"),
             StandardTag::DiscNumber(_) => Some("discnumber"),
             StandardTag::DiscTotal(_) => Some("disctotal"),
+            // Extended native atoms and the freeform fallback.
+            StandardTag::Description(_) => Some("description"),
+            StandardTag::Lyrics(_) => Some("lyrics"),
+            StandardTag::Grouping(_) => Some("grouping"),
+            StandardTag::Copyright(_) => Some("copyright"),
+            StandardTag::CompilationFlag(_) => Some("compilation"),
+            StandardTag::Bpm(_) => Some("bpm"),
+            StandardTag::SortTrackTitle(_) => Some("titlesort"),
+            StandardTag::SortArtist(_) => Some("artistsort"),
+            StandardTag::SortAlbumArtist(_) => Some("albumartistsort"),
+            StandardTag::SortAlbum(_) => Some("albumsort"),
+            StandardTag::SortComposer(_) => Some("composersort"),
+            // The encoder name is converter-owned, whatever the source
+            // format calls it.
+            StandardTag::EncodedBy(_) | StandardTag::Encoder(_) => Some("encoder"),
+            StandardTag::IdentIsrc(_) => Some("isrc"),
+            StandardTag::IdentBarcode(_) => Some("barcode"),
+            StandardTag::IdentCatalogNumber(_) => Some("catalognumber"),
+            StandardTag::Label(_) => Some("label"),
+            StandardTag::InitialKey(_) => Some("initialkey"),
+            StandardTag::AcoustIdId(_) => Some("acoustid_id"),
+            StandardTag::AcoustIdFingerprint(_) => Some("acoustid_fingerprint"),
+            StandardTag::ReleaseCountry(_) => Some("releasecountry"),
+            StandardTag::MusicBrainzReleaseStatus(_) => Some("releasestatus"),
+            StandardTag::MusicBrainzReleaseType(_) => Some("releasetype"),
+            StandardTag::MusicBrainzArtistId(_) => Some("musicbrainz_artistid"),
+            StandardTag::MusicBrainzAlbumId(_) => Some("musicbrainz_albumid"),
+            StandardTag::MusicBrainzAlbumArtistId(_) => Some("musicbrainz_albumartistid"),
+            StandardTag::MusicBrainzReleaseGroupId(_) => Some("musicbrainz_releasegroupid"),
+            StandardTag::MusicBrainzReleaseTrackId(_) => Some("musicbrainz_releasetrackid"),
+            // Picard's `MusicBrainz Track Id` names the recording ID.
+            StandardTag::MusicBrainzTrackId(_) | StandardTag::MusicBrainzRecordingId(_) => {
+                Some("musicbrainz_trackid")
+            }
+            StandardTag::MusicBrainzDiscId(_) => Some("musicbrainz_discid"),
+            StandardTag::MusicBrainzWorkId(_) => Some("musicbrainz_workid"),
+            StandardTag::MusicBrainzTrmId(_) => Some("musicbrainz_trmid"),
             _ => None,
         };
         if let Some(mapped) = mapped {
@@ -579,21 +929,21 @@ pub(crate) fn read_cover(path: &Path) -> Result<(Option<CoverArt>, Vec<String>),
     Ok(select_cover(&revision.media.visuals))
 }
 
-/// Build the core set from `(key, value)` pairs in encounter order.
+/// Build the tag set from `(key, value)` pairs in encounter order.
 ///
-/// Keys are matched ASCII case-insensitively. This is pure and total: it
-/// never fails, only records warnings.
+/// Keys are matched ASCII case-insensitively after [`canonical_key`]. This is
+/// pure and total: it never fails, only records warnings.
 pub(crate) fn build_tag_set(pairs: &[(String, TagValue)]) -> TagSet {
     let lowered: Vec<(String, &TagValue)> = pairs
         .iter()
-        .map(|(key, value)| (key.to_ascii_lowercase(), value))
+        .map(|(key, value)| (canonical_key(&key.to_ascii_lowercase()), value))
         .collect();
 
     let mut set = TagSet::default();
 
-    set.title = text_slot(&lowered, "title", &mut set.warnings);
-    set.artist = text_slot(&lowered, "artist", &mut set.warnings);
-    set.album = text_slot(&lowered, "album", &mut set.warnings);
+    set.title = text_slot(&lowered, &["title"], &mut set.warnings);
+    set.artist = text_slot(&lowered, &["artist"], &mut set.warnings);
+    set.album = text_slot(&lowered, &["album"], &mut set.warnings);
     let (track, track_warnings) =
         pair_slot(&lowered, "tracknumber", &["tracktotal", "totaltracks"]);
     set.warnings.extend(track_warnings);
@@ -601,31 +951,104 @@ pub(crate) fn build_tag_set(pairs: &[(String, TagValue)]) -> TagSet {
     let (disc, disc_warnings) = pair_slot(&lowered, "discnumber", &["disctotal", "totaldiscs"]);
     set.warnings.extend(disc_warnings);
     set.disc = disc;
-    set.albumartist = text_slot(&lowered, "albumartist", &mut set.warnings);
+    set.albumartist = text_slot(&lowered, &["albumartist"], &mut set.warnings);
     set.date = date_slot(&lowered, &mut set.warnings);
-    set.genre = text_slot(&lowered, "genre", &mut set.warnings);
-    set.composer = text_slot(&lowered, "composer", &mut set.warnings);
-    set.comment = text_slot(&lowered, "comment", &mut set.warnings);
+    set.genre = text_slot(&lowered, &["genre"], &mut set.warnings);
+    set.composer = text_slot(&lowered, &["composer"], &mut set.warnings);
+    // `DESCRIPTION` is the comment field of a Vorbis comment block (it is
+    // what ffmpeg and oggenc write); `COMMENT` is the common spelling.
+    set.comment = text_slot(&lowered, &["comment", "description"], &mut set.warnings);
+    set.grouping = text_slot(&lowered, &["grouping"], &mut set.warnings);
+    set.lyrics = lyrics_slot(&lowered, &mut set.warnings);
+    set.copyright = text_slot(&lowered, &["copyright"], &mut set.warnings);
+    set.compilation = compilation_slot(&lowered, &mut set.warnings);
+    set.bpm = bpm_slot(&lowered, &mut set.warnings);
+    set.sort_title = text_slot(&lowered, &["titlesort"], &mut set.warnings);
+    set.sort_artist = text_slot(&lowered, &["artistsort"], &mut set.warnings);
+    set.sort_album_artist = text_slot(&lowered, &["albumartistsort"], &mut set.warnings);
+    set.sort_album = text_slot(&lowered, &["albumsort"], &mut set.warnings);
+    set.sort_composer = text_slot(&lowered, &["composersort"], &mut set.warnings);
 
-    let mut unmapped = BTreeSet::new();
-    for (key, _) in &lowered {
-        if !RECOGNIZED_KEYS.contains(&key.as_str()) {
-            unmapped.insert(key.clone());
+    // Everything else: a freeform atom when the value is text, otherwise a
+    // reported loss. Converter-owned and artwork keys are never copied.
+    let mut freeform: BTreeMap<String, FreeformValues> = BTreeMap::new();
+    for (key, value) in &lowered {
+        if RECOGNIZED_KEYS.contains(&key.as_str()) || ARTWORK_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        if let Some(owner) = owned_output(key) {
+            set.not_copied.entry(key.clone()).or_insert(owner);
+            continue;
+        }
+        let entry = freeform.entry(key.clone()).or_default();
+        match value {
+            TagValue::Text(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed.len() > FREEFORM_MAX_VALUE_BYTES {
+                    entry.too_large = true;
+                } else {
+                    entry.values.push(trimmed.to_string());
+                }
+            }
+            TagValue::Opaque => entry.opaque = true,
         }
     }
-    set.unmapped = unmapped.into_iter().collect();
+    for (key, entry) in freeform {
+        let name = freeform_name(&key);
+        if entry.values.is_empty() {
+            // Nothing writable: report why, once per key.
+            let reason = if entry.too_large {
+                NotCopied::TooLarge
+            } else {
+                NotCopied::Unrepresentable
+            };
+            set.not_copied.insert(key, reason);
+            continue;
+        }
+        if entry.opaque {
+            set.warnings
+                .push(format!("unsupported {key} value: skipped"));
+        }
+        if entry.too_large {
+            set.warnings.push(format!(
+                "{key} value larger than {} bytes: skipped",
+                FREEFORM_MAX_VALUE_BYTES
+            ));
+        }
+        if !is_freeform_name_valid(&name) {
+            set.not_copied.insert(key, NotCopied::Unrepresentable);
+            continue;
+        }
+        set.freeform.push((name, entry.values));
+    }
+    // Name order, so the alias table cannot reorder the output relative to
+    // the plain uppercased keys.
+    set.freeform.sort_by(|left, right| left.0.cmp(&right.0));
     set
 }
 
-/// Distinct non-empty trimmed text values for `key`, in source order.
+/// Text values collected for one freeform key.
+#[derive(Debug, Clone, Default)]
+struct FreeformValues {
+    values: Vec<String>,
+    opaque: bool,
+    too_large: bool,
+}
+
+/// Distinct non-empty trimmed text values for `keys`, in source order.
 ///
+/// Several keys feed one atom (`comment` and `description` share `©cmt`), so
+/// values of every listed key are collected in the order they appear.
 /// Duplicate values are removed while retaining the first occurrence. Empty
 /// and whitespace-only values are ignored. Opaque values are not text and are
 /// reported separately by [`has_opaque`].
-fn text_values(pairs: &[(String, &TagValue)], key: &str) -> Vec<String> {
+fn text_values_any(pairs: &[(String, &TagValue)], keys: &[&str]) -> Vec<String> {
     let mut values = Vec::new();
     for (candidate, value) in pairs {
-        if candidate != key {
+        if !keys.contains(&candidate.as_str()) {
             continue;
         }
         if let TagValue::Text(text) = value {
@@ -638,31 +1061,116 @@ fn text_values(pairs: &[(String, &TagValue)], key: &str) -> Vec<String> {
     values
 }
 
-/// True when `key` has at least one non-text value.
-fn has_opaque(pairs: &[(String, &TagValue)], key: &str) -> bool {
-    pairs
-        .iter()
-        .any(|(candidate, value)| candidate == key && matches!(value, TagValue::Opaque))
+/// [`text_values_any`] for a single `key`.
+fn text_values(pairs: &[(String, &TagValue)], key: &str) -> Vec<String> {
+    text_values_any(pairs, &[key])
 }
 
-/// One M4A text atom from all distinct non-empty values of `key`.
+/// True when any of `keys` has at least one non-text value.
+fn has_opaque_any(pairs: &[(String, &TagValue)], keys: &[&str]) -> bool {
+    pairs.iter().any(|(candidate, value)| {
+        keys.contains(&candidate.as_str()) && matches!(value, TagValue::Opaque)
+    })
+}
+
+/// True when `key` has at least one non-text value.
+fn has_opaque(pairs: &[(String, &TagValue)], key: &str) -> bool {
+    has_opaque_any(pairs, &[key])
+}
+
+/// One M4A text atom from all distinct non-empty values of `keys`.
 ///
 /// Multiple values are joined with `; ` in source order. This is a readable
 /// single-atom mapping, not a lossless model of the original Vorbis comment
-/// list. A missing key is silent; an unsupported opaque value warns.
+/// list. A missing key is silent; an unsupported opaque value warns, named
+/// by the key that carried it.
 fn text_slot(
     pairs: &[(String, &TagValue)],
-    key: &str,
+    keys: &[&str],
     warnings: &mut Vec<String>,
 ) -> Option<String> {
-    let values = text_values(pairs, key);
-    if has_opaque(pairs, key) {
-        warnings.push(format!("unsupported {key} value: skipped"));
+    let values = text_values_any(pairs, keys);
+    for key in keys {
+        if has_opaque(pairs, key) {
+            warnings.push(format!("unsupported {key} value: skipped"));
+        }
     }
     if values.is_empty() {
         None
     } else {
         Some(values.join("; "))
+    }
+}
+
+/// `©lyr` from every lyrics key.
+///
+/// Lyrics are multi-line text, so distinct values (for example two
+/// languages) are separated by a blank line rather than the `; ` used for
+/// the other text atoms. Absence is silent.
+fn lyrics_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -> Option<String> {
+    let values = text_values_any(pairs, &["lyrics"]);
+    if has_opaque(pairs, "lyrics") {
+        warnings.push("unsupported lyrics value: skipped".to_string());
+    }
+    if values.is_empty() {
+        None
+    } else {
+        Some(values.join("\n\n"))
+    }
+}
+
+/// `cpil` from `compilation`/`tcmp`: `true` writes the flag, `false` or
+/// absence writes nothing.
+///
+/// `1`, `true` and `yes` (any case) mean true; `0`, `false` and `no` mean
+/// false. Like the numeric tuples, the first value wins when several
+/// distinct values are present, and an unparseable value skips the atom with
+/// a warning, never a failure.
+fn compilation_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -> bool {
+    const KEYS: &[&str] = &["compilation", "tcmp"];
+    let values = text_values_any(pairs, KEYS);
+    for key in KEYS {
+        if has_opaque(pairs, key) {
+            warnings.push(format!("unsupported {key} value: skipped"));
+        }
+    }
+    let Some(raw) = values.first() else {
+        return false;
+    };
+    if values.len() > 1 {
+        warnings.push(format!(
+            "multi-valued compilation: using first value '{raw}' (flags are not joined)"
+        ));
+    }
+    match raw.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => true,
+        "0" | "false" | "no" => false,
+        _ => {
+            warnings.push(format!("invalid compilation '{raw}': skipped"));
+            false
+        }
+    }
+}
+
+/// `tmpo` from `bpm`: a 16-bit integer, first value wins, and an unparseable
+/// value skips the atom with a warning, never a failure.
+fn bpm_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -> Option<u16> {
+    let values = text_values(pairs, "bpm");
+    if has_opaque(pairs, "bpm") {
+        warnings.push("unsupported bpm value: skipped".to_string());
+    }
+    let raw = values.first()?;
+    if values.len() > 1 {
+        warnings.push(format!(
+            "multi-valued bpm: using first value '{raw}' (numeric fields are not joined)"
+        ));
+    }
+    match raw.parse::<u16>() {
+        Ok(bpm) => Some(bpm),
+        Err(_) => {
+            warnings.push(format!("invalid bpm '{raw}': skipped"));
+            None
+        }
     }
 }
 
@@ -855,6 +1363,68 @@ fn pair_atom(
     let data =
         boxed(b"data", &payload).map_err(|_| ConvertError::Metadata("tag data too large"))?;
     boxed(name, &data).map_err(|_| ConvertError::Metadata("tag data too large"))
+}
+
+/// One integer or boolean atom (`tmpo`, `cpil`) holding a single
+/// big-endian value.
+///
+/// Layout mirrors mutagen's `__render_integer` / `__render_bool` and the
+/// files iTunes writes: an INTEGER-typed (`21`) `data` box with locale 0,
+/// then the value — one byte for `cpil`, two bytes for `tmpo`.
+fn integer_atom(name: &[u8; 4], value: &[u8]) -> Result<Vec<u8>, ConvertError> {
+    const INTEGER: u32 = 21;
+    let mut payload = Vec::with_capacity(8 + value.len());
+    payload.extend_from_slice(&INTEGER.to_be_bytes()); // data type: integer
+    payload.extend_from_slice(&0u32.to_be_bytes()); // locale
+    payload.extend_from_slice(value);
+    let data =
+        boxed(b"data", &payload).map_err(|_| ConvertError::Metadata("tag data too large"))?;
+    boxed(name, &data).map_err(|_| ConvertError::Metadata("tag data too large"))
+}
+
+/// One `----` freeform atom with the `com.apple.iTunes` mean: a `mean` box,
+/// a `name` box, then one UTF-8 `data` box per value.
+///
+/// This is mutagen's `__render_freeform` layout, the same one the loudness
+/// atoms use, so independent readers (mutagen, Picard, beets, FFmpeg) list
+/// the values under the freeform name.
+pub(crate) fn freeform_atom(name: &str, values: &[String]) -> Result<Vec<u8>, ConvertError> {
+    const MEAN_NAME: &[u8] = b"com.apple.iTunes";
+    const FLAGS: [u8; 4] = [0, 0, 0, 0];
+
+    let mut mean_payload = Vec::with_capacity(FLAGS.len() + MEAN_NAME.len());
+    mean_payload.extend_from_slice(&FLAGS);
+    mean_payload.extend_from_slice(MEAN_NAME);
+    let mean = boxed(b"mean", &mean_payload)
+        .map_err(|_| ConvertError::Metadata("freeform tag too large"))?;
+
+    let mut name_payload = Vec::with_capacity(FLAGS.len() + name.len());
+    name_payload.extend_from_slice(&FLAGS);
+    name_payload.extend_from_slice(name.as_bytes());
+    let name_box = boxed(b"name", &name_payload)
+        .map_err(|_| ConvertError::Metadata("freeform tag too large"))?;
+
+    let mut data_boxes = Vec::new();
+    for value in values {
+        let mut data_payload = Vec::with_capacity(8 + value.len());
+        data_payload.extend_from_slice(&1u32.to_be_bytes()); // data type: UTF-8
+        data_payload.extend_from_slice(&0u32.to_be_bytes()); // locale
+        data_payload.extend_from_slice(value.as_bytes());
+        data_boxes.push(
+            boxed(b"data", &data_payload)
+                .map_err(|_| ConvertError::Metadata("freeform tag too large"))?,
+        );
+    }
+
+    let mut inner = Vec::with_capacity(
+        mean.len() + name_box.len() + data_boxes.iter().map(Vec::len).sum::<usize>(),
+    );
+    inner.extend_from_slice(&mean);
+    inner.extend_from_slice(&name_box);
+    for data in data_boxes {
+        inner.extend_from_slice(&data);
+    }
+    boxed(b"----", &inner).map_err(|_| ConvertError::Metadata("freeform tag too large"))
 }
 
 #[cfg(test)]
@@ -1109,20 +1679,463 @@ mod tests {
         assert!(bad.warnings.iter().any(|w| w.contains("discnumber")));
     }
 
+    // ------------------------------------------------------------------
+    // Tag-mapping completion: extended native atoms and freeform fallback.
+    // ------------------------------------------------------------------
+
+    fn opaque(key: &str) -> (String, TagValue) {
+        (key.to_string(), TagValue::Opaque)
+    }
+
+    /// Split one `----` child into `(mean, name, data values)`.
+    fn freeform_parts(child: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
+        assert_eq!(&child[4..8], b"----", "freeform atom type");
+        let mean_size = u32::from_be_bytes(child[8..12].try_into().unwrap()) as usize;
+        assert_eq!(&child[12..16], b"mean");
+        assert_eq!(&child[16..20], &[0, 0, 0, 0], "mean flags");
+        let mean = child[20..8 + mean_size].to_vec();
+        let name_start = 8 + mean_size;
+        let name_size =
+            u32::from_be_bytes(child[name_start..name_start + 4].try_into().unwrap()) as usize;
+        assert_eq!(&child[name_start + 4..name_start + 8], b"name");
+        assert_eq!(
+            &child[name_start + 8..name_start + 12],
+            &[0, 0, 0, 0],
+            "name flags"
+        );
+        let name = child[name_start + 12..name_start + name_size].to_vec();
+        let mut values = Vec::new();
+        let mut offset = name_start + name_size;
+        while offset < child.len() {
+            let size = u32::from_be_bytes(child[offset..offset + 4].try_into().unwrap()) as usize;
+            assert_eq!(&child[offset + 4..offset + 8], b"data");
+            assert_eq!(
+                &child[offset + 8..offset + 12],
+                &[0, 0, 0, 1],
+                "data must be UTF-8"
+            );
+            assert_eq!(&child[offset + 12..offset + 16], &[0, 0, 0, 0], "locale");
+            values.push(child[offset + 16..offset + size].to_vec());
+            offset += size;
+        }
+        (mean, name, values)
+    }
+
     #[test]
-    fn unmapped_keys_are_sorted_distinct_and_lowercased() {
+    fn extended_native_keys_map_and_other_text_keys_become_freeform() {
         let set = build_tag_set(&pairs(&[
             ("title", "T"),
             ("BPM", "120"),
-            ("bpm", "121"),
             ("compilation", "1"),
             ("MusicBrainz_TrackId", "x"),
             ("GROUPING", "g"),
+            ("ISRC", "ABCDE1234567"),
         ]));
         assert_eq!(set.title.as_deref(), Some("T"));
+        assert_eq!(set.bpm, Some(120));
+        assert!(set.compilation);
+        assert_eq!(set.grouping.as_deref(), Some("g"));
+        // No native atom: preserved as freeform, with the spelling Picard
+        // and TagLib use for the MusicBrainz family and the plain uppercased
+        // key otherwise. Name order, one entry per key.
+        assert_eq!(set.freeform_names(), vec!["ISRC", "MusicBrainz Track Id"]);
+        assert_eq!(set.freeform[1].1, vec!["x"]);
+        assert!(set.unmapped().is_empty(), "{:?}", set.unmapped());
+        assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+        assert_eq!(set.mapped_count(), 4, "title, ©grp, cpil, tmpo");
+    }
+
+    #[test]
+    fn description_is_the_comment_and_joins_in_source_order() {
+        let set = build_tag_set(&pairs(&[
+            ("DESCRIPTION", "ffmpeg style"),
+            ("COMMENT", "common style"),
+            ("comment", "common style"),
+            ("description", "  "),
+        ]));
+        assert_eq!(set.comment.as_deref(), Some("ffmpeg style; common style"));
+        assert!(set.unmapped().is_empty());
+        assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+    }
+
+    #[test]
+    fn lyrics_join_with_a_blank_line_and_accept_variants() {
+        let set = build_tag_set(&pairs(&[
+            ("LYRICS", "la la\nla"),
+            ("UNSYNCEDLYRICS", "la la\nla"),
+            ("Lyrics-ENG", "second\nlanguage"),
+            ("lyrics_de", "dritte"),
+        ]));
         assert_eq!(
-            set.unmapped,
-            vec!["bpm", "compilation", "grouping", "musicbrainz_trackid"]
+            set.lyrics.as_deref(),
+            Some("la la\nla\n\nsecond\nlanguage\n\ndritte")
+        );
+        assert!(set.unmapped().is_empty());
+        // Absent or blank lyrics are silent.
+        let silent = build_tag_set(&pairs(&[("lyrics", " \n ")]));
+        assert_eq!(silent.lyrics, None);
+        assert!(silent.warnings.is_empty(), "{:?}", silent.warnings);
+    }
+
+    #[test]
+    fn compilation_and_bpm_follow_the_numeric_rules() {
+        for (raw, expected) in [
+            ("1", true),
+            ("TRUE", true),
+            ("Yes", true),
+            ("0", false),
+            ("false", false),
+            ("no", false),
+        ] {
+            let set = build_tag_set(&pairs(&[("COMPILATION", raw)]));
+            assert_eq!(set.compilation, expected, "compilation={raw:?}");
+            assert!(
+                set.warnings.is_empty(),
+                "compilation={raw:?}: {:?}",
+                set.warnings
+            );
+        }
+        let itunes = build_tag_set(&pairs(&[("TCMP", "1")]));
+        assert!(itunes.compilation, "TCMP is the iTunes spelling");
+
+        let bad = build_tag_set(&pairs(&[("compilation", "maybe"), ("bpm", "fast")]));
+        assert!(!bad.compilation);
+        assert_eq!(bad.bpm, None);
+        assert!(
+            bad.warnings
+                .iter()
+                .any(|w| w == "invalid compilation 'maybe': skipped"),
+            "{:?}",
+            bad.warnings
+        );
+        assert!(
+            bad.warnings
+                .iter()
+                .any(|w| w == "invalid bpm 'fast': skipped"),
+            "{:?}",
+            bad.warnings
+        );
+
+        let multi = build_tag_set(&pairs(&[("bpm", "120"), ("BPM", "121"), ("bpm", "120")]));
+        assert_eq!(multi.bpm, Some(120));
+        assert!(
+            multi
+                .warnings
+                .iter()
+                .any(|w| w.contains("multi-valued bpm: using first value '120'")),
+            "{:?}",
+            multi.warnings
+        );
+        assert_eq!(build_tag_set(&pairs(&[("bpm", "65536")])).bpm, None);
+        assert_eq!(build_tag_set(&pairs(&[("bpm", "65535")])).bpm, Some(65535));
+    }
+
+    #[test]
+    fn sort_and_grouping_keys_accept_separator_variants() {
+        let set = build_tag_set(&pairs(&[
+            ("TITLE-SORT", "Title, A"),
+            ("ARTIST_SORT", "Artist, B"),
+            ("AlbumArtistSort", "C, Artist"),
+            ("albumsort", "Album, D"),
+            ("COMPOSERSORT", "E, Composer"),
+            ("Grouping", "Group"),
+            ("COPYRIGHT", "(c) nobody"),
+        ]));
+        assert_eq!(set.sort_title.as_deref(), Some("Title, A"));
+        assert_eq!(set.sort_artist.as_deref(), Some("Artist, B"));
+        assert_eq!(set.sort_album_artist.as_deref(), Some("C, Artist"));
+        assert_eq!(set.sort_album.as_deref(), Some("Album, D"));
+        assert_eq!(set.sort_composer.as_deref(), Some("E, Composer"));
+        assert_eq!(set.grouping.as_deref(), Some("Group"));
+        assert_eq!(set.copyright.as_deref(), Some("(c) nobody"));
+        assert_eq!(set.mapped_count(), 7);
+        assert!(set.unmapped().is_empty(), "{:?}", set.unmapped());
+    }
+
+    #[test]
+    fn mp4_atom_names_map_back_to_the_same_keys() {
+        let set = build_tag_set(&pairs(&[
+            ("\u{a9}lyr", "words"),
+            ("\u{a9}grp", "group"),
+            ("cprt", "line"),
+            ("cpil", "1"),
+            ("tmpo", "90"),
+            ("desc", "podcast description"),
+            ("sonm", "T, A"),
+            ("soar", "A, B"),
+            ("soaa", "C"),
+            ("soal", "D"),
+            ("soco", "E"),
+        ]));
+        assert_eq!(set.lyrics.as_deref(), Some("words"));
+        assert_eq!(set.grouping.as_deref(), Some("group"));
+        assert_eq!(set.copyright.as_deref(), Some("line"));
+        assert!(set.compilation);
+        assert_eq!(set.bpm, Some(90));
+        assert_eq!(set.comment.as_deref(), Some("podcast description"));
+        assert_eq!(set.sort_title.as_deref(), Some("T, A"));
+        assert_eq!(set.sort_artist.as_deref(), Some("A, B"));
+        assert_eq!(set.sort_album_artist.as_deref(), Some("C"));
+        assert_eq!(set.sort_album.as_deref(), Some("D"));
+        assert_eq!(set.sort_composer.as_deref(), Some("E"));
+        assert!(set.freeform.is_empty());
+    }
+
+    #[test]
+    fn converter_owned_and_artwork_keys_are_never_copied() {
+        let mut entries = pairs(&[
+            ("title", "T"),
+            ("encoder", "Lavf63.1.102"),
+            ("REPLAYGAIN_TRACK_GAIN", "+3.21 dB"),
+            ("replaygain-track-peak", "0.5"),
+            ("iTunNORM", " 0000"),
+            ("coverart", "base64"),
+        ]);
+        entries.push(opaque("metadata_block_picture"));
+        let set = build_tag_set(&entries);
+        assert!(
+            set.freeform.is_empty(),
+            "owned and artwork keys never become freeform atoms"
+        );
+        // They stay in the `unmapped` diagnostic, so verbose output still
+        // names them. Artwork keys are not listed: cover selection owns them.
+        assert_eq!(
+            set.unmapped(),
+            vec![
+                "encoder",
+                "itunnorm",
+                "replaygain_track_gain",
+                "replaygain_track_peak"
+            ]
+        );
+        // None is lost while loudness atoms are written: `©too` and the
+        // converter's ReplayGain atoms stand in for them.
+        assert!(set.lost_keys(true).is_empty(), "{:?}", set.not_copied);
+        assert!(set.not_copied_warnings(true).is_empty());
+        // Under `--no-loudness` the source loudness tags have no replacement.
+        let lost: Vec<String> = set
+            .lost_keys(false)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(
+            lost,
+            vec!["itunnorm", "replaygain_track_gain", "replaygain_track_peak"]
+        );
+        // Artwork keys are handled by cover selection: never reported.
+        assert!(!set.not_copied.contains_key("metadata_block_picture"));
+    }
+
+    #[test]
+    fn keys_without_a_text_form_are_reported_once() {
+        let mut entries = pairs(&[
+            ("isrc", "ABCDE1234567"),
+            ("mixed", "kept"),
+            ("big and small", "kept too"),
+        ]);
+        entries.push((
+            "big and small".to_string(),
+            TagValue::Text("x".repeat(FREEFORM_MAX_VALUE_BYTES + 1)),
+        ));
+        entries.push((
+            "too big".to_string(),
+            TagValue::Text("x".repeat(FREEFORM_MAX_VALUE_BYTES + 1)),
+        ));
+        entries.push(opaque("binary"));
+        entries.push(opaque("mixed"));
+        entries.push((
+            "n\u{e9}e".to_string(),
+            TagValue::Text("non-ascii key".to_string()),
+        ));
+        let set = build_tag_set(&entries);
+        // Text wins over an opaque or oversized sibling; those values warn.
+        assert_eq!(
+            set.freeform_names(),
+            vec!["BIG AND SMALL", "ISRC", "MIXED"],
+            "{:?}",
+            set.freeform
+        );
+        assert_eq!(set.unmapped(), vec!["binary", "n\u{e9}e", "too big"]);
+        assert!(set
+            .warnings
+            .contains(&"unsupported mixed value: skipped".to_string()));
+        assert!(
+            set.warnings.contains(&format!(
+                "big and small value larger than {} bytes: skipped",
+                FREEFORM_MAX_VALUE_BYTES
+            )),
+            "{:?}",
+            set.warnings
+        );
+        let warnings = set.not_copied_warnings(true);
+        assert_eq!(
+            warnings,
+            vec![
+                format!(
+                    "tags not copied: binary, n\u{e9}e ({})",
+                    NotCopied::Unrepresentable.reason()
+                ),
+                format!(
+                    "tags not copied: too big ({})",
+                    NotCopied::TooLarge.reason()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_loudness_tags_warn_only_when_nothing_replaces_them() {
+        let set = build_tag_set(&pairs(&[("REPLAYGAIN_ALBUM_GAIN", "-1.00 dB")]));
+        assert!(set.not_copied_warnings(true).is_empty());
+        assert_eq!(
+            set.not_copied_warnings(false),
+            vec![format!(
+                "tags not copied: replaygain_album_gain ({})",
+                NotCopied::Loudness.reason()
+            )]
+        );
+    }
+
+    #[test]
+    fn freeform_keeps_repeated_values_and_trims() {
+        let set = build_tag_set(&pairs(&[
+            ("PERFORMER", " Soloist A "),
+            ("performer", "Soloist B"),
+            ("performer", "Soloist A"),
+            ("performer", "   "),
+        ]));
+        assert_eq!(set.freeform_names(), vec!["PERFORMER"]);
+        assert_eq!(
+            set.freeform[0].1,
+            vec!["Soloist A", "Soloist B", "Soloist A"],
+            "freeform atoms keep repeats; only empties are dropped"
+        );
+    }
+
+    #[test]
+    fn extended_atoms_follow_the_itunes_and_mutagen_layouts() {
+        let set = build_tag_set(&pairs(&[
+            ("comment", "C"),
+            ("grouping", "G"),
+            ("lyrics", "L1\nL2"),
+            ("copyright", "CP"),
+            ("compilation", "1"),
+            ("bpm", "120"),
+            ("titlesort", "TS"),
+            ("artistsort", "AS"),
+            ("albumartistsort", "AAS"),
+            ("albumsort", "ALS"),
+            ("composersort", "CS"),
+            ("isrc", "ISRCVALUE"),
+            ("discnumber", "2"),
+        ]));
+        let children = set.ilst_children().unwrap();
+        let types: Vec<[u8; 4]> = children
+            .iter()
+            .map(|child| child[4..8].try_into().unwrap())
+            .collect();
+        assert_eq!(
+            types,
+            vec![
+                *b"disk",
+                *b"\xa9cmt",
+                *b"\xa9grp",
+                *b"\xa9lyr",
+                *b"cprt",
+                *b"cpil",
+                *b"tmpo",
+                *b"sonm",
+                *b"soar",
+                *b"soaa",
+                *b"soal",
+                *b"soco",
+                *b"----",
+            ]
+        );
+        // Text atoms: `data` box (UTF-8 type, locale 0) holding the value.
+        for (child, expected) in [
+            (&children[1], "C"),
+            (&children[2], "G"),
+            (&children[3], "L1\nL2"),
+            (&children[4], "CP"),
+            (&children[7], "TS"),
+            (&children[8], "AS"),
+            (&children[9], "AAS"),
+            (&children[10], "ALS"),
+            (&children[11], "CS"),
+        ] {
+            assert_eq!(
+                &child[8..12],
+                &((16 + expected.len()) as u32).to_be_bytes(),
+                "data box size"
+            );
+            assert_eq!(&child[12..16], b"data");
+            assert_eq!(&child[16..20], &[0, 0, 0, 1], "UTF-8 data type");
+            assert_eq!(&child[20..24], &[0, 0, 0, 0], "locale 0");
+            assert_eq!(&child[24..], expected.as_bytes());
+        }
+        // cpil: INTEGER-typed (21) one-byte flag `1`.
+        assert_eq!(&children[5][12..16], b"data");
+        assert_eq!(&children[5][16..20], &[0, 0, 0, 21]);
+        assert_eq!(&children[5][24..], &[1]);
+        // tmpo: INTEGER-typed 16-bit big-endian value (120 = 0x0078).
+        assert_eq!(&children[6][16..20], &[0, 0, 0, 21]);
+        assert_eq!(&children[6][24..], &[0x00, 0x78]);
+        // Freeform: mean, name, one UTF-8 data box per value.
+        let (mean, name, values) = freeform_parts(&children[12]);
+        assert_eq!(mean, b"com.apple.iTunes".to_vec());
+        assert_eq!(name, b"ISRC".to_vec());
+        assert_eq!(values, vec![b"ISRCVALUE".to_vec()]);
+    }
+
+    #[test]
+    fn cover_stays_last_among_native_atoms_with_freeform_after_it() {
+        let mut set = build_tag_set(&pairs(&[("title", "T"), ("label", "Label")]));
+        set.cover = Some(CoverArt {
+            format: CoverFormat::Png,
+            data: PNG_MAGIC.to_vec(),
+        });
+        let children = set.ilst_children().unwrap();
+        let types: Vec<[u8; 4]> = children
+            .iter()
+            .map(|child| child[4..8].try_into().unwrap())
+            .collect();
+        assert_eq!(types, vec![*b"\xa9nam", *b"covr", *b"----"]);
+        assert_eq!(set.mapped_count(), 1);
+        assert_eq!(set.freeform_names(), vec!["LABEL"]);
+    }
+
+    #[test]
+    fn multi_valued_freeform_writes_one_data_box_per_value() {
+        let set = build_tag_set(&pairs(&[("MOOD", "calm"), ("mood", "bright")]));
+        let children = set.ilst_children().unwrap();
+        assert_eq!(children.len(), 1);
+        let (mean, name, values) = freeform_parts(&children[0]);
+        assert_eq!(mean, b"com.apple.iTunes".to_vec());
+        assert_eq!(name, b"MOOD".to_vec());
+        assert_eq!(values, vec![b"calm".to_vec(), b"bright".to_vec()]);
+    }
+
+    #[test]
+    fn freeform_names_use_picard_spellings_where_they_differ() {
+        let set = build_tag_set(&pairs(&[
+            ("MUSICBRAINZ_RELEASEGROUPID", "rg"),
+            ("RELEASECOUNTRY", "DE"),
+            ("RELEASETYPE", "album"),
+            ("ACOUSTID_ID", "id"),
+            ("INITIALKEY", "C#"),
+            ("BARCODE", "001"),
+        ]));
+        assert_eq!(
+            set.freeform_names(),
+            vec![
+                "Acoustid Id",
+                "BARCODE",
+                "MusicBrainz Album Release Country",
+                "MusicBrainz Album Type",
+                "MusicBrainz Release Group Id",
+                "initialkey",
+            ]
         );
     }
 

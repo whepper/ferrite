@@ -511,6 +511,97 @@ pub fn mp4_ilst_pair(bytes: &[u8], ilst: &Mp4BoxInfo, name: &[u8; 4]) -> Option<
     None
 }
 
+/// Integer values of every `ilst` child with the given 4-byte type (for
+/// example `b"tmpo"` or `b"cpil"`), in file order.
+///
+/// Accepts INTEGER-typed (`21`) and IMPLICIT-typed (`0`) `data` boxes carrying
+/// a 1-, 2- or 4-byte big-endian value, mirroring mutagen's integer parsing.
+/// Returns an empty vector when the atom is absent.
+pub fn mp4_ilst_int(bytes: &[u8], ilst: &Mp4BoxInfo, name: &[u8; 4]) -> Vec<u64> {
+    let mut values = Vec::new();
+    for (kind, child) in mp4_ilst_children(bytes, ilst) {
+        if &kind != name {
+            continue;
+        }
+        let mut offset = 8;
+        while offset < child.len() {
+            assert!(offset + 16 <= child.len(), "truncated data box in {name:?}");
+            let size = u32::from_be_bytes(child[offset..offset + 4].try_into().unwrap()) as usize;
+            assert_eq!(&child[offset + 4..offset + 8], b"data");
+            assert!(size >= 16 && offset + size <= child.len());
+            let data_type = u32::from_be_bytes(child[offset + 8..offset + 12].try_into().unwrap());
+            assert!(
+                data_type == 21 || data_type == 0,
+                "integer data must be INTEGER or IMPLICIT typed, got {data_type}"
+            );
+            let value = &child[offset + 16..offset + size];
+            let parsed = match value.len() {
+                1 => u64::from(value[0]),
+                2 => u64::from(u16::from_be_bytes(value.try_into().unwrap())),
+                4 => u64::from(u32::from_be_bytes(value.try_into().unwrap())),
+                other => panic!("unexpected integer width {other} in {name:?}"),
+            };
+            values.push(parsed);
+            offset += size;
+        }
+    }
+    values
+}
+
+/// `(name, values)` of every `----` freeform child with the mean
+/// `com.apple.iTunes`, in file order: the `name` box string and the UTF-8
+/// `data` payloads.
+pub fn mp4_ilst_freeform(bytes: &[u8], ilst: &Mp4BoxInfo) -> Vec<(String, Vec<String>)> {
+    let mut items = Vec::new();
+    for (kind, child) in mp4_ilst_children(bytes, ilst) {
+        if &kind != b"----" {
+            continue;
+        }
+        // After the 8-byte atom header: `mean` box, `name` box, `data` boxes.
+        let mean_size = u32::from_be_bytes(child[8..12].try_into().unwrap()) as usize;
+        assert_eq!(&child[12..16], b"mean");
+        assert_eq!(
+            &child[20..8 + mean_size],
+            b"com.apple.iTunes",
+            "freeform mean"
+        );
+        let name_start = 8 + mean_size;
+        let name_size =
+            u32::from_be_bytes(child[name_start..name_start + 4].try_into().unwrap()) as usize;
+        assert_eq!(&child[name_start + 4..name_start + 8], b"name");
+        let name = String::from_utf8(child[name_start + 12..name_start + name_size].to_vec())
+            .expect("freeform name must be UTF-8");
+        let mut values = Vec::new();
+        let mut offset = name_start + name_size;
+        while offset < child.len() {
+            let size = u32::from_be_bytes(child[offset..offset + 4].try_into().unwrap()) as usize;
+            assert_eq!(&child[offset + 4..offset + 8], b"data");
+            assert_eq!(
+                &child[offset + 8..offset + 12],
+                &[0, 0, 0, 1],
+                "freeform data must be UTF-8"
+            );
+            values.push(
+                String::from_utf8(child[offset + 16..offset + size].to_vec())
+                    .expect("freeform value must be UTF-8"),
+            );
+            offset += size;
+        }
+        items.push((name, values));
+    }
+    items
+}
+
+/// Values of the freeform child named `freeform_name` (see
+/// [`mp4_ilst_freeform`]); empty when there is no such child.
+pub fn mp4_ilst_freeform_text(bytes: &[u8], ilst: &Mp4BoxInfo, freeform_name: &str) -> Vec<String> {
+    mp4_ilst_freeform(bytes, ilst)
+        .into_iter()
+        .filter(|(name, _)| name == freeform_name)
+        .flat_map(|(_, values)| values)
+        .collect()
+}
+
 /// SHA-256 (FIPS 180-4) over `data`, rendered as lowercase hex. Test-only:
 /// the converter deliberately has no hash dependency.
 pub fn sha256_hex(data: &[u8]) -> String {

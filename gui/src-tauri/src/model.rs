@@ -35,7 +35,7 @@ impl FormatDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RateModeDto {
-    /// VBR profile 1–6.
+    /// VBR profile 1–7.
     Vbr,
     /// Constrained CBR at a total kbit/s target.
     Bitrate,
@@ -247,9 +247,10 @@ impl GuiSettings {
                     4 => VbrMode::Vbr4,
                     5 => VbrMode::Vbr5,
                     6 => VbrMode::Vbr6,
+                    7 => VbrMode::Vbr7,
                     other => {
                         return Err(format!(
-                            "invalid VBR profile: {other} (expected 1, 2, 3, 4, 5, or 6)"
+                            "invalid VBR profile: {other} (expected 1, 2, 3, 4, 5, 6, or 7)"
                         ));
                     }
                 };
@@ -381,14 +382,18 @@ mod tests {
         assert_eq!(settings.rate_mode, RateModeDto::Vbr);
         assert_eq!(settings.vbr_profile, 6);
         assert_eq!(settings.engine, EngineDto::Fpe);
-        assert!(settings.use_perceptual);
-        assert_eq!(settings.tonality, 1.0);
-        assert!(settings.ath);
+        // OD-42 (2026-12-18): both perceptual models off by default in the
+        // GUI as in the CLI (superseded OD-38 expectations retained verbatim:
+        // use_perceptual true, tonality 1.0, ath true).
+        assert!(!settings.use_perceptual);
+        assert_eq!(settings.tonality, 0.0);
+        assert!(!settings.ath);
         assert_eq!(settings.ath_lref, 96.0);
         assert!(settings.write_tags);
         assert_eq!(settings.cover_art, CoverArtDto::Embedded);
         assert_eq!(settings.dither, DitherDto::Tpdf);
-        assert_eq!(settings.resample, ResampleDto::Off);
+        // Intentional default flip (shared DEFAULT_RESAMPLE): previously Off.
+        assert_eq!(settings.resample, ResampleDto::Auto);
         assert!(settings.recursive);
         assert!(!settings.skip_existing);
         assert_eq!(settings.jobs_mode, JobsModeDto::Auto);

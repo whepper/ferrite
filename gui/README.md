@@ -5,7 +5,7 @@ Tauri v2 and React. It exposes the same conversion options and defaults as
 `aac-convert` and links the converter library directly; it does not launch the
 CLI as a subprocess.
 
-> **Status:** released with Ferrite 1.2.0 as `ferrite-gui` 1.0.0. The app
+> **Status:** released with Ferrite 1.3.0 as `ferrite-gui` 1.0.0. The app
 > bundle is not signed or notarized, and only macOS has been built and
 > exercised. The frontend and Tauri shell are cross-platform by construction,
 > but Windows and Linux packaging are untested.
@@ -156,13 +156,13 @@ gh workflow run gui.yml --ref <branch>
 | `--vbr 1..6` | Quality → VBR profile | VBR-6 |
 | `--bitrate <kbps>` | Quality → Bitrate → Target bitrate | VBR mode; 128 kbps offered when switched |
 | `--engine fpe\|q31` | Engine | FPE |
-| `--no-perceptual` | Perceptual models master switch off | On for FPE |
-| `--tonality <0..1>` | Perceptual models → Tonality strength | 1.0 |
-| `--ath`, `--no-ath`, `--ath-lref` | Perceptual models → ATH switch and Playback reference | On, 96 dB SPL |
+| `--no-perceptual` | Perceptual models master switch off | Off for both engines (OD-42) |
+| `--tonality <0..1>` | Perceptual models → Tonality strength | 0.0 |
+| `--ath`, `--no-ath`, `--ath-lref` | Perceptual models → ATH switch and Playback reference | Off, 96 dB SPL |
 | `--no-tags` | Metadata & artwork → Write metadata tags off | On |
 | `--cover-art embedded\|external\|both` | Metadata & artwork → Cover art | Embedded |
 | `--dither tpdf\|none` | Sample handling → Dither | TPDF |
-| `--resample off\|auto\|44100\|48000` | Sample handling → Resample Hi-Res audio | Off |
+| `--resample off\|auto\|44100\|48000` | Sample handling → Resample Hi-Res audio | Auto |
 | `--recursive`, `--no-recursive` | Batch → Include subfolders | On |
 | `--skip-existing` | Batch → Skip existing outputs | Off |
 | `--jobs N` | Batch → Parallel conversions: Auto/Custom (folder batches and queued standalone files) | Auto (logical CPUs) |

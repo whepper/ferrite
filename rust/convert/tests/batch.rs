@@ -1254,9 +1254,11 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         "{lines:?}"
     );
     assert_eq!(
-        // VBR-6 default *with* the FPE perceptual models, which are on by
-        // default since the perceptual-default decision of 2026-12-09
-        // (tonality 1 + ATH@96). Re-recorded from the 1884-byte baseline;
+        // VBR-6 default: since OD-42 (2026-12-18) both FPE perceptual models
+        // are off by default, so this is again the historical 1920-byte
+        // baseline pinned through `--no-perceptual` below (under OD-38/OD-41
+        // the default ran tonality 1 + ATH@96 and recorded 1824 bytes here).
+        // Re-recorded from the 1884-byte baseline;
         // `cli_batch_reports_ok_lines_and_summary_with_exit_zero` also pins
         // that baseline through `--no-perceptual` in
         // `cli_batch_no_perceptual_reproduces_the_baseline`, so the historical
@@ -1282,8 +1284,14 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
         // `edts`/`elst` box (plus trimmed `mvhd`/`tkhd` durations) grows the
         // container by 36 bytes, so this 1829 -> 1865; 1829 is retained
         // verbatim above.
+        // ATH (2026-12-17) re-record (absolute-ATH fix, ADR-0006 §3.4 A-2
+        // amendment; docs/fpe/BASELINES.md): 1865 -> 1824 (old value
+        // retained verbatim above).
+        // OD-42 re-record (2026-12-18, owner decision reversing OD-38): both
+        // models off by default again, so 1824 -> 1920, landing exactly on
+        // the `--no-perceptual` baseline pinned below.
         lines[1],
-        "ok a.flac -> a.m4a (14 frames, 1865 bytes)",
+        "ok a.flac -> a.m4a (14 frames, 1920 bytes)",
         "{lines:?}"
     );
     assert!(
@@ -1296,11 +1304,11 @@ fn cli_batch_reports_ok_lines_and_summary_with_exit_zero() {
     );
 }
 
-/// The perceptual models are **on by default for FPE**, so the historical
-/// baseline output is now reached through the opt-out. This test pins that
-/// baseline (1920 bytes for the stereo fixture after the 36-byte edit-list
-/// box; 1884 before it) so the re-recorded default above is an addition, not
-/// a loss of the older pin.
+/// The perceptual models are **off by default since OD-42** (they were on
+/// by default under OD-38/OD-41, when this pin was reached only through the
+/// opt-out), so the historical baseline output is now both the default and
+/// the opt-out. This test pins that baseline (1920 bytes for the stereo
+/// fixture after the 36-byte edit-list box; 1884 before it).
 #[test]
 fn cli_batch_no_perceptual_reproduces_the_baseline() {
     let workspace = TempDir::new("cli-batch-no-perceptual");
@@ -1821,8 +1829,8 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         "{lines:?}"
     );
     assert!(
-        // 1839 bytes: the default FPE lane now runs tonality 1 + ATH@96 (see
-        // `cli_batch_reports_ok_lines_and_summary_with_exit_zero`).
+        // 1920 bytes: the default FPE lane runs neither model since OD-42
+        // (see `cli_batch_reports_ok_lines_and_summary_with_exit_zero`).
         // OD-34 re-record (2026-12-10, owner-granted): 1839 -> 1837 with the
         // Phase 2 native float M/S energies increment (PR #95); old value
         // retained verbatim in the comment line above.
@@ -1837,9 +1845,13 @@ fn cli_batch_verbose_reports_ignores_and_details() {
         // retained verbatim in the OD-39 note above.
         // M4A edit-list re-record (2026-12-16): 1829 -> 1865 with the 36-byte
         // `edts`/`elst` box; 1829 is retained verbatim above.
+        // ATH (2026-12-17) re-record (absolute-ATH fix; docs/fpe/BASELINES.md):
+        // 1865 -> 1824 (old value retained verbatim above).
+        // OD-42 re-record (2026-12-18): 1824 -> 1920 (both models off by
+        // default again; old value retained verbatim above).
         lines
             .iter()
-            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1865 bytes, 48000 Hz, stereo")),
+            .any(|l| l.starts_with("ok a.flac -> a.m4a (14 frames, 1920 bytes, 48000 Hz, stereo")),
         "{lines:?}"
     );
 }
@@ -2527,9 +2539,11 @@ fn default_worker_count_is_available_parallelism_and_reported() {
     };
     let lines = stdout_lines(&result);
     assert!(
-        // The header names the active perceptual models as well as the lane.
+        // The header names the lane (plain FPE: no model is active by
+        // default since OD-42; superseded OD-38 text named
+        // `FPE+tonality=1+ath@96` here).
         lines[0].starts_with(&format!(
-            "batch: 1 files, format M4A, VBR-6, recursive, FPE+tonality=1+ath@96, {label}"
+            "batch: 1 files, format M4A, VBR-6, recursive, FPE, {label}"
         )),
         "{lines:?}"
     );

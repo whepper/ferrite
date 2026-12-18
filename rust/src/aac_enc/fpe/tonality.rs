@@ -11,13 +11,14 @@
 //! neighbours more effectively and must therefore be reconstructed more
 //! accurately; noise-like bands can be coded more loosely.
 //!
-//! **FPE-only.** `--engine q31` never reaches this module. The model is part of
-//! the FPE library default since the OD-38 promotion
-//! ([`TonalityParams::default`] is `strength = 1.0`), and
-//! `with_tonality_strength(0.0)` — what `aac-convert --no-perceptual` resolves
-//! to — is the full opt-out: the whole measurement is skipped (`enabled()` is
-//! false), so the threshold lane, the bitstream, and every pre-Phase-3 pin are
-//! bit-identical to the pre-OD-38 default.
+//! **FPE-only.** `--engine q31` never reaches this module. The model is off
+//! by default since OD-42 (2026-12-18, reversing the OD-38 promotion;
+//! [`TonalityParams::default`] is `strength = 0.0`), and
+//! `with_tonality_strength(0.0)` — also what `aac-convert --no-perceptual`
+//! resolves to — is the full opt-out: the whole measurement is skipped
+//! (`enabled()` is false), so the threshold lane, the bitstream, and every
+//! pre-Phase-3 pin are bit-identical to the pre-OD-38 default. The OD-38
+//! default (`strength = 1.0`) remains reachable as the explicit opt-in.
 //!
 //! **Why spectral flatness and not the crest proxy of ADR-0006 §2.2.** The ADR
 //! budgeted ~10–19 % of frame time for a per-line logarithm and proposed a
@@ -75,11 +76,13 @@
 
 /// Tonality-dependent masking parameters (ADR-0006 §2.5).
 ///
-/// `Default` is the **library default** since the OD-38 promotion:
-/// `strength = 1.0` enables the model. `strength = 0.0` — the opt-out that
-/// `with_tonality_strength(0.0)` / `aac-convert --no-perceptual` selects —
-/// makes [`Self::enabled`] false, which skips the measurement and reproduces
-/// the flat `C_RATIO_F` law exactly.
+/// `Default` is the **library default** since OD-42 (2026-12-18, reversing
+/// the OD-38 promotion): `strength = 0.0` leaves the model off. `strength =
+/// 1.0` — the OD-38 default — enables the full-strength model. `strength =
+/// 0.0` — also the opt-out that `with_tonality_strength(0.0)` /
+/// `aac-convert --no-perceptual` selects — makes [`Self::enabled`] false,
+/// which skips the measurement and reproduces the flat `C_RATIO_F` law
+/// exactly.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TonalityParams {
     /// Scales the masking-index deviation in dB. `0.0` ⇒ feature off.
@@ -99,10 +102,11 @@ pub(crate) struct TonalityParams {
 impl Default for TonalityParams {
     fn default() -> Self {
         Self {
-            // OD-38 (2026-12-16): promoted from `0.0` — the pre-OD-38 default,
-            // which is now the `with_tonality_strength(0.0)` opt-out — to the
-            // full-strength model as the FPE library default.
-            strength: 1.0,
+            // OD-42 (2026-12-18): demoted from the OD-38 promotion back to
+            // `0.0` — the pre-OD-38 default, also the
+            // `with_tonality_strength(0.0)` opt-out — so the model is opt-in
+            // again. The remaining factors keep their values for opt-in use.
+            strength: 0.0,
             k_neutral: 8.0,
             k_tonal: 14.5,
             k_noise: 5.5,
@@ -477,14 +481,16 @@ mod tests {
             .collect()
     }
 
-    /// OD-38 (2026-12-16): the library default is the full-strength model. This
-    /// pins the promotion itself, so a silent return to `0.0` fails here.
+    /// OD-42 (2026-12-18): the library default is the disabled model
+    /// (`strength = 0.0`). This pins the demotion itself, so a silent return
+    /// to `1.0` fails here. Superseded OD-38 default retained verbatim:
+    /// `strength = 1.0` ("OD-38 default must enable the model").
     #[test]
-    fn default_is_the_full_strength_library_default() {
+    fn default_is_the_disabled_library_default() {
         let p = TonalityParams::default();
-        assert!(p.enabled(), "OD-38 default must enable the model");
-        assert_eq!(p.strength.to_bits(), 1.0f64.to_bits());
-        // The remaining factors are untouched by OD-38.
+        assert!(!p.enabled(), "OD-42 default must disable the model");
+        assert_eq!(p.strength.to_bits(), 0.0f64.to_bits());
+        // The remaining factors are untouched by OD-42 (kept for opt-in).
         assert_eq!(p.k_neutral, 8.0);
         assert_eq!(p.k_tonal, 14.5);
         assert_eq!(p.k_noise, 5.5);

@@ -33,7 +33,7 @@ FDK-AAC — see [Known limitations](#known-limitations) before publishing.
 | Channels | mono (1) and stereo (2), interleaved |
 | Input samples | `i16` native endian, or `f32` via the `push_f32*` family (clamped and quantized to the 16-bit grid internally; byte-identical to the equivalent `i16` input) |
 | Frame length | 1024 samples per channel |
-| Rate control | VBR-1 through VBR-6 (default VBR-6; nominal 112 kbit/s mono, 192 kbit/s stereo total; afterburner on) or CBR target bitrate (`BitrateMode::Cbr(bps)`). See [VBR profiles](vbr-profiles.md) |
+| Rate control | VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in top tier; nominal 112 kbit/s mono, 192 kbit/s stereo total; afterburner on) or CBR target bitrate (`BitrateMode::Cbr(bps)`). See [VBR profiles](vbr-profiles.md) |
 | Encoder delay | 1600 samples per channel |
 | Threading | one owned encoder per stream; no internal synchronization |
 
@@ -205,7 +205,7 @@ encoders for independent streams.
 
 ## Known limitations
 
-- Only 44.1/48 kHz, mono/stereo, AAC-LC. Rate control is VBR-1 through VBR-6
+- Only 44.1/48 kHz, mono/stereo, AAC-LC. Rate control is VBR-1 through VBR-7
   (default VBR-6) or CBR target bitrate; no other object types.
 - Transports are ADTS (with optional CRC protection) and Raw access units
   (pair with `audio_specific_config()`); no LATM/LOAS/ADIF output.

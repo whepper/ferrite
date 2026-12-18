@@ -1,22 +1,22 @@
 # Ferrite User Manual
 
-**Version:** 1.2.0<br>
-**Release:** 11 December 2026<br>
+**Version:** 1.3.0<br>
+**Release:** 18 December 2026<br>
 **Audience:** Users converting FLAC music files with `aac-convert`
 
 Ferrite is a native Rust AAC-LC encoder. Its companion command-line application, **`aac-convert`**, converts FLAC files into AAC audio in an M4A container or an ADTS stream.
 
 This manual explains how to build and use the standalone converter. It focuses on everyday music conversion; it is not a developer guide to the encoder internals.
 
-> **At a glance:** use M4A for normal music-library use. Use ADTS when you specifically need a raw AAC transport stream. The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-5 explicitly with `--vbr`. See [VBR profiles](vbr-profiles.md).
+> **At a glance:** use M4A for normal music-library use. Use ADTS when you specifically need a raw AAC transport stream. The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-7 explicitly with `--vbr` (VBR-7 is the opt-in top tier). See [VBR profiles](vbr-profiles.md).
 
 ## 1. What you need
 
-Ferrite 1.2.0 is distributed as source. Released versions are published to
+Ferrite 1.3.0 is distributed as source. Released versions are published to
 crates.io; build locally with:
 
 - Rust and Cargo **1.99.1**.
-- Either the crates.io-published `aac-convert` package or the Ferrite 1.2.0
+- Either the crates.io-published `aac-convert` package or the Ferrite 1.3.0
   source tree, including its workspace files and committed `Cargo.lock`.
 - Network access to resolve crates.io dependencies on the first build (unless they are already cached).
 
@@ -42,7 +42,7 @@ Download or clone the repository, then select the release tag:
 ```sh
 git clone https://github.com/whepper/ferrite.git
 cd ferrite
-git checkout v1.2.0
+git checkout v1.3.0
 ```
 
 Install the required Rust toolchain with rustup if necessary:
@@ -82,7 +82,7 @@ The input must be a FLAC, WAV, AIFF, or ALAC-in-M4A file, or a directory contain
 | Channels | Mono or stereo |
 | Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
-Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. Sample rates other than 44.1/48 kHz are rejected with the default `--resample off`; `--resample auto` converts input above 48 kHz (and `--resample 44100`/`48000` convert any rate) to the encoder's 44.1/48 kHz envelope instead; rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
+Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. By default (`--resample auto`), input above 48 kHz is converted to the encoder's 44.1/48 kHz envelope (and `--resample 44100`/`48000` convert any rate); rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those. `--resample off` rejects every rate other than 44.1/48 kHz (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
 
 ### Important: 24-bit and 32-bit input
 
@@ -144,12 +144,12 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 |---|---|
 | `--format m4a` | Write audio-only M4A. |
 | `--format adts` | Write an ADTS AAC stream. |
-| `--vbr 1..6` | Select VBR-1 through VBR-6 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default. |
+| `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.0, much larger files). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
-| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `1.0`; `0.0` disables the model, leaving the ATH on). |
-| `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. On by default; `--no-ath` disables it and keeps tonality. |
-| `--ath-lref <dB SPL>` | Playback level assumed for 0 dBFS (default `96.0`). Requires the ATH to be on. |
-| `--no-perceptual` | One-flag opt-out: baseline FPE (`tonality 0`, ATH off), byte-identical to the pre-OD-38 FPE output. |
+| `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `0.0`, off; `1.0` is the full-strength opt-in). |
+| `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. Off by default; `--ath` opts in, `--no-ath` disables an opted-in ATH (an explicit `--tonality` is unaffected). |
+| `--ath-lref <dB SPL>` | Playback level assumed for 0 dBFS (default `96.0`). Requires the ATH to be on (`--ath`). |
+| `--no-perceptual` | Baseline FPE (`tonality 0`, ATH off) — also the default since OD-42; byte-identical to the pre-OD-38 FPE output. |
 | `--no-tags` | Omit user metadata from M4A. Encoder identification is retained. Accepted for ADTS as a no-op. |
 | `--cover-art embedded` | Embed selected cover art in the M4A (default). |
 | `--cover-art external` | Do not embed; write `cover.jpg`, `cover.png` or `cover.webp` beside the output. |
@@ -238,7 +238,7 @@ aac-convert --format adts "music/" "converted-adts/"
 |---|---|
 | `--format m4a` | M4A output (the default). |
 | `--format adts` | ADTS output, using `.aac` filenames. |
-| `--vbr 1..6` | VBR profile (default: 6). |
+| `--vbr 1..7` | VBR profile (default: 6). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). |
 | `--recursive` | Search subdirectories (the default). |
 | `--no-recursive` | Convert only files directly inside the input directory. |
@@ -394,7 +394,7 @@ An output root inside the input tree is allowed because generated `.m4a` and `.a
 
 M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output carries no tags.
 
-Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.2.0 (FPE)` or `Ferrite 1.2.0 (Q31)`. Active FPE perceptual models are appended to the engine field, so the default FPE lane reads `Ferrite 1.2.0 (FPE+tonality=1+ath@96)`, while `--no-perceptual` restores the bare `Ferrite 1.2.0 (FPE)`. This identifies the encoder, the engine lane, and the models that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
+Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 1.3.0 (FPE)` or `Ferrite 1.3.0 (Q31)`. Active FPE perceptual models are appended to the engine field, so the default FPE lane reads bare `Ferrite 1.3.0 (FPE)` (both models off by default since OD-42), while opting in appends them — e.g. `Ferrite 1.3.0 (FPE+tonality=1+ath@96)` with `--ath --tonality 1`. This identifies the encoder, the engine lane, and the models that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
 ### Text tags
 
@@ -411,7 +411,14 @@ The following source tags are mapped:
 | `DATE`, then `YEAR` | Date |
 | `GENRE` | Genre |
 | `COMPOSER` | Composer |
-| `COMMENT` | Comment |
+| `COMMENT` or `DESCRIPTION` | Comment |
+| `GROUPING` | Grouping |
+| `LYRICS`, `UNSYNCEDLYRICS` (also with a language suffix) | Lyrics |
+| `COPYRIGHT` | Copyright |
+| `COMPILATION` or `TCMP` | Part of a compilation (`cpil` flag) |
+| `BPM` | Tempo (`tmpo`) |
+| `TITLESORT`, `ARTISTSORT`, `ALBUMARTISTSORT`, `ALBUMSORT`, `COMPOSERSORT` | Sort orders |
+| any other text tag (ISRC, label, catalogue number, MusicBrainz IDs, …) | Freeform tag (`----`), named after the key |
 
 Keys are matched case-insensitively and values are trimmed. Missing optional fields are silent: an untagged file, an absent `COMMENT`, or missing artwork does not produce a warning. Warnings are reserved for malformed, invalid, unsupported, or genuinely lossy metadata, such as an unparseable track number.
 
@@ -428,11 +435,13 @@ becomes:
 Artist A; Artist B
 ```
 
-Exact duplicates are removed while keeping the first occurrence, and empty values are ignored. This applies to `TITLE`, `ARTIST`, `ALBUM`, `ALBUMARTIST`, `DATE`/`YEAR` (the selected key only), `GENRE`, `COMPOSER`, and `COMMENT`. `DATE` and `YEAR` are never joined with each other; `DATE` wins when both are present. This is a readable single-atom mapping, not a lossless copy of the original Vorbis comment list.
+Exact duplicates are removed while keeping the first occurrence, and empty values are ignored. This applies to `TITLE`, `ARTIST`, `ALBUM`, `ALBUMARTIST`, `DATE`/`YEAR` (the selected key only), `GENRE`, `COMPOSER`, `COMMENT`/`DESCRIPTION`, `GROUPING`, `COPYRIGHT` and the sort-order fields. Lyrics are the one exception: distinct lyrics values are separated by a blank line, because they are multi-line text. `DATE` and `YEAR` are never joined with each other; `DATE` wins when both are present. This is a readable single-atom mapping, not a lossless copy of the original Vorbis comment list.
 
-Numeric `TRACKNUMBER` and `DISCNUMBER` fields are not joined. If they repeat, the first value is used and a warning notes that the numeric destination cannot hold the additional values.
+Numeric `TRACKNUMBER` and `DISCNUMBER` fields are not joined. If they repeat, the first value is used and a warning notes that the numeric destination cannot hold the additional values. `BPM` (an integer) and `COMPILATION` (`1`/`true`/`yes` or `0`/`false`/`no`) follow the same rule.
 
-Unmapped tags (for example, ISRC, barcode, publisher/label, catalogue number, copyright, MusicBrainz IDs, BPM, lyrics and sort fields) are not written. With `--verbose`, the converter reports the number of mapped and unmapped tags and lists unmapped keys.
+Every other text tag is kept as a freeform M4A tag instead of being dropped. Its name is the uppercased key, for example `ISRC` or `LABEL`; the MusicBrainz identifiers use the spelling MusicBrainz Picard reads, for example `MusicBrainz Track Id`. Two names are never copied from the source because the output carries its own values for them: the encoder name (the `©too` atom above) and the ReplayGain and iTunes loudness tags (written from the converter's own loudness analysis; see ReplayGain and iTunes Sound Check below).
+
+A tag is left out only when it has no text form, for example a binary value or a key that cannot name a tag. Such tags are reported once per file as a `tags not copied` warning in single-file and batch mode, and in the GUI activity log. With `--verbose`, the converter additionally reports the number of mapped tags and lists the keys that were not copied and the names of the freeform tags it wrote.
 
 Missing optional fields do not warn. Malformed values, unsupported values and lossy numeric reductions still produce warnings rather than failing an otherwise valid conversion.
 
@@ -610,7 +619,7 @@ Warnings are printed to standard error in every mode, including quiet mode. Exam
 
 Missing optional metadata fields (for example, no `COMMENT` or no cover art) are silent. Preserving multiple text values with `; ` is normal behavior and does not warn.
 
-`--verbose` adds sample rate, channel count and source bit depth to successful per-file lines, plus tag counts, unmapped keys and ignored paths with their planner reasons.
+`--verbose` adds sample rate, channel count and source bit depth to successful per-file lines, plus tag counts, the keys that were not copied, the names of freeform tags written, and ignored paths with their planner reasons.
 
 `--quiet` suppresses live progress and per-file result lines on standard output, leaving the final summary. Error and warning diagnostics still appear on standard error.
 
@@ -665,16 +674,16 @@ If the process was forcibly terminated or the machine shut down during conversio
 
 ## 11. Scope and limitations
 
-Ferrite 1.2.0 is deliberately focused:
+Ferrite 1.3.0 is deliberately focused:
 
-- AAC-LC VBR-1 through VBR-6 (default VBR-6), or CBR target bitrate
+- AAC-LC VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in), or CBR target bitrate
   (`--bitrate <kbps>`); no other object types or modes.
   See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
 - 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
-- No downmixing or channel-layout change. The encoder library does not resample; the converter's opt-in `--resample` (default `off`) is the only sample-rate conversion.
-- Single-atom core metadata (repeated text values joined with `; `), one JPEG/PNG cover image per output directory (embedded and/or external); no identifier mapping.
+- No downmixing or channel-layout change. The encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
+- Single-atom native metadata for the core and extended text tags (repeated text values joined with `; `), a freeform atom for every other text tag, one JPEG/PNG cover image per output directory (embedded and/or external).
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.
 - Hard-link-capable output filesystem required.
 - No universal gapless, perceptual transparency or bit-exact FDK equivalence claim.
@@ -687,6 +696,7 @@ Ferrite 1.2.0 is deliberately focused:
 - [Ferrite encoder API integration guide](encoder-integration.md)
 - [VBR profile reference](vbr-profiles.md)
 - [aac-convert integration contract](aac-convert-integration-contract.md)
+- [Ferrite 1.3.0 release notes](releases/v1.3.0.md)
 - [Ferrite 1.2.0 release notes](releases/v1.2.0.md)
 - [Ferrite 1.1.0 release notes](releases/v1.1.0.md)
 - [Ferrite 0.9.0 release notes](releases/v0.9.0.md)

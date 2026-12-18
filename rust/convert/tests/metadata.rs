@@ -18,8 +18,9 @@ use aac_convert::{
     PerceptualOptions,
 };
 use common::{
-    fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_pair, mp4_ilst_text,
-    mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, temp_output_files, TempDir,
+    fixture, mp4_elst, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_freeform_text, mp4_ilst_int,
+    mp4_ilst_pair, mp4_ilst_text, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts,
+    parse_mp4, temp_output_files, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -32,29 +33,28 @@ fn binary() -> &'static str {
 ///
 /// `<crate version> (<engine>)`: the lane is named because the encoder and its
 /// psychoacoustic engine both identify the file. The conversions below take the
-/// library default, which is FPE since the OD-12 promotion and, since the
-/// **OD-38 promotion (2026-12-16)**, also runs both Phase 3 perceptual models
-/// and names them. Superseded value, retained verbatim:
-/// `format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))`.
+/// library default, which is FPE since the OD-12 promotion and, since
+/// **OD-42 (2026-12-18, reversing OD-38)**, again runs neither Phase 3
+/// perceptual model. Superseded OD-38 value, retained verbatim:
+/// `format!("Ferrite {} (FPE+tonality=1+ath@96)", env!("CARGO_PKG_VERSION"))`.
 fn encoder_identification() -> String {
-    format!(
-        "Ferrite {} (FPE+tonality=1+ath@96)",
-        env!("CARGO_PKG_VERSION")
-    )
+    format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
 }
 
 /// The **pre-OD-38 FPE default** identification.
 ///
-/// Reachable since OD-38 only through the explicit opt-out — `--no-perceptual`
-/// on the CLI, or [`perceptual_off`] at the library boundary — and asserted as
-/// its own expectation rather than folded into [`encoder_identification`], so
-/// the opt-out label stays pinned instead of disappearing with the promotion.
+/// Reachable through the explicit opt-out — `--no-perceptual` on the CLI, or
+/// [`perceptual_off`] at the library boundary — and asserted as its own
+/// expectation rather than folded into [`encoder_identification`], so the
+/// opt-out label stays pinned. (Since OD-42 the opt-out is also the default,
+/// so the two labels coincide again.)
 fn encoder_identification_opt_out() -> String {
     format!("Ferrite {} (FPE)", env!("CARGO_PKG_VERSION"))
 }
 
 /// [`PerceptualOptions`] with both Phase 3 models off: the pre-OD-38 FPE
-/// default, now the explicit opt-out (what `--no-perceptual` resolves to).
+/// default, the explicit opt-out (what `--no-perceptual` resolves to), and
+/// since OD-42 also the library default.
 fn perceptual_off() -> PerceptualOptions {
     PerceptualOptions {
         tonality_strength: 0.0,
@@ -315,14 +315,16 @@ fn aiff_native_chunk_tags_round_trip() {
     .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(summary.encoded_frames, 14);
-    // NAME→title and ANNO→comment enter the G0 set; AUTH (author) and
-    // (c) (copyright) stay deferred, matching ffprobe semantics.
-    assert_eq!(diagnostics.mapped, 2, "{diagnostics:?}");
-    assert_eq!(
-        diagnostics.unmapped,
-        vec!["author", "copyright"],
-        "{diagnostics:?}"
+    // NAME→title and ANNO→comment enter the core set; `(c)` (copyright) has
+    // the `cprt` atom, and AUTH (author) has no native atom, so it is kept
+    // as a freeform atom instead of being dropped.
+    assert_eq!(diagnostics.mapped, 3, "{diagnostics:?}");
+    assert!(
+        diagnostics.unmapped.is_empty(),
+        "{:?}",
+        diagnostics.unmapped
     );
+    assert_eq!(diagnostics.freeform, vec!["AUTHOR"], "{diagnostics:?}");
 
     let bytes = fs::read(&output).unwrap();
     let root = parse_mp4(&bytes);
@@ -331,6 +333,11 @@ fn aiff_native_chunk_tags_round_trip() {
     assert_eq!(
         mp4_ilst_text(&bytes, list, b"\xa9cmt"),
         vec!["AIFF Comment"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"cprt"), vec!["AIFF Copyright"]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "AUTHOR"),
+        vec!["WAV Artist"]
     );
     assert!(temp_output_files(directory.path()).is_empty());
 }
@@ -423,16 +430,19 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
 
     // title trimmed, artist values joined in source order, year used, totals
     // from fallbacks.
-    assert_eq!(diagnostics.mapped, 7);
+    assert_eq!(diagnostics.mapped, 10, "{diagnostics:?}");
+    // Nothing is dropped: `bpm`, `compilation` and `grouping` now have native
+    // atoms, and `label` / `musicbrainz_trackid` are written as freeform
+    // atoms.
+    assert!(
+        diagnostics.unmapped.is_empty(),
+        "{:?}",
+        diagnostics.unmapped
+    );
     assert_eq!(
-        diagnostics.unmapped,
-        vec![
-            "bpm",
-            "compilation",
-            "grouping",
-            "label",
-            "musicbrainz_trackid"
-        ]
+        diagnostics.freeform,
+        vec!["LABEL", "MusicBrainz Track Id"],
+        "{diagnostics:?}"
     );
     // Missing optional fields (albumartist, composer, comment) are silent;
     // preserving multiple artist values is not a lossy reduction.
@@ -443,7 +453,8 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
             .any(|w| w.contains("albumartist")
                 || w.contains("composer")
                 || w.contains("comment")
-                || w.contains("multi-valued tags reduced")),
+                || w.contains("multi-valued tags reduced")
+                || w.contains("tags not copied")),
         "{:?}",
         diagnostics.warnings
     );
@@ -462,13 +473,40 @@ fn edge_year_fallback_tracktotal_and_unmapped() {
     assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9day"), vec!["2001"]);
     assert_eq!(mp4_ilst_pair(&bytes, list, b"trkn"), Some((7, 9)));
     assert_eq!(mp4_ilst_pair(&bytes, list, b"disk"), Some((2, 3)));
-    // Deferred keys produce no atoms.
-    for atom in [b"tmpo", b"cpil", b"\xa9grp"] {
-        assert!(
-            mp4_ilst_text(&bytes, list, atom).is_empty(),
-            "{atom:?} must not be written"
-        );
-    }
+    // Extended native atoms.
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(mp4_ilst_text(&bytes, list, b"\xa9grp"), vec!["Some Group"]);
+    // Freeform atoms keep the values under their Picard/uppercased names.
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "LABEL"),
+        vec!["Edge Label"]
+    );
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "MusicBrainz Track Id"),
+        vec!["mbid-123"]
+    );
+    // The freeform atoms follow the cover-art position, ahead of the
+    // loudness atoms, which this unmeasurable fixture does not carry.
+    assert_eq!(
+        ilst_types(&bytes),
+        vec![
+            *b"----",
+            *b"\xa9too",
+            *b"\xa9nam",
+            *b"\xa9ART",
+            *b"\xa9alb",
+            *b"trkn",
+            *b"disk",
+            *b"\xa9day",
+            *b"\xa9gen",
+            *b"\xa9grp",
+            *b"cpil",
+            *b"tmpo",
+            *b"----",
+            *b"----",
+        ]
+    );
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
@@ -765,7 +803,9 @@ fn no_tags_flag_omits_atoms_but_counts_unmapped() {
         "--no-tags omits user metadata but keeps encoder identification"
     );
 
-    // Unmapped counting continues under the flag (edge fixture has 5).
+    // Keys that would not be copied even with tags on are still counted
+    // under the flag. The edge fixture has none since the tag-mapping
+    // completion: every one of its keys now has a native or freeform atom.
     let edge_out = directory.join("edge-notags.m4a");
     let (_, edge) = convert_file_with_options(
         &fixture("tagged-edge-48k-16.flac"),
@@ -779,8 +819,25 @@ fn no_tags_flag_omits_atoms_but_counts_unmapped() {
     .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert_eq!(edge.mapped, 0);
-    assert_eq!(edge.unmapped.len(), 5);
+    assert!(edge.freeform.is_empty(), "{edge:?}");
+    assert!(edge.unmapped.is_empty(), "{edge:?}");
     assert!(edge.warnings.is_empty());
+    // An `encoder` comment is the one key the output never copies (its own
+    // `©too` atom stands in), so it is still counted under the flag.
+    let plain_out = directory.join("plain-notags.m4a");
+    let (_, plain) = convert_file_with_options(
+        &fixture("stereo-48k-16.flac"),
+        &plain_out,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: false,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert_eq!(plain.unmapped, vec!["encoder"]);
+    assert!(plain.warnings.is_empty());
     assert!(temp_output_files(directory.path()).is_empty());
 }
 
@@ -995,12 +1052,15 @@ fn cli_no_tags_adts_is_a_noop() {
         "default lane: the CLI FPE default and the library default must agree"
     );
 
-    // The two arms must not be the same encoding, otherwise the equality checks
-    // above would be vacuous for one of them.
-    assert_ne!(
+    // OD-42 (2026-12-18): the opt-out and default arms encode identically
+    // (both models off), so the equality checks above are no longer
+    // vacuity-guarded by their difference. Superseded OD-38 assertion
+    // retained verbatim: `assert_ne!(..., "the opt-out and default arms must
+    // not encode identically")`.
+    assert_eq!(
         fs::read(&output).unwrap(),
         fs::read(&output_default).unwrap(),
-        "the opt-out and default arms must not encode identically"
+        "the opt-out and default arms must now encode identically"
     );
 }
 
@@ -1072,19 +1132,30 @@ fn cli_verbose_reports_tags_and_unmapped() {
     assert!(
         lines
             .iter()
-            .any(|l| l == "tags edge.flac: 7 mapped, 5 unmapped"),
+            .any(|l| l == "tags edge.flac: 10 mapped, 0 unmapped"),
+        "{lines:?}"
+    );
+    // Freeform atoms are listed by name, after the `unmapped` keys.
+    assert!(
+        lines.iter().any(|l| l == "freeform edge.flac: LABEL"),
         "{lines:?}"
     );
     assert!(
-        lines.iter().any(|l| l == "unmapped edge.flac: bpm"),
+        lines
+            .iter()
+            .any(|l| l == "freeform edge.flac: MusicBrainz Track Id"),
         "{lines:?}"
     );
     assert!(
-        lines.iter().any(|l| l == "unmapped edge.flac: compilation"),
-        "{lines:?}"
+        !lines.iter().any(|l| l.starts_with("unmapped ")),
+        "nothing is left unmapped in these fixtures: {lines:?}"
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("warning: "), "{stderr}");
+    assert!(
+        !stderr.contains("tags not copied"),
+        "superseded keys do not warn: {stderr}"
+    );
 }
 
 #[test]
@@ -1222,7 +1293,10 @@ fn batch_no_tags_skips_writing_but_reports_unmapped() {
     match &outcome.results[0].outcome {
         BatchFileOutcome::Converted { tags, .. } => {
             assert_eq!(tags.mapped, 0);
-            assert_eq!(tags.unmapped.len(), 5);
+            // Nothing is written under the flag and nothing is lost either:
+            // every key of the edge fixture would be copied with tags on.
+            assert!(tags.unmapped.is_empty(), "{tags:?}");
+            assert!(tags.freeform.is_empty(), "{tags:?}");
             assert!(tags.warnings.is_empty());
         }
         other => panic!("unexpected outcome: {other:?}"),
@@ -1230,6 +1304,317 @@ fn batch_no_tags_skips_writing_but_reports_unmapped() {
     let bytes = fs::read(output.join("edge.m4a")).unwrap();
     assert_eq!(ilst_types(&bytes), vec![*b"----", *b"\xa9too"]);
     assert!(temp_output_files(&output).is_empty());
+}
+
+/// The committed edge fixture now keeps every key: the three former "deferred"
+/// keys with native atoms, and the two identifiers as freeform atoms.
+#[test]
+fn batch_tags_flow_through_outcome_with_extended_and_freeform_atoms() {
+    let workspace = TempDir::new("batch-meta-extended");
+    let input = workspace.join("in");
+    seed_file(&input, "edge.flac", "tagged-edge-48k-16.flac");
+    let output = workspace.join("out");
+
+    let plan = plan_batch(&input, &output, OutputFormat::M4a, true).unwrap();
+    let outcome = execute_plan_with_tags(&plan, OutputFormat::M4a, false, false, true).unwrap();
+    assert_eq!(outcome.summary.converted, 1);
+    match &outcome.results[0].outcome {
+        BatchFileOutcome::Converted { tags, .. } => {
+            assert_eq!(tags.mapped, 10, "{tags:?}");
+            assert_eq!(
+                tags.freeform,
+                vec!["LABEL", "MusicBrainz Track Id"],
+                "{tags:?}"
+            );
+            assert!(tags.unmapped.is_empty(), "{tags:?}");
+            assert!(
+                !tags.warnings.iter().any(|w| w.contains("tags not copied")),
+                "{:?}",
+                tags.warnings
+            );
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+    let bytes = fs::read(output.join("edge.m4a")).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "MusicBrainz Track Id"),
+        vec!["mbid-123"]
+    );
+    assert!(temp_output_files(&output).is_empty());
+}
+
+/// A source key with no representable form is reported once, in every mode
+/// that writes tags. The fixture is built here: the WAV `LIST`/`INFO` chunk
+/// carries a sub-chunk id that is not valid UTF-8, which cannot name an
+/// atom.
+#[test]
+fn keys_that_cannot_be_copied_are_reported_once() {
+    fn wav_with_unnameable_info_tag() -> Vec<u8> {
+        let source = fs::read(fixture("stereo-48k-16.wav")).unwrap();
+        // The fixture opens with a 16-byte `fmt ` chunk (after the 12-byte
+        // RIFF header); the extra `LIST` chunk goes in right after it.
+        assert_eq!(
+            &source[12..16],
+            b"fmt ",
+            "fixture layout: RIFF header then fmt chunk"
+        );
+        let mut list = Vec::new();
+        list.extend_from_slice(b"LIST");
+        let mut info = b"INFO".to_vec();
+        info.extend_from_slice(&[0xff, b'F', b'O', b'O']); // id: not UTF-8
+        info.extend_from_slice(&5u32.to_le_bytes());
+        info.extend_from_slice(b"hello");
+        info.push(0); // pad byte for the odd payload
+        list.extend_from_slice(&(info.len() as u32).to_le_bytes());
+        list.extend_from_slice(&info);
+        let mut wav = source[..36].to_vec();
+        wav.extend_from_slice(&list);
+        wav.extend_from_slice(&source[36..]);
+        let riff_len = u32::from_le_bytes(wav[4..8].try_into().unwrap()) + list.len() as u32;
+        wav[4..8].copy_from_slice(&riff_len.to_le_bytes());
+        wav
+    }
+
+    let workspace = TempDir::new("meta-not-copied");
+    let input = workspace.join("unnameable.wav");
+    fs::write(&input, wav_with_unnameable_info_tag()).unwrap();
+
+    // Library: the key is listed once with its reason. (The base fixture's
+    // own `encoder` comment is the other key the output never copies.)
+    let unnameable = "\u{FFFD}foo";
+    let output = workspace.join("out.m4a");
+    let (_, diagnostics) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert_eq!(
+        diagnostics.unmapped,
+        vec!["encoder".to_string(), unnameable.to_string()],
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .warnings
+            .iter()
+            .filter(|w| w.starts_with("tags not copied: "))
+            .count()
+            == 1,
+        "reported exactly once: {:?}",
+        diagnostics.warnings
+    );
+    let report = diagnostics
+        .warnings
+        .iter()
+        .find(|w| w.starts_with("tags not copied: "))
+        .unwrap();
+    assert!(
+        report.ends_with("(binary values or a key that cannot name an atom)"),
+        "{report}"
+    );
+    let bytes = fs::read(&output).unwrap();
+    assert_eq!(
+        ilst_types(&bytes),
+        vec![*b"----", *b"\xa9too"],
+        "the unnameable key writes no atom"
+    );
+
+    // Single-file CLI: the same report on stderr as a warning.
+    let cli_out = workspace.join("cli.m4a");
+    let result = run_cli(&[input.to_str().unwrap(), cli_out.to_str().unwrap()]);
+    assert!(
+        result.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains(": tags not copied: "),
+        "single-file mode must surface the dropped key: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("tags not copied: ").count(),
+        1,
+        "reported once: {stderr}"
+    );
+
+    // Batch CLI: the warning is surfaced per file, and verbose mode still
+    // lists the key as unmapped.
+    let batch_in = workspace.join("in");
+    fs::create_dir_all(&batch_in).unwrap();
+    let seed = wav_with_unnameable_info_tag();
+    fs::write(batch_in.join("unnameable.wav"), &seed).unwrap();
+    let batch_out = workspace.join("batch-out");
+    let result = run_cli(&[
+        "--verbose",
+        batch_in.to_str().unwrap(),
+        batch_out.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(
+        stderr.matches("tags not copied: ").count(),
+        1,
+        "batch mode reports the key once: {stderr}"
+    );
+    let lines = stdout_lines(&result);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("unmapped unnameable.wav: ")),
+        "{lines:?}"
+    );
+}
+
+/// Tag-mapping completion against an ffmpeg-generated source: the comment
+/// ffmpeg writes for FLAC (`DESCRIPTION`), lyrics, the compilation flag, BPM,
+/// grouping, a sort field and an identifier with no native atom.
+///
+/// The fixture is generated here because it is not committed. Ignored unless
+/// `ffmpeg` is on `PATH`; `ffprobe`, when present, independently reads the
+/// atoms back.
+#[test]
+#[ignore = "requires ffmpeg on PATH (generates its own tagged fixture)"]
+fn ffmpeg_generated_extended_tags_round_trip() {
+    if Command::new("ffmpeg").arg("-version").output().is_err() {
+        eprintln!("ffmpeg is not available; generated-fixture check skipped");
+        return;
+    }
+    let workspace = TempDir::new("meta-ffmpeg-tags");
+    let input = workspace.join("generated.flac");
+    let generation = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-metadata",
+            "title=Generated Title",
+            "-metadata",
+            "comment=Comment stored as DESCRIPTION",
+            "-metadata",
+            "lyrics=first line\nsecond line",
+            "-metadata",
+            "compilation=1",
+            "-metadata",
+            "bpm=120",
+            "-metadata",
+            "grouping=Generated Group",
+            "-metadata",
+            "titlesort=Sort Title",
+            "-metadata",
+            "isrc=ABCDE1234567",
+        ])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(
+        generation.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&generation.stderr)
+    );
+
+    let output = workspace.join("generated.m4a");
+    let (_, diagnostics) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    // ffmpeg stamps its own `encoder` comment into the generated file; the
+    // output never copies that key (its `©too` atom stands in), and nothing
+    // else is left uncopied.
+    assert_eq!(diagnostics.unmapped, vec!["encoder"], "{diagnostics:?}");
+    assert_eq!(diagnostics.freeform, vec!["ISRC"], "{diagnostics:?}");
+    assert!(
+        !diagnostics
+            .warnings
+            .iter()
+            .any(|w| w.contains("tags not copied")),
+        "{:?}",
+        diagnostics.warnings
+    );
+
+    let bytes = fs::read(&output).unwrap();
+    let root = parse_mp4(&bytes);
+    let list = root.require("udta").require("meta").require("ilst");
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9nam"),
+        vec!["Generated Title"]
+    );
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9cmt"),
+        vec!["Comment stored as DESCRIPTION"]
+    );
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9lyr"),
+        vec!["first line\nsecond line"]
+    );
+    assert_eq!(mp4_ilst_int(&bytes, list, b"cpil"), vec![1]);
+    assert_eq!(mp4_ilst_int(&bytes, list, b"tmpo"), vec![120]);
+    assert_eq!(
+        mp4_ilst_text(&bytes, list, b"\xa9grp"),
+        vec!["Generated Group"]
+    );
+    assert_eq!(mp4_ilst_text(&bytes, list, b"sonm"), vec!["Sort Title"]);
+    assert_eq!(
+        mp4_ilst_freeform_text(&bytes, list, "ISRC"),
+        vec!["ABCDE1234567"]
+    );
+
+    if Command::new("ffprobe").arg("-version").output().is_err() {
+        eprintln!("ffprobe is not available; tag read-back check skipped");
+        return;
+    }
+    let probe = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format_tags"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    assert!(
+        String::from_utf8_lossy(&probe.stderr).is_empty(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let text = String::from_utf8_lossy(&probe.stdout);
+    for expected in [
+        "title=Generated Title",
+        "comment=Comment stored as DESCRIPTION",
+        "lyrics=first line",
+        "second line",
+        "compilation=1",
+        "grouping=Generated Group",
+        // FFmpeg names the `sonm` atom `sort_name`.
+        "sort_name=Sort Title",
+        "ISRC=ABCDE1234567",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
 }
 
 #[test]
@@ -1291,11 +1676,12 @@ fn ffprobe_reads_core_tags() {
 /// crate version *and* the lane actually used, for both engines — not just
 /// "Ferrite".
 ///
-/// OD-38 (2026-12-16) promoted the two Phase 3 models into the library default,
-/// so the default FPE label carries them. The bare `(FPE)` label did not
-/// disappear with that promotion: it is asserted here as its own explicit
-/// opt-out case, and the Q31 case passes the opt-out too because the library
-/// rejects an active perceptual set on the reference lane.
+/// OD-42 (2026-12-18) reversed the OD-38 promotion: the default FPE label is
+/// bare again (superseded OD-38 default label retained verbatim:
+/// `"FPE+tonality=1+ath@96"`). The bare `(FPE)` label is asserted both as the
+/// default and as its own explicit opt-out case, and the Q31 case passes the
+/// opt-out too because the library rejects an active perceptual set on the
+/// reference lane.
 #[test]
 fn encoder_identification_names_the_lane_actually_used() {
     let cases = [
@@ -1303,7 +1689,7 @@ fn encoder_identification_names_the_lane_actually_used() {
             "FPE default",
             PsyEngineKind::Fpe,
             PerceptualOptions::default(),
-            "FPE+tonality=1+ath@96",
+            "FPE",
         ),
         ("FPE opt-out", PsyEngineKind::Fpe, perceptual_off(), "FPE"),
         ("Q31", PsyEngineKind::Q31, perceptual_off(), "Q31"),
@@ -1343,13 +1729,14 @@ fn encoder_identification_names_the_lane_actually_used() {
 /// The tag is a property of the *encode*, not a user tag, so an A/B pair is
 /// distinguishable from the files alone: the opt-out case is byte-identical to
 /// the historical `Ferrite <version> (<engine>)`, and each active model appends
-/// its own settings. OD-38 (2026-12-16) moved the *library default* to
-/// `(FPE+tonality=1+ath@96)`; the bare `(FPE)` label now belongs to the
-/// explicit opt-out, which is what `--no-perceptual` resolves to.
+/// its own settings. OD-42 (2026-12-18) moved the *library default* back to
+/// the bare `(FPE)` label (under OD-38 it was `(FPE+tonality=1+ath@96)`, the
+/// superseded expectation retained verbatim in the case table below); the
+/// bare label is both the default and the explicit opt-out.
 #[test]
 fn encoder_identification_records_the_active_perceptual_models() {
-    // The pre-OD-38 default, now the explicit opt-out. Spelt out rather than
-    // taken from `Default`, which is perceptual-on since OD-38.
+    // The pre-OD-38 default / explicit opt-out, spelt out rather than taken
+    // from `Default` (both off since OD-42, on under OD-38).
     let off = PerceptualOptions {
         tonality_strength: 0.0,
         absolute_threshold: false,
@@ -1357,7 +1744,15 @@ fn encoder_identification_records_the_active_perceptual_models() {
     };
     let cases = [
         (off, "(FPE)"),
-        (PerceptualOptions::default(), "(FPE+tonality=1+ath@96)"),
+        // Superseded OD-38 default case, now spelt out: the promoted pair.
+        (
+            PerceptualOptions {
+                tonality_strength: 1.0,
+                absolute_threshold: true,
+                ath_level_reference: PerceptualOptions::DEFAULT_ATH_LEVEL_REFERENCE,
+            },
+            "(FPE+tonality=1+ath@96)",
+        ),
         (
             PerceptualOptions {
                 tonality_strength: 0.75,

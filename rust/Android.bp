@@ -14,13 +14,10 @@ rust_library {
     rustlibs: [
         "libitertools",
         "libnum_complex",
-        "libarrayvec",
-        "libbitflags",
         "libzerocopy",
     ],
 
     proc_macros: [
-        "libpaste",
     ],
 
     apex_available: [

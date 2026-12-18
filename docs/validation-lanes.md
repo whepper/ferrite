@@ -28,12 +28,14 @@ for future runs.
 
 | Source | What it runs | Lane |
 |---|---|---|
-| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (20 `--skip` filters: 14 external-artifact Tier-B tests + six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
+| `.github/workflows/ci.yml` — `build-and-test` job | Builds (default, `--no-default-features`, wasm32 check), the Tier-A `--lib` command through `.github/scripts/run-self-contained-lib-tests.sh` (the 14 external-artifact Tier-B tests are `#[ignore]`d in source; the script's only remaining `--skip` filters are the six monitor-only `r21b_p0b` tests), `production_api`/`cbr`/`alloc_budget`/`stress_api`/`adts_crc` integration tests, doctests, `cargo package -p ferrite-aac`, and the baseline monitor (`if: always()`) | **A** (gating) |
 | `.github/workflows/ci.yml` — `aac-convert` job | `cargo build --locked -p aac-convert`, `cargo test --locked -p aac-convert` | **A** (gating) |
 | `.github/workflows/ci.yml` — `independent-m4a-verify` job | Installs `ffmpeg` via `.github/scripts/install-ffmpeg.sh`, runs the `#[ignore]`d `independent_decode` tests and `decoded_fidelity` waveform/property tests with `--ignored` | B (ffmpeg decode; gating in CI) |
+| `.github/workflows/ci.yml` — `quality-invariants` job | Installs `ffmpeg`, builds the release `aac-convert` binary (no other `ci.yml` job builds it), then runs `.github/scripts/quality-invariants.sh --only invariants` (blocking) and `--only ladder` (report-only property, `continue-on-error`); pins no output bytes. See §7 | B (ffmpeg decode; invariants gating in CI, ladder step non-blocking) |
+| `.github/workflows/ci.yml` — `zimtohrli-perceptual-lanes` job | Builds the release `aac-convert`, provisions `pyohrli` from the pinned `google/zimtohrli` source commit into a venv, then runs `tools/zimtohrli_score.py`: five lanes (q31, FPE default, both-on opt-in, tonality-only, ATH-only) × VBR-6/2 on the three §7 fixtures, ffmpeg-decoded and Zimtohrli-scored. Job-level `continue-on-error`; report-only, never gating. See §9 | B (perceptual metric; report-only in CI) |
 | `.github/workflows/ci.yml` — `decode-validation` job | Builds `aac-dec` from Ferrite's own history at `da00af1ca9624a213fb53c9ac52f6fec55e9b2af` (no private access needed), installs ffmpeg, runs 3 decoder-backed lib tests plus `fpe_decode` and the two WP-A traces, and checks evidence with `rust/tools/check-decode-evidence.sh` | B (independent decode; gating in CI) |
 | `.github/workflows/ci.yml` — `reference-platform-baselines` job | `macos-15` (arm64) runs the shared Lane A lib suite, the gated R2.2 baseline monitor, and the CBR exact-hash baseline; verifies `uname -m = arm64` so the `cfg!(macos, aarch64)` exact-hash pins are actually asserted in CI | A-reference-platform (gating in CI) |
-| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational only (`continue-on-error`); known pre-existing drift, never gating; root README does not make `cargo fmt` a required contributor step |
+| `.github/workflows/ci.yml` — format/clippy jobs | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets` | Informational reporting (`continue-on-error`); known pre-existing drift is reported there, and growth above the baseline is blocked by the fmt/Clippy ratchet step in the formatting job (§8); root README does not make `cargo fmt` a required contributor step |
 | `.github/workflows/avx2-native-validation.yml` | Native x86-64 AVX2 correctness on a release build, plus the shared Lane A full `--release` suite and the gating baseline monitor | A-variant (release profile, x86-64 only; skip list now shared with `ci.yml`) |
 | `.github/workflows/publish.yml` — `ci` job (reusable `ci.yml`) | Tag-triggered release validation calls the entire `ci.yml` workflow graph (same jobs as PR/main CI) | **A + B** (gating in CI; no drift from `ci.yml`) |
 | `.github/workflows/publish.yml` — `validate` job | Release-specific tag/version check, `cargo package`, crates.io publication-state classification, and publication plan; does not duplicate code-validation steps | Release packaging/plan |
@@ -45,19 +47,21 @@ for future runs.
 | `rust/tools/check-reference.sh` | Validates a reference checkout against the pin in `docs/reference/fdk-aac-reference-revision.txt` | B identity check |
 | `rust/tools/tierb-report.sh` | Classifies per-test PASS/SKIP/FAIL from `TIERB_SKIP` markers; summary exit 0/1/2 | B reporting |
 | `.github/scripts/ci-baseline-monitor.sh` | Runs the seven re-recorded R2.2 baseline tests individually; drift or execution error fails | A (part of the `ci.yml` job, `if: always()`) |
+| `.github/scripts/quality-invariants.sh` | Encodes three committed fixtures with the default configuration and checks determinism, ADTS structure, ffmpeg decode, the fixed priming/length relationship and 1600-sample alignment; prints the report-only delivered-bitrate ladder VBR-1..7. Pins no output bytes | B (ffmpeg; part of the `quality-invariants` job, see §7) |
+| `tools/zimtohrli_score.py` | Encodes the three §7 fixtures at VBR-6/2 in five lanes (q31, FPE default, both-on opt-in, tonality-only, ATH-only), decodes with ffmpeg, trims the 1600-sample delay, and scores every cell with Zimtohrli (per-channel distance + approximate MOS, JSON records + Markdown table with ATH/tonality deltas). Report-only; exit 0 on successful scoring, 2 on tooling errors | B (perceptual metric; part of the `zimtohrli-perceptual-lanes` job, see §9) |
 
 ### 1.2 Test categories and which lane owns them
 
 | Category | How it behaves without prerequisites | Lane |
 |---|---|---|
 | Ordinary unit/integration/doctests using committed fixtures/vectors | Run and pass in Lane A | A |
-| 14 external-artifact tests filtered by the shared Lane A script (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests) | Excluded by `--skip` filters in Lane A; **B** owns them (driver inventory §3) | B |
+| 14 external-artifact tests (`m5a_decode_check`, the 9 `stream_driver` Phase-1 C-oracle tests, `m55_streams_match_c_reference`, 3 intensity-probe tests) | `#[ignore]`d by default in Lane A (reported ignored by a plain `cargo test`, each attribute naming its required env var/dir and lane); **B** owns them (driver inventory §3) | B |
 | `m511_profile_loop` | `#[ignore]`d by default (opt-in `M511_PROFILE` profiling workload); Lane B driver adds it only when `M511_PROFILE` is set and runs it with `--include-ignored` | B (optional profiling) |
 | 6 `r21b_p0b_*` gate tests filtered by the Lane A command | Excluded from the batch command deliberately; the baseline monitor runs each individually and gates on drift (OD-35). `probe_envelope::g1_probe_corpus_aggregate` is **not** filtered: it runs in the batch command (OD-33) and is also monitor test #7 | A (via monitor) |
 | 8 `m9_tierb_fpe` tests, `crash_recovered_stream_decodes` | `#[ignore]`d by default with explicit `PHASE1_ORACLE_DIR`/`AAC_DEC_BIN` reasons, so plain Lane A reports them ignored, not passed. Running them with `--include-ignored` without prerequisites fails explicitly. CI decode-validation runs crash; Tier-B driver runs all of them with `--include-ignored` | B (ignored in Lane A; gating in respective jobs) |
 | `wp_a` decode traces (2 tests), `rust/tests/fpe_decode.rs` (3 tests), and the blocked `r21b_tier_b_pinned_c_parity_blocked` placeholder | `#[ignore]`d by default and fail explicitly without prerequisites; no pass-on-skip return. CI decode-validation runs both WP-A traces (with `AAC_DEC_BIN` + `FFMPEG_BIN`) and `fpe_decode` (with `AAC_DEC_BIN`) | B (ignored in Lane A; gating in decode-validation) |
-| Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
-| `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
+| Phase-1/`m55`/`m5a` tests invoked by name without artifacts | Reported ignored by a plain run; with `--include-ignored` they panic with `reference validation artifact missing: <path> (from $<VAR>); <how to supply>` (libtest FAILED, exit 101). This is a setup error reported in failure form — distinguishable by the message, not by the exit code | B |
+| `#[ignore]`d tests (16 in the `ferrite-aac` lib test binary at the §2.5 run, plus the 14 external-artifact tests above now `#[ignore]`d in source; 7 across `aac-convert`; 1 in `rust/tests/cbr.rs`; 16 doctests) | Never run by a plain `cargo test`. Reasons carried in their attributes: OD-2 quarantine pins, report-only characterization matrices, opt-in microbenchmark/performance matrices, external-artifact/Tier-B prerequisites, and ffmpeg/ffprobe-dependent tests | Mixed; ffmpeg ones belong to B (§3.4) |
 | `independent_decode` tests (5 `#[ignore]`d) | Run in CI's `independent-m4a-verify` job and manually with `--ignored` | B |
 
 ### 1.3 Environment variables (actual names)
@@ -76,8 +80,9 @@ Two behaviours matter for both lanes:
   explicitly in Lane B, and unset them in Lane A (§2.2).
 - The remaining marker class is confined to the two optional IS-probe
   tests (`intensity_probe_wav_parity`, `intensity_probe_c_oracle_parity`):
-  they are filtered in Lane A and the Tier-B driver classifies their
-  `TIERB_SKIP` markers as SKIP (INCOMPLETE), never PASS. The former
+  they are `#[ignore]`d in Lane A and, when run with `--include-ignored`
+  in Lane B without their retained inputs, the Tier-B driver classifies
+  their `TIERB_SKIP` markers as SKIP (INCOMPLETE), never PASS. The former
   `crash_recovered_stream_decodes` / `m9_tierb_fpe` / `wp_a` / `fpe_decode`
   pass-on-skip paths are now `#[ignore]`d with explicit failure when run
   without prerequisites; `WP_A_SKIP` is gone.
@@ -103,9 +108,11 @@ a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 3. **Resolved:** root `README.md` no longer lists `cargo fmt` as a required
    contributor command; formatting and Clippy are explicitly documented as
    informational, non-gating baselines in README and CI.
-4. **Tier-B driver inventory (23 selected) vs Lane A filter list (14).**
-   The driver adds `crash_recovered_stream_decodes` (default-ignored) and
-   the eight `m9_tierb_fpe` tests (default-ignored), and includes
+4. **Tier-B driver inventory (23 selected) vs Lane A ignored list (14).**
+   The 14 external-artifact tests are now `#[ignore]`d in source (as
+   `crash_recovered_stream_decodes` and the eight `m9_tierb_fpe` tests
+   already were), so a plain Lane A run reports all 23 selected Tier-B
+   tests ignored. The driver adds those nine to the 14, and includes
    `m511_profile_loop` (default-ignored) only when `M511_PROFILE` is set.
    The driver invokes every selected test with `--include-ignored`. 14 + 9
    = 23; m511 is optional beyond those.
@@ -131,10 +138,13 @@ a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 
 ### 2.2 Copy-paste procedure
 
-Run from the repository root. The `unset` line is load-bearing: oracle
-variables exported by an earlier Lane B run in the same shell would
-otherwise be inherited, and the panic-class tests would read stale
-artifacts instead of being filtered.
+Run from the repository root (the script block itself `cd`s to `rust/`).
+A plain `cargo test --locked -p ferrite-aac --lib` now passes on a fresh
+checkout with no skip list: the external-artifact tests are `#[ignore]`d
+in source and reported ignored. The `unset` line is still kept so stale
+oracle variables from an earlier Lane B run in the same shell are not
+inherited if an ignored test is run explicitly with `--include-ignored`.
+The shared script below adds only the six monitor-only `--skip` filters.
 
 ```sh
 cd rust
@@ -174,8 +184,10 @@ after a failure to still get per-baseline verdicts.
 
 - Default and no-default-features builds; wasm32 library check.
 - The `ferrite-aac` lib suite over committed test vectors through the
-  shared script: 20 filters (14 external-artifact + six monitor-only
-  `r21b_p0b`), including `g1_probe_corpus_aggregate`.
+  shared script: the 14 external-artifact tests are `#[ignore]`d in
+  source (reported ignored, as in a plain `cargo test --lib`), and the
+  script `--skip`s only the six monitor-only `r21b_p0b` tests, including
+  `g1_probe_corpus_aggregate` in the batch.
 - The seven re-recorded R2.2 baselines, each individually, via the monitor
   (drift gates).
 - `production_api`, `cbr`, `alloc_budget`, `stress_api`, and `adts_crc`
@@ -186,16 +198,18 @@ after a failure to still get per-baseline verdicts.
 
 ### 2.4 What Lane A does not cover, and why tests are filtered/ignored
 
-- **14 filtered external-artifact tests** (listed in §1.2): they need the
+- **14 ignored external-artifact tests** (listed in §1.2): they need the
   Lane B oracle dumps, C-encoded reference streams, a reference decoder,
   or retained IS-probe inputs. They are not "skipped forever" — Lane B
-  (§3) owns them. Filtering (rather than `#[ignore]`) is the existing
-  mechanism because several are panic-class: excluded, they cannot fail a
-  contributor run for missing artifacts. `m511_profile_loop` is now
-  `#[ignore]`d instead of filtered.
+  (§3) owns them. Each is `#[ignore]`d in source with its required env
+  var/dir and lane, so a plain `cargo test --lib` reports them ignored
+  and cannot fail a contributor run for missing artifacts (several are
+  panic-class when run explicitly with `--include-ignored`).
+  `m511_profile_loop` is likewise `#[ignore]`d.
 - **6 filtered `r21b_p0b_*` tests**: excluded from the batch only so the
   baseline monitor can gate each one individually (OD-35); they run in
-  this lane, just not in the batch command.
+  this lane, just not in the batch command. These six are the shared
+  script's only remaining `--skip` filters.
 - **Ignored Tier-B/decode validation tests** (eight `m9_tierb_fpe` tests,
   `crash_recovered_stream_decodes`, two `wp_a` traces,
   `r21b_tier_b_pinned_c_parity_blocked`, `m511_profile_loop`, and the three
@@ -307,15 +321,18 @@ diagnostic, not a gate.
 
 Run this before trusting any Tier-B verdict:
 
-1. **Missing setup** — one Phase-1 test with no oracle env set:
+1. **Missing setup** — one Phase-1 test with no oracle env set (a plain
+   run without `--include-ignored` reports it ignored; the flag is what
+   executes it):
 
    ```sh
    cd rust
    cargo test --locked --lib -- --exact \
-     aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5 --nocapture
+     aac_enc::stream_driver::phase1_tests::phase1_frontend_agreement_sine_f5 \
+     --include-ignored --nocapture
    ```
 
-   Observed behaviour: libtest FAILED (exit 101) with
+   Observed behaviour with `--include-ignored`: libtest FAILED (exit 101) with
    `reference validation artifact missing: …/m2-sine-stereo-48k.s1.txt (from $PHASE1_ORACLE_DIR); generate oracle dumps per tools/enc-oracle/README.md …`.
    The message names the artifact, the variable, and the remedy; the exit
    code alone does not distinguish this from an assertion failure.
@@ -345,9 +362,10 @@ AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
   --exact aac_enc::stream_driver::m52_tests::crash_recovered_stream_decodes \
   --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
-  --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --nocapture
+  --exact aac_enc::m5a_decode::m5a_tests::m5a_decode_check --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --lib -- \
-  --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes --nocapture
+  --exact aac_enc::stream_driver::is_integration_tests::intensity_probe_adts_decodes \
+  --include-ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec cargo test --locked --test fpe_decode -- --ignored --nocapture
 AAC_DEC_BIN=/path/to/decoder-build/aac-dec FFMPEG_BIN=/path/to/ffmpeg cargo test --locked --lib -- \
   --exact aac_enc::wp_a::wp_a_tests::wp_a_pre_onset_decoded_error --include-ignored --nocapture
@@ -730,3 +748,253 @@ environment (no private reference checkout). The macOS reference-platform
 job and the reusable `publish.yml -> ci.yml` call are validated by CI on the
 PR; local checks cover the shell scripts' syntax and the same commands on
 macOS arm64.
+
+## 7. Quality invariants lane (2026-12-17)
+
+Tier 1 of the quality regression strategy: cheap invariants on the shipped
+default configuration, enforced on every push and pull request. They
+complement the exact-output hash pins (which detect any change, wanted or
+not, on one macOS runner) and the `decoded_fidelity` regressions (which
+bound per-profile waveform fidelity). Properties and perceptual metric
+gates are the next tiers and are not part of this lane yet.
+
+**Where it runs.** `ci.yml` job `quality-invariants` (push and pull request;
+also on release tags, because `publish.yml` calls the reusable `ci.yml`).
+The job installs ffmpeg, builds the release converter with
+`cargo build --locked --release -p aac-convert` (no other `ci.yml` job
+builds that binary; the build took 6.4 s cold on an Apple M5 host and runs
+no tests) and then runs the script twice:
+
+```sh
+bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only invariants
+bash "$GITHUB_WORKSPACE/.github/scripts/quality-invariants.sh" --only ladder
+```
+
+**What the blocking part checks.** Each fixture below is encoded twice with
+no encoder flags (default engine, default VBR-6, ADTS):
+
+| Fixture (`rust/src/aac_enc/testdata/`) | Content |
+|---|---|
+| `m7-music-stereo-48k.wav` | popular music with sustained and transient passages |
+| `m8-music-eroica-stereo-48k.wav` | full orchestra, wide stereo |
+| `m7-speech-clean-stereo-48k.wav` | read speech |
+
+| Check | Passes when |
+|---|---|
+| `default-config` | the tool's summary names VBR-6 and the FPE engine |
+| `determinism` | the two independent runs are byte-identical |
+| `adts-structure` | every ADTS header is valid and carries the fixture's sample-rate index, and the frame lengths sum to the file size |
+| `self-report` | the frame and byte counts in the summary equal that independent parse |
+| `stream-identity` | `ffprobe` reports AAC-LC at the fixture's sample rate and channel count |
+| `decode` | `ffmpeg -err_detect explode -xerror` exits 0 with empty error output |
+| `sample-count` | the decoded length equals the relationship below |
+| `alignment` | input and decoded audio correlate maximally at exactly the 1600-sample encoder delay (search of ±64 samples, correlation at least 0.9) |
+
+Eight checks per fixture, 24 in total. No encoded byte is pinned, so an
+intentional encoder change alters the sizes and hashes in the log and still
+passes.
+
+**Sample-count relationship** (measured 2026-12-17 on the three fixtures;
+raw ADTS carries no edit list, so the decoder trims nothing). With N input
+samples per channel, D = 1600 encoder delay samples and F ADTS frames:
+
+- F = ceil((N + D) / 1024);
+- decoded samples per channel = F × 1024 = D + N + P;
+- P = F × 1024 − N − D flush-padding samples, 0 ≤ P < 1024;
+- decoded sample D + i reconstructs input sample i.
+
+For the 10 s fixtures: N = 480 000, F = 471, decoded = 482 304 samples per
+channel, P = 704. The 1 600 priming samples and the padding are near-silent
+but not digital zero, so neither is asserted silent.
+
+**Report-only property.** `--only ladder` encodes `m7-music` at VBR-1..7
+and prints nominal and delivered bitrates. It passes while no profile
+delivers less than the one before it (equal bitrates are reported as ties).
+The step carries `continue-on-error: true`: a decreasing step makes it exit
+1, which GitHub shows as a step warning and a `REPORT-ONLY` annotation
+while the job stays green. The table is appended to the job summary with
+the invariant results.
+
+**Exit status.** 0 = requested checks passed; 1 = an invariant failed (in
+`--only ladder` mode: the ladder decreased); 2 = tooling error (missing
+binary, ffmpeg or fixture; encoder failure; unrecognised summary line),
+which also fails the job.
+
+**Local run.** From the repository root, after a release build:
+
+```sh
+(cd rust && cargo build --locked --release -p aac-convert)
+bash .github/scripts/quality-invariants.sh            # both parts; exit status follows the invariants
+bash .github/scripts/quality-invariants.sh --help     # options: --conv, --ffmpeg, --ffprobe, --keep-work, --summary
+```
+
+**Verification record (2026-12-17, `306fd09` on `review-tranche-1`, macOS
+arm64, ffmpeg 9.0.2, `aac-convert` 1.2.0):**
+
+| Run | Result |
+|---|---|
+| Default mode | **24 of 24 invariant checks passed** (471 frames, 482 304 decoded samples per channel, lag 1600 on all three fixtures), exit 0, about 2 s |
+| Ladder | **PASS**: 83.233, 87.956, 93.238, 101.201, 140.658, 140.756, 195.309 kbps for VBR-1..7 |
+| Truncated stream (last 2 000 bytes removed) | exit 1; `adts-structure`, `self-report`, `decode`, `sample-count` and `alignment` fail on every fixture |
+| Corrupted frame header (syncword of frame 100) | exit 1; `adts-structure`, `self-report` and `sample-count` fail on every fixture |
+| Non-deterministic output (one payload byte differs between runs) | exit 1; only `determinism` fails, with both SHA-256 values printed |
+| Non-monotonic ladder, `--only ladder` | exit 1 with `REPORT-ONLY: FAIL`; the same encoder in default mode exits 0 |
+| Missing converter binary or ffmpeg | exit 2 |
+
+The corrupted-header run shows why decode cleanliness alone is not the
+gate: on `m8-music-eroica` ffmpeg 9.0.2 exited 0 with empty error output and
+silently dropped the damaged frame (481 280 instead of 482 304 decoded
+samples); the independent `sample-count` check caught it.
+
+**Limits.** This lane measures no perceptual quality (no MOS-LQO, PEAQ or
+SNR threshold) and cannot see a slow quality drift that keeps decoding,
+length and determinism intact. It covers the default configuration on three
+10 s 48 kHz stereo fixtures only; other engines, profiles, rates, channel
+counts and containers stay with `decoded_fidelity` and the lib suites. The
+ffmpeg build in CI is unpinned (§6).
+
+## 8. fmt/Clippy ratchet (2026-12-18)
+
+Formatting and Clippy reporting in CI stays informational (§1.1), but
+drift may no longer grow. `.github/scripts/check-ratchet.sh` recomputes
+counts and fails **only if a count increases** above
+`.github/ratchet-baseline.txt`; equal counts pass, and decreases pass
+with a hint to lower the baseline. Exit 1 = a count increased (delta
+printed); exit 2 = tooling error (missing/invalid baseline, cargo or
+Clippy failure), never a drift verdict. A one-shot `cargo fmt` burn-down
+is deliberately not done: reformatting the whole tree at once would
+shift line numbers and break panic-location pins, so counts are frozen
+now and burned down gradually.
+
+**CI wiring.** The blocking step `Check fmt/Clippy ratchet (blocking)`
+runs at the end of the existing formatting job in
+`.github/workflows/ci.yml` (no `continue-on-error`; that job now also
+installs the `clippy` component). Reusing that job bounds cost: the
+fmt check takes seconds and the Clippy scope is library-only, unlike
+the separate informational `cargo clippy --locked --all-targets` job,
+which stays report-only and is unchanged. No other job changes.
+
+**Counting methods (deterministic, `CARGO_TERM_COLOR=never`, from
+`rust/`; the script derives both paths itself, so it runs from any
+directory, and `--baseline <file>` overrides the baseline path):**
+
+```sh
+cargo fmt --all -- --check
+#   FMT_DIFF_HUNKS = lines matching '^Diff in ' (one per rustfmt diff hunk)
+
+cargo clippy --locked -p ferrite-aac -p aac-convert --lib \
+    --message-format=short
+#   ferrite-aac lib   = lines matching '^src/.*:[0-9]+:[0-9]+: warning: '
+#   aac-convert lib   = lines matching '^convert/src/.*:[0-9]+:[0-9]+: warning: '
+```
+
+**Scope bound.** Libraries only — no bins, tests, examples, or
+`--all-targets` — so test-code churn cannot move the ratchet and the
+Clippy run stays cheap. One combined invocation attributes warnings
+by path prefix: a standalone `-p aac-convert --lib` run also checks
+its `ferrite-aac` dependency and would double-count its warnings
+(85 = 81 + 4 in the measurement run). The per-library counts exclude
+Cargo's own manifest warning (`license` and `license-file` both set),
+which is not a Clippy lib warning. Extending the ratchet to
+`--all-targets` later is a separate, deliberate baseline change.
+
+**Baseline measurement (2026-12-18, `be5902a5af56f2dbf2d1afe8bfd867766e288f6b`
++ prune edits on `review-tranche-1`, measured post-prune @be5902a+prune,
+Rust 1.99.1, macOS arm64):**
+
+| Count | Baseline |
+|---|---|
+| `FMT_DIFF_HUNKS` (`cargo fmt --all -- --check`) | **190** (in 52 files; file count is informational, not gated) |
+| `CLIPPY_FERRITE_AAC_LIB_WARNINGS` | **81** (same 81 in a standalone `-p ferrite-aac --lib` run) |
+| `CLIPPY_AAC_CONVERT_LIB_WARNINGS` | **4** |
+
+Cross-checked against Cargo's own summaries for the same runs
+(“`ferrite-aac` (lib) generated 81 warnings”, “`aac-convert` (lib)
+generated 4 warnings”).
+
+**Burn-down guidance.**
+
+- Format only the files your change already touches
+  (`cargo fmt -- <touched files>` or your editor's format-on-save);
+  do not sweep the tree in an unrelated PR.
+- Fix Clippy warnings in code you touch the same way; do not add new
+  unformatted code or new lib warnings.
+- Lower `.github/ratchet-baseline.txt` in the same PR **only when a
+  count actually dropped**, recording the new count, date, and method
+  (the file header carries all three). Never raise a baseline count
+  silently: an increase the ratchet reports is fixed, not re-baselined,
+  unless the owner explicitly approves a ratchet change.
+- Local check before pushing: `bash .github/scripts/check-ratchet.sh`
+  from the repository root.
+
+## 9. Zimtohrli perceptual lanes (2026-12-18)
+
+A second perceptual metric next to ViSQOL, added because ViSQOL's
+Phase-3 matrix could not resolve the tonality/ATH lanes (every lane
+spread ≤ 0.035 MOS-LQO, recorded as "no perceptually resolvable
+difference"). Zimtohrli (Google, Apache-2.0; C++ psychoacoustic DSP
+metric, distance = 1−NSIM ∈ [0, 1] plus an approximate MOS mapping)
+separates the same lanes by 0.07–0.19 MOS — it is the more sensitive
+arbiter for the tonality-on/off and ATH-on/off default decisions.
+This lane is **report-only**: the job is `continue-on-error` and the
+script exits 0 on any successful scoring. It never gates a build; its
+table is the corpus perceptual evidence cited by default-promotion
+decisions (the tonality/ATH defaults-off re-promotion in particular).
+
+**Where it runs.** `ci.yml` job `zimtohrli-perceptual-lanes` (same
+runner type as `quality-invariants`, `ubuntu-latest`; trigger graph
+inherited from the workflow — push/PR/tags via `publish.yml`'s
+reusable call). Steps: checkout, Rust install, ffmpeg install (the
+shared script), release `aac-convert` build, pyohrli provisioning
+(below), then:
+
+```sh
+"$RUNNER_TEMP/zimtohrli-venv/bin/python" \
+  "$GITHUB_WORKSPACE/tools/zimtohrli_score.py" \
+  --conv "$GITHUB_WORKSPACE/rust/target/release/aac-convert" \
+  --out "$RUNNER_TEMP/zimtohrli-report.json"
+```
+
+There is no artifact-upload step (no job in `ci.yml` uses one); the
+printed Markdown table in the step log is the report.
+
+**Provisioning pin.** `google/zimtohrli` at commit
+`bca3c9cdaa505b2c1c2c4ef083c514db9f5f1d94` with Highway submodule
+`7fff3c667fb62475cdfb2b6c441452c8223c1a67`, built from source into a
+venv (`pyohrli==0.2.1` is not published on PyPI; there are no model
+weights to vendor or download — all parameters are in code).
+Python-side pins (locally proven freeze, 2026-12-18): `numpy==2.5.5`,
+`setuptools==84.2.1`, `wheel==0.48.0`. Proven locally on macOS arm64
+with CPython 3.15 (wheel SHA-256
+`1a643a757ffff8494565776bc219f7293762ae83643a9c61bc71edca6979d62b`);
+the Ubuntu runner build (CPython ≥ 3.10, same source path) is
+unproven until the first hosted run — the job being report-only and
+`continue-on-error` absorbs that risk. Runtime per fixture is
+~0.2 s of scoring; the job's cost is the release build plus the
+~1 min pyohrli compile.
+
+**What it scores.** The three §7 fixtures at VBR-6 and VBR-2 in five
+lanes, defined explicitly by flags so each model's effect stays
+isolable under the OD-42 defaults (both models off unless opted in):
+`a_q31` (`--engine q31`), `b_default` (no perceptual flags; both off),
+`c_both_on` (`--ath --tonality 1`; reproduces the pre-OD-42 shipped
+default), `d_tonality_only` (`--tonality 1 --no-ath`),
+`e_ath_only` (`--ath --tonality 0`) — ADTS-encoded, ffmpeg-decoded,
+1600-sample delay trimmed, per-channel 48 kHz float32 scored (the API
+is mono; stereo is scored per channel and averaged). The former
+`c_no_perceptual` lane is dropped: since OD-42 it is identical to
+`b_default` (equivalence asserted by the Rust tests). Printed deltas:
+ATH at tonality on (c−d), ATH at tonality off (e−b), tonality at ATH
+off (d−b).
+
+**Re-promotion bars (owner decision 2026-12-18).**
+
+- **ATH:** ΔMOS (c−d) ≥ −0.02 sustained across the corpus at the
+  claimed bitrate saving. (At the 3198ede absolute-ATH default — the
+  configuration `c_both_on` now reproduces — the measured ΔMOS is
+  −0.07…−0.19, outside the bar; a re-promotion candidate must
+  re-measure under it.)
+- **Tonality:** unresolved by both metrics on the current corpus
+  (|ΔMOS| ≤ 0.005 for d−b in Zimtohrli and ViSQOL alike). Re-promotion
+  evidence needs targeted fixtures where the tonality delta separates,
+  or listening evidence (OD-11) — not more runs of the same matrix.
