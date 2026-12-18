@@ -998,3 +998,14 @@ off (d−b).
   (|ΔMOS| ≤ 0.005 for d−b in Zimtohrli and ViSQOL alike). Re-promotion
   evidence needs targeted fixtures where the tonality delta separates,
   or listening evidence (OD-11) — not more runs of the same matrix.
+
+## 10. SQAM local held-out (owner direction 2026-12-18)
+
+Validation material is SQAM (EBU Tech 3253), local-only. The audio
+lives solely in the private workbench (`whepper/ferrite-fpe-workbench`,
+`artifacts/sqam-tech3253/`); the public side is a hashes-only register
+at `docs/sqam-heldout.md`. **Never commit SQAM audio to this repository**
+((C) EBU 2008; testing/evaluation only; never redistribute). SQAM is
+44.1 kHz-only, off-spec vs the 48 kHz design (see register limitations).
+The previously filed Bucket-1 PD/CC0 corpus was superseded by the owner
+on 2026-12-18 (parked uncommitted in scratch; not part of this repo).
