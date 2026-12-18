@@ -6,7 +6,7 @@ Ferrite is an audio encoding project built around a native Rust implementation o
 
 The project is designed as a complete encoding pipeline: from PCM input and AAC-LC encoding through metadata, cover-art handling, loudness analysis, and safe single-file or parallel batch conversion.
 
-> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 1.3.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
+> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 2.0.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
 
 ## What Ferrite provides
 

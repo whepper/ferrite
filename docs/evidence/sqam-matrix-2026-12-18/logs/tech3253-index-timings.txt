@@ -1,0 +1,13 @@
+. . Vocal 44 01 0:28 Soprano 2 S 2 1 4 .. . . .. . . . 45 01 0:30 A l to 2 S 21 4 .. . . .. . . . 46 01 0:29 Tenor 2 S 2 1 4 .. . . .. . . . 47 01 0:30 Bass 2 S 21 4 .. . . .. . . 
+ .. . . . 63 01 0:57 Soloists Verdi 1 S 1 6 . . .. . X .. X 64 01 0:31 Choir O rff 1 S 1 7 . . .. . X .. . Orchestra 62 01 1:52 Orchestra R . Strauss 1 S 1 8 .. . X X X . . . 66 01
+.. .. X . 27 01 0:20 Castanets s.t., rhythm 2 S 6 4 .. ... ... . 28 01 0:18 s.t. 2 S 6 4 .. ... ... . 28 02 0:19 Side drum Without snares ro ll 2 S 6 4 .. ... ... . 28 03 0:17 s.t.
+... ... . 28 01 0:18 s.t. 2 S 6 4 .. ... ... . 28 02 0:19 Side drum Without snares ro ll 2 S 6 4 .. ... ... . 28 03 0:17 s.t. 2 S 6 4 .. ... ... . 28 04 0:22 Side drum With snare s
+... ... . 31 01 0:34 Cymbal-soft stick s.t 2 S 9 4 .. ... .. X . 31 02 0:33 Cymbal-hard stick s.t 2 S 9 4 .. ... .. X . 31 03 0:35 Cymbal-soft stick r oll 2 S 9 4 .. ... .. X . SQA
+... ... . 35 01 0:35 Glockenspiel arp. 2 S 15 4 .. . X . ... . 35 02 0:24 Glockenspiel m.p. 2 S 15 4 .. . X . ... . 36 01 0:26 Xyloph one s.t 2 S 9 4 .. ... ... . 36 02 0:24 Xyloph
+ . . .X . 40 01 0:23 Harpsichord a rp. 2 S 2 1 4 . . .X . . .X . 40 02 0:30 Harpsichord m .p. 2 S 2 1 4 .. ... ... . 41 01 0:16 Celesta a rp. 2 S 2 1 4 .. ... ... . 41 02 0:28 Cele
+... ... . 41 01 0:16 Celesta a rp. 2 S 2 1 4 .. ... ... . 41 02 0:28 Celesta s.t. 2 S 2 1 4 . .. ... ... . 41 03 0:22 Celesta m .p. 2 S 2 1 4 .. ... ... . 42 01 0:22 A ccordi o n m
+struments 08 01 0:29 Violin arp. 2 S 21 4 ... ... ... 08 02 0:42 Violin m.p. 2 S 21 4 ... ... ... 09 01 0:30 Viola a rp. 2 S 2 7 4 ... ... ... 09 02 0:26 Viola m .p. 2 S 2 7 4 ... 
+i m a g e 10 01 0:37 Violoncello a rp. 2 S 1 5 4 ... ... ... 10 02 0:37 Violoncello m .p. 2 S 1 5 4 ... ... ... 11 01 0:31 Double-bass a rp. 2 S 2 1 4 ... ... . X . 11 02 0:35 Doub
+... ... . 39 01 0:20 Grand piano a rp. 2 S 1 5 4 .. ... ... . 39 02 0:42 Grand piano s.t. \(mezzoforte\) 2 S 15 4 X . .X . . .X . 39 03 0:48 Grand piano s.t. \(fortissimo\) 2 S 1 5
+ .. . . . 48 01 0:28 Quartet 2 S 2 1 4 .. . . .. . . . Speech 49 01 0:23 Female speech E nglish 1 M 25 5 .. . . .. . . . 50 01 0:22 Male speech E nglish 1 M 25 5 .. . . .. . . . 51
+Pop Music 69 01 0:33 A B BA 1 S 21 .. . X .. . . X 70 01 0:2l Eddie Rabbitt 1 S 22 . ... . . X X . Abbreviations: arp. : a rpeggio m.p. : m elodious ph rase s.t. : s ingle tone M: 

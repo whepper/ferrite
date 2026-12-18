@@ -5,10 +5,12 @@ Tauri v2 and React. It exposes the same conversion options and defaults as
 `aac-convert` and links the converter library directly; it does not launch the
 CLI as a subprocess.
 
-> **Status:** released with Ferrite 1.3.0 as `ferrite-gui` 1.0.0. The app
-> bundle is not signed or notarized, and only macOS has been built and
-> exercised. The frontend and Tauri shell are cross-platform by construction,
-> but Windows and Linux packaging are untested.
+> **Status:** ships with Ferrite 2.0.0; first released with Ferrite 1.3.0 as
+> `ferrite-gui` 1.0.0, and remains at `ferrite-gui` 1.0.0 (independently
+> versioned from the Ferrite release train). The app bundle is not signed or
+> notarized, and only macOS has been built and exercised. The frontend and
+> Tauri shell are cross-platform by construction, but Windows and Linux
+> packaging are untested.
 
 ## What is in the box
 

@@ -28,7 +28,7 @@ caller's choice.
 ## Encoder identification in output files
 
 Every M4A file records `©too` = `Ferrite <crate version> (<engine>)`, for
-example `Ferrite 1.3.0 (FPE)` or `Ferrite 1.3.0 (Q31)`. The version comes from
+example `Ferrite 2.0.0 (FPE)` or `Ferrite 2.0.0 (Q31)`. The version comes from
 Cargo package metadata (`CARGO_PKG_VERSION`), never a hardcoded string, and the
 engine name is the lane the file was actually encoded with — including when it
 differs from the default.
@@ -36,7 +36,7 @@ differs from the default.
 The engine field is always the bare lane label (`Ferrite <version> (FPE)`
 or `(Q31)`). The former Phase 3 models were removed entirely on
 2026-12-18 (owner direction; SQAM matrix evidence in
-`corpus-candidates/sqam-matrix/SUMMARY.md`), including their opt-in
+`docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md`), including their opt-in
 flags and identification suffixes; they had been off by default since
 OD-42, so default output is unchanged. The historical record of the
 promotion and reversal lives in `docs/fpe/STATUS.md` and the OD-38 /
@@ -44,7 +44,7 @@ OD-41 / OD-42 records it indexes.
 
 **ADTS limitation:** ADTS has no metadata container, so ADTS output carries no
 encoder identity. For `--format adts` the identity appears only in the tool's
-summary line (`encoder Ferrite 1.3.0 (FPE)` for the default lane); it is not
+summary line (`encoder Ferrite 2.0.0 (FPE)` for the default lane); it is not
 recoverable from the bitstream.
 
 ## Known limitation carried by the promotion

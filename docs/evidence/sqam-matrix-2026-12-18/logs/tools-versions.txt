@@ -1,0 +1,18 @@
+date: 2026-12-18T09:38:58Z
+repo HEAD: d1c99c3f4d2c4cf0138274b2fea343a31fcc287f
+aac-convert: aac-convert 1.3.0
+ffmpeg: ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers
+ffprobe: ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers
+python3 (system): Python 3.15.0
+zim venv python: Python 3.15.0
+numpy (zim venv): 2.5.5
+docker server: 29.8.2
+visqol image: jonashaag/visqol:v3@sha256:693652aa4c919538ecfdd2759a813493e34f01216d20c4b6dcae2104f40658d1
+jonashaag/visqol:v3 693652aa4c91 101MB
+visqol in-container sha256:
+568b4d8f26a74ad2d971e2d4d83bf752955b3958c6fe3c3e4bbf2537a89b3198  /visqol/visqol
+1e8246ed33bf36dc5c859351f7110f2cd31f98661989715c0fcf974ec48d3e2e  /visqol/model/libsvm_nu_svr_model.txt
+visqol conformance (batch logs):
+ViSQOL conformance version: 300
+zimtohrli source: google/zimtohrli bca3c9cdaa505b2c1c2c4ef083c514db9f5f1d94 highway 7fff3c667fb62475cdfb2b6c441452c8223c1a67 (clone in work/zimtohrli-src)
+cargo/rustc: rustc 1.99.1 (58cf8f9c3 2026-10-13)

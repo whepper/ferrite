@@ -936,7 +936,7 @@ difference"). Zimtohrli (Google, Apache-2.0; C++ psychoacoustic DSP
 metric, distance = 1−NSIM ∈ [0, 1] plus an approximate MOS mapping)
 separated the same lanes by 0.07–0.19 MOS. The former Phase 3 models
 were removed entirely on 2026-12-18 (owner direction, on the SQAM
-matrix evidence in `corpus-candidates/sqam-matrix/SUMMARY.md`: ATH-only
+matrix evidence in `docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md`: ATH-only
 at VBR-5 spent 51.5% fewer bits while scoring worse on 16/16 tracks on
 both metrics; tonality showed no measurable effect), so the former
 opt-in lanes no longer exist; the historical lane evidence is retained

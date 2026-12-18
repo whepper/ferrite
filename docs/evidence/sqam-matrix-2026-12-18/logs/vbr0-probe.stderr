@@ -1,0 +1,188 @@
+error: invalid --vbr value: 0 (expected 1, 2, 3, 4, 5, 6, or 7)
+
+aac-convert 1.3.0
+
+Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
+                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
+                   [--no-perceptual] [--dither tpdf|none]
+                   [--resample off|auto|44100|48000]
+                   [--cover-art embedded|external|both] [--no-tags] [--no-loudness]
+                   <input.flac|.wav|.aiff|.aif|.m4a> <output>
+       aac-convert [--format m4a|adts] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] [--engine fpe|q31]
+                   [--tonality 0.0..1.0] [--ath|--no-ath] [--ath-lref dB]
+                   [--no-perceptual] [--dither tpdf|none]
+                   [--resample off|auto|44100|48000]
+                   [--recursive|--no-recursive] [--dry-run]
+                   [--skip-existing] [--no-tags] [--no-loudness] [--jobs N]
+                   [--cover-art embedded|external|both] [-v|--verbose] [-q|--quiet]
+                   <input-dir> <output-root>
+       aac-convert [options] -o <output> <input>
+                   (-o - writes encoded audio to stdout; input - reads stdin)
+
+Convert FLAC, WAV, AIFF, or ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or
+stereo) to AAC-LC using the native Ferrite Rust AAC-LC encoder (VBR-6
+default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
+32-bit integer, and 32-bit float input is reduced to 16-bit PCM before
+encoding (one warning per file) with deterministic TPDF dither by default;
+--dither none restores plain truncation. Other bit depths (8-bit, 64-bit
+float) are rejected. Higher sample rates (88.2, 96, 176.4, 192 kHz, ...) are
+converted under the default --resample auto, or rejected with
+--resample off. MP4
+files are accepted only when their audio track is ALAC — an AAC `.m4a`
+input is rejected.
+
+A regular file input converts one file; a directory input converts every
+discovered FLAC/WAV/AIFF/ALAC file, mirroring the input structure.
+
+Output format:
+  --format m4a    Audio-only MP4/M4A container
+  --format adts   ADTS AAC stream (engineering/test output)
+
+Output destination:
+  -o <output>, --output <output>
+                  Output path instead of the second positional argument;
+                  -o - (or --output -) writes encoded audio to stdout.
+                  Both -o and --output accept a separate or =-joined value,
+                  and -o<output> glued is accepted too.
+
+VBR profile:
+  --vbr 1..7     Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are the
+                 upstream FDK AAC profiles; VBR-6 is the Ferrite default
+                 (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
+                 VBR-7 is an opt-in Ferrite top tier (VBR-6 settings with
+                 quality factor 0.035, tuned to ~256 kbit/s music average)
+                 that spends substantially more bits.
+
+CBR target bitrate (mutually exclusive with --vbr):
+  --bitrate <kbps>
+                 Encode at a constant/constrained target bitrate of
+                 <kbps> kbit/s total (all channels), e.g. --bitrate 128.
+                 Delivered average bitrate tracks the target within a
+                 few percent (ADTS header included; M4A payload runs
+                 the ~2.6 kbit/s header rate below it). Supported range
+                 is 16..=320 kbit/s overall, validated per file against
+                 the channel count (mono 16..=256, stereo 32..=320).
+                 Passing --vbr and --bitrate together is an error.
+                 A trailing k is accepted (--bitrate 128k).
+
+Psychoacoustic engine:
+  --engine fpe   Floating-point psychoacoustic engine (FPE) - default
+  --engine q31   Q31 fixed-point engine (selectable numerical reference)
+Both engines are production-supported. Every M4A file records the encoder
+identity as "Ferrite <version> (<engine>)" in its container (c)too atom,
+independent of --no-tags. ADTS has no metadata container, so for ADTS output
+the identity appears only in this tool's summary line.
+
+Perceptual models (FPE only; OFF by default for both engines):
+  --tonality <0.0..=1.0>  Tonality-corrected masking strength. Tonal bands get
+                          tighter thresholds and noise-like bands looser ones,
+                          bounded to +/-3 dB. Off by default (0.0); 1.0 enables
+                          full strength on --engine fpe.
+  --ath                   Enable the frequency-dependent absolute threshold of
+                          hearing (ISO 226:2003), so bands below the threshold
+                          at the assumed playback level stop receiving bits.
+                          Off by default; this flag enables it on --engine fpe.
+  --no-ath                Disable the ATH on FPE (already off by default);
+                          an explicit --tonality is unaffected.
+  --ath-lref <dB SPL>     Playback level assumed for 0 dBFS (default: 96.0).
+                          Requires the ATH to be on.
+  --no-perceptual         One-flag opt-out: baseline FPE (tonality 0, ATH off),
+                          byte-identical to the engine's own default. Same as
+                          --tonality 0 --no-ath.
+--engine q31 keeps both models off and rejects an explicit request for them
+(exit 2), because the Q31 reference engine ignores them. Active models are
+named in the M4A (c)too tag and in this tool's summary and batch header lines,
+e.g. Ferrite <version> (FPE+tonality=1+ath@96). Neither model has
+decoder-backed quality validation yet, so both are off by default (OD-42);
+--no-perceptual selects the same historical baseline explicitly.
+
+16-bit reduction (sources wider than 16 bits):
+  --dither tpdf   Triangular-PDF dither (default): reproducible noise of 2 LSB
+                  peak-to-peak, decorrelating the quantization error from the
+                  signal. The generator uses a fixed per-track seed, so
+                  converting the same file twice is byte-identical.
+  --dither none   Plain truncation to the 16-bit grid, with no dither. Kept for
+                  debugging and parity with pre-dither releases.
+16-bit input is never dithered, so --dither has no effect on it; loudness
+measurement always uses the undithered reduction.
+
+Hi-Res resampling (auto by default):
+  --resample off      Reject anything outside 44.1/48 kHz (unchanged)
+  --resample auto     Keep 44.1/48 kHz untouched; map 88.2/176.4 kHz to
+                      44.1 kHz and every other rate above 48 kHz (96, 192
+                      kHz, ...) to 48 kHz; rates below 44.1 kHz are rejected
+                      (default)
+  --resample 44100    Convert any source not already at 44.1 kHz to 44.1 kHz
+  --resample 48000    Convert any source not already at 48 kHz to 48 kHz
+Resampling runs a streaming windowed-sinc converter on the decoded samples at
+full source precision, then reduces to 16-bit under the --dither policy at the
+target rate. The encoder, the M4A timescale, the gapless iTunSMPB frame count
+and edit-list duration all use the target rate and the exact resampled frame
+count. One notice
+per converted file names both rates, e.g. 96000 Hz -> 48000 Hz (resampled).
+A file already at the target rate is never resampled, so its output stays
+byte-identical; loudness is measured on the resampled stream at the target
+rate, through the same resampler as the encode path.
+
+Single-file mode: without --format, a .m4a or .mp4 output selects M4A; every
+other extension selects ADTS. Existing output files are never overwritten.
+
+Standard streams (stdin/stdout piping, single stream only):
+  - as the input reads source audio from stdin. The format (WAV, FLAC, AIFF,
+    or ALAC-in-M4A) is probed from the stream bytes; no filename extension is
+    needed. Because decoders, tag/loudness readers, and the M4A muxer need a
+    seekable source, stdin is buffered through a temporary file.
+  -o - (--output -, or - as the positional output) writes encoded audio to
+    stdout. Without --format, stdout defaults to ADTS (natively streamable);
+    --format m4a writes a complete fast-start M4A container to stdout,
+    buffered so its bytes match file-to-file output exactly.
+  When audio goes to stdout, stdout carries audio bytes only: the startup
+    banner, warnings, cover-art reports, and the summary line go to stderr.
+  stdin/stdout are single-stream only. Directory/batch conversion, multiple
+    inputs with -o -, --dry-run, and batch-only flags reject '-' inputs or
+    '-' outputs with a usage error. For M4A to stdout, --cover-art external
+    and both are rejected (there is no file beside stdout to write cover.jpg
+    to); embedded (default) and --no-tags work. Input - always requires an
+    output: -o <file>, -o -, or a second positional output path. A literal
+    file named - is reached as ./-.
+
+Batch (directory) mode: --format defaults to m4a and selects the output
+extension (.m4a or .aac). Traversal is recursive by default; --no-recursive
+converts only top-level files (last of the two flags wins). --dry-run prints
+the plan without writing anything, probing each input's header so planned
+resampling is reported and inputs the conversion would reject (for example
+an unsupported sample rate) fail in the plan instead of mid-batch.
+--skip-existing skips destinations that
+already exist instead of failing on them; it never overwrites anything.
+--no-tags omits user metadata from M4A output (accepted for ADTS as a no-op).
+-v/--verbose adds per-file detail, including why entries were ignored;
+-q/--quiet prints only the final summary (conflicts with --verbose).
+
+Batch workers:
+  --jobs <N>    Convert independent batch inputs using up to N worker threads.
+                1 disables parallel execution. Batch use only; a single input
+                remains sequential. Default: available logical CPUs, as
+                reported in the batch header line. Result lines, summary order
+                and output bytes are identical for every N; only completion
+                order and wall-clock time change.
+
+Cover art (M4A with tags):
+  --cover-art embedded   Embed selected artwork in the M4A (default)
+  --cover-art external   Write cover.jpg/cover.png beside the audio; do not embed
+  --cover-art both       Embed and write the same selected artwork
+Existing artwork in an album directory (cover, folder, front, or album with
+.jpg/.jpeg/.png/.webp, case-insensitive) is reused before embedded pictures;
+WebP is external-only and is written as cover.webp. External files are never
+overwritten. Conflicting embedded artwork across tracks in one output directory
+is reported and skipped for that directory. --no-tags and ADTS output never
+embed or extract artwork.
+
+Loudness (M4A with tags):
+  M4A output with tags carries ReplayGain/iTunNORM loudness atoms, measured
+  with a streaming R128 analysis of the source (a per-album pre-pass in batch
+  mode). --no-loudness skips the analysis and writes no loudness atoms while
+  keeping all other tags; it is a no-op for ADTS output and for --no-tags,
+  which never carry loudness anyway.
+
+Without --format, a .m4a or .mp4 output selects M4A; every other extension
+selects ADTS. Existing output files are never overwritten.

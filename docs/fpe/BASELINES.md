@@ -9,7 +9,7 @@ records live in `INDEX.md` / `STATUS.md` and the cited ADRs.
 ## 2026-12-18 — Perceptual models removed entirely (owner direction)
 
 **Cause.** Owner direction 2026-12-18 (SQAM matrix evidence,
-`corpus-candidates/sqam-matrix/SUMMARY.md`): both Phase 3 models are
+`docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md`): both Phase 3 models are
 deleted from the library, CLI and GUI — config fields/builders, the
 ATH stage and the tonality component, and the `--ath`, `--no-ath`,
 `--ath-lref`, `--tonality`, `--no-perceptual` flags. The FPE threshold
