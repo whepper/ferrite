@@ -185,9 +185,13 @@ out-of-range per-file target fails that conversion with the encoder's
 descriptive range error and publishes no output. Delivered average
 bitrate tracks the target within a few percent: the target includes the
 56-bit ADTS header, so M4A audio payload runs the ~2.6 kbit/s header
-rate below it, and a small bounded bit reservoir (1024 bits per effective
-channel) lets quiet frames save bits for loud ones — that bound is also
-the worst-case average-rate residue on very short clips.
+rate below it, and a bounded bit reservoir lets quiet frames save bits
+for loud ones — that bound is also the worst-case average-rate residue
+on very short clips. On the FPE engine CBR uses a 6,144-bit/effective-
+channel reservoir capped at the element-buffer bound (6,144 bits mono,
+12,288 bits stereo) and spends spare frame budget on finer quantization
+before fill padding; the Q31 engine keeps the baseline 1,024-bit/
+effective-channel reservoir and fill-only padding.
 
 `--engine` selects the psychoacoustic engine: `fpe` (the floating-point engine
 and the production default since the OD-12 promotion, 2 December 2026) or

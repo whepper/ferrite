@@ -6,6 +6,43 @@ the evidence pointer. This ledger does not itself grant authorization or
 acceptance for any change; it records pin movements whose authorizing
 records live in `INDEX.md` / `STATUS.md` and the cited ADRs.
 
+## 2026-12-18 — FPE CBR rate-control policy (owner-authorized)
+
+**Cause.** Owner authorization 2026-12-18 ("I follow your recommendation
+here", following the cbr-diagnosis FPE CBR rate-control recommendation and
+the `8abdcd5` CBR mapping fix): the FPE CBR lane adopts the bounded
+root-cause rate-control policy — `FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN =
+6144`, raw frame envelope capped at `MIN_BUFSIZE_PER_EFF_CHAN * channels`,
+48 gain iterations, 100 outer passes, smooth no-crash-drop gain bumps, and
+up to 16 filler-to-quantization spend steps. Q31 CBR keeps the baseline
+1,024-bit/effective-channel reservoir, 5 iterations, 25 outer passes,
+crash-recovery band drop and fill-only padding; every VBR path is outside
+the policy.
+
+**Pin movement: none (no FPE CBR golden/hash pin existed to move).** In-tree
+FPE CBR tests (`rust/tests/cbr.rs`, `rust/convert/tests/cbr.rs`) assert
+delivered-rate tolerance and ADTS/output validity, not exact bytes; they
+still pass (in-tree boundary matrix worst delivered-rate error 4.61% on
+2-second cells, within the existing 5% tolerance, and all structural,
+silence/tone and determinism checks pass). FPE CBR streams intentionally
+change; no FPE CBR bytes are pinned. New invariance pins were added in
+`rust/tests/cbr.rs` for lanes that must not change, recorded from the
+`8abdcd5` baseline binary with the deterministic programme generator (no
+existing value changed): 26 Q31 CBR rows (64–320 kbit/s × 44.1/48 kHz ×
+mono/stereo; 26/26 equal to baseline) and 4 FPE VBR-7 rows (4/4 equal);
+Q31 VBR-1..6 and FPE VBR-1..6 remain covered unchanged by `VBR_BASELINE`
+(48/48 pass). Evidence: archived prototype evaluation report
+`docs/evidence/cbr-ratecontrol-2026-12-18/REPORT.md` (with
+`README.md`, `results-summary.csv` and `results.csv`)
+— all 2,592 candidate-matrix streams ADTS-valid, Q31 CBR/VBR and FPE
+VBR6/VBR7 sample hashes equal to baseline, finalist FPE CBR delivered kbps
+within 0.83% of target across tested targets, peak ADTS frame 1,526 bytes
+(baseline 1,185), crash-recovery band drops 0% (baseline up to 20.31%),
+filler reduced (e.g. SQAM CBR-192 19.54% → 11.21%, CBR-256 32.58% →
+11.56%), ViSQOL CBR-192 +0.027/+0.004/+0.132 on SQAM16/fixtures/Personal,
+CBR-256 beating VBR-6 on all three sets, and encode CPU sum +22% on the
+96-stream matrix.
+
 ## 2026-12-18 — Perceptual models removed entirely (owner direction)
 
 **Cause.** Owner direction 2026-12-18 (SQAM matrix evidence,

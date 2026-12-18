@@ -98,10 +98,10 @@ use super::q31::calc_ld_data;
 #[cfg(test)]
 use super::rate::QcFrameOutput;
 use super::rate::{
-    adjust_bitrate, calc_bits_per_frame, derive_qc_init, derive_qc_init_cbr, distribute_state_init,
-    init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams, DistributeState,
-    QcChannelInput, QcError, QcInitParams, QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN,
-    GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
+    adjust_bitrate, calc_bits_per_frame, cbr_max_raw_bits, derive_qc_init, derive_qc_init_cbr,
+    distribute_state_init, init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams,
+    DistributeState, QcChannelInput, QcError, QcInitParams, QcState,
+    CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS, MAX_OUTER_PASSES,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -116,6 +116,31 @@ use super::threshold_vbr_f64::{adapt_thresholds_vbr_f64_into, AdaptResultF64, S2
 use super::tns::TnsChannel;
 use super::transform::ChannelTransform;
 use crate::common::enums::WindowShape;
+
+// FPE-lane CBR root-cause rate-control policy. These apply only when
+// `psy_engine == Fpe` and `bitrate_mode.is_cbr()`; Q31 CBR keeps the
+// baseline constants and every VBR path remains outside this policy.
+//
+// - `FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN` (6144, six times the Q31/baseline
+//   CBR horizon) lets the reservoir carry enough surplus across transients,
+//   while the driver caps each frame's raw envelope at
+//   `MIN_BUFSIZE_PER_EFF_CHAN * channels` (12,288 bits stereo), matching the
+//   QC element-buffer bound. Without that cap a wide envelope asks the gain
+//   loop for a frame the element check can never satisfy and fails closed
+//   with `QuantError`.
+// - `FPE_CBR_MAX_ITERS` (48) and `FPE_CBR_MAX_OUTER_PASSES` (100) leave
+//   bounded headroom for gain convergence plus quality spending, replacing
+//   the baseline 5-iteration crash-recovery band drop with smooth gain
+//   bumps. Both bounds remain hard limits and return `QuantError` cleanly.
+// - `FPE_CBR_SPEND_MAX_STEPS` (16) bounds the filler-to-quantization pass:
+//   when a converged frame is below `min_raw_bits`, the QC loop lowers gain
+//   toward that envelope instead of leaving the budget to fill padding. The
+//   min/max envelope, max-quantization gate and this step bound all stop the
+//   loop; no-progress or max-envelope overshoot restores the prior gain.
+const FPE_CBR_MAX_ITERS: i32 = 48;
+const FPE_CBR_MAX_OUTER_PASSES: i32 = 100;
+const FPE_CBR_SPEND_MAX_STEPS: i32 = 16;
+const FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN: i32 = 6144;
 
 // ---------------------------------------------------------------------------
 // P2.5a-4b: the native-`f64` S1/S2 lane boundary
@@ -1573,8 +1598,15 @@ pub(crate) struct StreamEncoder {
     /// `vbr_mode` above is the explicit/mapped psychoacoustic profile.
     bitrate_mode: BitrateMode,
     /// CBR reservoir capacity in bits (0 on the VBR path, where the
-    /// reservoir stays pinned by the VBR update instead).
+    /// reservoir stays pinned by the VBR update instead). Q31 CBR keeps
+    /// `CBR_RESERVOIR_BITS_PER_EFF_CHAN` per effective channel; FPE CBR
+    /// uses the wider `FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN` horizon.
     cbr_reservoir_bits: i32,
+    /// True only for FPE CBR; selects the bounded root-cause CBR policy
+    /// (wider reservoir, capped raw envelope, higher gain bounds,
+    /// no-band-drop fallback and filler-to-quantization spending). Q31 CBR
+    /// and all VBR paths leave this false and keep baseline bytes.
+    fpe_cbr: bool,
     /// Output transport selected on the `EncoderConfig`: ADTS appends the
     /// 7-byte header before the raw block at the S8 write, Raw appends the
     /// raw block alone. Every decision above that write — including the
@@ -1695,11 +1727,15 @@ impl StreamEncoder {
     /// nearest VBR profile, so every psychoacoustic derivation above —
     /// snapshots keyed by the mapped per-channel bitrate, bandwidth,
     /// quality factor, `peOffset` — is the mapped profile's, exactly as
-    /// documented on `BitrateMode`. Only the QC plane changes:
-    /// `total_br` is the requested target (`nominal_bitrate`), the init
-    /// comes from `derive_qc_init_cbr`, and the reservoir state starts
-    /// half full at the CBR capacity instead of pinned at the VBR
-    /// maximum. The VBR branch below is untouched.
+    /// documented on `BitrateMode`. Only the QC plane changes: `total_br`
+    /// is the requested target (`nominal_bitrate`), the init comes from
+    /// `derive_qc_init_cbr`, and the reservoir state starts half full at
+    /// the CBR capacity instead of pinned at the VBR maximum. Q31 CBR keeps
+    /// the baseline 1024-bit/effective-channel reservoir and gain-loop
+    /// limits; FPE CBR uses the wider 6144-bit/effective-channel horizon
+    /// plus the bounded spend/no-band-drop policy constants above (the
+    /// per-frame raw envelope is capped at `MIN_BUFSIZE_PER_EFF_CHAN *
+    /// channels`). The VBR branch below is untouched.
     pub(crate) fn with_config(cfg: EncoderConfig) -> Self {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels() as usize;
@@ -1764,8 +1800,13 @@ impl StreamEncoder {
             Vec::new()
         };
         let bitrate_mode = cfg.bitrate_mode();
+        let fpe_cbr = psy_engine == PsyEngineKind::Fpe && bitrate_mode.is_cbr();
         let cbr_reservoir_bits = if bitrate_mode.is_cbr() {
-            CBR_RESERVOIR_BITS_PER_EFF_CHAN * channels as i32
+            if fpe_cbr {
+                FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN.saturating_mul(channels as i32)
+            } else {
+                CBR_RESERVOIR_BITS_PER_EFF_CHAN * channels as i32
+            }
         } else {
             0
         };
@@ -1824,6 +1865,7 @@ impl StreamEncoder {
             vbr_mode: cfg.vbr_mode(),
             bitrate_mode,
             cbr_reservoir_bits,
+            fpe_cbr,
             transport: cfg.transport(),
             adts_crc: cfg.adts_crc(),
             mode: if channels == 1 {
@@ -3428,18 +3470,36 @@ impl StreamEncoder {
         ) = if let BitrateMode::Cbr(_) = self.bitrate_mode {
             let reservoir_before = self.qc.bit_res_tot.clamp(0, self.cbr_reservoir_bits);
             let avg_raw_bits = avg_frame_bits - self.header_bits();
-            let max_raw_bits = avg_raw_bits + reservoir_before;
+            // FPE CBR respects the QC element buffer bound so the wider
+            // reservoir envelope can never ask the gain loop for a frame
+            // above `MIN_BUFSIZE_PER_EFF_CHAN * channels` raw bits (which
+            // would trip the element cap and fail with `QuantError`). Q31
+            // CBR keeps the baseline uncapped envelope and behavior.
+            let max_raw_bits =
+                cbr_max_raw_bits(self.channels, avg_raw_bits, reservoir_before, self.fpe_cbr);
             let min_raw_bits = (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
             (
-                avg_frame_bits + reservoir_before,
+                max_raw_bits + self.header_bits(),
                 avg_frame_bits,
-                avg_frame_bits + reservoir_before,
+                max_raw_bits + self.header_bits(),
                 self.init.bit_res_mode,
                 Some(CbrQcParams {
                     avg_raw_bits,
                     min_raw_bits,
                     max_raw_bits,
                     reservoir_bits: self.cbr_reservoir_bits,
+                    max_outer_passes: if self.fpe_cbr {
+                        FPE_CBR_MAX_OUTER_PASSES
+                    } else {
+                        MAX_OUTER_PASSES
+                    },
+                    no_crash_drop: self.fpe_cbr,
+                    spend_to_min: self.fpe_cbr,
+                    spend_max_steps: if self.fpe_cbr {
+                        FPE_CBR_SPEND_MAX_STEPS
+                    } else {
+                        0
+                    },
                 }),
                 min_raw_bits,
                 max_raw_bits,
@@ -3475,7 +3535,11 @@ impl StreamEncoder {
             self.init.max_bit_fac,
             qc_bit_res_mode,
             cbr_params,
-            MAX_ITERATIONS,
+            if self.fpe_cbr {
+                FPE_CBR_MAX_ITERS
+            } else {
+                MAX_ITERATIONS
+            },
         ) {
             Ok(o) => o,
             Err(e) => {
@@ -10482,6 +10546,42 @@ mod fpe_seam_tests {
             assert_eq!(enc.psy_ch.len(), ch);
             assert!(enc.fpe_ch.is_empty());
         }
+    }
+
+    #[test]
+    fn fpe_cbr_policy_selection_and_reservoir_capacity() {
+        for (sr, ch) in [(48000u32, 2usize), (44100, 1)] {
+            let cbr_cfg = |engine| {
+                EncoderConfig::new_cbr(sr, ch as u32, FRAME_LENGTH, TransportType::Adts, 128_000)
+                    .expect("cfg")
+                    .with_psy_engine(engine)
+            };
+            let fpe = StreamEncoder::with_config(cbr_cfg(PsyEngineKind::Fpe));
+            assert!(fpe.fpe_cbr, "FPE CBR selects the FPE policy");
+            assert_eq!(
+                fpe.cbr_reservoir_bits,
+                FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN * ch as i32
+            );
+            let q31 = StreamEncoder::with_config(cbr_cfg(PsyEngineKind::Q31));
+            assert!(!q31.fpe_cbr, "Q31 CBR keeps the baseline policy");
+            assert_eq!(
+                q31.cbr_reservoir_bits,
+                CBR_RESERVOIR_BITS_PER_EFF_CHAN * ch as i32
+            );
+            for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+                let vbr = StreamEncoder::with_config(
+                    EncoderConfig::new(sr, ch as u32, FRAME_LENGTH, TransportType::Adts)
+                        .expect("cfg")
+                        .with_psy_engine(engine),
+                );
+                assert!(!vbr.fpe_cbr, "VBR never selects the CBR policy");
+                assert_eq!(vbr.cbr_reservoir_bits, 0, "VBR has no CBR reservoir");
+            }
+        }
+        assert_eq!(FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN, 6144);
+        assert_eq!(FPE_CBR_MAX_ITERS, 48);
+        assert_eq!(FPE_CBR_MAX_OUTER_PASSES, 100);
+        assert_eq!(FPE_CBR_SPEND_MAX_STEPS, 16);
     }
 
     #[test]

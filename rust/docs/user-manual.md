@@ -676,8 +676,11 @@ Ferrite 2.0.0 is deliberately focused:
   (`--bitrate <kbps>`; with the FPE engine, targets at or above 160 kbit/s per
   effective channel — 320 kbit/s stereo — use the VBR-7 parameters; lower
   targets use nearest VBR-1..6, so stereo 192/256 kbit/s use VBR-6; Q31
-  unchanged); no other object types or modes.
-  See [VBR profiles](vbr-profiles.md).
+  unchanged). CBR delivered rate includes the ADTS header and tracks the
+  target within a few percent; quiet frames are fill-padded, and FPE CBR uses
+  a wider bounded reservoir and quantization spending before fill while Q31
+  CBR keeps the baseline 1 024-bit/effective-channel reservoir and fill
+  behavior. See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
 - 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).

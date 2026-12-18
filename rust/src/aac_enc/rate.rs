@@ -193,9 +193,11 @@ amm-info@iis.fraunhofer.de
 //! `maxSfbPerGroup` from the top until `savedBits >= bitsToSave`, then
 //! rebalances static/grant/maxDyn via a static recount.
 //! `QUANT_ERROR`/`BITRES_TOO_LOW` paths return [`QcError`] (loud, never
-//! silent). The outer loop is bounded by [`MAX_OUTER_PASSES`] (25); tripping
-//! the bound returns [`QcError::QuantError`] instead of panicking — C
-//! terminates via the same exit matrix on valid inputs.
+//! silent). The outer loop is bounded by [`MAX_OUTER_PASSES`] (25) on the
+//! baseline VBR/Q31 path; FPE CBR supplies its own bounded policy through
+//! [`CbrQcParams::max_outer_passes`]. Tripping the active bound returns
+//! [`QcError::QuantError`] instead of panicking — C terminates via the same
+//! exit matrix on valid inputs.
 //!
 //! ## Q31 literals
 //!
@@ -482,7 +484,14 @@ pub fn derive_qc_init(
     }
 }
 
-/// CBR bit-reservoir capacity per effective channel, in bits.
+/// Baseline CBR bit-reservoir capacity per effective channel, in bits.
+///
+/// This is the Q31 CBR (and historical FPE CBR) capacity. The FPE CBR
+/// rate-control policy uses a wider horizon
+/// (`FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN` in `stream_driver`, 6144 bit/ch)
+/// and caps each frame's raw envelope at
+/// [`MIN_BUFSIZE_PER_EFF_CHAN`] × channels; Q31 CBR keeps this constant and
+/// is byte-identical to the baseline policy.
 ///
 /// Deliberately far smaller than the VBR `MIN_BUFSIZE_PER_EFF_CHAN` buffer
 /// (6144 bit/ch): the reservoir is the worst-case average-rate residue on
@@ -503,14 +512,16 @@ pub const CBR_RESERVOIR_BITS_PER_EFF_CHAN: i32 = 1024;
 /// CBR envelope. Concretely:
 ///
 /// - `average_bits` — `(avg + 7) & !7`, exactly as VBR.
-/// - `bit_res` — the CBR reservoir capacity (`1024 * n_eff`, see
-///   [`CBR_RESERVOIR_BITS_PER_EFF_CHAN`]); the per-frame reservoir level
-///   itself lives in [`QcState::bit_res_tot`], starting half full.
+/// - `bit_res` — the CBR reservoir capacity supplied as
+///   `reservoir_bits` (`CBR_RESERVOIR_BITS_PER_EFF_CHAN * n_eff` for Q31
+///   CBR and historical FPE CBR; 6144 per effective channel for the FPE
+///   CBR policy). The per-frame reservoir level itself lives in
+///   [`QcState::bit_res_tot`], starting half full.
 /// - `max_bits` — `average_bits + bit_res`: the nominal largest frame
 ///   (full reservoir spent). The stream driver passes the exact
-///   per-frame maximum (`average_frame + reservoir level`) to the QC
-///   frame driver; this init value is the nominal bound it derives
-///   `max_bit_fac` and the diagnostics from.
+///   per-frame maximum (`average_frame + reservoir level`, capped at the
+///   FPE CBR element-buffer bound) to the QC frame driver; this init value
+///   is the nominal bound it derives `max_bit_fac` and diagnostics from.
 /// - `min_bits` — `average_bits − bit_res`, clamped at 0: the nominal
 ///   smallest frame (full reservoir headroom saved).
 /// - `bit_res_mode` — FULL when the reservoir clears the same
@@ -577,9 +588,20 @@ pub fn derive_qc_init_cbr(
 /// - `min_raw_bits` — smallest permitted raw frame (`avg − headroom`,
 ///   where headroom is the reservoir space still available);
 /// - `max_raw_bits` — largest permitted raw frame (`avg + reservoir
-///   level`);
+///   level`, capped for FPE CBR at the element-buffer bound);
 /// - `reservoir_bits` — total reservoir capacity, for the post-frame
 ///   level update `clamp(level + avg − total, 0, capacity)`.
+///
+/// `max_outer_passes`, `no_crash_drop`, `spend_to_min` and
+/// `spend_max_steps` select the FPE CBR root-cause rate-control policy.
+/// With the three booleans false and `spend_max_steps == 0` (Q31 CBR and
+/// the baseline path), the decision logic is the historical VBR-5-derived
+/// loop: [`MAX_OUTER_PASSES`] outer passes, crash-recovery band dropping
+/// and fill-floor padding, byte-identical to baseline. The FPE policy
+/// instead allows a higher outer bound, bumps gains smoothly rather than
+/// dropping `maxSfbPerGroup`, and spends spare frame budget on finer
+/// quantization up to `min_raw_bits` in at most `spend_max_steps` bounded
+/// downward passes (with overshoot/MAX_QUANT restores).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CbrQcParams {
     /// This frame's raw average bits (target share, header excluded).
@@ -590,6 +612,37 @@ pub struct CbrQcParams {
     pub max_raw_bits: i32,
     /// Total reservoir capacity in bits.
     pub reservoir_bits: i32,
+    /// FPE CBR policy: outer gain-pass bound (baseline VBR/Q31 uses
+    /// `MAX_OUTER_PASSES`).
+    pub max_outer_passes: i32,
+    /// FPE CBR policy: avoid crash-recovery band dropping by continuing
+    /// smooth gain bumps instead.
+    pub no_crash_drop: bool,
+    /// FPE CBR policy: replace fill-floor padding with finer quantization
+    /// until raw frame bits approach `min_raw_bits`.
+    pub spend_to_min: bool,
+    /// FPE CBR policy: bound on downward gain-spend steps per frame.
+    pub spend_max_steps: i32,
+}
+
+/// Per-frame CBR maximum raw bits (`avg_raw_bits + reservoir_before`).
+///
+/// Q31 CBR and the baseline policy keep the uncapped sum; FPE CBR clamps
+/// the sum to the QC element-buffer bound
+/// `MIN_BUFSIZE_PER_EFF_CHAN * channels` so its wider reservoir envelope
+/// can never request a frame the element cap rejects with `QuantError`.
+pub(crate) fn cbr_max_raw_bits(
+    channels: usize,
+    avg_raw_bits: i32,
+    reservoir_before: i32,
+    cap_to_element_buffer: bool,
+) -> i32 {
+    let envelope = avg_raw_bits + reservoir_before;
+    if cap_to_element_buffer {
+        envelope.min((channels as i32).saturating_mul(MIN_BUFSIZE_PER_EFF_CHAN))
+    } else {
+        envelope
+    }
 }
 
 /// `DistributeBits`-owned `ATS_ELEMENT` subset (`adj_thr_data.h:139-166`).
@@ -2078,12 +2131,6 @@ impl QcState {
 /// (`qc_main.cpp:788-1117` orchestration at VBR-5, single element).
 /// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
 /// silent), including when the [`MAX_OUTER_PASSES`] bound trips (C
-/// terminates via the same exit matrix).
-#[allow(clippy::too_many_arguments)]
-/// S6 frame driver: grants → gain loop → fill/finalize/bitres
-/// (`qc_main.cpp:788-1117` orchestration at VBR-5, single element).
-/// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
-/// silent), including when the [`MAX_OUTER_PASSES`] bound trips (C
 /// terminates via the same exit matrix on valid inputs).
 #[allow(dead_code)] // production driver uses `qc_main_frame_slice` directly
 pub fn qc_main_frame(
@@ -2118,6 +2165,13 @@ pub fn qc_main_frame(
 /// a borrowed slice (the production driver passes a stack array) instead
 /// of an owned `Vec`. The scalar fields are the [`QcFrameInput`] fields
 /// minus `channels`, in the same order.
+///
+/// `max_iterations` is the gain-loop iteration bound; FPE CBR passes its
+/// larger policy bound (48) while VBR/Q31 pass [`MAX_ITERATIONS`] (5).
+/// `cbr` carries the per-frame envelope and, for FPE CBR, the bounded
+/// spend/no-band-drop policy described on [`CbrQcParams`]; `None` on VBR.
+/// The outer pass guard is [`MAX_OUTER_PASSES`] unless CBR overrides it
+/// through `max_outer_passes`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn qc_main_frame_slice(
     qc: &mut QcState,
@@ -2136,6 +2190,8 @@ pub(crate) fn qc_main_frame_slice(
     cbr: Option<CbrQcParams>,
     max_iterations: i32,
 ) -> Result<QcFrameOutput, QcError> {
+    let mut max_iterations = max_iterations;
+    let max_outer_passes = cbr.map_or(MAX_OUTER_PASSES, |c| c.max_outer_passes);
     use super::bitcount::BLOCK_SHORT;
     use super::quant::quantize_spectrum;
 
@@ -2261,6 +2317,13 @@ pub(crate) fn qc_main_frame_slice(
     let mut passes: Vec<PassTrace> = std::mem::take(&mut qc.passes_pool);
     passes.clear();
     let mut outer_guard = 0i32;
+    // FPE CBR: bounded filler-to-quantization spending state.
+    let spend_enabled = cbr.is_some_and(|c| c.spend_to_min);
+    let spend_max_steps = cbr.map_or(0, |c| c.spend_max_steps.max(0));
+    let mut spend_attempts = 0i32;
+    let mut spend_locked = false;
+    let mut spend_before_bits = -1i32;
+    let mut next_pass_spend = false;
     // R1b: per-channel S4 seed quants for pass 0. `.take()` consumes each
     // seed exactly once, so any gain-loop retry falls through to fresh
     // `quantize_spectrum`, exactly as before.
@@ -2307,10 +2370,12 @@ pub(crate) fn qc_main_frame_slice(
         }
     };
     while !done {
-        if outer_guard >= MAX_OUTER_PASSES {
+        if outer_guard >= max_outer_passes {
             return Err(QcError::QuantError);
         }
         outer_guard += 1;
+        let is_spend_pass = next_pass_spend;
+        next_pass_spend = false;
         // S6 probe: per-outer-pass entry snapshot (actual local values,
         // cloned; no feedback into decisions or control flow).
         #[cfg(test)]
@@ -2370,7 +2435,15 @@ pub(crate) fn qc_main_frame_slice(
                                     },
                                 });
                             }
-                            if bits_to_save > 0 {
+                            let no_crash_drop = cbr.is_some_and(|c| c.no_crash_drop);
+                            if no_crash_drop {
+                                // Smooth gain bump instead of crash-recovery
+                                // band dropping; extend the iteration bound.
+                                for g in gains.iter_mut() {
+                                    *g += 1;
+                                }
+                                max_iterations = iterations;
+                            } else if bits_to_save > 0 {
                                 let short_win: Vec<bool> = channels
                                     .iter()
                                     .map(|c| c.block_type == BLOCK_SHORT)
@@ -2595,12 +2668,46 @@ pub(crate) fn qc_main_frame_slice(
                 exit: exit_rec,
             });
         }
-        done = next_done;
-        decrease = next_decrease;
-        if reset {
+        // FPE CBR: spend spare frame budget on quantization quality instead
+        // of fill padding, bounded by `spend_max_steps` and the max envelope.
+        let raw_sum = sum_bits - glob_hdr_bits;
+        let spend_target = cbr.map_or(0, |c| c.min_raw_bits);
+        if spend_enabled && is_spend_pass {
+            if next_done && raw_sum <= spend_before_bits {
+                // Downward step made no progress (e.g. MAX_QUANT restore).
+                spend_locked = true;
+            }
+            if raw_sum > total_avail - glob_hdr_bits {
+                // Overshot max envelope; standard restore raises gain back.
+                spend_locked = true;
+            }
+        }
+        let want_spend = spend_enabled
+            && !spend_locked
+            && next_done
+            && raw_sum < spend_target
+            && iterations < max_iterations
+            && spend_attempts < spend_max_steps;
+        if want_spend {
+            // Drive `reduce_bit_consumption`'s -1 gain adjustment in a new
+            // pass while keeping the same reservoir floor/ceiling bounds.
+            done = false;
+            decrease = 0;
             constraints = false;
             for ok in ch_ok.iter_mut() {
                 *ok = false;
+            }
+            spend_before_bits = raw_sum;
+            next_pass_spend = true;
+            spend_attempts += 1;
+        } else {
+            done = next_done;
+            decrease = next_decrease;
+            if reset {
+                constraints = false;
+                for ok in ch_ok.iter_mut() {
+                    *ok = false;
+                }
             }
         }
     }
@@ -3738,6 +3845,426 @@ pub(crate) mod tests {
             "crashed frame fits the buffer, got {}",
             out.total_bits
         );
+    }
+
+    /// Run one committed S6 fixture frame through the CBR slice entry point
+    /// with explicit policy/envelope parameters. `reservoir_level` is the
+    /// pre-frame reservoir total (clamped by the caller as production does).
+    fn run_cbr_s6_frame(
+        name: &str,
+        f: u32,
+        cbr: CbrQcParams,
+        reservoir_level: i32,
+        max_iterations: i32,
+        gain_shift: i32,
+    ) -> Result<(QcFrameOutput, QcState, DistributeState), QcError> {
+        let tns_defaults = [TnsChannel::default(), TnsChannel::default()];
+        let s1 = testdata::load_s1(name, f);
+        let s4 = testdata::load_s4(name, f);
+        let s5 = testdata::load_s5(name, f);
+        let s6 = testdata::load_s6(name, f);
+        let init = testdata::load_s6init(init_tag(name));
+        let (mut input, _) = build_frame_input(name, &s1, &s4, &s5, &init, &tns_defaults);
+        if gain_shift != 0 {
+            for ch in input.channels.iter_mut() {
+                ch.global_gain += gain_shift;
+            }
+        }
+        let mut dist = forge_dist(&init, &s6.gstate);
+        let mut qc = QcState {
+            bit_res_tot: reservoir_level,
+            bit_res_tot_max: cbr.reservoir_bits,
+            bc_scratch: Default::default(),
+            ..Default::default()
+        };
+        let hdr_bits = input.glob_hdr_bits;
+        let max_bits_per_frame = cbr.max_raw_bits + hdr_bits;
+        let avg_bits_per_frame_arg = cbr.avg_raw_bits + hdr_bits;
+        let out = qc_main_frame_slice(
+            &mut qc,
+            &mut dist,
+            &input.channels,
+            input.no_red_pe,
+            input.static_bits,
+            input.ms_digest,
+            hdr_bits,
+            max_bits_per_frame,
+            avg_bits_per_frame_arg,
+            max_bits_per_frame,
+            input.relative_bits_el,
+            input.max_bit_fac,
+            input.bit_res_mode,
+            Some(cbr),
+            max_iterations,
+        )?;
+        Ok((out, qc, dist))
+    }
+
+    fn fpe_policy_cbr(
+        avg_raw_bits: i32,
+        min_raw_bits: i32,
+        max_raw_bits: i32,
+        reservoir_bits: i32,
+    ) -> CbrQcParams {
+        CbrQcParams {
+            avg_raw_bits,
+            min_raw_bits,
+            max_raw_bits,
+            reservoir_bits,
+            max_outer_passes: 100,
+            no_crash_drop: true,
+            spend_to_min: true,
+            spend_max_steps: 16,
+        }
+    }
+
+    fn pass_raw_bits(p: &PassTrace) -> i32 {
+        // Raw aligned data bits the gain loop saw (`sum_bits` minus the
+        // 56-bit ADTS header): the quantity the CBR spend policy compares
+        // against `min_raw_bits` / `max_raw_bits`.
+        total_consumed_bits(p.el_dyn, p.el_static, 0, GLOBAL_EXT_BITS, 56) - 56
+    }
+
+    #[test]
+    fn fpe_cbr_spend_steps_progress_and_respect_step_bound() {
+        // Converged frame at the S4 winning gain produces 3408 raw bits;
+        // a 3600-bit floor makes the spend loop lower gain one step at a
+        // time until the aligned count reaches the floor.
+        let cbr = fpe_policy_cbr(3600, 3600, 6144, 6144);
+        let (out, _, _) =
+            run_cbr_s6_frame("noise-mono", 5, cbr, 6144, 48, 0).expect("spend converges");
+        assert!(out.passes.len() > 1, "spend passes must run");
+        let raw: Vec<i32> = out.passes.iter().map(pass_raw_bits).collect();
+        for w in raw.windows(2) {
+            assert!(w[1] > w[0], "each spend step must add bits: {raw:?}");
+        }
+        for w in out.passes.windows(2) {
+            assert_eq!(
+                w[1].gains[0],
+                w[0].gains[0] - 1,
+                "each spend pass lowers gain by one"
+            );
+        }
+        assert!(
+            out.total_bits >= 3600 && out.total_bits <= 6144,
+            "final envelope: {}",
+            out.total_bits
+        );
+
+        // `spend_max_steps` bounds the descent: with a 5000-bit floor the
+        // loop needs more than three steps, so a 3-step bound stops early
+        // below the floor and a 4-step bound makes one more step.
+        let bounded = |steps| CbrQcParams {
+            spend_max_steps: steps,
+            ..fpe_policy_cbr(5000, 5000, 6144, 6144)
+        };
+        let (out3, _, _) =
+            run_cbr_s6_frame("noise-mono", 5, bounded(3), 6144, 48, 0).expect("bounded");
+        let (out4, _, _) =
+            run_cbr_s6_frame("noise-mono", 5, bounded(4), 6144, 48, 0).expect("bounded+1");
+        assert_eq!(out3.passes.len(), 1 + 3, "initial pass + 3 spend passes");
+        assert_eq!(out4.passes.len(), 1 + 4, "initial pass + 4 spend passes");
+        let last_raw3 = pass_raw_bits(out3.passes.last().unwrap());
+        let last_raw4 = pass_raw_bits(out4.passes.last().unwrap());
+        assert!(
+            last_raw3 < 5000,
+            "last gain pass stops below the floor: {last_raw3}"
+        );
+        assert!(
+            last_raw4 > last_raw3,
+            "next allowed step keeps increasing quantization bits: {last_raw4} vs {last_raw3}"
+        );
+        assert!(
+            out4.used_dyn_bits > out3.used_dyn_bits,
+            "more spend steps means more dynamic bits before fill"
+        );
+        for w in out4.passes.windows(2) {
+            assert_eq!(w[1].gains[0], w[0].gains[0] - 1);
+        }
+        for out in [&out3, &out4] {
+            assert!(
+                out.total_bits >= 5000 && out.total_bits <= 6144,
+                "fill lands inside the envelope: {}",
+                out.total_bits
+            );
+        }
+    }
+
+    #[test]
+    fn fpe_cbr_spend_locks_and_restores_on_max_quant_no_progress() {
+        use super::super::quant::quantize_spectrum;
+        // click-mono f11 at gain shift -63 has max |q| = 8143 (inside the
+        // MAX_QUANT=8191 gate); one gain step lower exceeds the gate.
+        // Verify that premise directly on the fixture before driving QC.
+        let gain_shift = -63i32;
+        let tns_defaults = [TnsChannel::default(), TnsChannel::default()];
+        let s1 = testdata::load_s1("click-mono", 11);
+        let s4 = testdata::load_s4("click-mono", 11);
+        let s5 = testdata::load_s5("click-mono", 11);
+        let init = testdata::load_s6init("mono-48k");
+        let (input, _) = build_frame_input("click-mono", &s1, &s4, &s5, &init, &tns_defaults);
+        let c = &input.channels[0];
+        let initial_gain = c.global_gain + gain_shift;
+        let max_at = |shift: i32| {
+            let mut q = vec![0i16; c.spectrum.len()];
+            quantize_spectrum(
+                c.sfb_cnt,
+                c.max_sfb_per_group,
+                c.sfb_per_group,
+                c.sfb_offsets,
+                c.spectrum,
+                c.global_gain + shift,
+                c.scf,
+                &mut q,
+                false,
+            );
+            let mut maxes = vec![0u32; c.sfb_cnt];
+            calc_max_value_in_sfb(
+                c.sfb_cnt,
+                c.max_sfb_per_group,
+                c.sfb_per_group,
+                c.sfb_offsets,
+                &q,
+                &mut maxes,
+            )
+        };
+        let gain_now = max_at(gain_shift);
+        let gain_lower = max_at(gain_shift - 1);
+        assert!(gain_now <= MAX_QUANT as u32, "premise: {gain_now}");
+        assert!(gain_lower > MAX_QUANT as u32, "premise: {gain_lower}");
+
+        // A 3000-bit floor is far above the 1832 raw bits at that gain, so
+        // the first spend pass tries to lower gain. MAX_QUANT rejects the
+        // lowered trial, the restore raises gain back, the raw count makes
+        // no progress (<= previous), and the spend loop locks instead of
+        // retrying; the frame finishes with the original gain.
+        let cbr = fpe_policy_cbr(3000, 3000, 6144, 6144);
+        let (out, _, _) = run_cbr_s6_frame("click-mono", 11, cbr, 6144, 48, gain_shift)
+            .expect("MAX_QUANT restore converges");
+        assert_eq!(out.passes.len(), 2, "initial + one locked spend attempt");
+        let p0 = &out.passes[0];
+        let p1 = &out.passes[1];
+        assert_eq!(p0.iterations, 0);
+        assert_eq!(p0.gains[0], initial_gain);
+        assert!(
+            p1.iterations >= 2,
+            "one down step hit MAX_QUANT and one restore step: {}",
+            p1.iterations
+        );
+        assert_eq!(p1.gains[0], p0.gains[0], "gain restored after rejection");
+        assert_eq!(
+            pass_raw_bits(p1),
+            pass_raw_bits(p0),
+            "no-progress spend is detected"
+        );
+        assert_eq!(out.final_gains[0], p0.gains[0]);
+        assert!(p1.maxq[0] <= MAX_QUANT as u32);
+        assert_eq!(out.total_bits, 3000);
+    }
+
+    #[test]
+    fn fpe_cbr_spend_locks_and_restores_on_max_envelope_overshoot() {
+        // Natural 3408 raw bits; one lower-gain step reaches 3560. Set the
+        // envelope to [3490, 3550]: spending is wanted (3408 < 3490) and a
+        // single step overshoots the maximum, so the loop locks the spend
+        // and the standard retry restores the original gain.
+        let cbr = fpe_policy_cbr(3500, 3490, 3550, 60);
+        let (out, _, _) =
+            run_cbr_s6_frame("noise-mono", 5, cbr, 50, 48, 0).expect("overshoot restore");
+        assert_eq!(out.passes.len(), 3, "initial, overshoot, restore");
+        let (p0, p1, p2) = (&out.passes[0], &out.passes[1], &out.passes[2]);
+        assert!(pass_raw_bits(p0) < 3490);
+        assert_eq!(p1.gains[0], p0.gains[0] - 1);
+        assert!(
+            pass_raw_bits(p1) > 3550,
+            "spend pass overshoots max envelope: {}",
+            pass_raw_bits(p1)
+        );
+        assert_eq!(p2.gains[0], p0.gains[0], "gain restored");
+        assert_eq!(out.final_gains[0], p0.gains[0]);
+        assert!(
+            out.total_bits >= 3490 && out.total_bits <= 3550,
+            "final fill lands inside envelope: {}",
+            out.total_bits
+        );
+    }
+
+    #[test]
+    fn fpe_cbr_no_crash_drop_falls_back_to_smooth_gain_bumps() {
+        // Starved 1200-bit envelope on noise-mono f5: baseline policy drops
+        // bands through crash recovery; the FPE no-crash policy instead
+        // raises gains smoothly until the frame fits and preserves maxSfb.
+        let mut off = fpe_policy_cbr(1000, 0, 1200, 1200);
+        off.no_crash_drop = false;
+        off.spend_to_min = false;
+        off.spend_max_steps = 0;
+        off.max_outer_passes = MAX_OUTER_PASSES;
+        let (out_off, _, _) = run_cbr_s6_frame("noise-mono", 5, off, 200, MAX_ITERATIONS, 0)
+            .expect("baseline crash path converges");
+        assert!(out_off.passes.len() > 1);
+        assert!(
+            out_off.passes.last().unwrap().crash >= 0,
+            "baseline policy runs crash recovery"
+        );
+        let s5 = testdata::load_s5("noise-mono", 5);
+        let initial_max_sfb = s5.ch[0].geo_max;
+        assert!(
+            out_off.final_max_sfb[0] < initial_max_sfb,
+            "baseline drops bands: {} !< {}",
+            out_off.final_max_sfb[0],
+            initial_max_sfb
+        );
+
+        let on = CbrQcParams {
+            no_crash_drop: true,
+            max_outer_passes: 100,
+            ..off
+        };
+        let (out_on, _, _) = run_cbr_s6_frame("noise-mono", 5, on, 200, MAX_ITERATIONS, 0)
+            .expect("no-crash fallback converges");
+        assert!(out_on.passes.len() > 1, "smooth bumps across passes");
+        assert!(
+            out_on.passes.iter().all(|p| p.crash == -1),
+            "no pass may record a crash recovery"
+        );
+        assert_eq!(
+            out_on.final_max_sfb,
+            vec![initial_max_sfb],
+            "band count preserved"
+        );
+        assert!(out_on.final_gains[0] > out_on.passes[0].gains[0]);
+        assert!(out_on.total_bits <= 1200);
+        assert_eq!(
+            out_on.total_bits,
+            out_on.static_bits_used
+                + out_on.used_dyn_bits
+                + out_on.tot_fill_bits
+                + out_on.align_bits
+                + GLOBAL_EXT_BITS
+        );
+    }
+
+    #[test]
+    fn fpe_cbr_outer_and_iteration_bounds_error_cleanly() {
+        // Outer guard: the 2000-bit cap needs several outer passes. A
+        // one-pass budget returns QuantError (no panic); the full FPE
+        // outer bound converges within the envelope.
+        let mut bounded = fpe_policy_cbr(1800, 0, 2000, 200);
+        bounded.spend_to_min = false;
+        bounded.max_outer_passes = 1;
+        assert_eq!(
+            run_cbr_s6_frame("noise-mono", 5, bounded, 100, 48, 0).unwrap_err(),
+            QcError::QuantError
+        );
+        let mut full = fpe_policy_cbr(1800, 0, 2000, 200);
+        full.spend_to_min = false;
+        full.max_outer_passes = 100;
+        let (out, _, _) = run_cbr_s6_frame("noise-mono", 5, full, 100, 48, 0)
+            .expect("full outer bound converges");
+        assert!(out.passes.len() > 1);
+        assert!(out.total_bits <= 2000);
+
+        // Iteration guard: a loud gain and max_iterations == 0 makes the
+        // element-cap loop take the CrashRequired fallback (+1 gain); bits
+        // are still over budget, so the next reduce call trips the
+        // iterations > maxIterations arm and returns QuantError cleanly.
+        let iter_guard = CbrQcParams {
+            avg_raw_bits: 11000,
+            min_raw_bits: 0,
+            max_raw_bits: 12000,
+            reservoir_bits: 2000,
+            max_outer_passes: MAX_OUTER_PASSES,
+            no_crash_drop: false,
+            spend_to_min: false,
+            spend_max_steps: 0,
+        };
+        assert_eq!(
+            run_cbr_s6_frame("noise-mono", 5, iter_guard, 0, 0, -45).unwrap_err(),
+            QcError::QuantError
+        );
+    }
+
+    #[test]
+    fn cbr_max_raw_bits_caps_only_fpe_envelope() {
+        // Below the cap both policies agree on the reservoir envelope.
+        assert_eq!(cbr_max_raw_bits(2, 5500, 1000, true), 6500);
+        assert_eq!(cbr_max_raw_bits(2, 5500, 1000, false), 6500);
+        // Above the cap FPE clamps at MIN_BUFSIZE_PER_EFF_CHAN * channels
+        // (6144 stereo, 12288 stereo sum); baseline/Q31 stays uncapped.
+        assert_eq!(cbr_max_raw_bits(1, 5500, 1000, true), 6144);
+        assert_eq!(cbr_max_raw_bits(1, 5500, 1000, false), 6500);
+        assert_eq!(cbr_max_raw_bits(2, 7000, 6000, true), 12288);
+        assert_eq!(cbr_max_raw_bits(2, 7000, 6000, false), 13000);
+        // Saturating multiplication leaves an envelope below the potential
+        // cap untouched instead of overflowing.
+        assert_eq!(cbr_max_raw_bits(1_000_000, 100, 50, true), 150);
+    }
+
+    #[test]
+    fn cbr_disabled_policy_fields_match_vbr_baseline_logic() {
+        // With every FPE policy field off, the CBR slice path on a frame
+        // whose scalar args equal the VBR plane reproduces `qc_main_frame`
+        // byte-for-byte in its full output and state.
+        let tns_defaults = [TnsChannel::default(), TnsChannel::default()];
+        let s1 = testdata::load_s1("noise-mono", 5);
+        let s4 = testdata::load_s4("noise-mono", 5);
+        let s5 = testdata::load_s5("noise-mono", 5);
+        let s6 = testdata::load_s6("noise-mono", 5);
+        let init = testdata::load_s6init("mono-48k");
+        let (input, _) = build_frame_input("noise-mono", &s1, &s4, &s5, &init, &tns_defaults);
+        let mut dist_v = forge_dist(&init, &s6.gstate);
+        let mut qc_v = QcState {
+            bit_res_tot: init.max,
+            bit_res_tot_max: init.max,
+            bc_scratch: Default::default(),
+            ..Default::default()
+        };
+        let out_v = qc_main_frame(&mut qc_v, &mut dist_v, &input, MAX_ITERATIONS)
+            .expect("vbr baseline converges");
+        let disabled = CbrQcParams {
+            avg_raw_bits: init.max - 56,
+            min_raw_bits: 0,
+            max_raw_bits: init.max - 56,
+            reservoir_bits: init.max,
+            max_outer_passes: MAX_OUTER_PASSES,
+            no_crash_drop: false,
+            spend_to_min: false,
+            spend_max_steps: 0,
+        };
+        let (out_c, qc_c, dist_c) =
+            run_cbr_s6_frame("noise-mono", 5, disabled, init.max, MAX_ITERATIONS, 0)
+                .expect("disabled-policy cbr converges");
+        assert_eq!(format!("{out_v:?}"), format!("{out_c:?}"));
+        assert_eq!(dist_v, dist_c);
+        assert_eq!(qc_v.bit_res_tot, qc_c.bit_res_tot);
+
+        // Starved frame: the crash-recovery branch also matches baseline
+        // when `no_crash_drop` is false.
+        let mut input_crash = input;
+        input_crash.max_bits_per_frame = 1200;
+        input_crash.max_bits_el = 1200;
+        let mut dist_vc = forge_dist(&init, &s6.gstate);
+        let mut qc_vc = QcState {
+            bit_res_tot: 1200,
+            bit_res_tot_max: 1200,
+            bc_scratch: Default::default(),
+            ..Default::default()
+        };
+        let out_vc = qc_main_frame(&mut qc_vc, &mut dist_vc, &input_crash, MAX_ITERATIONS)
+            .expect("vbr crash baseline converges");
+        let disabled_crash = CbrQcParams {
+            avg_raw_bits: 1200 - 56,
+            min_raw_bits: 0,
+            max_raw_bits: 1200 - 56,
+            reservoir_bits: 1200,
+            ..disabled
+        };
+        let (out_cc, qc_cc, dist_cc) =
+            run_cbr_s6_frame("noise-mono", 5, disabled_crash, 1200, MAX_ITERATIONS, 0)
+                .expect("disabled-policy crash path converges");
+        assert_eq!(format!("{out_vc:?}"), format!("{out_cc:?}"));
+        assert_eq!(dist_vc, dist_cc);
+        assert_eq!(qc_vc.bit_res_tot, qc_cc.bit_res_tot);
     }
 
     #[test]

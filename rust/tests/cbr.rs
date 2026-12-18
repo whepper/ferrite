@@ -11,6 +11,15 @@
 //! `production_baseline` pins — the FPE float lane is not guaranteed
 //! bit-identical across SIMD targets, so an exact hash on other
 //! platforms would gate on the platform, not on this change.
+//!
+//! 2026-12-18 FPE CBR rate-control policy: the FPE CBR lane selects the
+//! bounded reservoir/spend/no-crash-drop policy in `stream_driver`
+//! (`6144`-bit/ch reservoir, raw frame cap, 48 iter, 100 outer passes,
+//! 16 spend steps). Q31 CBR and every VBR path stay on the baseline
+//! logic. The separate `Q31_CBR_INVARIANCE` and `FPE_VBR7_INVARIANCE`
+//! tables below pin those untouched lanes against `8abdcd5`; the
+//! pre-existing `VBR_BASELINE` table is not changed (it already covers
+//! Q31 VBR-1..6 and FPE VBR-1..6, including both VBR-6 rows).
 
 use std::process::Command;
 
@@ -66,6 +75,62 @@ fn encode_vbr(sr: u32, ch: u32, mode: VbrMode, engine: PsyEngineKind) -> Vec<u8>
         .unwrap()
         .with_psy_engine(engine);
     encode(cfg, &programme(sr, ch, 1)).0
+}
+
+fn encode_cbr(sr: u32, ch: u32, bitrate_bps: u32, engine: PsyEngineKind) -> Vec<u8> {
+    let cfg = EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bitrate_bps)
+        .unwrap()
+        .with_psy_engine(engine);
+    encode(cfg, &programme(sr, ch, 1)).0
+}
+
+/// Pure tone (sine per channel) for the explicit tone/fill cases.
+fn tone(sr: u32, ch: u32, seconds: usize, freq: f64, amp: f64) -> Vec<i16> {
+    let frames = sr as usize * seconds;
+    let mut out = vec![0i16; frames * ch as usize];
+    for i in 0..frames {
+        let t = i as f64 / sr as f64;
+        let s = (t * freq * std::f64::consts::TAU).sin() * amp;
+        let v = s.round().clamp(-32767.0, 32767.0) as i16;
+        for c in 0..ch as usize {
+            out[i * ch as usize + c] = v;
+        }
+    }
+    out
+}
+
+/// Walk an ADTS stream, asserting sync and exact frame tiling; returns
+/// the frame count.
+fn assert_adts_stream(bytes: &[u8]) -> usize {
+    let mut off = 0usize;
+    let mut frames = 0usize;
+    while off < bytes.len() {
+        assert!(
+            off + 7 <= bytes.len(),
+            "truncated ADTS header at {off}/{}",
+            bytes.len()
+        );
+        assert_eq!(bytes[off], 0xFF, "ADTS sync at {off}");
+        assert_eq!(bytes[off + 1] & 0xF0, 0xF0, "ADTS sync at {off}");
+        let len = ((usize::from(bytes[off + 3] & 0x03)) << 11)
+            | (usize::from(bytes[off + 4]) << 3)
+            | (usize::from(bytes[off + 5]) >> 5);
+        assert!(len >= 7 && off + len <= bytes.len(), "ADTS length at {off}");
+        off += len;
+        frames += 1;
+    }
+    assert_eq!(off, bytes.len());
+    assert!(frames > 0, "ADTS stream must contain frames");
+    frames
+}
+
+fn valid_cbr_rates(ch: u32) -> &'static [u32] {
+    // Includes the 160/320 boundary targets; mono tops out at 256 kbit/s.
+    if ch == 1 {
+        &[64, 96, 128, 160, 192, 256]
+    } else {
+        &[64, 96, 128, 160, 192, 256, 320]
+    }
 }
 
 /// Delivered average bitrate (bit/s) over emitted frames, ADTS header
@@ -656,11 +721,13 @@ fn vbr_1_to_6_outputs_are_byte_identical_to_pre_cbr_baseline() {
 #[test]
 fn cbr_delivered_bitrate_tracks_target_across_the_matrix() {
     let mut worst = 0.0f64;
+    let mut worst_fpe = 0.0f64;
+    let mut worst_cell = String::new();
     for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
         for sr in [44100u32, 48000] {
             for ch in [1u32, 2] {
                 let pcm = programme(sr, ch, 2);
-                for kbps in [64u32, 96, 128, 192, 256] {
+                for &kbps in valid_cbr_rates(ch) {
                     let bps = kbps * 1000;
                     let cfg = EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bps)
                         .unwrap()
@@ -669,45 +736,445 @@ fn cbr_delivered_bitrate_tracks_target_across_the_matrix() {
                     let (bytes, frames) = encode(cfg, &pcm);
                     let delivered = delivered_bps(&bytes, frames, sr);
                     let err = (delivered - bps as f64).abs() / bps as f64;
-                    worst = worst.max(err);
+                    if err > worst {
+                        worst = err;
+                        worst_cell = format!("{engine:?} {sr}Hz {ch}ch {kbps}k");
+                    }
+                    if engine == PsyEngineKind::Fpe {
+                        worst_fpe = worst_fpe.max(err);
+                    }
                     assert!(
                         err <= 0.05,
                         "{engine:?} {sr}Hz {ch}ch target {kbps}k: delivered {delivered:.0} bit/s ({err:.2} % off)"
                     );
                     // Structural gate: the stream parses as ADTS frames
                     // whose declared lengths tile the buffer exactly.
-                    let mut off = 0usize;
-                    while off < bytes.len() {
-                        assert_eq!(bytes[off], 0xFF, "ADTS sync at {off}");
-                        let len = ((usize::from(bytes[off + 3] & 0x03)) << 11)
-                            | (usize::from(bytes[off + 4]) << 3)
-                            | (usize::from(bytes[off + 5]) >> 5);
-                        assert!(len >= 7 && off + len <= bytes.len(), "ADTS length at {off}");
-                        off += len;
-                    }
-                    assert_eq!(off, bytes.len());
+                    assert_eq!(assert_adts_stream(&bytes), frames);
                 }
             }
         }
     }
     eprintln!(
-        "CBR matrix worst delivered-rate error: {:.2} %",
-        worst * 100.0
+        "CBR matrix worst delivered-rate error: {:.2} % at {worst_cell} (FPE {:.2} %)",
+        worst * 100.0,
+        worst_fpe * 100.0
+    );
+}
+
+#[test]
+fn cbr_mapping_boundaries_and_rate_limits_are_unchanged() {
+    let mapped = |sr: u32, ch: u32, bps: u32, engine: PsyEngineKind| {
+        EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bps)
+            .unwrap()
+            .with_psy_engine(engine)
+            .vbr_mode()
+    };
+    for sr in [44100u32, 48000] {
+        // FPE stereo boundary at 160 kbit/s per effective channel:
+        // 192/256 stay nearest VBR-6; 320 resolves to VBR-7.
+        for (bps, want) in [
+            (192_000, VbrMode::Vbr6),
+            (256_000, VbrMode::Vbr6),
+            (320_000, VbrMode::Vbr7),
+        ] {
+            assert_eq!(
+                mapped(sr, 2, bps, PsyEngineKind::Fpe),
+                want,
+                "FPE stereo {bps}"
+            );
+        }
+        // FPE mono: 128 stays VBR-6; 160/192/256 resolve to VBR-7.
+        assert_eq!(mapped(sr, 1, 128_000, PsyEngineKind::Fpe), VbrMode::Vbr6);
+        for bps in [160_000, 192_000, 256_000] {
+            assert_eq!(
+                mapped(sr, 1, bps, PsyEngineKind::Fpe),
+                VbrMode::Vbr7,
+                "FPE mono {bps}"
+            );
+        }
+        // Q31 mapping stays on nearest VBR-1..6 (never direct VBR-7).
+        for bps in [192_000, 256_000, 320_000] {
+            assert_eq!(
+                mapped(sr, 2, bps, PsyEngineKind::Q31),
+                VbrMode::Vbr6,
+                "Q31 stereo {bps}"
+            );
+        }
+        for bps in [128_000, 160_000, 192_000, 256_000] {
+            assert_eq!(
+                mapped(sr, 1, bps, PsyEngineKind::Q31),
+                VbrMode::Vbr6,
+                "Q31 mono {bps}"
+            );
+        }
+    }
+    // Valid rate ranges themselves are untouched.
+    assert!(EncoderConfig::new_cbr(48000, 1, 1024, TransportType::Adts, 256_000).is_ok());
+    assert!(EncoderConfig::new_cbr(48000, 1, 1024, TransportType::Adts, 320_000).is_err());
+    assert!(EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 320_000).is_ok());
+    assert!(EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 32_000).is_ok());
+    assert!(EncoderConfig::new_cbr(48000, 2, 1024, TransportType::Adts, 16_000).is_err());
+}
+
+#[test]
+fn cbr_boundary_matrix_is_deterministic_and_fpe_frames_stay_in_cap() {
+    let mut worst_fpe_peak = 0usize;
+    for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+        for sr in [44100u32, 48000] {
+            for ch in [1u32, 2] {
+                let pcm = programme(sr, ch, 1);
+                for &kbps in valid_cbr_rates(ch) {
+                    let bps = kbps * 1000;
+                    let cfg = || {
+                        EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bps)
+                            .unwrap()
+                            .with_psy_engine(engine)
+                    };
+                    let (first, first_frames) = encode(cfg(), &pcm);
+                    let (second, second_frames) = encode(cfg(), &pcm);
+                    assert_eq!(
+                        first_frames, second_frames,
+                        "{engine:?} {sr}Hz {ch}ch {kbps}k: frame count determinism"
+                    );
+                    assert_eq!(
+                        first, second,
+                        "{engine:?} {sr}Hz {ch}ch {kbps}k: repeated encode must be byte-identical"
+                    );
+                    assert_eq!(assert_adts_stream(&first), first_frames);
+                    if engine == PsyEngineKind::Fpe {
+                        // FPE CBR raw envelope cap is MIN_BUFSIZE_PER_EFF_CHAN
+                        // * channels bits; ADTS adds the 7-byte header.
+                        let cap_frame_bytes = 7 + (6144 * ch as usize) / 8;
+                        let mut off = 0usize;
+                        while off < first.len() {
+                            let len = ((usize::from(first[off + 3] & 0x03)) << 11)
+                                | (usize::from(first[off + 4]) << 3)
+                                | (usize::from(first[off + 5]) >> 5);
+                            assert!(
+                                len <= cap_frame_bytes,
+                                "{sr}Hz {ch}ch {kbps}k: ADTS frame {len} exceeds cap {cap_frame_bytes}"
+                            );
+                            worst_fpe_peak = worst_fpe_peak.max(len);
+                            off += len;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "FPE CBR boundary matrix peak ADTS frame: {worst_fpe_peak} bytes (mono cap 775, stereo cap 1543)"
     );
 }
 
 #[test]
 fn cbr_silence_and_tone_are_fill_padded_to_target() {
-    for (sr, ch, bps) in [(48000u32, 2u32, 64_000u32), (44100, 1, 256_000)] {
-        let silence = vec![0i16; sr as usize * 2 * ch as usize];
-        let cfg = EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bps).unwrap();
-        let (bytes, frames) = encode(cfg, &silence);
-        let delivered = delivered_bps(&bytes, frames, sr);
-        let err = (delivered - bps as f64).abs() / bps as f64;
-        assert!(
-            err <= 0.05,
-            "silence {sr}Hz {ch}ch target {bps}: delivered {delivered:.0} ({err:.2} % off)"
+    for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+        for (sr, ch, bps) in [
+            (48000u32, 2u32, 64_000u32),
+            (44100, 1, 256_000),
+            (48000, 2, 192_000),
+            (44100, 1, 96_000),
+        ] {
+            let silence = vec![0i16; sr as usize * 2 * ch as usize];
+            let quiet_tone = tone(sr, ch, 2, 440.0, 1200.0);
+            let cfg = || {
+                EncoderConfig::new_cbr(sr, ch, 1024, TransportType::Adts, bps)
+                    .unwrap()
+                    .with_psy_engine(engine)
+            };
+            let (silence_bytes, silence_frames) = encode(cfg(), &silence);
+            let (tone_bytes, tone_frames) = encode(cfg(), &quiet_tone);
+            assert_eq!(silence_frames, tone_frames, "same feeder frame count");
+            assert_eq!(assert_adts_stream(&silence_bytes), silence_frames);
+            assert_eq!(assert_adts_stream(&tone_bytes), tone_frames);
+            for (label, bytes, frames) in [
+                ("silence", &silence_bytes, silence_frames),
+                ("quiet tone", &tone_bytes, tone_frames),
+            ] {
+                let delivered = delivered_bps(bytes, frames, sr);
+                let err = (delivered - bps as f64).abs() / bps as f64;
+                assert!(
+                    err <= 0.05,
+                    "{engine:?} {label} {sr}Hz {ch}ch target {bps}: delivered {delivered:.0} ({err:.2} % off)"
+                );
+            }
+            assert_ne!(
+                silence_bytes, tone_bytes,
+                "{engine:?} {sr}Hz {ch}ch: tone must encode audio beyond fill"
+            );
+        }
+    }
+}
+
+/// (sample_rate, channels, target bitrate in bit/s, byte length, SHA-256)
+/// recorded from the pre-policy `8abdcd5` baseline binary with the
+/// deterministic [`programme`] generator (1 second, ADTS). Q31 CBR keeps
+/// the baseline 1024-bit/effective-channel reservoir, 5 iterations, 25
+/// outer passes and crash-recovery band drop, so every row must stay
+/// byte-identical across the FPE CBR rate-control change.
+const Q31_CBR_INVARIANCE: &[(u32, u32, u32, usize, &str)] = &[
+    (
+        44100,
+        1,
+        64000,
+        8400,
+        "29b5457fb82664477d05a754fe8dd20d850fcf55d493800a53c22d2abcc610b7",
+    ),
+    (
+        44100,
+        1,
+        96000,
+        12600,
+        "2c7ab5595d1e94f00d5a1bb5a9d3767baf6c3ddd77b3966f5b4a159bca83936e",
+    ),
+    (
+        44100,
+        1,
+        128000,
+        16739,
+        "ec1fd1481bea96414de3354ba6018fc103f95702ffab00185cedae471e93ce7a",
+    ),
+    (
+        44100,
+        1,
+        160000,
+        20833,
+        "2a7f61490fd8f4d46679c65156de202305f7f45df101157c5dc3ab8139fcc4f0",
+    ),
+    (
+        44100,
+        1,
+        192000,
+        25013,
+        "a168b1e77f15923bf380d366cbef76e9bf19b493b3f1960c5eb321a408dd95fa",
+    ),
+    (
+        44100,
+        1,
+        256000,
+        33372,
+        "0f77a54ac50bf976b4b2fda4e16dba5701abe9162b92c8a0be2e8b07f91c9be6",
+    ),
+    (
+        44100,
+        2,
+        64000,
+        8468,
+        "9674e68ecac1efe737e3b28eba543748c71ca8b9eebe8a48cbdda918bc44dcb5",
+    ),
+    (
+        44100,
+        2,
+        96000,
+        12644,
+        "f1acfb02d9f6570c9ba4cec2ef16b0013c8df77c35714acfb3d300271c4b19da",
+    ),
+    (
+        44100,
+        2,
+        128000,
+        16757,
+        "c407b4c0a9fc63581d4962235c153b42c714aafd7b9a68ccad16d558e5058bf9",
+    ),
+    (
+        44100,
+        2,
+        160000,
+        21010,
+        "7a143dd67cb3f2ef3c22c8732dd06ade9e4ae5e4cbec5f60c64077ca0a6afa70",
+    ),
+    (
+        44100,
+        2,
+        192000,
+        25091,
+        "7de06030524c7767ae62377e89d20726b8fea0bd94efa5736dce0923e7e735b3",
+    ),
+    (
+        44100,
+        2,
+        256000,
+        33308,
+        "a3f8c06a7d8ef0c342b37efe4dc39037fc239d2cc416abd2644a59921beabb44",
+    ),
+    (
+        44100,
+        2,
+        320000,
+        41667,
+        "07a8dd5a6de8c914d29dbbfa2a83fe65298a19cf804e8041daf711ff064ce17d",
+    ),
+    (
+        48000,
+        1,
+        64000,
+        8422,
+        "d7ed9925a1a128601a2408b2a432194055698a1d1addcf555605d4b99362f486",
+    ),
+    (
+        48000,
+        1,
+        96000,
+        12599,
+        "8b7f74d40eb0e76216e87cc11aa13e6610664e4b9cd8d1b8974760b5d5da2bd6",
+    ),
+    (
+        48000,
+        1,
+        128000,
+        16770,
+        "a3f9bb1b39699230d2d008339f5f5afdb4cb442ce8c49131a90227e79ca7e08c",
+    ),
+    (
+        48000,
+        1,
+        160000,
+        20859,
+        "8612699acaa0779b700eb4bd9b2a1d558c649787d34d7b6281fc44d526060d2f",
+    ),
+    (
+        48000,
+        1,
+        192000,
+        25024,
+        "bf7d5892de89887973cb015754dc9b734324dab9b0da4c0b3c7a934aba3508a0",
+    ),
+    (
+        48000,
+        1,
+        256000,
+        33386,
+        "ed1b7c872b0a91632a4d454072715afb39998034fca792fe78bd8bab0d9b9a4d",
+    ),
+    (
+        48000,
+        2,
+        64000,
+        8477,
+        "5da680bcd12a3188dcab089e095a86c3841c565795cb73a6d30675834635e218",
+    ),
+    (
+        48000,
+        2,
+        96000,
+        12668,
+        "ab8b240c0cd825a944c0158c5040330184f4861a1a68f7e218f6ea68ffbb0816",
+    ),
+    (
+        48000,
+        2,
+        128000,
+        16820,
+        "35c2e50fc8be7844ed8cfa094f73961336d3d881285c3769aa6fc81ac4f79ddc",
+    ),
+    (
+        48000,
+        2,
+        160000,
+        21003,
+        "6b56db020db70cca7e961c487f4e86d999d61500939c7feb7375acdcaf6d1151",
+    ),
+    (
+        48000,
+        2,
+        192000,
+        25187,
+        "49626042430f701785e8474a0a1a93c039efe161d4439cb3f508d87e96b0adaa",
+    ),
+    (
+        48000,
+        2,
+        256000,
+        33374,
+        "b4bdbc467b6999904d29f6a1252f6b9eeef14c1c38a51f40c9f60c31d522a0a1",
+    ),
+    (
+        48000,
+        2,
+        320000,
+        41685,
+        "d771a936ca7820b747aaf5380fbf7b81bdba5f94f601d6f5af5757fbbf0833c2",
+    ),
+];
+
+/// (sample_rate, channels, byte length, SHA-256) FPE VBR-7 recorded from
+/// the `8abdcd5` baseline binary with the same generator. VBR never enters
+/// the FPE CBR policy, so these rows must stay byte-identical (Q31
+/// VBR-1..6 and FPE VBR-1..6, including VBR-6, stay pinned by the untouched
+/// `VBR_BASELINE` table).
+const FPE_VBR7_INVARIANCE: &[(u32, u32, usize, &str)] = &[
+    (
+        44100,
+        1,
+        26349,
+        "8299698ff19f4b3755df0694e1042b5c3925342de15a5dd92cd0b84bb7fce0d1",
+    ),
+    (
+        44100,
+        2,
+        47275,
+        "41e2b032cea863cb7fdf574d930171193b60c7a30e6d477fd795db65fe3c2d68",
+    ),
+    (
+        48000,
+        1,
+        25735,
+        "e8b3fd48cc757440d5d6743234746cc5b84ae747271d9fe5b1250d987c128a96",
+    ),
+    (
+        48000,
+        2,
+        45630,
+        "8b4dbc5046a0ab3b8d8c6a135981e42d393460775bb9135b29be62990e7a7554",
+    ),
+];
+
+#[test]
+fn q31_cbr_outputs_are_byte_identical_to_pre_policy_baseline() {
+    let enforce_hash = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    let mut rows = 0usize;
+    for &(sr, ch, bps, want_len, want_sha) in Q31_CBR_INVARIANCE {
+        let bytes = encode_cbr(sr, ch, bps, PsyEngineKind::Q31);
+        assert_eq!(
+            bytes.len(),
+            want_len,
+            "Q31 CBR {sr}Hz {ch}ch {bps}: byte length drifted"
         );
+        if enforce_hash {
+            assert_eq!(
+                sha256_hex(&bytes),
+                want_sha,
+                "Q31 CBR {sr}Hz {ch}ch {bps}: SHA-256 drifted"
+            );
+        }
+        rows += 1;
+    }
+    assert_eq!(
+        rows,
+        Q31_CBR_INVARIANCE.len(),
+        "every Q31 CBR pin exercised"
+    );
+    assert_eq!(rows, 26, "2 rates × (6 mono + 7 stereo)");
+}
+
+#[test]
+fn fpe_vbr7_outputs_are_byte_identical_to_pre_policy_baseline() {
+    let enforce_hash = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    for &(sr, ch, want_len, want_sha) in FPE_VBR7_INVARIANCE {
+        let bytes = encode_vbr(sr, ch, VbrMode::Vbr7, PsyEngineKind::Fpe);
+        assert_eq!(
+            bytes.len(),
+            want_len,
+            "FPE VBR-7 {sr}Hz {ch}ch: byte length drifted"
+        );
+        if enforce_hash {
+            assert_eq!(
+                sha256_hex(&bytes),
+                want_sha,
+                "FPE VBR-7 {sr}Hz {ch}ch: SHA-256 drifted"
+            );
+        }
     }
 }
 

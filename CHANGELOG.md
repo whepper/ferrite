@@ -12,6 +12,24 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **FPE CBR rate-control rework** (`ferrite-aac`, `aac-convert`). On the
+  FPE engine only, CBR now uses a 6,144-bit/effective-channel reservoir
+  (12,288 bits stereo) whose per-frame raw envelope is capped at the
+  element-buffer bound (`MIN_BUFSIZE_PER_EFF_CHAN * channels`), allowing
+  bounded transient carry-over without requesting an unsatisfiable frame.
+  The QC loop allows 48 gain iterations and 100 outer passes, replaces
+  crash-recovery band dropping with smooth bounded gain bumps on starved
+  frames, and spends spare budget on finer quantization down to the frame
+  floor in at most 16 bounded steps before fill padding (stopping and
+  restoring cleanly on no progress, max-envelope overshoot or step bound).
+  Q31 CBR keeps the baseline 1,024-bit/effective-channel reservoir,
+  5-iteration/25-pass bounds, crash-recovery band drop and fill padding;
+  Q31 CBR output bytes, Q31 VBR-1..6 and FPE VBR-1..7 are byte-identical
+  to the previous baseline (pinned), and the fixed 160 kbit/s per
+  effective channel FPE CBR profile mapping is unchanged. FPE CBR bytes
+  intentionally change, and FPE CBR valid ADTS frames can peak up to the
+  element-buffer cap.
+
 - **FPE CBR mapping threshold corrected to 160 kbit/s per effective channel**
   (`ferrite-aac`, `aac-convert`). On the FPE engine, CBR targets now resolve
   directly to VBR-7 only at or above 160 kbit/s per effective channel

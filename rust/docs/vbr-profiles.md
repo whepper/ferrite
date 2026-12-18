@@ -348,6 +348,34 @@ the nearest VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6).
 Q31 CBR encodes keep resolving to VBR-1..6 exactly as before, and no
 constructor defaults to VBR-7 in VBR mode.
 
+### CBR rate control and selection
+
+CBR is not a seventh VBR profile: it always uses the requested target for
+its per-frame average budget and resolves a VBR profile only for
+psychoacoustic parameters. On the FPE engine, CBR uses a
+6 144-bit/effective-channel reservoir (12 288 bits stereo, starting half
+full), caps each frame's raw envelope at the element-buffer bound
+(`MIN_BUFSIZE_PER_EFF_CHAN * channels`: 6 144 bits mono, 12 288 bits
+stereo), allows 48 gain iterations and 100 outer passes, replaces
+crash-recovery band dropping with smooth bounded gain bumps, and spends
+spare budget on finer quantization down to the frame floor in at most 16
+bounded steps before fill padding. The Q31 reference engine keeps the
+baseline CBR policy: 1 024-bit/effective-channel reservoir, 5 iterations
+and 25 outer passes, crash-recovery band drop and fill-only padding. In
+both cases quiet frames are fill-padded (AAC `FIL` elements) up to the
+frame floor so even silence reaches the target, and delivered average
+bitrate (ADTS header included) tracks the target within a few percent.
+The wider FPE reservoir allows larger valid transient frames (up to the
+envelope cap) and a larger possible short-clip residue than the Q31
+1 024-bit/effective-channel baseline. Q31 CBR and all VBR paths keep
+their pre-policy output bytes.
+
+FPE CBR profile selection is unchanged at the 160 kbit/s per effective
+channel threshold: 320 kbit/s stereo and mono ≥160 kbit/s resolve to
+VBR-7; lower targets use the nearest VBR-1..6 profile (stereo 192/256
+kbit/s resolve to VBR-6). Q31 CBR always resolves over VBR-1..6; no
+constructor defaults to VBR-7 in VBR mode.
+
 ### Remaining limitations
 
 - `minSnr`/spreading snapshots cover the production rates (44100/48000 Hz)

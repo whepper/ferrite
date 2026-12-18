@@ -656,15 +656,22 @@ pub(crate) fn validate_cbr_bitrate(bitrate_bps: u32, channels: u32) -> Result<()
 ///   padding remainder, so fractional bits-per-frame targets accumulate
 ///   exactly instead of being truncated per frame.
 /// - The rate control (`aac_enc::rate`) works against that per-frame
-///   average plus a small bounded bit reservoir
-///   (see `CBR_RESERVOIR_BITS_PER_EFF_CHANNEL` in `rate.rs`: 1024 bits per
-///   effective channel, starting half full). Quiet frames may underspend
-///   and save reservoir bits; loud frames may borrow them. Frames are
-///   fill-padded (AAC `FIL` elements) up to at least
-///   `average − reservoir headroom`, so even silence is delivered at the
-///   target rate. The reservoir bound is also the worst-case average-rate
-///   residue on short clips: at 64 kbit/s it is at most ~1.6 % of a
-///   one-second stereo encode and shrinks with duration.
+///   average plus a bounded bit reservoir. On the FPE engine CBR uses a
+///   6,144-bit/effective-channel reservoir (starting half full) and caps
+///   each frame's raw envelope at the element-buffer bound (6,144 bits
+///   mono, 12,288 bits stereo); it replaces crash-recovery band dropping
+///   with smooth bounded gain bumps and spends spare budget on finer
+///   quantization down to the frame floor in at most 16 bounded steps
+///   before fill padding. On the Q31 reference engine CBR keeps the
+///   baseline 1,024-bit/effective-channel reservoir, 5-iteration/25-outer-
+///   pass bounds, crash-recovery band drop and fill-only padding.
+///   Quiet frames may underspend and save reservoir bits; loud frames may
+///   borrow them. Frames below the floor are fill-padded (AAC `FIL`
+///   elements), so even silence is delivered at the target rate. The
+///   reservoir bound is also the worst-case average-rate residue on short
+///   clips: the Q31 1,024-bit/effective-channel capacity bounds it tightly,
+///   while FPE CBR's wider 6,144-bit/effective-channel horizon trades a
+///   larger possible residue for more transient carry-over.
 /// - The 56-bit ADTS header is part of the target budget (the FDK
 ///   transport-inclusive accounting). M4A output strips that header, so
 ///   its audio-payload rate sits the header rate (56 bit/frame ≈
@@ -692,9 +699,10 @@ pub(crate) fn validate_cbr_bitrate(bitrate_bps: u32, channels: u32) -> Result<()
 ///   CBR mode; [`EncoderConfig::bitrate_mode`] remains the authoritative
 ///   selection.
 ///
-/// Both psychoacoustic engines (FPE default and the Q31 reference)
-/// honour the same CBR budget; the engine choice changes the
-/// psychoacoustic decisions, not the rate accounting.
+/// Both psychoacoustic engines honour the same CBR target and ADTS
+/// header accounting; the engine choice changes the psychoacoustic
+/// decisions and, for CBR, the rate-control policy described above (Q31
+/// keeps the baseline bit-exact policy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BitrateMode {
