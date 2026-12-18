@@ -3992,11 +3992,18 @@ pub(crate) mod tests {
 
     #[test]
     fn fpe_cbr_spend_locks_and_restores_on_max_quant_no_progress() {
-        use super::super::quant::quantize_spectrum;
-        // click-mono f11 at gain shift -63 has max |q| = 8143 (inside the
-        // MAX_QUANT=8191 gate); one gain step lower exceeds the gate.
-        // Verify that premise directly on the fixture before driving QC.
-        let gain_shift = -63i32;
+        use super::super::quant::quantize_lines_scalar;
+        use super::super::quant_tables::{QUANT_K0, QUANT_TABLE_Q};
+        // click-mono f11 at gain shift -11 (gain -72) has scalar max |q| =
+        // 7456, inside the MAX_QUANT=8191 gate; one gain step lower
+        // (gain -73) gives scalar max |q| = 8494, above the gate. Both
+        // premise states stay inside the scalar quantizer's valid input
+        // envelope (the candidates were scanned for this): running
+        // `quantize_lines_scalar` directly on every band (not the NEON
+        // vector path) is itself the envelope assertion, because it panics
+        // at any line whose `total_shift` is negative. This keeps the test
+        // equally valid on x86 scalar tails, AVX2 and non-AVX2 builds.
+        let gain_shift = -11i32;
         let tns_defaults = [TnsChannel::default(), TnsChannel::default()];
         let s1 = testdata::load_s1("click-mono", 11);
         let s4 = testdata::load_s4("click-mono", 11);
@@ -4005,19 +4012,27 @@ pub(crate) mod tests {
         let (input, _) = build_frame_input("click-mono", &s1, &s4, &s5, &init, &tns_defaults);
         let c = &input.channels[0];
         let initial_gain = c.global_gain + gain_shift;
-        let max_at = |shift: i32| {
+        let scalar_max_at = |shift: i32| -> u32 {
             let mut q = vec![0i16; c.spectrum.len()];
-            quantize_spectrum(
-                c.sfb_cnt,
-                c.max_sfb_per_group,
-                c.sfb_per_group,
-                c.sfb_offsets,
-                c.spectrum,
-                c.global_gain + shift,
-                c.scf,
-                &mut q,
-                false,
-            );
+            let mut sfb_offs = 0usize;
+            while sfb_offs < c.sfb_cnt {
+                for sfb in 0..c.max_sfb_per_group {
+                    let idx = sfb_offs + sfb;
+                    let qss = (c.global_gain + shift).wrapping_sub(c.scf[idx]);
+                    let quantizer = QUANT_TABLE_Q[(qss.wrapping_neg() & 3) as usize];
+                    let quantizer_shift = (qss.wrapping_neg() >> 2) + 1;
+                    let start = c.sfb_offsets[idx] as usize;
+                    let end = c.sfb_offsets[idx + 1] as usize;
+                    quantize_lines_scalar(
+                        &c.spectrum[start..end],
+                        &mut q[start..end],
+                        quantizer,
+                        quantizer_shift,
+                        QUANT_K0,
+                    );
+                }
+                sfb_offs += c.sfb_per_group;
+            }
             let mut maxes = vec![0u32; c.sfb_cnt];
             calc_max_value_in_sfb(
                 c.sfb_cnt,
@@ -4028,17 +4043,17 @@ pub(crate) mod tests {
                 &mut maxes,
             )
         };
-        let gain_now = max_at(gain_shift);
-        let gain_lower = max_at(gain_shift - 1);
-        assert!(gain_now <= MAX_QUANT as u32, "premise: {gain_now}");
-        assert!(gain_lower > MAX_QUANT as u32, "premise: {gain_lower}");
+        let scalar_now = scalar_max_at(gain_shift);
+        let scalar_lower = scalar_max_at(gain_shift - 1);
+        assert!(scalar_now <= MAX_QUANT as u32, "premise: {scalar_now}");
+        assert!(scalar_lower > MAX_QUANT as u32, "premise: {scalar_lower}");
 
-        // A 3000-bit floor is far above the 1832 raw bits at that gain, so
-        // the first spend pass tries to lower gain. MAX_QUANT rejects the
-        // lowered trial, the restore raises gain back, the raw count makes
-        // no progress (<= previous), and the spend loop locks instead of
-        // retrying; the frame finishes with the original gain.
-        let cbr = fpe_policy_cbr(3000, 3000, 6144, 6144);
+        // A 1000-bit floor is above the 504 raw bits at that gain, so the
+        // first spend pass tries to lower gain to -73. MAX_QUANT rejects
+        // the lowered trial, the restore raises gain back to -72, the raw
+        // count makes no progress (<= previous), and the spend loop locks
+        // instead of retrying; the frame finishes with the original gain.
+        let cbr = fpe_policy_cbr(1000, 1000, 6144, 6144);
         let (out, _, _) = run_cbr_s6_frame("click-mono", 11, cbr, 6144, 48, gain_shift)
             .expect("MAX_QUANT restore converges");
         assert_eq!(out.passes.len(), 2, "initial + one locked spend attempt");
@@ -4046,10 +4061,10 @@ pub(crate) mod tests {
         let p1 = &out.passes[1];
         assert_eq!(p0.iterations, 0);
         assert_eq!(p0.gains[0], initial_gain);
-        assert!(
-            p1.iterations >= 2,
-            "one down step hit MAX_QUANT and one restore step: {}",
-            p1.iterations
+        assert_eq!(p0.maxq[0], scalar_now, "scalar/QC pass0 max parity");
+        assert_eq!(
+            p1.iterations, 2,
+            "one down step hit MAX_QUANT and one restore step"
         );
         assert_eq!(p1.gains[0], p0.gains[0], "gain restored after rejection");
         assert_eq!(
@@ -4058,8 +4073,9 @@ pub(crate) mod tests {
             "no-progress spend is detected"
         );
         assert_eq!(out.final_gains[0], p0.gains[0]);
+        assert_eq!(p1.maxq[0], scalar_now);
         assert!(p1.maxq[0] <= MAX_QUANT as u32);
-        assert_eq!(out.total_bits, 3000);
+        assert_eq!(out.total_bits, 1000);
     }
 
     #[test]

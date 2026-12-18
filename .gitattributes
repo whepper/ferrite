@@ -3,6 +3,9 @@
 # at EOF; those are artifacts, not source formatting. Keep `git diff --check`
 # meaningful for code and documentation without rewriting the evidence.
 docs/evidence/aac-enc-*/** -whitespace
+# Rate-control evidence CSVs are script-generated (python csv.writer emits
+# CRLF); preserve them byte-for-byte, same rationale as above.
+docs/evidence/cbr-ratecontrol-2026-12-18/*.csv -whitespace
 # Benchmark CSVs are script-generated evidence (python csv.writer emits CRLF);
 # preserve them byte-for-byte, same rationale as above.
 rust/docs/benchmarks/*.csv -whitespace
