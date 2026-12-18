@@ -43,7 +43,7 @@ Per band, the threshold chain initializes thresholds from energy, spreads them a
 
 ## Rate control and transport
 
-VBR uses the profile's nominal bitrate to seed budgets and its bandwidth limit to set the low-pass line and active bands; the bit reservoir is pinned full and the frame cap bounds spending (12 288 bits/frame stereo; [VBR profiles](vbr-profiles.md)). CBR is a Ferrite constrained-bitrate plane built from the ported VBR pieces, with a 1024 bit/effective-channel reservoir (`rate.rs`). CBR also picks a VBR psychoacoustic profile: on FPE, targets ≥96 kbit/s per effective channel resolve to VBR-7; Q31 keeps the unchanged nearest-profile mapping over VBR-1..6 (`BitrateMode::psy_profile`).
+VBR uses the profile's nominal bitrate to seed budgets and its bandwidth limit to set the low-pass line and active bands; the bit reservoir is pinned full and the frame cap bounds spending (12 288 bits/frame stereo; [VBR profiles](vbr-profiles.md)). CBR is a Ferrite constrained-bitrate plane built from the ported VBR pieces, with a 1024 bit/effective-channel reservoir (`rate.rs`). CBR also picks a VBR psychoacoustic profile: on FPE, targets ≥160 kbit/s per effective channel (320 kbit/s stereo) resolve to VBR-7; lower targets use the nearest VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6). Q31 keeps the unchanged nearest-profile mapping over VBR-1..6 (`BitrateMode::psy_profile`).
 
 The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optional CRC) or bare `Raw` access units with a two-byte AudioSpecificConfig. `aac-convert` writes ADTS directly or muxes M4A from the raw payloads. Rate-control decisions are transport-independent.
 
@@ -52,7 +52,7 @@ The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optiona
 | Setting / knob | Where | Effect on the pipeline |
 |---|---|---|
 | VBR profile 1–7 (`--vbr`, `VbrMode`) | CLI / library | Selects bandwidth limit, quality factor and nominal rate. VBR-1..5 are upstream FDK rows; VBR-6 (default) widens VBR-5 to 20 kHz; VBR-7 is opt-in, 20 kHz, quality factor 0.035 (Q31 `0x047ae148`) instead of 0.070. FPE VBR-1..4 use a tuned ladder (18.25–19.0 kHz, factor 0.25–0.17); Q31 uses the upstream table ([VBR profiles](vbr-profiles.md)). |
-| CBR target (`--bitrate`, `BitrateMode::Cbr`) | CLI / library | Sets per-frame average budget and reservoir; the psychoacoustic profile is chosen by `psy_profile` (FPE ≥96 kbit/s/effective channel → VBR-7; Q31 nearest VBR-1..6). |
+| CBR target (`--bitrate`, `BitrateMode::Cbr`) | CLI / library | Sets per-frame average budget and reservoir; the psychoacoustic profile is chosen by `psy_profile` (FPE ≥160 kbit/s/effective channel → VBR-7; lower targets nearest VBR-1..6; Q31 nearest VBR-1..6). |
 | Engine (`--engine fpe\|q31`) | CLI / library | FPE = default float arithmetic; Q31 = fixed-point reference. Also selects the attack gate and VBR-1..4 tuning. Both produce AAC-LC, with different bytes. |
 | Resample (`--resample auto\|44100\|48000\|off`) | Converter only | Sample-rate conversion before dither/encoding. Default `auto` engages only above 48 kHz → 48 kHz. |
 | Dither (`--dither tpdf\|none`) | Converter only | Deterministic TPDF noise on wide → 16-bit reduction (`tpdf`, default) or truncation (`none`). No effect on 16-bit input. |

@@ -16,11 +16,13 @@ selected; VBR-5 remains available unchanged as the upstream-compatible
 baseline. VBR-7 is a second Ferrite extension and an opt-in top tier: it
 inherits every VBR-6 setting except the quality factor (0.035 instead of
 0.070). It is deliberately excluded from `VbrMode::ALL`, so it is never a
-nearest-profile candidate; FPE CBR targets at or above 96 kbit/s per
-effective channel resolve to VBR-7 directly, while the Q31
-nearest-profile mapping is unchanged. Do not present VBR-6 or VBR-7 as an
-upstream FDK profile, and do not claim a
-measured quality improvement from 20 kHz without supporting measurement.
+nearest-profile candidate; FPE CBR targets at or above 160 kbit/s per
+effective channel (320 kbit/s stereo) resolve to VBR-7 directly, while
+lower FPE CBR targets use the nearest VBR-1..6 profile (stereo
+192/256 kbit/s resolve to VBR-6); the Q31 nearest-profile mapping is
+unchanged. Do not present VBR-6 or VBR-7 as an upstream FDK profile, and
+do not claim a measured quality improvement from 20 kHz without supporting
+measurement.
 
 ## Authoritative profile reference table
 
@@ -340,9 +342,11 @@ stereo fixtures at q=0.035 it delivered 244.0 kbit/s on `m7-music`,
 on each; the previous q=0.0 delivered a 353.8 kbit/s music average. No
 listening claim is made. VBR-7 is excluded from `VbrMode::ALL` by design,
 so it is never a nearest-profile candidate. Since 2026-12-18, FPE CBR
-targets at or above 96 kbit/s per effective channel resolve to VBR-7
-(`BitrateMode::psy_profile`); Q31 CBR encodes keep resolving to VBR-1..6
-exactly as before, and no constructor defaults to VBR-7 in VBR mode.
+targets at or above 160 kbit/s per effective channel (320 kbit/s stereo)
+resolve to VBR-7 (`BitrateMode::psy_profile`); lower FPE CBR targets use
+the nearest VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6).
+Q31 CBR encodes keep resolving to VBR-1..6 exactly as before, and no
+constructor defaults to VBR-7 in VBR mode.
 
 ### Remaining limitations
 

@@ -10,6 +10,18 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [Unreleased]
+
+- **FPE CBR mapping threshold corrected to 160 kbit/s per effective channel**
+  (`ferrite-aac`, `aac-convert`). On the FPE engine, CBR targets now resolve
+  directly to VBR-7 only at or above 160 kbit/s per effective channel
+  (320 kbit/s stereo; mono ≥160 kbit/s). Lower CBR targets use the existing
+  nearest-profile mapping over VBR-1..6, so stereo CBR 192/256 kbit/s resolve
+  to VBR-6 again (matching the pre-2.0.0 behavior). This corrects the 2.0.0
+  rule that resolved FPE CBR targets at or above 96 kbit/s per effective
+  channel to VBR-7; `VbrMode::ALL`, the public API and the Q31 mapping are
+  unchanged.
+
 ## [2.0.0] - 2026-12-18
 
 - **BREAKING: ATH and tonality models removed entirely** (`ferrite-aac`,

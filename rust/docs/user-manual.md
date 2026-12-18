@@ -673,8 +673,10 @@ If the process was forcibly terminated or the machine shut down during conversio
 Ferrite 2.0.0 is deliberately focused:
 
 - AAC-LC VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in), or CBR target bitrate
-  (`--bitrate <kbps>`; with the FPE engine, targets at or above 96 kbit/s per
-  channel use the VBR-7 parameters — Q31 unchanged); no other object types or modes.
+  (`--bitrate <kbps>`; with the FPE engine, targets at or above 160 kbit/s per
+  effective channel — 320 kbit/s stereo — use the VBR-7 parameters; lower
+  targets use nearest VBR-1..6, so stereo 192/256 kbit/s use VBR-6; Q31
+  unchanged); no other object types or modes.
   See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.

@@ -118,7 +118,10 @@ amm-info@iis.fraunhofer.de
 //! is deliberately excluded from [`VbrMode::ALL`] (so it is never a
 //! nearest-profile candidate and the public `[VbrMode; 6]` type is
 //! unchanged); the FPE CBR rule in [`BitrateMode::psy_profile`] resolves
-//! high CBR targets to it directly. It is not a VBR default anywhere.
+//! targets at or above 160 kbit/s per effective channel (320 kbit/s
+//! stereo) to it directly, while lower CBR targets use the nearest
+//! VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6). It is not a
+//! VBR default anywhere.
 //!
 //! CBR mode ([`EncoderConfig::new_cbr`]) is a variant of the
 //! `#[non_exhaustive]` [`BitrateMode`] type, so existing downstream
@@ -158,6 +161,12 @@ pub const CBR_MAX_BITRATE_PER_CHANNEL: u32 = 160_000;
 /// per-channel ceiling because single-channel AAC-LC at 192/256 kbit/s is a
 /// supported operating point of the validated 44.1/48 kHz matrix.
 pub const CBR_MAX_BITRATE_MONO: u32 = 256_000;
+/// Minimum CBR target per effective channel for the FPE engine to resolve
+/// directly to VBR-7, in bit/s. At 160 kbit/s per effective channel this
+/// selects VBR-7 only for the high-rate tier (320 kbit/s stereo, mono
+/// ≥160 kbit/s); lower targets keep the nearest VBR-1..6 profile (stereo
+/// 192/256 kbit/s resolve to VBR-6).
+const FPE_CBR_VBR7_MIN_PER_CHANNEL_BPS: u32 = 160_000;
 
 /// Output transport. The stripped encoder supports ADTS and RAW only;
 /// LATM/LOAS/ADIF are rejected (`aacenc_lib.cpp:593-607`).
@@ -271,8 +280,9 @@ pub enum VbrMode {
     /// Ferrite extension: VBR-6 settings with quality factor 0.035 (opt-in
     /// top tier). Deliberately not part of [`VbrMode::ALL`], so it is
     /// never a nearest-profile candidate; FPE CBR targets at or above
-    /// 96 kbit/s per effective channel resolve to it directly (see
-    /// [`BitrateMode::psy_profile`]).
+    /// 160 kbit/s per effective channel (320 kbit/s stereo) resolve to it
+    /// directly, while lower FPE CBR targets keep the nearest VBR-1..6
+    /// profile (see [`BitrateMode::psy_profile`]).
     Vbr7 = 7,
 }
 
@@ -284,8 +294,8 @@ impl VbrMode {
     /// type. VBR-7 remains selectable explicitly via
     /// [`from_number`](Self::from_number) / [`from_str`](Self::from_str),
     /// and is the direct resolution target of the FPE CBR rule in
-    /// `psy_profile` (>= 96 kbit/s per effective channel); the Q31
-    /// nearest-profile mapping over this list is unchanged.
+    /// `psy_profile` (>= 160 kbit/s per effective channel, i.e. 320 kbit/s
+    /// stereo); the Q31 nearest-profile mapping over this list is unchanged.
     pub const ALL: [VbrMode; 6] = [
         VbrMode::Vbr1,
         VbrMode::Vbr2,
@@ -668,14 +678,19 @@ pub(crate) fn validate_cbr_bitrate(bitrate_bps: u32, channels: u32) -> Result<()
 ///   psychoacoustic parameters, while the actual bit budget above is
 ///   driven by the requested target. Resolution (see
 ///   [`psy_profile`](Self::psy_profile)): on the FPE engine, targets at
-///   or above 96 kbit/s per effective channel resolve to VBR-7 (owner
-///   decision 2026-12-18: the tuned top tier also fronts high FPE CBR
-///   targets); everywhere else the nearest VBR profile by nominal total
-///   bitrate (log-distance; ties resolve to the wider-bandwidth profile,
-///   so Q31 192 kbit/s stereo resolves to VBR-6 rather than VBR-5). The
-///   resolved profile is what [`EncoderConfig::vbr_mode`] /
-///   [`EncoderConfig::profile`] return in CBR mode;
-///   [`EncoderConfig::bitrate_mode`] remains the authoritative selection.
+///   or above 160 kbit/s per effective channel (320 kbit/s stereo)
+///   resolve to VBR-7; lower targets use the nearest VBR profile over
+///   VBR-1..6 by nominal total bitrate (log-distance; ties resolve to the
+///   wider-bandwidth profile, so stereo 192 kbit/s resolves to VBR-6
+///   rather than VBR-5, and stereo 256 kbit/s also resolves to VBR-6).
+///   The higher threshold keeps VBR-7 on the high-rate CBR tier where its
+///   quality factor is appropriate and leaves lower CBR targets on
+///   VBR-6, whose factor fits their constrained budgets. The Q31 engine
+///   always uses the nearest-profile mapping over VBR-1..6 and never
+///   resolves to VBR-7 via CBR. The resolved profile is what
+///   [`EncoderConfig::vbr_mode`] / [`EncoderConfig::profile`] return in
+///   CBR mode; [`EncoderConfig::bitrate_mode`] remains the authoritative
+///   selection.
 ///
 /// Both psychoacoustic engines (FPE default and the Q31 reference)
 /// honour the same CBR budget; the engine choice changes the
@@ -742,17 +757,19 @@ impl BitrateMode {
     /// VBR profile whose psychoacoustic parameters this mode resolves to
     /// for `channels` channels under `engine`: the explicit profile in
     /// VBR mode; in CBR mode, VBR-7 when `engine` is FPE and the target
-    /// is at least 96 000 bit/s per effective channel, otherwise the
-    /// nearest VBR profile by nominal total bitrate (log-distance, ties
-    /// to the wider bandwidth) over [`VbrMode::ALL`] (profiles 1–6).
-    /// See the type documentation. The Q31 engine never resolves to
-    /// VBR-7 via CBR, so its mappings are unchanged.
+    /// is at least 160 kbit/s per effective channel (320 kbit/s stereo),
+    /// otherwise the nearest VBR profile by nominal total bitrate
+    /// (log-distance, ties to the wider bandwidth) over [`VbrMode::ALL`]
+    /// (profiles 1–6). See the type documentation. The Q31 engine never
+    /// resolves to VBR-7 via CBR, so its mappings are unchanged.
     pub(crate) fn psy_profile(self, channels: u32, engine: PsyEngineKind) -> VbrMode {
         match self {
             Self::Vbr(mode) => mode,
             Self::Cbr(bps) => {
                 let (is_mono, effective) = Self::channel_layout(channels);
-                if engine == PsyEngineKind::Fpe && bps >= 96_000u32.saturating_mul(effective) {
+                if engine == PsyEngineKind::Fpe
+                    && bps >= FPE_CBR_VBR7_MIN_PER_CHANNEL_BPS.saturating_mul(effective)
+                {
                     return VbrMode::Vbr7;
                 }
                 let target = f64::from(bps.max(1));
@@ -1025,7 +1042,7 @@ impl EncoderConfig {
     /// [`Encoder::new`](crate::aac_enc::encoder::Encoder::new); the
     /// `aac-convert` CLI exposes the same choice as `--engine fpe|q31`.
     /// Switching engine re-resolves the CBR psychoacoustic profile
-    /// (the FPE >= 96 kbit/s-per-channel rule in
+    /// (the FPE >= 160 kbit/s-per-channel rule in
     /// [`BitrateMode::psy_profile`]); explicit VBR selections and the
     /// Q31 mapping are unaffected.
     pub fn with_psy_engine(self, psy_engine: PsyEngineKind) -> Self {
@@ -1915,17 +1932,19 @@ mod tests {
 
     #[test]
     fn cbr_maps_to_nearest_psychoacoustic_profile() {
-        // Constructed configs default to FPE, so targets at/above
-        // 96 kbit/s per effective channel resolve to VBR-7 (see
-        // `cbr_mapping_resolves_vbr7_only_for_fpe_high_targets`); below
-        // the threshold the nearest-profile mapping over ALL applies.
+        // Constructed configs default to FPE. Targets at or above
+        // 160 kbit/s per effective channel (320 kbit/s stereo) resolve to
+        // VBR-7 (see `cbr_mapping_resolves_vbr7_only_for_fpe_high_targets`);
+        // below that threshold the nearest-profile mapping over ALL
+        // applies, so stereo 192/256 kbit/s stay on VBR-6.
         // Stereo nominal totals: 40/64/96/128/192/192 kbit/s.
         let stereo = [
             (64_000, VbrMode::Vbr2),
             (96_000, VbrMode::Vbr3),
             (128_000, VbrMode::Vbr4),
-            (192_000, VbrMode::Vbr7), // 96 kbit/s/ch: FPE rule (was VBR-6 tie-break)
-            (256_000, VbrMode::Vbr7),
+            (192_000, VbrMode::Vbr6), // VBR-5/VBR-6 tie-break to wider bandwidth
+            (256_000, VbrMode::Vbr6), // nearest nominal 192 kbit/s
+            (320_000, VbrMode::Vbr7), // 160 kbit/s/ch: FPE rule boundary
             (32_000, VbrMode::Vbr1),
         ];
         for (bps, want) in stereo {
@@ -1937,8 +1956,10 @@ mod tests {
         // Mono nominal totals: 32/40/56/72/112/112 kbit/s.
         let mono = [
             (64_000, VbrMode::Vbr4),
-            (96_000, VbrMode::Vbr7), // 96 kbit/s/ch: FPE rule
-            (128_000, VbrMode::Vbr7),
+            (96_000, VbrMode::Vbr6),  // nearest nominal 112 kbit/s
+            (128_000, VbrMode::Vbr6), // nearest nominal 112 kbit/s
+            (160_000, VbrMode::Vbr7), // 160 kbit/s/ch: FPE rule boundary
+            (192_000, VbrMode::Vbr7),
             (256_000, VbrMode::Vbr7),
         ];
         for (bps, want) in mono {
@@ -1952,40 +1973,56 @@ mod tests {
     fn cbr_mapping_resolves_vbr7_only_for_fpe_high_targets() {
         // `VbrMode::ALL` still stops at VBR-6 (the public `[VbrMode; 6]`
         // type is unchanged); VBR-7 is reached in CBR mode only through
-        // the FPE rule in `psy_profile` (>= 96 kbit/s per effective
-        // channel). Q31 and below-threshold mappings are unchanged.
+        // the FPE rule in `psy_profile` (>= 160 kbit/s per effective
+        // channel, i.e. 320 kbit/s stereo). Q31 and below-threshold
+        // mappings are unchanged.
         assert_eq!(VbrMode::ALL.len(), 6);
         assert!(!VbrMode::ALL.contains(&VbrMode::Vbr7));
-        // FPE: at/above threshold -> VBR-7; below -> nearest as before.
-        assert_eq!(
-            BitrateMode::Cbr(192_000).psy_profile(2, PsyEngineKind::Fpe),
-            VbrMode::Vbr7
-        );
-        assert_eq!(
-            BitrateMode::Cbr(256_000).psy_profile(2, PsyEngineKind::Fpe),
-            VbrMode::Vbr7
-        );
+        // FPE stereo boundary: 192/256 remain nearest VBR-6; 320 -> VBR-7.
+        for (bps, want) in [
+            (192_000, VbrMode::Vbr6),
+            (256_000, VbrMode::Vbr6),
+            (320_000, VbrMode::Vbr7),
+        ] {
+            assert_eq!(
+                BitrateMode::Cbr(bps).psy_profile(2, PsyEngineKind::Fpe),
+                want,
+                "FPE stereo {bps}"
+            );
+        }
+        // FPE mono boundary: 128 -> VBR-6; 160/192/256 -> VBR-7.
+        for (bps, want) in [
+            (128_000, VbrMode::Vbr6),
+            (160_000, VbrMode::Vbr7),
+            (192_000, VbrMode::Vbr7),
+            (256_000, VbrMode::Vbr7),
+        ] {
+            assert_eq!(
+                BitrateMode::Cbr(bps).psy_profile(1, PsyEngineKind::Fpe),
+                want,
+                "FPE mono {bps}"
+            );
+        }
         assert_eq!(
             BitrateMode::Cbr(128_000).psy_profile(2, PsyEngineKind::Fpe),
             VbrMode::Vbr4
         );
-        assert_eq!(
-            BitrateMode::Cbr(128_000).psy_profile(1, PsyEngineKind::Fpe),
-            VbrMode::Vbr7
-        );
-        // Q31: nearest-profile mapping over ALL, unchanged.
-        assert_eq!(
-            BitrateMode::Cbr(192_000).psy_profile(2, PsyEngineKind::Q31),
-            VbrMode::Vbr6
-        );
-        assert_eq!(
-            BitrateMode::Cbr(256_000).psy_profile(2, PsyEngineKind::Q31),
-            VbrMode::Vbr6
-        );
-        assert_eq!(
-            BitrateMode::Cbr(128_000).psy_profile(1, PsyEngineKind::Q31),
-            VbrMode::Vbr6
-        );
+        // Q31: nearest-profile mapping over ALL, unchanged at every
+        // boundary (never direct VBR-7 resolution via CBR).
+        for bps in [192_000, 256_000, 320_000] {
+            assert_eq!(
+                BitrateMode::Cbr(bps).psy_profile(2, PsyEngineKind::Q31),
+                VbrMode::Vbr6,
+                "Q31 stereo {bps}"
+            );
+        }
+        for bps in [128_000, 160_000, 192_000, 256_000] {
+            assert_eq!(
+                BitrateMode::Cbr(bps).psy_profile(1, PsyEngineKind::Q31),
+                VbrMode::Vbr6,
+                "Q31 mono {bps}"
+            );
+        }
         // Explicit VBR-7 selection resolves to itself on both engines.
         assert_eq!(
             BitrateMode::Vbr(VbrMode::Vbr7).psy_profile(2, PsyEngineKind::Fpe),
@@ -1995,17 +2032,33 @@ mod tests {
             BitrateMode::Vbr(VbrMode::Vbr7).psy_profile(2, PsyEngineKind::Q31),
             VbrMode::Vbr7
         );
-        // Config-level: construction defaults to FPE (192 kbit/s stereo
-        // -> VBR-7), and switching engine re-resolves the mapping.
-        let cfg =
+        // Config-level: construction defaults to FPE; 192/256 stereo stay
+        // VBR-6 on both engines, 320 stereo resolves to VBR-7 only on FPE,
+        // and switching engine re-resolves the mapping.
+        let cfg_192 =
             EncoderConfig::new_cbr(48000, 2, FRAME_LENGTH, TransportType::Adts, 192_000).unwrap();
-        assert_eq!(cfg.vbr_mode(), VbrMode::Vbr7);
+        assert_eq!(cfg_192.vbr_mode(), VbrMode::Vbr6);
         assert_eq!(
-            cfg.with_psy_engine(PsyEngineKind::Q31).vbr_mode(),
+            cfg_192.with_psy_engine(PsyEngineKind::Q31).vbr_mode(),
             VbrMode::Vbr6
         );
         assert_eq!(
-            cfg.with_psy_engine(PsyEngineKind::Q31)
+            cfg_192
+                .with_psy_engine(PsyEngineKind::Q31)
+                .with_psy_engine(PsyEngineKind::Fpe)
+                .vbr_mode(),
+            VbrMode::Vbr6
+        );
+        let cfg_320 =
+            EncoderConfig::new_cbr(48000, 2, FRAME_LENGTH, TransportType::Adts, 320_000).unwrap();
+        assert_eq!(cfg_320.vbr_mode(), VbrMode::Vbr7);
+        assert_eq!(
+            cfg_320.with_psy_engine(PsyEngineKind::Q31).vbr_mode(),
+            VbrMode::Vbr6
+        );
+        assert_eq!(
+            cfg_320
+                .with_psy_engine(PsyEngineKind::Q31)
                 .with_psy_engine(PsyEngineKind::Fpe)
                 .vbr_mode(),
             VbrMode::Vbr7
