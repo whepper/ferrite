@@ -112,9 +112,10 @@ amm-info@iis.fraunhofer.de
 //! as the upstream-compatible baseline.
 //!
 //! VBR-7 is a second Ferrite extension and an opt-in top tier: it inherits
-//! every VBR-6 setting except the quality factor (0.0 instead of 0.070), so
-//! it spends substantially more bits at the same nominal rate and reservoir
-//! cap. It is deliberately excluded from [`VbrMode::ALL`] (hence from the
+//! every VBR-6 setting except the quality factor (0.035 instead of 0.070,
+//! tuned to centre the stereo music average near 256 kbit/s), so it spends
+//! substantially more bits at the same nominal rate and reservoir cap. It
+//! is deliberately excluded from [`VbrMode::ALL`] (hence from the
 //! CBR nearest-profile mapping) and is not a default anywhere.
 //!
 //! CBR mode ([`EncoderConfig::new_cbr`]) is a variant of the
@@ -246,7 +247,7 @@ impl std::error::Error for ConfigError {}
 /// modes (`aacenc.h:189-197`, `qc_data.h:114-124`, v3.0.0 tables);
 /// VBR-6 is a Ferrite extension (VBR-5 settings with 20 kHz bandwidth) and
 /// VBR-7 is a further Ferrite extension (VBR-6 settings with quality
-/// factor 0.0; opt-in top tier, excluded from [`VbrMode::ALL`]).
+/// factor 0.035; opt-in top tier, excluded from [`VbrMode::ALL`]).
 /// Discriminants match the C enum values (`AACENC_BR_MODE_VBR_*`) for
 /// VBR-1..=6; VBR-7's discriminant 7 has no upstream counterpart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -265,7 +266,7 @@ pub enum VbrMode {
     /// Ferrite extension: VBR-5 settings with 20 000 Hz bandwidth.
     /// Default when no profile is explicitly selected.
     Vbr6 = 6,
-    /// Ferrite extension: VBR-6 settings with quality factor 0.0 (opt-in
+    /// Ferrite extension: VBR-6 settings with quality factor 0.035 (opt-in
     /// top tier). Deliberately not part of [`VbrMode::ALL`], so it never
     /// enters the CBR nearest-profile mapping.
     Vbr7 = 7,
@@ -476,10 +477,13 @@ impl VbrProfile {
                 stereo_per_channel_bitrate: 96_000,
                 bandwidth_hz: 20_000,
                 // Ferrite top tier: same as VBR-6 except the quality
-                // factor. 0.0 lifts thresholds least, so the encoder
-                // spends far more bits at the same nominal rate/cap.
-                qual_factor: 0.000,
-                qual_q31: 0,
+                // factor. Tuned (2026-12-18) to centre the stereo music
+                // average near 256 kbit/s (measured 257.2 kbit/s on the
+                // m7-music+eroica fixtures, defaults off); q=0.0 delivered
+                // 353.8 kbit/s at the same nominal rate/cap.
+                qual_factor: 0.035,
+                // FL2FXCONST_DBL(0.035f).
+                qual_q31: 0x047ae148,
             },
         }
     }
@@ -1624,7 +1628,7 @@ mod tests {
                 96_000,
                 192_000,
                 20_000,
-                0.000,
+                0.035,
                 VbrOrigin::FerriteExtension,
             ),
         ];
@@ -1681,10 +1685,10 @@ mod tests {
         );
         assert_eq!(vbr7.stereo_total_bitrate(), vbr6.stereo_total_bitrate());
         assert_eq!(vbr7.bandwidth_hz(), vbr6.bandwidth_hz());
-        assert_eq!(vbr7.qual_factor(), 0.000);
-        assert_eq!(vbr7.qual_q31(), 0);
+        assert_eq!(vbr7.qual_factor(), 0.035);
+        assert_eq!(vbr7.qual_q31(), 0x047ae148);
         assert_eq!(vbr7.origin(), VbrOrigin::FerriteExtension);
-        // Both engines resolve the zero factor (FPE via the table
+        // Both engines resolve the tuned factor (FPE via the table
         // fallthrough in `fpe_qual_*`, Q31 via `qual_q31`).
         let fpe = EncoderConfig::new_with_mode(
             48000,
@@ -1696,12 +1700,12 @@ mod tests {
         .unwrap();
         assert_eq!(fpe.vbr_mode(), VbrMode::Vbr7);
         assert_eq!(fpe.nominal_bitrate(), 192_000);
-        assert_eq!(fpe.vbr_qual_factor(), 0.000);
-        assert_eq!(fpe.vbr_qual_q31(), 0);
+        assert_eq!(fpe.vbr_qual_factor(), 0.035);
+        assert_eq!(fpe.vbr_qual_q31(), 0x047ae148);
         assert_eq!(fpe.effective_bandwidth_hz(), 20_000);
         let q31 = fpe.with_psy_engine(PsyEngineKind::Q31);
-        assert_eq!(q31.vbr_qual_factor(), 0.000);
-        assert_eq!(q31.vbr_qual_q31(), 0);
+        assert_eq!(q31.vbr_qual_factor(), 0.035);
+        assert_eq!(q31.vbr_qual_q31(), 0x047ae148);
         // Opt-in only: the validated default is still VBR-6.
         assert_eq!(EncoderConfig::stereo_48k_adts().vbr_mode(), VbrMode::Vbr6);
     }

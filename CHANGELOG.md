@@ -12,6 +12,16 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **VBR-7 tuned to quality factor 0.035** (`ferrite-aac`, `aac-convert`, GUI/docs).
+  The opt-in top tier shipped in 1.3.0 with quality factor 0.0, which
+  delivered ~354 kbit/s stereo music average in the defaults-off regime —
+  well above the intended next step over the shared 192 kbit/s nominal.
+  At 0.035 (Q31 `0x047ae148`) it centres near 256 kbit/s (measured
+  257.2 kbit/s on m7-music+eroica, defaults off) at a measured waveform-SNR
+  cost of −1.5/−3.5 dB per fixture and ≤0.009 Zimtohrli MOS versus q=0.
+  Bandwidth (20 kHz), nominal bitrates, defaults, and the CBR mapping are
+  unchanged.
+
 ## [1.3.0] - 2026-12-18
 
 - **`--resample auto` is now the default** (`aac-convert`, GUI). Hi-Res

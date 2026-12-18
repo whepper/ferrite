@@ -175,7 +175,8 @@ aac-convert song.wav -o - --format m4a > song.m4a
 `--vbr` accepts `1` through `7` (also `VBR-1`..`VBR-7`, `vbr1`..). Default is
 `6`. VBR-1..VBR-5 are the upstream FDK AAC profiles; VBR-6 is the Ferrite
 default (VBR-5 with 20 kHz bandwidth) and VBR-7 is an opt-in Ferrite top tier
-(VBR-6 with quality factor 0.0, spending substantially more bits). Invalid
+(VBR-6 with quality factor 0.035 tuned to ~256 kbit/s music average,
+spending substantially more bits than VBR-6). Invalid
 values fail with exit 2.
 See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/rust/docs/vbr-profiles.md) for the full table.
 

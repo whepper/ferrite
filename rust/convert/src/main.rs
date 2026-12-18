@@ -103,7 +103,8 @@ VBR profile:
                  upstream FDK AAC profiles; VBR-6 is the Ferrite default
                  (VBR-5 settings with 20 kHz bandwidth instead of 19 293 Hz).
                  VBR-7 is an opt-in Ferrite top tier (VBR-6 settings with
-                 quality factor 0.0) that spends substantially more bits.
+                 quality factor 0.035, tuned to ~256 kbit/s music average)
+                 that spends substantially more bits.
 
 CBR target bitrate (mutually exclusive with --vbr):
   --bitrate <kbps>

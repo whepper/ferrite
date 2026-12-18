@@ -14,7 +14,7 @@ inherits every VBR-5 setting except the configured bandwidth (20 000 Hz
 instead of 19 293 Hz). VBR-6 is the default when no profile is explicitly
 selected; VBR-5 remains available unchanged as the upstream-compatible
 baseline. VBR-7 is a second Ferrite extension and an opt-in top tier: it
-inherits every VBR-6 setting except the quality factor (0.0 instead of
+inherits every VBR-6 setting except the quality factor (0.035 instead of
 0.070). It is deliberately excluded from `VbrMode::ALL`, so the CBR
 nearest-profile mapping is unchanged. Do not present VBR-6 or VBR-7 as an
 upstream FDK profile, and do not claim a
@@ -37,8 +37,8 @@ for all seven profiles; below ~38.6 kHz it binds (e.g. 8 kHz → 4 kHz cap).
 | Stereo nominal bitrate (total) | 40 kbps | 64 kbps | 96 kbps | 128 kbps | 192 kbps | 192 kbps | 192 kbps |
 | Stereo per-channel entry (FDK table) | 20 kbps | 32 kbps | 48 kbps | 64 kbps | 96 kbps | 96 kbps | 96 kbps |
 | Bandwidth limit | 13,000 Hz | 13,000 Hz | 15,750 Hz | 16,500 Hz | 19,293 Hz | 20,000 Hz | 20,000 Hz |
-| VBR quality factor | 0.150 | 0.162 | 0.176 | 0.120 | 0.070 | 0.070 | 0.000 |
-| VBR quality factor (Q31, `FL2FXCONST_DBL`) | `0x13333340` | `0x14bc6a80` | `0x16872b00` | `0x0f5c28f0` | `0x08f5c290` | `0x08f5c290` | `0x00000000` |
+| VBR quality factor | 0.150 | 0.162 | 0.176 | 0.120 | 0.070 | 0.070 | 0.035 |
+| VBR quality factor (Q31, `FL2FXCONST_DBL`) | `0x13333340` | `0x14bc6a80` | `0x16872b00` | `0x0f5c28f0` | `0x08f5c290` | `0x08f5c290` | `0x047ae148` |
 | Afterburner | On | On | On | On | On | On | On |
 | TNS | On | On | On | On | On | On | On |
 | PNS | Off | Off | Off | Off | Off | Off | Off |
@@ -147,8 +147,11 @@ threshold lift (`redVal = vbrQualFactor × chaosMeasure × frameEnergy^(1/4)`,
 spends more bits to meet them. The values are empirically tuned per profile
 and are not a linear scale — the table is non-monotonic (VBR-3 0.176 is the
 coarsest, VBR-5/VBR-6 0.070 the finest upstream values in this mechanism;
-Ferrite VBR-7 sets the factor to 0.0, lifting thresholds least and therefore
-spending the most bits within the unchanged nominal rate and frame cap).
+Ferrite VBR-7 sets the factor to 0.035 — tuned 2026-12-18 to centre the
+stereo music average near 256 kbit/s (measured 257.2 kbit/s on
+m7-music+eroica with defaults off; 0.0 delivered 353.8 kbit/s) — lifting
+thresholds less and therefore spending more bits within the unchanged
+nominal rate and frame cap).
 This is a statement about the formula, not a listening result.
 
 ### Afterburner
@@ -323,14 +326,17 @@ validation from the previous revision still applies.
 
 VBR-7 reuses the VBR-6 `minSnr` snapshots by Ferrite definition (same
 per-channel bitrates: 96/112 kbit/s) and its 20 000 Hz bandwidth. Its only
-difference from VBR-6 is the quality factor (0.0, Q31 `0x00000000`), carried
-through the same threshold path (`reduceThresholdsVBR`): with no chaos lift,
-the encoder spends substantially more bits toward the same thresholds,
-bounded by the unchanged nominal-rate reservoir cap (12 288 bits/frame
-stereo). On the standard 10 s stereo fixtures it delivered ~272 kbit/s on
-`m7-music`, ~333 kbit/s on `eroica`, and ~114 kbit/s on `m7-speech-clean`,
-with lag-1600 waveform SNR (seconds 1–9) above VBR-6 on each; no listening
-claim is made. VBR-7 is excluded from `VbrMode::ALL` by design, so CBR
+difference from VBR-6 is the quality factor (0.035, Q31 `0x047ae148`),
+carried through the same threshold path (`reduceThresholdsVBR`): with a
+reduced chaos lift, the encoder spends substantially more bits toward the
+same thresholds, bounded by the unchanged nominal-rate reservoir cap
+(12 288 bits/frame stereo). Tuned 2026-12-18 (defaults-off regime) to
+centre the stereo music average near 256 kbit/s: on the standard 10 s
+stereo fixtures at q=0.035 it delivered 244.0 kbit/s on `m7-music`,
+270.3 kbit/s on `eroica` (average 257.2 kbit/s), and 112.7 kbit/s on
+`m7-speech-clean`, with lag-1600 waveform SNR (seconds 1–9) above VBR-6
+on each; the previous q=0.0 delivered a 353.8 kbit/s music average. No
+listening claim is made. VBR-7 is excluded from `VbrMode::ALL` by design, so CBR
 encodes keep resolving to VBR-1..6 exactly as before, and no constructor
 defaults to it.
 

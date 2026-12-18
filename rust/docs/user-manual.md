@@ -144,7 +144,7 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 |---|---|
 | `--format m4a` | Write audio-only M4A. |
 | `--format adts` | Write an ADTS AAC stream. |
-| `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.0, much larger files). |
+| `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.035, tuned to ~256 kbit/s music average, much larger files). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
 | `--tonality <0.0..=1.0>` | Tonality-corrected masking strength for FPE (default `0.0`, off; `1.0` is the full-strength opt-in). |
 | `--ath` / `--no-ath` | Frequency-dependent absolute threshold of hearing for FPE. Off by default; `--ath` opts in, `--no-ath` disables an opted-in ATH (an explicit `--tonality` is unaffected). |
