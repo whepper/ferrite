@@ -705,6 +705,88 @@ mod tests {
     }
 
     #[test]
+    fn stop_band_tones_above_target_nyquist_are_attenuated() {
+        let source = 96_000u32;
+        let target = 48_000u32;
+        let frames = 48_000usize;
+        let input_peak = 0.5;
+        let input_rms = input_peak / std::f64::consts::SQRT_2;
+
+        // Calibrate the RMS ratio on an in-band tone first.
+        let passband = resample(
+            source,
+            target,
+            1,
+            DitherMode::None,
+            &sine(source, frames, 1_000.0, input_peak),
+        );
+        let passband_rms = rms_i16(&passband[1_000..passband.len() - 1_000]);
+        let passband_db = 20.0 * (input_rms / passband_rms).log10();
+        assert!(
+            passband_db.abs() < 0.1,
+            "in-band RMS calibration drifted: {passband_db:.3} dB"
+        );
+
+        // Tones above the 24 kHz target Nyquist (30 kHz aliases to 18 kHz,
+        // 36 kHz to 12 kHz without anti-aliasing) must be rejected by the
+        // windowed-sinc stop-band. The 16-bit output floor bounds how deep
+        // an exact-zero measurement can be quoted.
+        let quantization_floor_amplitude = 0.5 / 32_768.0;
+        let floor_attenuation_db =
+            20.0 * (input_rms / (quantization_floor_amplitude / std::f64::consts::SQRT_2)).log10();
+        for frequency in [30_000.0, 36_000.0] {
+            let out = resample(
+                source,
+                target,
+                1,
+                DitherMode::None,
+                &sine(source, frames, frequency, input_peak),
+            );
+            let tail = &out[1_000..out.len() - 1_000];
+            let rms = rms_i16(tail);
+            let peak = tail
+                .iter()
+                .map(|s| i32::from(*s).unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            if rms == 0.0 {
+                eprintln!(
+                    "resample stop-band {frequency} Hz -> 48 kHz: exact zero output \
+                     (>= {floor_attenuation_db:.1} dB attenuation below i16 floor)"
+                );
+                assert!(
+                    floor_attenuation_db >= 60.0,
+                    "i16 measurement floor too shallow: {floor_attenuation_db:.1} dB"
+                );
+            } else {
+                let attenuation_db = 20.0 * (input_rms / rms).log10();
+                eprintln!(
+                    "resample stop-band {frequency} Hz -> 48 kHz: output peak {peak} LSB, \
+                     attenuation {attenuation_db:.1} dB"
+                );
+                assert!(
+                    attenuation_db >= 60.0,
+                    "{frequency} Hz stop-band attenuation only {attenuation_db:.1} dB"
+                );
+            }
+        }
+    }
+
+    fn rms_i16(samples: &[i16]) -> f64 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let sum: f64 = samples
+            .iter()
+            .map(|sample| {
+                let value = f64::from(*sample) / 32_768.0;
+                value * value
+            })
+            .sum();
+        (sum / samples.len() as f64).sqrt()
+    }
+
+    #[test]
     fn non_finite_and_out_of_range_input_cannot_produce_artefacts() {
         let source = 96_000u32;
         let mut input = sine(source, 4_800, 440.0, 0.5);

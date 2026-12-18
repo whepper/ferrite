@@ -34,8 +34,9 @@
 //! discovery, deterministic planning, and bounded-concurrency execution
 //! through the same per-file pipeline documented above. Each worker owns its
 //! own decoder, encoder, and output publication path. Batch preparation reuses
-//! conventional artwork files found in album directories before falling back
-//! to embedded source pictures, and reports its progress through
+//! conventional artwork files found in album directories, comparing their
+//! parsed resolution with embedded source pictures (higher resolution wins;
+//! ties keep the source-folder image), and reports its progress through
 //! renderer-agnostic events in [`progress`]; terminal rendering stays in the
 //! CLI.
 
@@ -478,8 +479,8 @@ pub enum ConvertError {
 impl fmt::Display for ConvertError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InputOpen(path, _) => {
-                write!(f, "could not open input file: {}", path.display())
+            Self::InputOpen(path, err) => {
+                write!(f, "could not open input file: {} ({err})", path.display())
             }
             Self::InputNotFile(path) => {
                 write!(f, "input is not a regular file: {}", path.display())
@@ -529,13 +530,17 @@ impl fmt::Display for ConvertError {
             Self::OutputDirectoryMissing(path) => {
                 write!(f, "output directory does not exist: {}", path.display())
             }
-            Self::OutputInspect(path, _) => {
-                write!(f, "could not inspect output path: {}", path.display())
+            Self::OutputInspect(path, err) => {
+                write!(f, "could not inspect output path: {} ({err})", path.display())
             }
-            Self::TempCreate(_, _) => {
-                write!(f, "could not create a temporary output file in the destination directory")
+            Self::TempCreate(path, err) => write!(
+                f,
+                "could not create a temporary output file in the destination directory: {} ({err})",
+                path.display()
+            ),
+            Self::TempWrite(path, err) => {
+                write!(f, "could not write the temporary output file: {} ({err})", path.display())
             }
-            Self::TempWrite(_, _) => write!(f, "could not write the temporary output file"),
             Self::EncoderConfig(err) => {
                 write!(f, "encoder configuration rejected: {err}")
             }
@@ -546,22 +551,25 @@ impl fmt::Display for ConvertError {
             Self::AdtsInvalid(reason) => {
                 write!(f, "the encoder produced an invalid ADTS stream ({reason})")
             }
-            Self::AudioSpecificConfig(_) => write!(
+            Self::AudioSpecificConfig(err) => write!(
                 f,
-                "could not derive the AAC decoder configuration for this input"
+                "could not derive the AAC decoder configuration for this input ({err})"
             ),
-            Self::Muxer(_) => write!(f, "could not write the M4A container"),
+            Self::Muxer(err) => write!(f, "could not write the M4A container ({err})"),
             Self::GaplessSignalling(reason) => {
                 write!(f, "M4A gapless signalling failed ({reason})")
             }
             Self::Metadata(reason) => {
                 write!(f, "could not write M4A metadata ({reason})")
             }
-            Self::Finalize(_, _) => write!(f, "could not finalize the output file"),
-            Self::Publish(_, _) => write!(
+            Self::Finalize(path, err) => {
+                write!(f, "could not finalize the output file: {} ({err})", path.display())
+            }
+            Self::Publish(path, err) => write!(
                 f,
-                "could not publish the output file without replacing an existing file; \
-                 the destination filesystem may not support hard links"
+                "could not publish the output file without replacing an existing file: {} ({err}); \
+                 the destination filesystem may not support hard links",
+                path.display()
             ),
         }
     }
@@ -671,8 +679,9 @@ fn convert_file_with_artwork(
     let extract = interesting && cover_art.extracts();
     let embed = interesting && cover_art.embeds();
 
-    // Reuse a conventional image beside the source file before falling back to
-    // embedded pictures. This mirrors batch album discovery; a single input
+    // Compare a conventional image beside the source file with embedded
+    // pictures: the higher parsed resolution wins and ties keep the
+    // source-folder file. This mirrors batch album discovery; a single input
     // file's parent is its one-member album directory.
     let existing = if interesting {
         let directory = input
@@ -683,23 +692,59 @@ fn convert_file_with_artwork(
     } else {
         None
     };
-    let mut resolved_cover = None;
+    let existing_cover = existing.as_ref().and_then(|found| match found.format {
+        artwork::ArtworkFormat::Jpeg | artwork::ArtworkFormat::Png => Some(meta::CoverArt {
+            format: if found.format == artwork::ArtworkFormat::Jpeg {
+                meta::CoverFormat::Jpeg
+            } else {
+                meta::CoverFormat::Png
+            },
+            data: found.data.clone(),
+        }),
+        artwork::ArtworkFormat::Webp => None,
+    });
+    let source_pixels = existing_cover
+        .as_ref()
+        .and_then(|cover| meta::cover_pixel_count(cover.format, &cover.data));
     let mut external: Option<(String, Vec<u8>)> = None;
+    let mut conversion_cover: Option<ResolvedCover> = None;
     if let Some(found) = &existing {
         match found.format {
             artwork::ArtworkFormat::Jpeg | artwork::ArtworkFormat::Png => {
-                let cover = meta::CoverArt {
-                    format: if found.format == artwork::ArtworkFormat::Jpeg {
-                        meta::CoverFormat::Jpeg
-                    } else {
-                        meta::CoverFormat::Png
-                    },
-                    data: found.data.clone(),
-                };
-                if extract {
-                    external = Some((cover.file_name(), cover.data.clone()));
+                let source = existing_cover
+                    .as_ref()
+                    .expect("JPEG/PNG existing artwork builds a cover candidate");
+                let embedded_winner =
+                    source_pixels.and_then(|source_pixels| match meta::read_cover(input) {
+                        Ok((Some(cover), warnings))
+                            if meta::cover_pixel_count(cover.format, &cover.data)
+                                .is_some_and(|pixels| pixels > source_pixels) =>
+                        {
+                            Some((cover, warnings))
+                        }
+                        _ => None,
+                    });
+                if let Some((cover, warnings)) = embedded_winner {
+                    if extract {
+                        external = Some((cover.file_name(), cover.data.clone()));
+                    }
+                    conversion_cover = Some(ResolvedCover {
+                        cover: embed.then_some(cover),
+                        warnings,
+                    });
+                } else {
+                    // The source-folder image wins on higher resolution, equal
+                    // resolution, or an unparseable embedded header. It stays
+                    // authoritative, so ignored embedded diagnostics are
+                    // suppressed as before.
+                    if extract {
+                        external = Some((source.file_name(), source.data.clone()));
+                    }
+                    conversion_cover = Some(ResolvedCover {
+                        cover: embed.then_some(source.clone()),
+                        warnings: Vec::new(),
+                    });
                 }
-                resolved_cover = Some(cover);
             }
             artwork::ArtworkFormat::Webp => {
                 if extract {
@@ -710,42 +755,30 @@ fn convert_file_with_artwork(
                         found.data.clone(),
                     ));
                 }
+                // External-only mode with an existing WebP must not read
+                // embedded pictures: the WebP file is authoritative for
+                // extraction and warnings from ignored embedded artwork would
+                // be spurious. Both/embedded keep their per-file selection.
+                if !embed && extract {
+                    conversion_cover = Some(ResolvedCover {
+                        cover: None,
+                        warnings: Vec::new(),
+                    });
+                }
             }
         }
-    }
-
-    // Pre-read embedded artwork only when extraction is requested and no
-    // existing album image won. The selection is passed to the conversion so
-    // the same bytes are not read a second time for tag diagnostics.
-    let embedded_selection = if extract && existing.is_none() {
-        meta::read_cover(input).ok()
-    } else {
-        None
-    };
-    let selected = embedded_selection
-        .as_ref()
-        .and_then(|(cover, _)| cover.clone());
-    let mut conversion_cover = match (resolved_cover, embedded_selection) {
-        (Some(cover), _) => Some(ResolvedCover {
-            cover: embed.then_some(cover),
-            warnings: Vec::new(),
-        }),
-        (None, Some((cover, warnings))) => Some(ResolvedCover {
-            cover: if embed { cover } else { None },
-            warnings,
-        }),
-        (None, None) => None,
-    };
-    // External-only mode with an existing album image (including WebP) must
-    // not read embedded pictures at all: the external file is authoritative
-    // and warnings from ignored embedded artwork would be spurious. Passing
-    // an explicit empty resolution skips the per-file embedded selection in
-    // `convert_inner` instead of falling back to it.
-    if conversion_cover.is_none() && existing.is_some() && !embed && extract {
-        conversion_cover = Some(ResolvedCover {
-            cover: None,
-            warnings: Vec::new(),
-        });
+    } else if extract {
+        // No source-folder image: pre-read the embedded selection once so
+        // extraction and conversion diagnostics share it.
+        if let Ok((cover, warnings)) = meta::read_cover(input) {
+            if let Some(selected) = &cover {
+                external = Some((selected.file_name(), selected.data.clone()));
+            }
+            conversion_cover = Some(ResolvedCover {
+                cover: if embed { cover } else { None },
+                warnings,
+            });
+        }
     }
     let loudness = if interesting && write_loudness {
         Some(loudness::analyze_single(input, resample))
@@ -769,8 +802,6 @@ fn convert_file_with_artwork(
     let mut reports = Vec::new();
     if let Some((file_name, bytes)) = external {
         reports.push(publish_single_external_bytes(output, file_name, &bytes));
-    } else if let Some(cover) = selected {
-        reports.push(publish_single_external_cover(output, &cover));
     }
     Ok((summary, diagnostics, reports))
 }
@@ -1148,15 +1179,10 @@ fn convert_inner(
     ))
 }
 
-/// Publish one selected cover image next to an already-published audio file.
+/// Publish one pre-selected image next to an already-published audio file.
 ///
 /// Publication is non-fatal by design: the audio output is already complete,
 /// so an existing or unwritable cover file becomes a report, not an error.
-fn publish_single_external_cover(output: &Path, cover: &meta::CoverArt) -> CoverArtReport {
-    publish_single_external_bytes(output, cover.file_name(), &cover.data)
-}
-
-/// Publish one pre-selected image next to an already-published audio file.
 fn publish_single_external_bytes(output: &Path, file_name: String, bytes: &[u8]) -> CoverArtReport {
     let resolved = output
         .canonicalize()

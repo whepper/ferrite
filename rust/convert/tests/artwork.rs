@@ -39,6 +39,27 @@ fn write_artwork(root: &Path, relative: &str, bytes: &[u8]) -> PathBuf {
     destination
 }
 
+/// Minimal valid-dimension PNG header (signature + IHDR) for resolution
+/// tests; the converter never decodes pixels.
+fn png_with_size(width: u32, height: u32) -> Vec<u8> {
+    let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    data.extend_from_slice(&13u32.to_be_bytes());
+    data.extend_from_slice(b"IHDR");
+    data.extend_from_slice(&width.to_be_bytes());
+    data.extend_from_slice(&height.to_be_bytes());
+    data.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+    data
+}
+
+/// Minimal valid-dimension JPEG (SOI + SOF0 + dimensions + EOI).
+fn jpeg_with_size(width: u16, height: u16) -> Vec<u8> {
+    let mut data = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08];
+    data.extend_from_slice(&height.to_be_bytes());
+    data.extend_from_slice(&width.to_be_bytes());
+    data.extend_from_slice(&[0x01, 0x11, 0xFF, 0xD9]);
+    data
+}
+
 fn embedded_cover(bytes: &[u8]) -> Option<(u32, Vec<u8>)> {
     let root = parse_mp4(bytes);
     let list = root.require("udta").require("meta").require("ilst");
@@ -399,6 +420,297 @@ fn batch_artwork_spill_files_are_cleaned_up_on_success() {
         leftovers.is_empty(),
         "artwork staging must be cleaned up: {leftovers:?}"
     );
+}
+
+#[test]
+fn single_file_higher_embedded_cover_beats_smaller_sibling_artwork() {
+    for (source_name, source_bytes, fixture_name, format) in [
+        (
+            "cover.png",
+            png_with_size(8, 8),
+            "tagged-cover-png-48k-16.flac",
+            14u32,
+        ),
+        (
+            "cover.jpg",
+            jpeg_with_size(8, 8),
+            "tagged-cover-jpeg-48k-16.flac",
+            13u32,
+        ),
+    ] {
+        let expected = first_embedded_cover_named(fixture_name);
+        for mode in [
+            CoverArtMode::Embedded,
+            CoverArtMode::External,
+            CoverArtMode::Both,
+        ] {
+            let workspace = TempDir::new(&format!("artwork-single-embedded-{format}"));
+            let input_dir = workspace.join("in");
+            let output_dir = workspace.join("out");
+            fs::create_dir_all(&input_dir).unwrap();
+            fs::create_dir_all(&output_dir).unwrap();
+            let input = seed_file(&input_dir, "track.flac", fixture_name);
+            write_artwork(&input_dir, source_name, &source_bytes);
+            let output = output_dir.join("track.m4a");
+
+            let (_, diagnostics, reports) = convert_file_with_options(
+                &input,
+                &output,
+                &ConvertOptions {
+                    format: OutputFormat::M4a,
+                    write_tags: true,
+                    cover_art: mode,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                !diagnostics
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("cover")),
+                "{mode:?}: {diagnostics:?}"
+            );
+            let bytes = fs::read(&output).unwrap();
+            if mode.embeds() {
+                let (data_type, payload) =
+                    embedded_cover(&bytes).expect("higher-resolution embedded cover must embed");
+                assert_eq!(data_type, format, "{mode:?}");
+                assert_eq!(payload, expected, "{mode:?}");
+            } else {
+                assert_eq!(embedded_cover(&bytes), None, "{mode:?}");
+            }
+            if mode.extracts() {
+                assert_eq!(reports.len(), 1, "{mode:?}: {reports:?}");
+                let external_name = if format == 14 {
+                    "cover.png"
+                } else {
+                    "cover.jpg"
+                };
+                assert_eq!(
+                    reports[0].file_name.as_deref(),
+                    Some(external_name),
+                    "{mode:?}"
+                );
+                assert_eq!(
+                    fs::read(output_dir.join(external_name)).unwrap(),
+                    expected,
+                    "{mode:?}"
+                );
+            } else {
+                assert!(reports.is_empty(), "{mode:?}: {reports:?}");
+                assert!(!output_dir.join("cover.png").exists());
+                assert!(!output_dir.join("cover.jpg").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn single_file_higher_sibling_cover_beats_embedded_and_suppresses_ignored_warnings() {
+    let source = png_with_size(32, 32);
+    let workspace = TempDir::new("artwork-single-source-wins");
+    let input_dir = workspace.join("in");
+    let output_dir = workspace.join("out");
+    fs::create_dir_all(&input_dir).unwrap();
+    fs::create_dir_all(&output_dir).unwrap();
+    let input = seed_file(&input_dir, "track.flac", "tagged-cover-png-48k-16.flac");
+    write_artwork(&input_dir, "cover.png", &source);
+    let output = output_dir.join("track.m4a");
+
+    let (_, diagnostics, reports) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            cover_art: CoverArtMode::Both,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(reports[0].file_name.as_deref(), Some("cover.png"));
+    assert_eq!(fs::read(output_dir.join("cover.png")).unwrap(), source);
+    let (data_type, payload) =
+        embedded_cover(&fs::read(&output).unwrap()).expect("source cover must embed");
+    assert_eq!(data_type, 14);
+    assert_eq!(payload, source);
+    assert!(
+        !diagnostics
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("cover")),
+        "{diagnostics:?}"
+    );
+
+    // Equal resolution ties to the source-folder file deterministically.
+    let equal = png_with_size(16, 16);
+    let workspace = TempDir::new("artwork-single-equal-tie");
+    let input_dir = workspace.join("in");
+    let output_dir = workspace.join("out");
+    fs::create_dir_all(&input_dir).unwrap();
+    fs::create_dir_all(&output_dir).unwrap();
+    let input = seed_file(&input_dir, "track.flac", "tagged-cover-png-48k-16.flac");
+    write_artwork(&input_dir, "cover.png", &equal);
+    let output = output_dir.join("track.m4a");
+    convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .map(|(summary, diagnostics, _)| (summary, diagnostics))
+    .unwrap();
+    assert_eq!(
+        embedded_cover(&fs::read(&output).unwrap()).unwrap().1,
+        equal
+    );
+
+    // Unsupported embedded pictures are still suppressed when a valid source
+    // image wins; the conversion succeeds with the source image.
+    let workspace = TempDir::new("artwork-single-source-suppresses-warning");
+    let input_dir = workspace.join("in");
+    let output_dir = workspace.join("out");
+    fs::create_dir_all(&input_dir).unwrap();
+    fs::create_dir_all(&output_dir).unwrap();
+    let input = seed_file(
+        &input_dir,
+        "track.flac",
+        "tagged-cover-unsupported-48k-16.flac",
+    );
+    write_artwork(&input_dir, "cover.png", &source);
+    let output = output_dir.join("track.m4a");
+    let (_, diagnostics, _) = convert_file_with_options(
+        &input,
+        &output,
+        &ConvertOptions {
+            format: OutputFormat::M4a,
+            write_tags: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        !diagnostics
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("unsupported cover image")),
+        "ignored embedded warnings must stay suppressed: {:?}",
+        diagnostics.warnings
+    );
+    assert_eq!(
+        embedded_cover(&fs::read(&output).unwrap()).unwrap().1,
+        source
+    );
+}
+
+#[test]
+fn batch_higher_embedded_cover_beats_smaller_folder_cover() {
+    let expected = first_embedded_cover_named("tagged-cover-png-48k-16.flac");
+    let workspace = TempDir::new("artwork-batch-embedded-wins");
+    let input = workspace.join("in");
+    seed_file(&input, "album/one.flac", "tagged-cover-png-48k-16.flac");
+    seed_file(&input, "album/two.flac", "tagged-cover-png-48k-16.flac");
+    write_artwork(&input, "album/cover.png", &png_with_size(8, 8));
+
+    let embedded_out = workspace.join("embedded");
+    let execution = execute(&input, &embedded_out, CoverArtMode::Embedded);
+    assert_eq!(execution.outcome.summary.converted, 2);
+    for name in ["one.m4a", "two.m4a"] {
+        let bytes = fs::read(embedded_out.join("album").join(name)).unwrap();
+        let (data_type, payload) = embedded_cover(&bytes).expect("embedded cover must win");
+        assert_eq!(data_type, 14);
+        assert_eq!(payload, expected, "{name}");
+    }
+
+    let external_out = workspace.join("external");
+    let execution = execute(&input, &external_out, CoverArtMode::External);
+    assert_eq!(execution.outcome.summary.converted, 2);
+    assert_eq!(execution.cover_art.len(), 1, "{:?}", execution.cover_art);
+    assert_eq!(
+        execution.cover_art[0].file_name.as_deref(),
+        Some("cover.png")
+    );
+    assert_eq!(
+        fs::read(external_out.join("album/cover.png")).unwrap(),
+        expected
+    );
+
+    let both_out = workspace.join("both");
+    let execution = execute(&input, &both_out, CoverArtMode::Both);
+    assert_eq!(execution.outcome.summary.converted, 2);
+    assert_eq!(
+        fs::read(both_out.join("album/cover.png")).unwrap(),
+        expected
+    );
+    let bytes = fs::read(both_out.join("album/one.m4a")).unwrap();
+    let (_, payload) = embedded_cover(&bytes).expect("both must embed winner");
+    assert_eq!(payload, expected);
+}
+
+#[test]
+fn batch_higher_folder_cover_beats_embedded_and_suppresses_ignored_warnings() {
+    let source = png_with_size(32, 32);
+    let workspace = TempDir::new("artwork-batch-source-wins");
+    let input = workspace.join("in");
+    seed_file(&input, "album/jpeg.flac", "tagged-cover-jpeg-48k-16.flac");
+    seed_file(&input, "album/png.flac", "tagged-cover-png-48k-16.flac");
+    seed_file(
+        &input,
+        "album/unsupported.flac",
+        "tagged-cover-unsupported-48k-16.flac",
+    );
+    write_artwork(&input, "album/cover.png", &source);
+
+    let both_out = workspace.join("both");
+    let execution = execute(&input, &both_out, CoverArtMode::Both);
+    assert_eq!(execution.outcome.summary.converted, 3);
+    assert_eq!(execution.cover_art.len(), 1, "{:?}", execution.cover_art);
+    assert_eq!(
+        execution.cover_art[0].file_name.as_deref(),
+        Some("cover.png")
+    );
+    assert_eq!(fs::read(both_out.join("album/cover.png")).unwrap(), source);
+    for result in &execution.outcome.results {
+        let name = result
+            .relative_input
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let bytes = fs::read(both_out.join("album").join(format!("{name}.m4a"))).unwrap();
+        assert_eq!(embedded_cover(&bytes).unwrap().1, source, "{name}");
+        if let aac_convert::batch::BatchFileOutcome::Converted { tags, .. } = &result.outcome {
+            assert!(
+                !tags
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("unsupported cover image")),
+                "{name}: ignored embedded warnings must stay suppressed: {:?}",
+                tags.warnings
+            );
+        }
+    }
+
+    // Equal resolution ties to the source-folder image.
+    let equal_workspace = TempDir::new("artwork-batch-equal-tie");
+    let equal_input = equal_workspace.join("in");
+    let equal_source = png_with_size(16, 16);
+    seed_file(
+        &equal_input,
+        "album/track.flac",
+        "tagged-cover-png-48k-16.flac",
+    );
+    write_artwork(&equal_input, "album/cover.png", &equal_source);
+    let equal_out = equal_workspace.join("out");
+    let execution = execute(&equal_input, &equal_out, CoverArtMode::Embedded);
+    assert_eq!(execution.outcome.summary.converted, 1);
+    let bytes = fs::read(equal_out.join("album/track.m4a")).unwrap();
+    assert_eq!(embedded_cover(&bytes).unwrap().1, equal_source);
 }
 
 #[test]

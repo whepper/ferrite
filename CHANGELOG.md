@@ -12,6 +12,19 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **P3 polish fixes** (`aac-convert`, docs; encoder output unchanged). The
+  ADTS CRC doc comment now states the correct `0xAEE7` check value. Unknown
+  single-dash option-like tokens such as `-overwrite` are rejected as usage
+  errors instead of being parsed as glued `-o<path>` output (documented
+  path-like `-o` forms still work). Cover-art selection compares source-folder
+  JPEG/PNG resolution with each member's selected embedded cover using a
+  bounded header parse: higher resolution wins, while equal/unknown dimensions
+  keep the source-folder tie-break and embedded tier rules. Converter error
+  messages preserve underlying I/O causes; the single-file summary reports
+  delivered bitrate alongside nominal bitrate. A fast stop-band attenuation
+  test now pins the resampler's alias rejection (measured ~84 dB on the 16-bit
+  output floor).
+
 - **FPE CBR rate-control rework** (`ferrite-aac`, `aac-convert`). On the
   FPE engine only, CBR now uses a 6,144-bit/effective-channel reservoir
   (12,288 bits stereo) whose per-frame raw envelope is capped at the

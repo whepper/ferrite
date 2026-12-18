@@ -114,8 +114,11 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.0.0 (FPE))
+converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, delivered 51429 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.0.0 (FPE))
 ```
+
+The summary reports both the nominal profile/reference rate and the delivered
+bitrate computed from the produced file size over the encoded frame duration.
 
 ### Piping: stdin (`-`) and stdout (`-o -`)
 
@@ -138,9 +141,11 @@ aac-convert song.wav -o - --format m4a > song.m4a
 - `-` as the input reads source audio from stdin; `-o -` (also `--output -`,
   or `-` as the positional output) writes encoded audio to stdout. `-o` and
   `--output` accept a separate value, an `=`-joined value, and the glued
-  `-o<path>` short form, and may replace the positional output in both
-  single-file and batch mode (`aac-convert -o outdir indir/`). A literal file
-  named `-` is reached as `./-`.
+  path-like `-o<path>` short form (for example `-oout.aac` or `-o/tmp/out`),
+  and may replace the positional output in both single-file and batch mode
+  (`aac-convert -o outdir indir/`). Unknown single-dash option-like tokens
+  such as `-overwrite` are usage errors and never create a file. A literal
+  file named `-` is reached as `./-`.
 - **Format rules.** Input is probed from the stream bytes (WAV, FLAC, AIFF,
   and ALAC-in-M4A are supported), so a piped stream needs no extension.
   Without `--format`, stdout output defaults to ADTS — the natively streamable
@@ -504,10 +509,11 @@ cargo run -p aac-convert -- --cover-art both album/ /tmp/out/
   in the CLI, so a future GUI can consume the event stream without duplicating
   conversion logic.
 - **Failure detail.** Single-file failures use the same
-  `error: <input>: <message>` form as batch failures. Encoder failures include
-  the failing frame index, the underlying failure category/reason, and an
-  explicit statement that the temporary output was discarded and no output
-  file was published.
+  `error: <input>: <message>` form as batch failures; underlying I/O errors
+  keep their cause in the message, not only in the `source()` chain. Encoder
+  failures include the failing frame index, the underlying failure
+  category/reason, and an explicit statement that the temporary output was
+  discarded and no output file was published.
 - **Exit codes.** `0`: at least one file converted (or a clean dry-run plan),
   zero failures — including a valid batch in which every file was skipped via
   `--skip-existing`. `1`: batch completed with one or more per-file failures
@@ -767,9 +773,12 @@ signalling is unchanged.
 ## Cover art
 
 M4A output can embed at most one JPEG or PNG image as a `covr` atom (appended
-after the text atoms). Artwork is selected deterministically from a
-conventional album image file when one exists, otherwise from the source file's
-pictures:
+after the text atoms). A conventional album image file and the source file's
+embedded pictures are compared by resolution: when both yield a parseable
+JPEG/PNG header, the higher pixel count (`width * height`) wins; equal
+resolution or an unparseable header is a deterministic tie resolved in favor
+of the source-folder file. Within embedded pictures the selection order is
+unchanged:
 
 1. Front-cover pictures first.
 2. Other typed pictures (e.g. back cover, including `Other`) second.
@@ -778,6 +787,9 @@ pictures:
 
 Only JPEG (MP4 data type 13) and PNG (type 14) are accepted, detected by magic
 bytes; the declared MIME type is never trusted and images are never decoded.
+Resolution comes from a bounded, dependency-free header parse (JPEG SOF
+dimensions or the PNG first-chunk `IHDR` width/height) over bytes already in
+memory and within the 16 MiB per-image cap.
 The per-image limit is 16 MiB. Empty, invalid, unsupported, or oversized
 candidates are skipped with a per-file `warning:` line and never fail an
 otherwise valid conversion; oversized or invalid candidates fall through to
@@ -787,10 +799,9 @@ after the precision notice, if present).
 
 ### Existing album artwork
 
-Before reading embedded pictures, the converter looks for a conventional image
-file in each source album directory (the parent directory of the FLAC files;
-for a single-file conversion, the input file's parent is its one-member album
-directory):
+The converter looks for a conventional image file in each source album
+directory (the parent directory of the FLAC files; for a single-file
+conversion, the input file's parent is its one-member album directory):
 
 1. `cover.jpg`, `folder.jpg`, `front.jpg`, `album.jpg`
 2. the same four stems with `.jpeg`
@@ -801,20 +812,36 @@ Matching is ASCII case-insensitive. The first readable, supported, in-limit
 file in that order wins, regardless of directory enumeration order. Missing,
 unreadable, empty, invalid, or oversized candidates are skipped gracefully and
 the search continues; if no suitable file exists, embedded artwork is used as
-before. Existing artwork is resolved once per album directory, never once per
-track, and is reused for both embedding (`embedded`/`both`) and external
-publication (`external`/`both`). JPEG and PNG files are embeddable and
-publishable; WebP is supported for external reuse only and is written as
-`cover.webp` (the M4A `covr` atom supports JPEG and PNG only). A WebP-only
-album therefore falls back to embedded artwork for `embedded`/`both` while
-`external` still reuses the WebP file.
+before. JPEG and PNG files are embeddable and publishable; WebP is supported
+for external reuse only and is written as `cover.webp` (the M4A `covr` atom
+supports JPEG and PNG only). A WebP-only album therefore falls back to
+embedded artwork for `embedded`/`both` while `external` still reuses the WebP
+file; WebP reuse remains authoritative for external publication as before.
 
-When a suitable album file exists, it is authoritative: embedded pictures are
-not extracted, and differing embedded images in the same directory no longer
-veto publication. Without a suitable album file, embedded selection and
-conflict detection retain the behavior described below. The selected image is
-read and retained once per album during preparation; external publication does
-not re-read the source. The original image bytes are never modified.
+A conventional JPEG/PNG album file is compared with each member's selected
+embedded picture using the parsed pixel counts:
+
+- Strictly higher embedded resolution wins for that member. In a batch album
+  each member makes this comparison, so a member with a higher-resolution
+  embedded cover uses it while other members with lower/equal embedded covers
+  keep the album file. With external publication, if any member's embedded
+  cover outranks the album file, the album-level embedded selection (and its
+  existing conflict veto) governs `cover.jpg`/`cover.png`; otherwise the album
+  file stays authoritative and differing embedded images no longer veto
+  publication.
+- Equal resolution, or a source/embedded header whose dimensions cannot be
+  parsed, is a tie resolved in favor of the source-folder file. When the
+  source-folder image wins, ignored embedded diagnostics stay suppressed.
+  When an embedded cover wins, its selection warnings surface with the normal
+  precision/tag/cover ordering.
+- Embedded tier order and encounter order are never reordered by resolution:
+  resolution compares only a member's selected embedded cover against the
+  source-folder file.
+
+The selected image is resolved once per album directory (single-file input:
+its parent directory is its one-member album) and its original bytes are never
+modified. Without a suitable album file, embedded selection and conflict
+detection retain the behavior described below.
 
 `--cover-art` selects the handling:
 
@@ -837,12 +864,14 @@ outputs still participate: an album whose tracks are all skipped can receive
 its external cover if no cover file exists yet.
 
 Before writing, the converter resolves artwork once per source album directory.
-An existing album image wins; otherwise it groups planned tracks by output
-directory and compares the actual selected image content (format, length, and a
-content hash over the complete bytes). If every eligible embedded image in a
-directory is identical, one file is published. If different images are found,
-it prints a warning naming the output directory and skips external artwork
-publication for that directory; audio conversion continues normally. All
+When the source-folder image wins (including equal and unparseable dimensions),
+that file is published; otherwise — no source image, or an embedded cover
+outranks it — it groups planned tracks by output directory and compares the
+actual selected image content (format, length, and a content hash over the
+complete bytes). If every eligible embedded image in a directory is identical,
+one file is published. If different images are found, it prints a warning
+naming the output directory and skips external artwork publication for that
+directory; audio conversion continues normally. All
 planned tracks take part in this comparison, including tracks that are skipped
 under `--skip-existing` and tracks that later fail conversion, so a failed track
 with different artwork can veto external publication for its output directory.

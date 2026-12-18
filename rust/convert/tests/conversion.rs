@@ -563,6 +563,25 @@ fn protects_existing_output() {
 }
 
 #[test]
+fn convert_error_display_preserves_underlying_causes() {
+    use std::io;
+    use std::path::PathBuf;
+
+    let cause = || io::Error::new(io::ErrorKind::PermissionDenied, "simulated cause");
+    for err in [
+        ConvertError::InputOpen(PathBuf::from("in.flac"), cause()),
+        ConvertError::OutputInspect(PathBuf::from("out.aac"), cause()),
+        ConvertError::TempCreate(PathBuf::from("out.tmp"), cause()),
+        ConvertError::TempWrite(PathBuf::from("out.tmp"), cause()),
+        ConvertError::Finalize(PathBuf::from("out.aac"), cause()),
+        ConvertError::Publish(PathBuf::from("out.aac"), cause()),
+    ] {
+        let text = err.to_string();
+        assert!(text.contains("simulated cause"), "{text}");
+    }
+}
+
+#[test]
 fn rejects_missing_output_directory() {
     let directory = TempDir::new("missing-dir");
     let output = directory.join("missing").join("out.aac");

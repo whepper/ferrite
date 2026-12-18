@@ -544,6 +544,86 @@ fn sniff_cover_format(data: &[u8]) -> Option<CoverFormat> {
     }
 }
 
+/// Parsed pixel count (`width * height`) for a JPEG or PNG cover image.
+///
+/// The header parser is bounded: it only inspects bytes already present in
+/// the in-memory image (which the callers already cap at [`COVER_MAX_BYTES`])
+/// and never decodes pixels or allocates. `None` means the format could not
+/// be parsed (corrupt/truncated header or zero dimension); callers treat an
+/// unknown resolution as lower priority than a known one and fall back to the
+/// deterministic source-folder tie-break.
+pub(crate) fn cover_pixel_count(format: CoverFormat, data: &[u8]) -> Option<u64> {
+    let (width, height) = match format {
+        CoverFormat::Jpeg => jpeg_dimensions(data)?,
+        CoverFormat::Png => png_dimensions(data)?,
+    };
+    Some(u64::from(width) * u64::from(height))
+}
+
+/// Parse PNG `IHDR` width/height from the first chunk header (bounded O(1)).
+fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if data.len() < 24 || data[..8] != SIGNATURE {
+        return None;
+    }
+    let chunk_len = u32::from_be_bytes(data[8..12].try_into().ok()?);
+    if chunk_len < 13 || &data[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(data[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(data[20..24].try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// Parse JPEG start-of-frame dimensions, walking bounded marker segments
+/// until SOF, SOS, EOI, or end of data. Does not decode entropy-coded bytes.
+fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+        return None;
+    }
+    let mut pos = 2usize;
+    while pos < data.len() {
+        if data[pos] != 0xFF {
+            return None;
+        }
+        while pos < data.len() && data[pos] == 0xFF {
+            pos += 1;
+        }
+        let marker = *data.get(pos)?;
+        pos += 1;
+        match marker {
+            // Standalone markers without a length field.
+            0xD8 | 0x01 | 0xD0..=0xD7 => continue,
+            // End of image or start of scan: no SOF precedes the scan.
+            0xD9 | 0xDA | 0x00 => return None,
+            _ => {}
+        }
+        let length = usize::from(u16::from_be_bytes([*data.get(pos)?, *data.get(pos + 1)?]));
+        if length < 2 {
+            return None;
+        }
+        let end = pos.checked_add(length)?;
+        if end > data.len() {
+            return None;
+        }
+        // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15 carry height and
+        // width; DHT (C4), JPG (C8), and DAC (CC) share the range but do not.
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) {
+            if length < 7 {
+                return None;
+            }
+            let height = u16::from_be_bytes([data[pos + 3], data[pos + 4]]);
+            let width = u16::from_be_bytes([data[pos + 5], data[pos + 6]]);
+            return (width > 0 && height > 0).then_some((u32::from(width), u32::from(height)));
+        }
+        pos = end;
+    }
+    None
+}
+
 /// Selection tier for one picture: front cover first, then other typed
 /// pictures (including `Other`), then untyped pictures (`COVERART`,
 /// unknown picture types). Lower wins.
@@ -2209,6 +2289,81 @@ mod tests {
         assert_eq!(sniff_cover_format(b"BM\x00\x01\x02\x03"), None);
         assert_eq!(sniff_cover_format(b"not an image"), None);
         assert_eq!(sniff_cover_format(&[]), None);
+    }
+
+    fn jpeg_of_size(width: u16, height: u16) -> Vec<u8> {
+        let mut data = vec![0xFF, 0xD8];
+        // APP0 segment before SOF0 so the marker walk is exercised.
+        data.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x04, b'J', b'F']);
+        data.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x08, 0x08]);
+        data.extend_from_slice(&height.to_be_bytes());
+        data.extend_from_slice(&width.to_be_bytes());
+        data.extend_from_slice(&[0x01, 0x11]);
+        data.extend_from_slice(&[0xFF, 0xD9]);
+        data
+    }
+
+    fn png_of_size(width: u32, height: u32) -> Vec<u8> {
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        data.extend_from_slice(&13u32.to_be_bytes());
+        data.extend_from_slice(b"IHDR");
+        data.extend_from_slice(&width.to_be_bytes());
+        data.extend_from_slice(&height.to_be_bytes());
+        data.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data
+    }
+
+    #[test]
+    fn cover_dimensions_parse_bounded_jpeg_and_png_headers() {
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Jpeg, &jpeg_of_size(32, 16)),
+            Some(512)
+        );
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Png, &png_of_size(16, 64)),
+            Some(1024)
+        );
+        // Progressive SOF2 is recognized too.
+        let mut progressive = jpeg_of_size(40, 20);
+        progressive[9] = 0xC2; // SOF2 marker byte from C0.
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Jpeg, &progressive),
+            Some(800)
+        );
+        // Truncated, malformed, zero-sized, and mismatched inputs return None
+        // without reading past the buffer.
+        assert_eq!(cover_pixel_count(CoverFormat::Jpeg, JPEG_MAGIC), None);
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Jpeg, &jpeg_of_size(0, 16)),
+            None
+        );
+        assert_eq!(cover_pixel_count(CoverFormat::Png, PNG_MAGIC), None);
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Png, &png_of_size(0, 16)),
+            None
+        );
+        let mut bad_length = jpeg_of_size(16, 16);
+        bad_length[10..12].copy_from_slice(&[0xFF, 0xF0]);
+        assert_eq!(cover_pixel_count(CoverFormat::Jpeg, &bad_length), None);
+        let mut bad_type = png_of_size(16, 16);
+        bad_type[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(cover_pixel_count(CoverFormat::Png, &bad_type), None);
+        assert_eq!(
+            cover_pixel_count(CoverFormat::Jpeg, &png_of_size(16, 16)),
+            None
+        );
+    }
+
+    #[test]
+    fn embedded_tier_order_beats_resolution_within_select_cover() {
+        // Resolution preference applies only between source-folder and
+        // embedded candidates; embedded tier/encounter order is unchanged.
+        let small_front = front(&jpeg_of_size(8, 8));
+        let big_back = back(&jpeg_of_size(64, 64));
+        let (cover, warnings) = select_cover(&[small_front, big_back]);
+        let cover = cover.expect("front cover must be selected");
+        assert_eq!(cover.data, jpeg_of_size(8, 8));
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]

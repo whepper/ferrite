@@ -218,7 +218,7 @@ pub fn encode_header(
 /// CRC-16 over byte-aligned ADTS data: polynomial 0x8005, init 0xFFFF,
 /// MSB-first, no reflection, no final XOR (`FDKcrcInit(&crcInfo, 0x8005,
 /// 0xFFFF, 16)`, `tpenc_adts.cpp:185`). For byte-aligned regions this equals
-/// the bit-wise FDK CRC; the check value for `b"123456789"` is 0xFEE8
+/// the bit-wise FDK CRC; the check value for `b"123456789"` is 0xAEE7
 /// (CRC-16/UMTS parameters).
 pub fn crc16_adts(data: &[u8]) -> u16 {
     crc16_adts_update(0xFFFF, data)

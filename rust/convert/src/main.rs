@@ -92,7 +92,9 @@ Output destination:
                   Output path instead of the second positional argument;
                   -o - (or --output -) writes encoded audio to stdout.
                   Both -o and --output accept a separate or =-joined value,
-                  and -o<output> glued is accepted too.
+                  and -o<output> glued is accepted too (path-like values such
+                  as -oout.aac or -o/tmp/out; unknown single-dash option-like
+                  tokens such as -overwrite are rejected as usage errors).
 
 VBR profile:
   --vbr 1..7     Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are the
@@ -198,10 +200,13 @@ Cover art (M4A with tags):
   --cover-art both       Embed and write the same selected artwork
 Existing artwork in an album directory (cover, folder, front, or album with
 .jpg/.jpeg/.png/.webp, case-insensitive) is reused before embedded pictures;
-WebP is external-only and is written as cover.webp. External files are never
-overwritten. Conflicting embedded artwork across tracks in one output directory
-is reported and skipped for that directory. --no-tags and ADTS output never
-embed or extract artwork.
+when both a source-folder JPEG/PNG and an embedded cover exist, the
+higher-resolution image (parsed from bounded headers) wins, with ties and
+unparseable dimensions keeping the source-folder file and embedded tier/order
+rules unchanged. WebP is external-only and is written as cover.webp. External
+files are never overwritten. Conflicting embedded artwork across tracks in one
+output directory is reported and skipped for that directory. --no-tags and ADTS
+output never embed or extract artwork.
 
 Loudness (M4A with tags):
   M4A output with tags carries ReplayGain/iTunNORM loudness atoms, measured
@@ -394,6 +399,30 @@ struct Cli {
     output: PathBuf,
 }
 
+/// True when `value` is a path-like glued short output form (`-o<path>`,
+/// `-o=<path>`, `-o-`), not a single-dash option name such as `-overwrite`
+/// that merely starts with `-o`.
+fn is_glued_short_output(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("-o") else {
+        return false;
+    };
+    if rest.is_empty() || value.starts_with("--") {
+        return false;
+    }
+    if rest.starts_with('=') || rest == "-" {
+        return true;
+    }
+    // `-overwrite`, `-output`, `-oout`: an all-name suffix reads as an option
+    // name (or a typo for one), not as an attached output path. Requiring
+    // path punctuation keeps glued paths like `-oout.aac` and `-o/tmp/out`
+    // working while rejecting unknown option-like tokens clearly.
+    let mut bytes = rest.bytes();
+    let starts_alpha = bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic());
+    let only_name_chars =
+        bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    !(starts_alpha && only_name_chars)
+}
+
 impl Cli {
     /// True when the input path is the single dash: read audio from stdin.
     fn input_is_stdin(&self) -> bool {
@@ -498,9 +527,7 @@ fn parse_cli() -> Result<Option<Cli>, CliError> {
                     index += 1;
                     continue;
                 }
-                Some(value)
-                    if value.starts_with("-o") && value.len() > 2 && !value.starts_with("--") =>
-                {
+                Some(value) if is_glued_short_output(value) => {
                     // Glued short form: -o<path> (also -o=<path>, -o-).
                     let raw = value[2..].strip_prefix('=').unwrap_or(&value[2..]);
                     if raw.is_empty() {
@@ -1038,8 +1065,16 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
             (cli.vbr_mode.to_string(), nominal, active_bandwidth)
         }
     };
+    let duration_samples = u128::from(summary.encoded_frames) * u128::from(FRAME_LENGTH as u64);
+    let delivered = if duration_samples == 0 {
+        0
+    } else {
+        let numerator =
+            u128::from(summary.output_bytes) * 8 * u128::from(summary.properties.sample_rate);
+        ((numerator + duration_samples / 2) / duration_samples) as u64
+    };
     let summary_line = format!(
-        "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, {} Hz bandwidth, encoder {})",
+        "converted {} -> {} ({} AAC frames, {} bytes, {}, {}, nominal {} bit/s, delivered {} bit/s, {} Hz bandwidth, encoder {})",
         cli.input_label(),
         cli.output_label(),
         summary.encoded_frames,
@@ -1047,6 +1082,7 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         format,
         mode_label,
         nominal,
+        delivered,
         active_bandwidth,
         encoder_identification_labelled(cli.engine)
     );

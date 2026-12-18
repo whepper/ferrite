@@ -215,6 +215,57 @@ fn resample_flag_accepts_both_forms_and_reaches_the_conversion() {
 }
 
 #[test]
+fn option_like_single_dash_tokens_are_rejected_without_writing() {
+    // Regression: `-overwrite` used to match the glued `-o<path>` form and
+    // write a file named `verwrite` in the current directory.
+    let directory = TempDir::new("cli-overwrite-token");
+    for token in ["-overwrite", "-output"] {
+        let result = Command::new(binary())
+            .current_dir(directory.path())
+            .arg(fixture("stereo-48k-16.flac"))
+            .arg(token)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{token}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains(&format!("unknown option: {token}")),
+            "{token}: {stderr}"
+        );
+        assert!(
+            result.stdout.is_empty(),
+            "{token}: usage errors must not emit stdout"
+        );
+    }
+    assert!(
+        !directory.join("verwrite").exists(),
+        "-overwrite must not create a file named verwrite"
+    );
+}
+
+#[test]
+fn glued_short_output_path_forms_still_work() {
+    let directory = TempDir::new("cli-glued-output");
+    for (flag, output_name) in [("-oout.aac", "out.aac"), ("-o=eq.aac", "eq.aac")] {
+        let result = Command::new(binary())
+            .current_dir(directory.path())
+            .arg(fixture("stereo-48k-16.flac"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{flag}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let output = directory.join(output_name);
+        assert!(output.is_file(), "{flag} must write {output_name}");
+        let bytes = fs::read(&output).unwrap();
+        assert!(!bytes.is_empty());
+    }
+}
+
+#[test]
 fn version_reports_package_version_on_stdout() {
     for flag in ["--version", "-V"] {
         let output = Command::new(binary()).arg(flag).output().unwrap();
@@ -510,6 +561,43 @@ fn invalid_vbr_is_a_usage_error() {
     // Missing value is also a usage error.
     let result = Command::new(binary()).arg("--vbr").output().unwrap();
     assert_eq!(result.status.code(), Some(2));
+}
+
+#[test]
+fn summary_reports_delivered_bitrate_alongside_nominal() {
+    let directory = TempDir::new("cli-delivered-bitrate");
+    let output = directory.join("out.aac");
+    let result = Command::new(binary())
+        .arg(fixture("mono-441k-16.flac"))
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("nominal 112000 bit/s"), "{stdout}");
+    let frames: u128 = stdout
+        .split(" AAC frames,")
+        .next()
+        .and_then(|prefix| prefix.split('(').last())
+        .and_then(|text| text.trim().parse().ok())
+        .expect("summary names the encoded frame count");
+    let bytes: u128 = stdout
+        .split(" AAC frames, ")
+        .nth(1)
+        .and_then(|rest| rest.split(" bytes").next())
+        .and_then(|text| text.trim().parse().ok())
+        .expect("summary names the output byte count");
+    assert_eq!(bytes, fs::read(&output).unwrap().len() as u128);
+    let duration_samples = frames * 1024;
+    let expected = (bytes * 8 * 44_100 + duration_samples / 2) / duration_samples;
+    assert!(
+        stdout.contains(&format!("delivered {expected} bit/s")),
+        "expected delivered {expected} bit/s: {stdout}"
+    );
 }
 
 #[test]

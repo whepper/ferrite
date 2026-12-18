@@ -9,6 +9,19 @@
 > and external publication; embedded selection and conflict detection are the
 > fallback. JPEG/PNG remain the only embeddable formats. WebP reuse is
 > external-only (`cover.webp`); WebP embedding remains a non-goal.
+>
+> **Addendum (2026-12-18):** Between a conventional source-folder JPEG/PNG
+> and a member's selected embedded cover, the higher parsed resolution
+> (`width * height` from bounded JPEG SOF / PNG IHDR headers, no dependency or
+> pixel decode) wins; equal resolution or an unparseable header deterministically
+> keeps the source-folder file. Embedded tier/enumeration order below is
+> unchanged, and WebP reuse remains external-only and authoritative for
+> external publication. Losing embedded diagnostics stay suppressed when the
+> source-folder image wins; winning embedded selection warnings surface in the
+> established warning order. In batch albums the comparison is per member for
+> embedding; external publication switches to the embedded selection (including
+> its conflict veto) only when at least one member's embedded cover outranks the
+> source-folder file.
 
 - Baseline: `main` plus M1/M1.1 and S2 work. No implementation is authorized
   by this document; no production code was changed to produce it.

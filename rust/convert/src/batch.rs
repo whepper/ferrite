@@ -75,15 +75,17 @@
 //! - External-artwork discovery looks in the source album directory first
 //!   (`cover`/`folder`/`front`/`album` with `.jpg`, `.jpeg`, `.png`, or
 //!   `.webp`, case-insensitive, in that priority order). An existing image is
-//!   reused for embedding and/or external publication; embedded pictures are
-//!   inspected only when no suitable album file exists. Resolution happens
+//!   reused for embedding and/or external publication, compared against
+//!   embedded covers by bounded JPEG/PNG header resolution: strictly higher
+//!   embedded resolution wins while equal/unknown dimensions keep the
+//!   source-folder precedence and embedded tier order. Resolution happens
 //!   once per album; the selected embedded cover is spilled to a temp staging
 //!   directory (cleaned up on completion) and reloaded on demand for
 //!   publication rather than retained in RAM. Embedded conflict detection
-//!   remains for albums without an existing image, and conflict/publication
-//!   problems never fail audio. Files are opened and re-validated as regular
-//!   files with bounded reads, so a concurrently replaced path cannot cause
-//!   an unbounded allocation (a residual FIFO-swap blocking risk on open is
+//!   remains when no source image wins, and conflict/publication problems
+//!   never fail audio. Files are opened and re-validated as regular files
+//!   with bounded reads, so a concurrently replaced path cannot cause an
+//!   unbounded allocation (a residual FIFO-swap blocking risk on open is
 //!   accepted and documented at the discovery site).
 //! - Traversal itself uses only `std::fs` with an explicit stack (no
 //!   recursion).
@@ -242,8 +244,12 @@ impl fmt::Display for BatchError {
                 "input is neither a regular file nor a directory: {}",
                 path.display()
             ),
-            Self::InputUnreadable(path, _) => {
-                write!(f, "could not read input directory: {}", path.display())
+            Self::InputUnreadable(path, err) => {
+                write!(
+                    f,
+                    "could not read input directory: {} ({err})",
+                    path.display()
+                )
             }
             Self::NoEligibleFiles { root, empty: true } => {
                 write!(f, "input directory is empty: {}", root.display())
@@ -265,8 +271,12 @@ impl fmt::Display for BatchError {
                 first.display(),
                 second.display()
             ),
-            Self::OutputRootCreate(path, _) => {
-                write!(f, "could not create output directory: {}", path.display())
+            Self::OutputRootCreate(path, err) => {
+                write!(
+                    f,
+                    "could not create output directory: {} ({err})",
+                    path.display()
+                )
             }
             Self::SameRoot(path) => write!(
                 f,
@@ -883,7 +893,7 @@ where
 
     // Preparation is M4A-only and real-run-only. Embedded artwork is relevant
     // even without external extraction because an existing album image is
-    // reused for embedding as well.
+    // reused for embedding and compared with embedded covers by resolution.
     let preparation = matches!(format, OutputFormat::M4a) && !options.dry_run && options.write_tags;
     let embed_cover = options.write_tags && options.cover_art.embeds();
     let known_skip: HashMap<PathBuf, bool> = plan
@@ -1211,9 +1221,12 @@ fn execute_work_item(
 
 /// Build the per-member resolved cover for one conversion.
 ///
-/// Rules preserve both diagnostics and the historical embedding contract:
-/// - Existing-file albums always suppress per-file embedded selection (the
-///   external file is authoritative); embedding loads that file on demand.
+/// Rules preserve diagnostics, the resolution tie-break, and the historical
+/// embedding contract:
+/// - Existing-file albums suppress per-file embedded selection when the
+///   source image wins; embedding loads that file on demand. A member whose
+///   own embedded cover has strictly higher resolution wins for that member
+///   (per-file selection runs and its diagnostics surface naturally).
 /// - External-only fallback albums suppress re-reads and reuse the stored
 ///   per-member warnings (even when empty), so unsupported-cover diagnostics
 ///   survive without attaching one track's warnings to another file. Members
@@ -1227,17 +1240,35 @@ fn resolved_cover_for(
     options: &BatchOptions,
     embed_cover: bool,
 ) -> Option<ResolvedCover> {
+    let member_embedded_wins = album.member_embedded_wins.contains(member);
+    let existing_cover = || {
+        if embed_cover {
+            album.load_existing_cover()
+        } else {
+            None
+        }
+    };
     match album.source {
-        ArtworkSource::ExistingFile => Some(ResolvedCover {
-            cover: if embed_cover {
-                album.load_existing_cover()
-            } else {
-                None
-            },
-            warnings: Vec::new(),
-        }),
+        ArtworkSource::ExistingFile => {
+            if member_embedded_wins {
+                return None;
+            }
+            Some(ResolvedCover {
+                cover: existing_cover(),
+                warnings: Vec::new(),
+            })
+        }
         ArtworkSource::Embedded => {
             if options.cover_art != CoverArtMode::External {
+                if album.source_path.is_some() {
+                    if member_embedded_wins {
+                        return None;
+                    }
+                    return Some(ResolvedCover {
+                        cover: existing_cover(),
+                        warnings: Vec::new(),
+                    });
+                }
                 return None;
             }
             album
@@ -1250,6 +1281,15 @@ fn resolved_cover_for(
         }
         ArtworkSource::None => {
             if options.cover_art != CoverArtMode::External {
+                if album.source_path.is_some() {
+                    if member_embedded_wins {
+                        return None;
+                    }
+                    return Some(ResolvedCover {
+                        cover: existing_cover(),
+                        warnings: Vec::new(),
+                    });
+                }
                 return None;
             }
             match album.member_warnings.get(member) {
@@ -1611,6 +1651,10 @@ struct AlbumArtwork {
     /// entries; members whose probe failed have none, so conversion falls
     /// back to its own per-file selection and preserves error semantics.
     member_warnings: HashMap<PathBuf, Vec<String>>,
+    /// Members whose own selected embedded cover has strictly higher parsed
+    /// resolution than the source-folder image. The source file still wins
+    /// ties and unparseable dimensions.
+    member_embedded_wins: BTreeSet<PathBuf>,
     /// True when embedded images in this album disagree.
     conflicted: bool,
 }
@@ -1726,9 +1770,11 @@ fn album_groups(plan: &BatchPlan) -> Vec<(PathBuf, Vec<usize>)> {
 /// Resolve artwork once for every album directory.
 ///
 /// Album resolutions run on at most `jobs` workers. The returned map and
-/// counters are in album order regardless of completion order. Existing
-/// external artwork wins; embedded artwork is inspected only when no suitable
-/// external image exists and external extraction was requested.
+/// counters are in album order regardless of completion order. A source-folder
+/// JPEG/PNG image wins ties and unparseable dimensions; an embedded cover with
+/// strictly higher parsed resolution can outrank it. Embedded artwork is also
+/// inspected when dual publication is requested or when a known-dimension
+/// folder image needs per-member resolution comparisons.
 ///
 /// Within one (potentially large) album, embedded member reads stay
 /// sequential. This is intentional: members already stay sequential for the
@@ -1779,7 +1825,11 @@ where
                     albums: albums.len(),
                     directory: albums[index].0.clone(),
                     source: artwork.source,
-                    source_path: artwork.source_path.clone(),
+                    source_path: if artwork.source == ArtworkSource::ExistingFile {
+                        artwork.source_path.clone()
+                    } else {
+                        None
+                    },
                     reused_albums: totals.reused,
                     extracted_albums: totals.extracted,
                     completed_albums: totals.completed,
@@ -1797,12 +1847,16 @@ where
 
 /// Resolve artwork for one album directory.
 ///
-/// The existing-file search reads the directory once and is the only source of
-/// truth for reuse. When no suitable external image exists and external
-/// extraction is requested, each member's embedded artwork is read once to
-/// detect conflicts, collect per-member diagnostics, and select the first
-/// cover for publication; that selected cover is spilled to `staging` and
-/// never retained in RAM, so extraction happens at most once per album.
+/// The existing-file search reads the directory once. A valid JPEG/PNG file
+/// with parsed dimensions is compared member by member against each member's
+/// selected embedded cover: strictly higher embedded resolution wins (ties
+/// keep the folder file), while unparseable folder headers keep historical
+/// folder precedence without reading embedded metadata. Each member's embedded
+/// artwork is read once when the scan is needed to detect conflicts, collect
+/// per-member diagnostics, and select the first cover for publication; that
+/// selected cover is spilled to `staging` and never retained in RAM, so
+/// extraction happens at most once per album. WebP stays external-only and
+/// authoritative for external reuse.
 fn resolve_album_artwork(
     plan: &BatchPlan,
     indices: &[usize],
@@ -1844,16 +1898,36 @@ where
         embedded_format: None,
         spill_path: None,
         member_warnings: HashMap::new(),
+        member_embedded_wins: BTreeSet::new(),
         conflicted: false,
     };
 
+    let mut existing_pixels: Option<u64> = None;
     if let Some(existing) = artwork::discover(&directory) {
         match existing.format {
             ArtworkFormat::Jpeg | ArtworkFormat::Png => {
-                album.source = ArtworkSource::ExistingFile;
+                let pixels = match existing.format {
+                    ArtworkFormat::Jpeg => crate::meta::cover_pixel_count(
+                        crate::meta::CoverFormat::Jpeg,
+                        &existing.data,
+                    ),
+                    ArtworkFormat::Png => crate::meta::cover_pixel_count(
+                        crate::meta::CoverFormat::Png,
+                        &existing.data,
+                    ),
+                    ArtworkFormat::Webp => None,
+                };
+                let Some(pixels) = pixels else {
+                    // Unknown source dimensions: keep the historical existing
+                    // file precedence and skip the embedded scan entirely.
+                    album.source = ArtworkSource::ExistingFile;
+                    album.source_path = Some(existing.path);
+                    album.existing_format = Some(existing.format);
+                    return album;
+                };
                 album.source_path = Some(existing.path);
                 album.existing_format = Some(existing.format);
-                return album;
+                existing_pixels = Some(pixels);
             }
             ArtworkFormat::Webp => {
                 // WebP cannot be embedded. With external extraction requested,
@@ -1869,7 +1943,8 @@ where
         }
     }
 
-    if !options.cover_art.extracts() {
+    let has_known_existing = album.source_path.is_some();
+    if !has_known_existing && !options.cover_art.extracts() {
         return album;
     }
 
@@ -1890,6 +1965,14 @@ where
             .member_warnings
             .insert(entry.relative_input.clone(), warnings);
         if let Some(cover) = cover {
+            if let Some(source_pixels) = existing_pixels {
+                let embedded_pixels = crate::meta::cover_pixel_count(cover.format, &cover.data);
+                if embedded_pixels.is_some_and(|pixels| pixels > source_pixels) {
+                    album
+                        .member_embedded_wins
+                        .insert(entry.relative_input.clone());
+                }
+            }
             if selected.is_none() {
                 selected = Some(cover.clone());
             }
@@ -1901,6 +1984,20 @@ where
             }
         }
     }
+    if has_known_existing
+        && (!options.cover_art.extracts() || album.member_embedded_wins.is_empty())
+    {
+        // The source-folder image wins the album selection (or embedded
+        // mode keeps per-member overrides only); embedded diagnostics and
+        // conflicts from losing candidates stay suppressed.
+        album.source = ArtworkSource::ExistingFile;
+        album.conflicted = false;
+        return album;
+    }
+    // When a known source image exists here, at least one member's embedded
+    // cover outranks it for external publication: fall through to the
+    // spill/conflict path while retaining the existing file fields for
+    // per-member resolution losers.
     if let Some(cover) = selected {
         // Spill the publication bytes to disk instead of retaining them.
         // If staging or the write fails, keep the per-member warnings for
@@ -2464,6 +2561,109 @@ mod tests {
             entries,
             ignored: Vec::new(),
             discovery_failures: Vec::new(),
+        }
+    }
+
+    fn sized_jpeg(marker: u8, width: u16, height: u16) -> crate::meta::CoverArt {
+        let mut data = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, marker, 0x00];
+        data.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x08, 0x08]);
+        data.extend_from_slice(&height.to_be_bytes());
+        data.extend_from_slice(&width.to_be_bytes());
+        data.extend_from_slice(&[0x01, 0x11, 0xFF, 0xD9]);
+        crate::meta::CoverArt {
+            format: crate::meta::CoverFormat::Jpeg,
+            data,
+        }
+    }
+
+    fn sized_png(width: u32, height: u32) -> Vec<u8> {
+        let mut data = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        data.extend_from_slice(&13u32.to_be_bytes());
+        data.extend_from_slice(b"IHDR");
+        data.extend_from_slice(&width.to_be_bytes());
+        data.extend_from_slice(&height.to_be_bytes());
+        data.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data
+    }
+
+    #[test]
+    fn resolution_ordering_keeps_per_member_winners_and_source_ties() {
+        let directory = TestDir::new("artwork-resolution-winners");
+        fs::create_dir_all(directory.path.join("album")).unwrap();
+        let source = sized_png(16, 16);
+        fs::write(directory.path.join("album/cover.png"), &source).unwrap();
+        let plan = artwork_plan(&directory.path, &["album/a.flac", "album/b.flac"]);
+        let staging = ArtworkStaging::new(&directory.path).expect("staging must be created");
+        let options = BatchOptions {
+            cover_art: CoverArtMode::Both,
+            ..BatchOptions::default()
+        };
+        let album = resolve_album_artwork_with(
+            &plan,
+            &[0, 1],
+            &options,
+            Some(&staging),
+            0,
+            |path: &Path| {
+                if path.ends_with("a.flac") {
+                    Ok((
+                        Some(sized_jpeg(0x01, 32, 32)),
+                        vec!["warning a".to_string()],
+                    ))
+                } else {
+                    Ok((Some(sized_jpeg(0x02, 8, 8)), vec!["warning b".to_string()]))
+                }
+            },
+        );
+        // Member a's embedded cover outranks the 16x16 folder image; member b
+        // does not, so b falls back to the folder image.
+        assert_eq!(album.source, ArtworkSource::Embedded);
+        assert!(album.conflicted, "different embedded images still conflict");
+        assert!(album
+            .member_embedded_wins
+            .contains(&PathBuf::from("album/a.flac")));
+        assert!(!album
+            .member_embedded_wins
+            .contains(&PathBuf::from("album/b.flac")));
+        assert!(resolved_cover_for(&album, Path::new("album/a.flac"), &options, true).is_none());
+        let resolved_b = resolved_cover_for(&album, Path::new("album/b.flac"), &options, true)
+            .expect("member b resolves to the folder image");
+        assert_eq!(resolved_b.cover.expect("both embeds").data, source);
+        assert!(resolved_b.warnings.is_empty());
+
+        // Source wins ties and suppresses losing embedded diagnostics.
+        let directory = TestDir::new("artwork-resolution-tie");
+        fs::create_dir_all(directory.path.join("album")).unwrap();
+        let source = sized_png(32, 32);
+        fs::write(directory.path.join("album/cover.png"), &source).unwrap();
+        let plan = artwork_plan(&directory.path, &["album/one.flac"]);
+        let album = resolve_album_artwork_with(
+            &plan,
+            &[0],
+            &BatchOptions {
+                cover_art: CoverArtMode::Both,
+                ..BatchOptions::default()
+            },
+            None,
+            0,
+            |_: &Path| Ok((Some(sized_jpeg(0x03, 16, 16)), vec!["warning".to_string()])),
+        );
+        assert_eq!(album.source, ArtworkSource::ExistingFile);
+        assert!(album.member_embedded_wins.is_empty());
+        let resolved = resolved_cover_for(&album, Path::new("album/one.flac"), &options, true)
+            .expect("source resolves");
+        assert_eq!(resolved.cover.expect("both embeds").data, source);
+        assert!(resolved.warnings.is_empty());
+    }
+
+    #[test]
+    fn batch_error_display_preserves_underlying_causes() {
+        let cause = || io::Error::new(io::ErrorKind::PermissionDenied, "simulated cause");
+        for err in [
+            BatchError::InputUnreadable(PathBuf::from("in"), cause()),
+            BatchError::OutputRootCreate(PathBuf::from("out"), cause()),
+        ] {
+            assert!(err.to_string().contains("simulated cause"), "{err}");
         }
     }
 
