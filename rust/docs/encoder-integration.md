@@ -8,13 +8,13 @@ not describe the psychoacoustic or quantization internals.
 ## Dependency
 
 The crate is `ferrite-aac` (library name `ferrite_aac`), published on
-crates.io; the current release line is 1.2.x and the public API follows
+crates.io; the current release line is 2.0.x and the public API follows
 semver (compatibility is checked in CI). Pin a version, or use a path
 dependency against a checkout of this repository:
 
 ```toml
 [dependencies]
-ferrite-aac = "1.2"
+ferrite-aac = "2.0"
 # or: ferrite-aac = { path = "path/to/ferrite/rust" }
 ```
 
@@ -217,7 +217,7 @@ encoders for independent streams.
 - Whole-buffer pushes are linear in buffer work but hold the input, feeder
   copy, and all returned frames at once; use bounded chunks to keep peak
   memory low.
-- Published on crates.io (current release 1.2.x) under semver; MSRV tracks
+- Published on crates.io (current release 2.0.x) under semver; MSRV tracks
   the current stable Rust (see `rust-version` in `rust/Cargo.toml`).
 - Licensing is the FDK-AAC license (see `rust/NOTICE` and
   `rust/LICENSE-FDK-AAC`); it is not a general-purpose permissive license, and

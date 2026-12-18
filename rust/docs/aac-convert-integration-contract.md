@@ -211,7 +211,7 @@ gapless metadata; consumers must trim using the known encoder delay.
   parallelism.
 - No perceptual quality, transparency, or ABX claim.
 - Published on crates.io (`ferrite-aac` / `aac-convert`, current release
-  1.2.x) under semver; pin a version or use a path dependency.
+  2.0.x) under semver; pin a version or use a path dependency.
 - Licensing is FDK-AAC; patent authorization remains the integrator’s
   responsibility.
 

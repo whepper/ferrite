@@ -88,7 +88,7 @@ Two behaviours matter for both lanes:
   without prerequisites; `WP_A_SKIP` is gone.
 
 All commands use `--locked` (the committed `Cargo.lock`). Neither crate
-defines Cargo features in 1.x, so default and `--no-default-features`
+currently defines Cargo features, so default and `--no-default-features`
 builds have identical public surface (the CI no-default-features build is
 a guardrail, not a distinct configuration). Toolchain is pinned to Rust
 1.99.1 (`rust-version` in both manifests and CI).

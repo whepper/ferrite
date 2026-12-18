@@ -4,6 +4,11 @@ name: toolchain-latest
 # future Rust release which breaks this repo is discovered before the pin in
 # rust-toolchain.toml is bumped. Dependabot handles dependency updates monthly;
 # this workflow is the signal for the toolchain bump itself.
+#
+# The job sets RUSTUP_TOOLCHAIN=stable because a rust-toolchain.toml file in the
+# checkout takes precedence over the installed default toolchain; without that
+# environment override this job would silently test the pinned toolchain rather
+# than the latest stable one.
 on:
   schedule:
     - cron: "0 6 1 * *" # first of the month, 06:00 UTC
@@ -21,16 +26,31 @@ jobs:
     name: Check workspace against latest stable Rust
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # rustup precedence: RUSTUP_TOOLCHAIN > rust-toolchain.toml > default.
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install latest stable Rust (overrides rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install latest stable Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # dtolnay/rust-toolchain stable
         with:
           toolchain: stable
+
+      - name: Verify latest stable toolchain is active
+        run: |
+          set -euo pipefail
+          active="$(rustc --version)"
+          latest="$(rustup run stable rustc --version)"
+          printf 'active: %s\nlatest stable: %s\n' "$active" "$latest"
+          if [ "$active" != "$latest" ]; then
+            printf 'error: active rustc (%s) is not the latest stable toolchain (%s); rust-toolchain.toml override active\n' \
+              "$active" "$latest" >&2
+            exit 1
+          fi
 
       - name: Print toolchain versions
         run: |

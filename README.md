@@ -68,8 +68,8 @@ ATH-only at VBR-5 spent 51.5% fewer bits while scoring worse on
 effect). They had been off by default since OD-42, so removing the
 opt-in flags and library builders changes no default output; Q31 is
 unchanged. Every M4A file records the encoder in
-`Ferrite <version> (<engine>)` — for example `Ferrite 1.1.0 (FPE)` or
-`Ferrite 1.1.0 (Q31)` — in its `©too` atom; ADTS has no metadata
+`Ferrite <version> (<engine>)` — for example `Ferrite 2.0.0 (FPE)` or
+`Ferrite 2.0.0 (Q31)` — in its `©too` atom; ADTS has no metadata
 container. See [default engine](rust/docs/default-engine.md) for the
 promotion record, the authority, and the post-M6 listening
 confirmation deferred under the pre-registered OD-11 protocol.
@@ -78,9 +78,11 @@ confirmation deferred under the pre-registered OD-11 protocol.
 
 Validated on macOS (ARM64) and Linux (x86_64, via CI). Other platforms, including Windows, are expected to build from source but are not validated.
 
-The `ferrite-aac` library target also builds for `wasm32-unknown-unknown`
-(checked in CI); the `aac-convert` application crate is not a wasm target.
-Neither crate defines Cargo features in 1.x, so default and
+The `ferrite-aac` library target also compiles for `wasm32-unknown-unknown`
+(compile-checked in CI only — no wasm runtime test is run, and encoding
+currently overflows a 128 KiB thread stack on arm64 macOS and x86-64); the
+`aac-convert` application crate is not a wasm target.
+Neither crate currently defines Cargo features, so default and
 `--no-default-features` builds have identical public surface. The encoder
 API offers VBR-1 through VBR-7 plus CBR target-bitrate mode
 (`BitrateMode::Cbr(u32)`, `--bitrate <kbps>` in the converter); there is
@@ -105,7 +107,7 @@ Or use the encoder library directly in another Rust project:
 
 ```toml
 [dependencies]
-ferrite-aac = "1.1.0"
+ferrite-aac = "2.0.0"
 ```
 
 Building from a repository checkout gives the same result and is what CI
