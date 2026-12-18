@@ -63,10 +63,13 @@ engine only, VBR-1..4 use a tuned ladder (2026-12-10, see
 `vbr_qual_q31()` return the active (engine-aware) values;
 `VbrProfile::bandwidth_hz()` / `qual_factor()` / `qual_q31()` remain the
 upstream table. Nominal bitrates, `minSnr` snapshots, IS/PNS/TNS and
-block-switching are unchanged. Measured effect on the standard corpus:
-the FPE ladder becomes strictly monotonic in delivered bitrate and
-MOS-LQO, and FPE moves ahead of matched-rate Opus/Apple AAC at VBR-1..4
-at +2.9 % mean bitrate (sweep report §5/F8).
+block-switching are unchanged. In the historical 2026-12-10 four-fixture sweep
+(`aac-convert` 0.9.0, former tonality+ATH default; not current encoder output),
+the FPE ladder became strictly monotonic in delivered bitrate and MOS-LQO and
+moved ahead of matched-rate Opus/Apple AAC at VBR-1..4 at +2.9 % mean bitrate
+(sweep report §5/F8). Current shipped-default medians over 16 44.1 kHz SQAM
+excerpts are in the
+[SQAM validation matrix](../../docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md).
 
 Upstream provenance (FDK AAC v3.0.0, `mstorsjo/fdk-aac` tag `v3.0.0`):
 

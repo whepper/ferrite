@@ -175,49 +175,41 @@ aac-convert --cover-art external "music/" "converted/"
 
 See `aac-convert --help` and the [user manual](rust/docs/user-manual.md) for all options and behavior.
 
-## Perceptual quality (ViSQOL v3)
+## Perceptual quality
 
-Measured MOS-LQO on the ViSQOL v3 audio-mode 0–4.7321 scale, mean over four 48 kHz
-stereo fixtures, at the **measured** bitrate of each profile. Opus and Apple AAC were
-encoded at the same measured rate for comparison (Apple lane measured on macOS).
+Current measured evidence is the 2026-12-18 SQAM validation matrix: median actual
+bitrate, ViSQOL v3 MOS-LQO and Zimtohrli MOS over 16 local 44.1 kHz stereo excerpts
+for the shipped-default FPE VBR ladder (VBR-6 is the default; VBR-7 is the opt-in top
+tier tuned to quality factor 0.035). The encodes were measured at shipped defaults
+(both perceptual models off) with `aac-convert` 1.3.0 at `d1c99c3`; after the
+2026-12-18 removal of ATH/tonality, that default arithmetic is identical to 2.0.0.
 
-| Profile | Ferrite FPE (default) | Ferrite Q31 | Opus (matched rate) | Apple AAC (matched rate) |
-|---|---:|---:|---:|---:|
-| VBR-1 | 71.4 kbps · **4.654** | 78.5 kbps · 4.315 | 72.2 kbps · 4.482 | 76.8 kbps · 4.570 |
-| VBR-2 | 76.5 kbps · **4.662** | 76.8 kbps · 4.310 | 77.7 kbps · 4.511 | 80.0 kbps · 4.580 |
-| VBR-3 | 82.1 kbps · **4.677** | 85.3 kbps · 4.470 | 83.2 kbps · 4.573 | 83.6 kbps · 4.592 |
-| VBR-4 | 90.3 kbps · **4.687** | 104.4 kbps · 4.500 | 91.9 kbps · 4.623 | 91.6 kbps · 4.613 |
-| VBR-5 | 128.9 kbps · **4.709** | 147.8 kbps · 4.716 | 130.6 kbps · 4.696 | 126.8 kbps · 4.693 |
-| VBR-6 | 129.4 kbps · **4.710** | 150.9 kbps · 4.719 | 131.4 kbps · 4.696 | 127.0 kbps · 4.695 |
+| Profile | Median bitrate (kbps) | ViSQOL v3 MOS-LQO | Zimtohrli MOS |
+|---|---:|---:|---:|
+| VBR-1 | 87.417 | 4.6237 | 4.8175 |
+| VBR-2 | 94.854 | 4.6409 | 4.8501 |
+| VBR-3 | 98.096 | 4.6552 | 4.8747 |
+| VBR-4 | 109.055 | 4.6682 | 4.9033 |
+| VBR-5 | 174.681 | 4.7027 | 4.9758 |
+| VBR-6 | 177.969 | 4.7049 | 4.9766 |
+| VBR-7 | 219.476 | 4.7082 | 4.9900 |
 
-- **The nominal VBR bitrates are reference points, not delivered rates.** At VBR-1 the
-  measured rate is 99 kbps on music and 46 kbps on speech; at VBR-5/6 the speech
-  fixtures reach only 78–80 kbps against a 192 kbps nominal.
-- **The FPE ladder is monotonic** in both delivered bitrate and MOS-LQO
-  (VBR-1…6), after the VBR 1–4 FPE tuning (raised bandwidth ladder
-  18.25–19.0 kHz and monotonic quality factors 0.250→0.170; Q31 and VBR-5/6
-  bytes unchanged). See [the tuning report](rust/docs/benchmarks/vbr14-tuning.md).
-- **At VBR-5/6 FPE and Q31 remain equivalent** (≤0.009 MOS-LQO apart on the
-  mean); at VBR-1…4 tuned FPE leads Q31 by 0.19–0.35 mean MOS-LQO, while Q31
-  costs up to a third more bits on speech. (The Q31 rows were measured before
-  a December 2026 root fix for a low-bandwidth dropout defect and may
-  understate current Q31 output; the FPE rows are unaffected.)
-- **At matched rate on these four fixtures, tuned FPE is ahead of Opus at VBR-1…4**
-  (+0.06…+0.17 MOS-LQO for Ferrite on the mean; pre-tuning Opus led by up to
-  +0.68 on music) and of Apple AAC by +0.07…+0.09 (Apple speech cells sit at
-  its 64 kbps stereo floor at VBR-1…3); all lanes converge at VBR-5/6.
+- **Scope limits:** report-only objective measurement on 16 held-out copyrighted SQAM
+  excerpts that are local and not distributed in this repository; 44.1 kHz stereo
+  only; no listening test; and no Q31, Opus or Apple AAC matched-rate comparison has
+  been measured at current HEAD. ViSQOL v3 audio mode (conformance 300; perfectly
+  reconstructed scale ceiling 4.7321) mixes stereo to mono. Zimtohrli MOS is a
+  separate scale, so absolute scores are not comparable across the two metrics.
+- **Reference:** methods, per-metric caveats and full provenance are in the
+  [SQAM validation matrix summary](docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md).
 
-A perfect reconstruction scores 4.7321, so the top of every column sits in a compressed
-band. These are objective scores on four fixtures without a listening test, measured
-with the same pinned ViSQOL v3 binary scoring every row (2026-12-10 re-run on macOS).
-Scope limits: the comparisons above cover these four 48 kHz stereo fixtures under one
-objective metric only; 44.1 kHz and mono perceptual quality are unmeasured. The
-former Phase 3 models (removed 2026-12-18; on by default when these were
-measured) are recorded as models with documented limitations —
-no listening test has been run; see [docs/fpe/STATUS.md](docs/fpe/STATUS.md).
-Methodology, per-fixture tables, alignment checks,
-provenance (ViSQOL image digest and binary SHA-256) and the reproducible harness are in
-[the VBR ViSQOL benchmark](rust/docs/benchmarks/visqol-vbr-sweep.md).
+The earlier four-fixture 48 kHz ViSQOL v3 sweep (2026-12-10, `aac-convert` 0.9.0)
+was measured with the former `FPE+tonality=1+ath@96` default (tonality and ATH
+models enabled) — before VBR-7 tuning (q=0.035), before the 2026-12-18 removal of
+ATH/tonality and before the CBR rework.
+Those scores are retained only as historical benchmark evidence in
+[the VBR ViSQOL benchmark](rust/docs/benchmarks/visqol-vbr-sweep.md) and are not
+current encoder output.
 
 ## Build and test
 

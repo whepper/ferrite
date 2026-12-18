@@ -1,5 +1,16 @@
 # ViSQOL v3 perceptual benchmark — Ferrite VBR-1 through VBR-6
 
+> **HISTORICAL BENCHMARK — NOT CURRENT ENCODER OUTPUT.** Every measurement in this
+> report is from `aac-convert` **0.9.0** on **2026-12-10** with the former
+> `FPE+tonality=1+ath@96` default (tonality and ATH models enabled), before VBR-7
+> tuning to quality factor 0.035, before the 2026-12-18 removal of ATH/tonality
+> (2.0.0) and before the CBR rework. These values are **not** current encoder
+> output. Current shipped-default evidence is the
+> [SQAM validation matrix summary](../../../docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md)
+> (16 local 44.1 kHz stereo excerpts, VBR-1..7 medians; report-only objective
+> measurement, not a listening test). This file is retained as a historical record;
+> the old numbers, tables and provenance below are preserved verbatim.
+
 **Status:** BENCHMARK REPORT — report-only evidence. This record changes no encoder
 default, no governed pin, no gate, no test and no disposition, and it is **not** a
 listening test. It reports measured MOS-LQO for the shipped encoder lanes and places

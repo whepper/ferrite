@@ -5,6 +5,13 @@ implemented FPE-only VBR-1..4 parameter tuning. Companion evidence:
 [`visqol-vbr-sweep.md`](visqol-vbr-sweep.md) (updated full-ladder numbers) and
 [`visqol-vbr-sweep.csv`](visqol-vbr-sweep.csv) (raw rows).
 
+> **Historical scope note:** the measurements in this report and its companion
+> sweep were made on `aac-convert` 0.9.0 on 2026-12-10 with the former
+> `FPE+tonality=1+ath@96` default, before VBR-7 tuning to quality factor 0.035,
+> before the 2026-12-18 removal of ATH/tonality and before the CBR rework; they
+> are not current encoder output. Current shipped-default medians are in the
+> [SQAM validation matrix summary](../../../docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md).
+
 > **Post-report addendum (2026-12-16):** the intermittent low-bandwidth
 > attack-frame failures in §1.4 were subsequently root-caused to
 > `stream_driver::zero_inactive_bands`: for short blocks with

@@ -12,6 +12,14 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Docs: README quality section cites current SQAM evidence** (`docs`; no encoder
+  change). The README perceptual-quality section now reports the 16-track SQAM
+  VBR-1..7 medians from `docs/evidence/sqam-matrix-2026-12-18/SUMMARY.md` with
+  scope limits, and no longer presents the earlier 2026-12-10 four-fixture
+  `aac-convert` 0.9.0 ViSQOL sweep as current output; that benchmark is marked
+  historical in `rust/docs/benchmarks/visqol-vbr-sweep.md` (numbers preserved) and
+  related docs.
+
 - **P3 polish fixes** (`aac-convert`, docs; encoder output unchanged). The
   ADTS CRC doc comment now states the correct `0xAEE7` check value. Unknown
   single-dash option-like tokens such as `-overwrite` are rejected as usage

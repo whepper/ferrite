@@ -213,21 +213,30 @@ decisions were reached, not as current normative guidance.
 
 ### Perceptual quality benchmark (evidence)
 
-- [VBR-1 through VBR-6 ViSQOL v3 sweep](../rust/docs/benchmarks/visqol-vbr-sweep.md) —
+- [SQAM validation matrix (2026-12-18)](evidence/sqam-matrix-2026-12-18/SUMMARY.md) —
+  current shipped-default FPE VBR-1..7 medians over 16 local 44.1 kHz
+  stereo SQAM excerpts: actual kbps, ViSQOL v3 (conformance 300) and
+  Zimtohrli MOS (`aac-convert` 1.3.0 at `d1c99c3`; default arithmetic
+  identical to 2.0.0 after the ATH/tonality removal). Report-only objective
+  measurement, not a listening test; the held-out copyrighted excerpts are
+  local and not distributed in the repository.
+- [Historical: VBR-1 through VBR-6 ViSQOL v3 sweep (2026-12-10, `aac-convert` 0.9.0)](../rust/docs/benchmarks/visqol-vbr-sweep.md) —
   measured MOS-LQO for the FPE and Q31 lanes over four 48 kHz stereo
   fixtures at every profile, with Opus encoded at the same measured
   bitrate; ViSQOL v3 audio mode, image digest and binary SHA-256 pinned,
-  alignment and determinism checked. The nominal VBR bitrates are not
-  delivered rates. Reproducible via
-  [`rust/tools/visqol-sweep.py`](../rust/tools/visqol-sweep.py). Evidence
-  record on one host — not a listening test and not normative guidance.
-- [VBR 1–4 FPE perceptual tuning](../rust/docs/benchmarks/vbr14-tuning.md) —
+  alignment and determinism checked. Marked historical: measured with the
+  former `FPE+tonality=1+ath@96` default before VBR-7 tuning, the
+  2026-12-18 ATH/tonality removal and the CBR rework; **not current encoder
+  output**. The nominal VBR bitrates are not delivered rates. Reproducible
+  via [`rust/tools/visqol-sweep.py`](../rust/tools/visqol-sweep.py).
+  Evidence record on one host — not a listening test and not normative guidance.
+- [Historical: VBR 1–4 FPE perceptual tuning (2026-12-10)](../rust/docs/benchmarks/vbr14-tuning.md) —
   diagnosis of the VBR-1/VBR-2 inversion and attack-frame failures at the
   upstream bandwidths, the controlled bandwidth/quality-factor sweep, and
   held-out validation behind the FPE-only VBR-1..4 tuning (bandwidth
-  18.25–19.0 kHz, qual 0.250→0.170; Q31 and VBR-5/6 byte-identical). The
-  tuned ladder is strictly monotonic and ahead of matched-rate Opus at
-  VBR-1..4 on the standard corpus at +2.9 % mean bitrate.
+  18.25–19.0 kHz, qual 0.250→0.170; Q31 and VBR-5/6 byte-identical). Its
+  reported comparisons were measured on the historical four-fixture sweep
+  with the former tonality+ATH default; not current encoder output.
 - [Critical review (2026-12-17)](ferrite-critical-review-2026-12-17.md) —
   critical review of encoder quality, converter and engineering at
   main @ 03988db.
