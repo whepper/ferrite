@@ -66,7 +66,7 @@ pub(crate) fn ld_f(x: f64) -> f64 {
     if !(x > 0.0) {
         LD_SENTINEL_F
     } else {
-        x.log2() / 64.0
+        libm::log2(x) / 64.0
     }
 }
 
@@ -96,7 +96,7 @@ pub(crate) fn inv_ld_f(ld: f64) -> f64 {
     if ld <= INV_LD_NEG_LIM {
         0.0
     } else {
-        (64.0 * ld).exp2()
+        libm::exp2(64.0 * ld)
     }
 }
 

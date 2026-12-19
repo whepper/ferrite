@@ -152,9 +152,9 @@ pub(super) fn peak_exponent(peak: f64) -> i32 {
     if !(peak > 0.0) {
         return 0;
     }
-    let ex = peak.log2();
+    let ex = libm::log2(peak);
     // `ceil(log2(peak))`; an exact power of two takes its own integer step
-    // (`f64::log2` of a power of two is exact in this range).
+    // (`libm::log2` of a power of two is exact in this range).
     let ceil = if ex.fract() == 0.0 { ex } else { ex.floor() + 1.0 };
     // Decision record §4.4 order: clamp `ceil(log2(peak))`, **then** add the
     // margin. The margin is a headroom step, so folding it in before the clamp
@@ -238,7 +238,7 @@ pub(super) fn ld_of_fraction(e_f: f64) -> f64 {
     if e_f <= 0.0 {
         -1.0
     } else {
-        e_f.log2() / 64.0
+        libm::log2(e_f) / 64.0
     }
 }
 
@@ -419,7 +419,7 @@ pub(super) fn calc_ms_energies_f_into(
                 if v <= 0.0 {
                     -1.0
                 } else {
-                    v.log2() / 64.0
+                    libm::log2(v) / 64.0
                 }
             };
             mid_ld[b] = f(mid_e);

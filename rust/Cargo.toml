@@ -55,6 +55,9 @@ crate-type = ["lib"]
 
 [dependencies]
 itertools = "0.15.0"
+# Pure-Rust deterministic f64 transcendentals (MIT); replaces platform libm
+# calls on the encoder math path so output is byte-identical across targets.
+libm = "0.2.16"
 num-complex = "0.4.6"
 
 # Cargo build profiles

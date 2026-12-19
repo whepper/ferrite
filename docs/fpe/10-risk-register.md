@@ -28,6 +28,15 @@ measured outcomes.
 | R-21 | State divergence hidden by single-frame / output-only tests | M | H | M2 harness runs **multi-frame sequences** and compares **all frame-surviving state after every frame** (PreEchoState/TNS/ms_ld) via test-only helpers; covers long/short, START/STOP, pre-echo reset, stale-on-short MS-Ld (`07` §3.1, `09` M2) | per-frame state bit-identity over transition sequences; divergence localized to introducing frame |
 | R-20 | Misleading validation success from skipped frames / incomplete runs | M | H | frame accounting; Tier-B SKIP≠PASS (INCOMPLETE exit 2); coverage matrix fully executed; loud failure on missing artifacts (`07` §7.1) | validation report lists every coverage cell + result; no silent skips; default-regression guard independent of FPE |
 
+> **Dated amendment (19 December 2026 — deterministic libm rollout).** R-18's
+> platform-libm component is mitigated: production f64 `log2`/`ln`/`exp2`/`atan`
+> call sites now use the pinned pure-Rust `libm` crate (`0.2.16`), and macOS
+> arm64 vs Linux x86-64 hash equality was verified on the pinned suites
+> ([rollout record](assessment/FPE-deterministic-libm-rollout-2026-12-19.md)).
+> No correct-rounding/1-ULP claim is added; residual cross-platform risks
+> outside transcendental libm (for example FTZ/subnormal behavior) and the
+> measured Ld envelope remain, and other rows are unchanged.
+
 ## Top risks (owner attention)
 
 1. **R-03 / R-05** (scaling/tuning fidelity): the core technical risk.

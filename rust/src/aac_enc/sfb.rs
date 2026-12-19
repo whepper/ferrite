@@ -188,7 +188,7 @@ pub fn ld_data(value: f64) -> f64 {
     if value <= 0.0 {
         LD_ZERO
     } else {
-        value.log2() / 64.0
+        libm::log2(value) / 64.0
     }
 }
 
@@ -501,7 +501,7 @@ fn bark_of_line(line: u32, sample_rate: u32, lines: usize) -> f64 {
     let center = line as f64 * sample_rate as f64 / (2 * lines) as f64;
     let x1 = center * (4.0 / 3.0) * 1e-4;
     let x2 = center * 0.00076;
-    13.3 * x2.atan() + 3.5 * x1.atan().powi(2)
+    13.3 * libm::atan(x2) + 3.5 * libm::atan(x1).powi(2)
 }
 
 #[cfg(test)]

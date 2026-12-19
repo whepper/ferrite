@@ -13,6 +13,7 @@ rust_library {
 
     rustlibs: [
         "libitertools",
+        "liblibm",
         "libnum_complex",
     ],
 

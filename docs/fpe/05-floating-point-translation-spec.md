@@ -151,6 +151,17 @@ operation order mirroring the Q31 loops. Per-arch bit-reproducibility holds for
 `*`/`+`/`·2^k`; `log2` may differ in the last ulp across platforms (covered by
 the measured Ld envelope, not by a correct-rounding assumption).
 
+> **Dated amendment (19 December 2026 — deterministic libm rollout).** Production
+> f64 transcendental call sites now dispatch to the pure-Rust `libm` crate
+> (pinned `libm 0.2.16`) rather than platform libm: `log2`/`ln`/`exp2` represent
+> the same formulas above, and `SfbConfig` bark metadata uses `libm::atan`.
+> The rev-2 platform-libm caveat and the no correct-rounding/1-ULP position
+> above are retained as historical rationale and still hold: no
+> correct-rounding claim is introduced, and the measured Ld envelope remains
+> the acceptance contract. Cross-platform byte equality for the pinned suites
+> is recorded in
+> [the 2026-12-19 rollout record](assessment/FPE-deterministic-libm-rollout-2026-12-19.md).
+
 ## 3. Float tuning constants (`fpe/constants.rs`) — FPE fraction domain
 
 Derived **exactly** from the Q31 tuning literals (`/2^31` is exact for 32-bit

@@ -4,6 +4,10 @@ This directory is the production Cargo workspace. Product identity,
 provenance, and the production-vs-reference boundary are defined in the
 root `../README.md`.
 
+Production dependency licenses are inventoried in
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md); codec licensing and
+distribution guidance is in the root `../README.md` and `../NOTICE`.
+
 ## Folder Structure
 
 ### `src`

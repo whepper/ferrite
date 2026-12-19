@@ -196,7 +196,7 @@ pub fn max_nrg_for_shift(energies: &[i32], max_scale: &[i32], min_spec_shift: i3
             // fLog2 sentinel for non-positive input (fixpoint_math.h).
             -1.0
         } else {
-            (e as f64 / 2_147_483_648.0).log2() / 64.0 - scale0 as f64 * 2.0 / 64.0
+            libm::log2(e as f64 / 2_147_483_648.0) / 64.0 - scale0 as f64 * 2.0 / 64.0
         };
         if ld > max_ld {
             max_ld = ld;
@@ -404,7 +404,7 @@ pub fn calc_ms_energies_into(
                 if v <= 0 {
                     -1.0
                 } else {
-                    (v as f64 / 2_147_483_648.0).log2() / 64.0
+                    libm::log2(v as f64 / 2_147_483_648.0) / 64.0
                 }
             };
             let mut mld = f(mid[b]);
@@ -455,7 +455,7 @@ pub fn map_spectrum_to_q31(spectrum: &[f64], mdct_scale: i32) -> Vec<i32> {
 /// `fLog2` up to its ~1e-9 Taylor error (gated by tests). Callers apply
 /// C's exact guard/correction rules around it; see `rescale_ld_into`.
 fn log2frac(e: i32) -> f64 {
-    (e as f64 / 2_147_483_648.0).log2() / 64.0
+    libm::log2(e as f64 / 2_147_483_648.0) / 64.0
 }
 
 /// Rescale-stage Ld (`CheckBandEnergyOptim` + `psy_main.cpp:379-394`):

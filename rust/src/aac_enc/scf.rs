@@ -772,7 +772,7 @@ impl ScfLd for f64 {
     }
     #[inline]
     fn inv_ld_shr(self, k: u32) -> Self {
-        inv_ld_f(self) / (k as f64).exp2()
+        inv_ld_f(self) / libm::exp2(k as f64)
     }
     #[inline]
     fn to_plain_count(self) -> i32 {

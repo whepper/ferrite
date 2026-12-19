@@ -1852,7 +1852,7 @@ pub(crate) fn grouped_ld(stored: &[i32]) -> Vec<f64> {
             if v <= 0 {
                 super::sfb::ld_data(0.0)
             } else {
-                (v as f64 / 2_147_483_648.0).log2() / 64.0
+                libm::log2(v as f64 / 2_147_483_648.0) / 64.0
             }
         })
         .collect()
@@ -1875,7 +1875,7 @@ pub(crate) fn grouped_ld_into(stored: &[i32], out: &mut Vec<f64>) {
         out.push(if v <= 0 {
             super::sfb::ld_data(0.0)
         } else {
-            (v as f64 / 2_147_483_648.0).log2() / 64.0
+            libm::log2(v as f64 / 2_147_483_648.0) / 64.0
         });
     }
 }
@@ -1889,7 +1889,7 @@ pub(crate) fn grouped_ld_clamped_into(stored: &[i32], out: &mut Vec<f64>) {
         let ld = if v <= 0 {
             super::sfb::ld_data(0.0)
         } else {
-            (v as f64 / 2_147_483_648.0).log2() / 64.0
+            libm::log2(v as f64 / 2_147_483_648.0) / 64.0
         };
         out.push(ld.max(super::sfb::THRESHOLD_LD_FLOOR));
     }

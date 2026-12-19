@@ -1,8 +1,10 @@
 # FPE Project Status
 
-**Status date:** 2026-12-18 (OD-42 registration; the previous value `2026-12-16` (OD-41 registration) is retained here as the superseded header; the value before that, `2026-12-16` (OD-38 registration), is likewise retained in the OD-41 header history)
+**Status date:** 2026-12-19 (deterministic libm rollout registration; the previous value `2026-12-18` (OD-42 registration; the previous value `2026-12-16` (OD-41 registration) is retained here as the superseded header; the value before that, `2026-12-16` (OD-38 registration), is likewise retained in the OD-41 header history) is retained here as the superseded header)
 
 **Status authority:** Repository records plus explicitly recorded owner decisions in the current project conversation. Local worktree reports are labelled as such until verified and promoted.
+
+> **Deterministic libm amendment (19 December 2026):** production f64 `log2`/`ln`/`exp2`/`atan` call sites now use the pure-Rust `libm` crate (`libm 0.2.16`, MIT); the encoder math path no longer calls platform libm for them. Owner-approved scoped rollout (2026-12-19 digest decision), **zero pin movement, no pin re-records**. Every passage in this file, `INDEX.md`, and the maintained numerical docs that describes platform-libm dependence or says `log2` is not claimed bit-identical across platforms describes the pre-rollout implementation and is retained as historical record; no correct-rounding/1-ULP claim is added, and all pins, tolerances, gates, defaults, M4.4 acceptance/limitations, and authorizations are unchanged. Record: [assessment/FPE-deterministic-libm-rollout-2026-12-19.md](assessment/FPE-deterministic-libm-rollout-2026-12-19.md).
 
 > **Default-engine amendment (2 December 2026, OD-12):** the current authority statement is the bullet list below. **Every earlier passage in this file that says "Q31 remains the production default" describes the pre-OD-12 state and is retained as historical record; those statements are SUPERSEDED by OD-12.** The same applies to `docs/fpe/06-encoder-integration.md` (carrying its own amendment banner) and to any acceptance or authorization record written before 2 December 2026. Nothing else in those records is amended.
 
@@ -768,3 +770,9 @@ q-rows 15/15, cbr Q31 24/24). Suites at recording: `ferrite-aac` 832/0, `aac-con
 criterion, OD-42 §4); OD-11 remains open. Earlier "shipped default" / "default-on" passages in
 this file describe their recording-time state and are **SUPERSEDED-IN-PART by this section** as
 the current default, retained verbatim. OD-41's D-6 disposition is not reopened.
+
+## Deterministic libm rollout — owner-approved (19 December 2026)
+
+**Owner-approved scoped implementation (2026-12-19 digest decision); implementation evidence recorded — NOT an acceptance or gate closure.** Production f64 `log2`/`ln`/`exp2`/`atan` call sites in `config.rs`, `energy.rs`, `fpe/energy.rs`, `ld_float.rs`, `psy.rs`, `scf.rs` and `sfb.rs` (15 call-site lines across 7 files) now use the pure-Rust `libm` crate (`libm 0.2.16`, MIT) instead of platform libm; exact `2f64.powi`, hardware `sqrt`, rounding helpers and test-only helpers are unchanged, and no other production platform f64 transcendental call remains. Dependency wiring: `rust/Cargo.toml`, `rust/Cargo.lock`, `gui/src-tauri/Cargo.lock`, `rust/Android.bp` (`liblibm`), new `rust/THIRD-PARTY-NOTICES.md` and `rust/convert/THIRD-PARTY-NOTICES.md` update; `rust/NOTICE`/`rust/LICENSE-FDK-AAC` text unchanged.
+
+**Pin movement: none; no pin re-records** (no `BASELINES.md` entry). Verified on macOS arm64 (full `ferrite-aac --lib` 776/0/39; self-contained 770/0/39; baseline monitor 7/7; `aac-convert` 464/0/9; cbr 8/0/1; `production_api` 7/7; doctests 16/16; ratchet/licensing/package checks PASS; quality invariants PASS) and Linux x86-64 in Docker `rust:1.99.1` (r21b 15 rows + digest `0x4a759b85b5ff74a6` identical to macOS and current pins; `production_baseline` 3/3; four-fixture ADTS hashes identical between platforms and baseline `d307e71` for VBR-5/6 × FPE/Q31). Full record: [assessment/FPE-deterministic-libm-rollout-2026-12-19.md](assessment/FPE-deterministic-libm-rollout-2026-12-19.md). No default, tolerance, pin, gate, acceptance, M4.4 limitation, or authorization changes.

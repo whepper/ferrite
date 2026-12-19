@@ -301,6 +301,14 @@ coverage claims:
   `*`/`+`/`·2^k` arithmetic is bit-reproducible per arch. `log2` is **not**
   claimed bit-identical across platforms; its accuracy is measured (`05` §2).
   Benchmark comparisons use identical inputs and validated fixture hashes.
+  **Dated amendment (19 December 2026 — deterministic libm rollout):**
+  production f64 transcendental calls now dispatch to the pinned pure-Rust
+  `libm` crate (`0.2.16`), replacing the platform-libm dependence described
+  by the preceding wording; `log2`/`ln`/`exp2`/`atan` are identical across
+  macOS arm64 and Linux x86-64 in the recorded pinned-suite comparison
+  ([rollout record](assessment/FPE-deterministic-libm-rollout-2026-12-19.md)),
+  while the no correct-rounding/1-ULP position and measured Ld accuracy
+  contract stand. The preceding platform-libm wording is retained as history.
 - Cross-arch performance reported separately (ARM64 reference; x86-64
   supplementary, A-5); never pooled into one statistic.
 - **Baseline capture (M0/M1)**: before any FPE kernel, re-run the production

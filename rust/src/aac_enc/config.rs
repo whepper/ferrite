@@ -788,7 +788,7 @@ impl BitrateMode {
                     let nominal = f64::from(profile.channel_bitrate(is_mono) * effective);
                     // Log-distance: a 2x miss scores the same up or down
                     // the ladder, matching the rate scaling.
-                    let score = (nominal / target).ln().abs();
+                    let score = libm::log(nominal / target).abs();
                     let wider_on_tie = score == best_score
                         && profile.bandwidth_hz() > best.profile().bandwidth_hz();
                     if score < best_score || wider_on_tie {

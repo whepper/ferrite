@@ -29,6 +29,18 @@ every release, including 1.1.0, live there too).
   provenance; existing evidence history is preserved and no history rewrite
   is authorized.
 
+- **Deterministic pure-Rust encoder math** (`ferrite-aac`, `aac-convert`; no
+  output or pin change). Production f64 `log2`/`ln`/`exp2`/`atan` call sites
+  in `config.rs`, `energy.rs`, `fpe/energy.rs`, `ld_float.rs`, `psy.rs`,
+  `scf.rs` and `sfb.rs` now use the pure-Rust `libm` crate pin (`libm 0.2.16`,
+  MIT) instead of platform libm, so the encoder math path is deterministic
+  across macOS arm64 and Linux x86-64. Exact `2f64.powi`, hardware `sqrt`,
+  rounding helpers and test-only helpers are unchanged. Every existing pin is
+  unchanged (full suite and cross-platform pinned-suite hashes verified;
+  r21b digest `0x4a759b85b5ff74a6`); no pin re-record. `rust/NOTICE` and
+  `rust/LICENSE-FDK-AAC` are unchanged; the dependency notice is documented in
+  `rust/THIRD-PARTY-NOTICES.md` and `rust/convert/THIRD-PARTY-NOTICES.md`.
+
 ## [2.0.1] - 2026-12-19
 
 - **Docs: README quality section cites current SQAM evidence** (`docs`; no encoder

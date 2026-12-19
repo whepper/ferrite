@@ -317,7 +317,7 @@ Ferrite-derived encoder sources retain the applicable FDK AAC license notices. T
 
 The FDK-AAC license requires preservation of license text and prominent modified-version notices. The license grants **no patent license**. Any patent authorization required for AAC encoding or decoding must be assessed separately before use or distribution.
 
-The repository includes the applicable license and notice materials. Review the root `NOTICE`, `rust/NOTICE`, `rust/LICENSE-FDK-AAC`, `rust/convert/LICENSE-MIT`, `rust/convert/LICENSE-APACHE`, `rust/convert/THIRD-PARTY-NOTICES.md`, and (for the desktop GUI) `gui/THIRD-PARTY-NOTICES.md` before redistributing source or binaries. This documentation is not legal advice, and no legal or patent clearance is claimed.
+The repository includes the applicable license and notice materials. Review the root `NOTICE`, `rust/NOTICE`, `rust/LICENSE-FDK-AAC`, `rust/THIRD-PARTY-NOTICES.md`, `rust/convert/LICENSE-MIT`, `rust/convert/LICENSE-APACHE`, `rust/convert/THIRD-PARTY-NOTICES.md`, and (for the desktop GUI) `gui/THIRD-PARTY-NOTICES.md` before redistributing source or binaries. This documentation is not legal advice, and no legal or patent clearance is claimed.
 
 ---
 

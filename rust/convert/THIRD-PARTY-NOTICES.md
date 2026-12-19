@@ -22,7 +22,10 @@ The `ferrite-aac` dependency is separately licensed FDK-AAC
 `aac-convert` binaries, which link it — remain subject to the FDK-AAC
 conditions for that dependency (see below). No FDK-AAC license text is
 duplicated in this package; the encoder's complete text ships in the
-`ferrite-aac` package.
+`ferrite-aac` package. The encoder crate's own direct third-party
+dependencies (including `libm` 0.2.16, MIT) are inventoried in
+[`../THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md); the linked
+transitive graph is listed below.
 
 ## First-party code
 
@@ -76,6 +79,7 @@ must be assessed separately through Via Licensing or the patent owners.
 | `extended` (via `symphonia-format-riff`) | 0.1.0 | `MIT` |
 | `itertools` | 0.15.0 | `MIT/Apache-2.0` |
 | `lazy_static` | 1.5.1 | `MIT OR Apache-2.0` |
+| `libm` (via `ferrite-aac`) | 0.2.16 | `MIT` |
 | `log` | 0.4.34 | `MIT OR Apache-2.0` |
 | `num-complex` | 0.4.6 | `MIT OR Apache-2.0` |
 | `num-integer` (via `rubato`) | 0.1.47 | `MIT OR Apache-2.0` |

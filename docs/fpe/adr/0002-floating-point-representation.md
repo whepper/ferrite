@@ -57,3 +57,13 @@ Rationale (full analysis `05` §2):
   the analysis shows f64 alone suffices.
 - **f64 everywhere including block switch/MDCT**: would change validated f32
   front-end behaviour (out of scope; non-goal).
+
+## Addendum (2026-12-19) — deterministic libm rollout
+
+Production f64 `log2`/`ln`/`exp2`/`atan` call sites now use the pure-Rust
+`libm` crate (`0.2.16`, MIT) instead of platform libm
+([rollout record](../assessment/FPE-deterministic-libm-rollout-2026-12-19.md)).
+The decision above is unchanged: f64 value arithmetic, fixed order/no FMA
+contraction, no correct-rounding/1-ULP claim, and the measured Ld bound. The
+Q31 reference lane is untouched; the libm selection is an implementation
+detail of the f64 lane, not a new representation choice.

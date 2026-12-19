@@ -149,3 +149,15 @@ follows the project's documented compliance position for translated/derived
 code; it is not a categorical legal conclusion. Escalate any legal question
 (replacement-term per artifact, patent authorization) to qualified review — do
 not resolve it in code.
+
+## Addendum (2026-12-19) — third-party deterministic-math dependency
+
+The 2026-12-19 deterministic libm rollout adds the pure-Rust `libm` crate
+(0.2.16, `license = "MIT"`) as a direct dependency of `ferrite-aac`. It is a
+third-party dependency, not codec source, and does not alter the §0 licensing
+decision, SPDX identifier, or any FDK-AAC text (`rust/NOTICE`,
+`rust/LICENSE-FDK-AAC`, root `NOTICE` unchanged). Its license metadata and
+bundled `LICENSE.txt` (MIT, with contribution Apache-2.0 terms and retained
+third-party copyright notices) are recorded in `rust/THIRD-PARTY-NOTICES.md`
+and the `aac-convert` inventory; qualified review of distribution obligations
+remains outside this record.
