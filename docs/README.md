@@ -201,6 +201,15 @@ decisions were reached, not as current normative guidance.
   cross-frame, and rate-control divergences; no verified porting defect.
   D-013 and the rate-control/bit-reservoir question are closed for the
   tested VBR-5 corpus.
+- [Float quantizer/SCF study and P1 disposition (2026-12-19)](evidence/float-quantizer-2026-12-19/README.md) —
+  report-only objective study of exact-float scalefactor/quantizer variants
+  A/B/C and optimized B at baseline `d307e71` (Ferrite 2.0.1): variants A/B/C
+  and matched-bitrate optimized B rejected, keeping the OD-40 hybrid SCF and
+  shared Q31 quantizer. Closes the critical review's P1 item “Float engine
+  keeps fixed-point limits” as not adopted on current evidence; records the
+  independent Kimi K3.1 Pro review (PASS WITH FINDINGS) and its
+  qualifications. Not listening, not owner acceptance, not implementation
+  authorization; no code, pin, default or gate change.
 
 ### C versus Rust benchmark (evidence)
 
@@ -244,6 +253,15 @@ decisions were reached, not as current normative guidance.
 - [Critical review evidence manifest (2026-12-17)](evidence/ferrite-critical-review-2026-12-17/README.md) —
   raw strand reports, scripts and lead verification notes archived in the
   private workbench, behind the critical review at main @ 03988db.
+
+### Evidence archive policy
+
+- [Evidence archive and growth policy](evidence/README.md) — owner-adopted
+  guidance (2026-12-19) for new `docs/evidence/` packages: commit summaries,
+  manifests, and small essential artifacts; keep bulk raw dumps, logs, and
+  audio external (private workbench/archive) with recorded SHA-256 hashes
+  and provenance. Existing history is preserved; no history rewrite is
+  authorized.
 
 ## Archive
 

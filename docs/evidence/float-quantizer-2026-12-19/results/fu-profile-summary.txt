@@ -1,0 +1,24 @@
+=== base (fu-sample-base.txt): total leaf samples=782; collapsed-listed=743; unlisted(<5 or uncategorized)=39
+  quant_neon calc_sfb_dist                     93   11.9% of total
+  quant_neon energy/dist                       22    2.8% of total
+  q31 calc_ld_data                             51    6.5% of total
+  libm exp2                                     6    0.8% of total
+  libm log2                                    12    1.5% of total
+  SCF estimate_channel                        158   20.2% of total
+  categorized sum                             342   43.7% of total
+=== naive-b (fu-sample-b.txt): total leaf samples=784; collapsed-listed=741; unlisted(<5 or uncategorized)=43
+  libm pow (forward/inverse)                  337   43.0% of total
+  quant_f64 calc_sfb_dist body                182   23.2% of total
+  quant_f64 energy/dist body                   10    1.3% of total
+  libm exp2                                     7    0.9% of total
+  libm log2                                     5    0.6% of total
+  SCF estimate_channel                         64    8.2% of total
+  categorized sum                             605   77.2% of total
+=== optimized-b (fu-sample-b-opt.txt): total leaf samples=816; collapsed-listed=767; unlisted(<5 or uncategorized)=49
+  quant_f64 calc_sfb_dist body                289   35.4% of total
+  quant_f64 energy/dist body                   28    3.4% of total
+  q31 calc_ld_data                             10    1.2% of total
+  libm exp2                                    13    1.6% of total
+  libm log2                                    17    2.1% of total
+  SCF estimate_channel                        122   15.0% of total
+  categorized sum                             479   58.7% of total

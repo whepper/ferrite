@@ -10,6 +10,25 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [Unreleased]
+
+- **Docs: archive float-quantizer study and close P1 item** (`docs`;
+  report-only). The exact-float SCF/quantizer variants A/B/C and optimized B
+  study are filed under `docs/evidence/float-quantizer-2026-12-19/` with the
+  independent Kimi K3.1 Pro review (PASS WITH FINDINGS) and its
+  qualifications recorded in the archive README; variants A/B/C were rejected
+  and optimized B rejected at matched bitrate, closing the critical review's
+  P1 item “Float engine keeps fixed-point limits” as not adopted on current
+  evidence (OD-40 hybrid SCF + Q31 quantizer retained). No encoder, pin,
+  default or gate change.
+
+- **Docs: adopt evidence-growth policy** (`docs`). New
+  `docs/evidence/README.md` records that future evidence packages commit
+  summaries, manifests, and small essential artifacts to git while bulk raw
+  dumps, logs, and audio stay external with recorded SHA-256 hashes and
+  provenance; existing evidence history is preserved and no history rewrite
+  is authorized.
+
 ## [2.0.1] - 2026-12-19
 
 - **Docs: README quality section cites current SQAM evidence** (`docs`; no encoder

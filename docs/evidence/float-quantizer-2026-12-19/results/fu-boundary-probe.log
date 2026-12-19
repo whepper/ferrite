@@ -1,0 +1,8 @@
+samples=200000 gains=[-128,128] signs=random x=log_uniform(2^-24..1)
+(a) table-vs-exact: valid=188686/200000 q_exact_zero=133905 differing_lines=12578 (6.666% of valid) max_abs_q_diff=17
+(b) exact-law boundary sensitivity: worst +-0.5LSB changed=582/200000 (0.2910%); random residual changed=144/200000 (0.0720%); max_abs_q_change=1
+(b) worst-case sensitivity by magnitude:
+  2^-24..-16: 409/66822 = 0.6121%
+  2^-16..-8: 137/66402 = 0.2063%
+  2^-8..-4: 23/33496 = 0.0687%
+  2^-4..1: 13/33280 = 0.0391%

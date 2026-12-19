@@ -1,0 +1,228 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-b/src/aac_enc/quant_f64.rs	2026-12-19 12:42:10
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-b-opt/src/aac_enc/quant_f64.rs	2026-12-19 13:55:51
+@@ -1,16 +1,52 @@
+-//! Scratch-only exact-float quantization prototype (Variant B).
++//! Scratch-only exact-float quantization prototype (Variant B, optimized).
+ //!
+ //! Same mathematical quantizer laws as FDK's table-based Q31 implementation,
+ //! evaluated in native f64 on the Q31 spectrum fraction convention. Gated by a
+ //! thread-local flag set only for the FPE arm; the Q31 reference path is
+ //! untouched when the flag is off.
++//!
++//! Scratch-only optimizations over the naive Variant B:
++//! - band-invariant `exp2` factors are hoisted out of per-line loops;
++//! - forward `x^(3/4)` uses `sqrt(x*sqrt(x))` (fast path) with a near-boundary
++//!   `powf` fallback so every floor decision matches the naive evaluation;
++//! - inverse `|q|^(4/3)` is a lazily initialized 8192-entry table filled with
++//!   `powf(4/3)`, so values are bit-identical to the naive per-line `powf`;
++//! - sign handling is skipped in the distortion/energy paths because both use
++//!   only `inv.abs()`/`inv*inv`; zero lines take the exact zero fast path.
+ 
++use std::sync::LazyLock;
++
+ use super::ld_float::{ld_f, q31_of_ld_f};
+ use super::quant::MAX_QUANT;
+ use super::quant_tables::{QUANT_K0, QUANT_K1};
+ 
+ const Q31: f64 = 2_147_483_648.0;
++const INV_Q31: f64 = 1.0 / Q31;
++const MAX_Q_U16: u16 = MAX_QUANT as u16;
+ 
++/// Floor-boundary guard for the fast `x^(3/4)` path. Sampled max error vs
++/// `powf(0.75)` is 1 ULP / 1.11e-16; a valid quantized magnitude is at most
++/// ~8192, so the scaled contribution error is <=1e-12. 1e-8 leaves a wide
++/// margin while triggering only on values one ULP-adjacent to an integer.
++const POW34_BOUNDARY_EPS: f64 = 1e-8;
++
++/// `|q|^(4/3)` for `|q| = 0..=MAX_QUANT`, evaluated once with the same
++/// `powf(4/3)` the naive per-line prototype uses (bit-identical values).
++static POW43: LazyLock<[f64; (MAX_QUANT as usize) + 1]> = LazyLock::new(|| {
++    let mut table = [0.0f64; (MAX_QUANT as usize) + 1];
++    for (q, slot) in table.iter_mut().enumerate().skip(1) {
++        *slot = (q as f64).powf(4.0 / 3.0);
++    }
++    table
++});
++
++/// `x^(3/4)` via two square roots. Sample check against `powf(0.75)` over 4M
++/// Q31 fractions: max 1 ULP, max absolute error 1.11e-16.
++#[inline(always)]
++fn pow34_fast(x: f64) -> f64 {
++    (x * x.sqrt()).sqrt()
++}
++
+ #[inline]
+ fn k_frac(dzone_quant_enable: bool) -> f64 {
+     if dzone_quant_enable {
+@@ -20,37 +56,64 @@
+     }
+ }
+ 
+-/// Exact continuous forward quantizer on Q31 input (`spec / 2^31`).
+-/// Returns the wrapped i16 line exactly like C's `(SHORT)` cast.
+-#[inline]
+-fn quantize_line_exact(gain: i32, spec: i32, dzone_quant_enable: bool) -> i16 {
+-    let spec_f = spec as f64 / Q31;
+-    let mag = spec_f.abs().powf(0.75) * (-3.0 * gain as f64 / 16.0).exp2() + k_frac(dzone_quant_enable);
++#[inline(always)]
++fn forward_scale(gain: i32) -> f64 {
++    (-3.0 * gain as f64 / 16.0).exp2()
++}
++
++#[inline(always)]
++fn inverse_scale(gain: i32) -> f64 {
++    (gain as f64 / 4.0 + 30.0).exp2()
++}
++
++/// Exact continuous forward quantizer on an already-scaled magnitude
++/// `abs_f = |spec| / 2^31`, with band-invariant `gain_scale`/`k_frac`.
++#[inline(always)]
++fn quantize_magnitude_exact(abs_f: f64, neg: bool, gain_scale: f64, k_frac: f64) -> i16 {
++    let base = pow34_fast(abs_f) * gain_scale;
++    let mag = base + k_frac;
++    let frac = mag - mag.floor();
++    let mag = if mag < 16_384.0
++        && frac > POW34_BOUNDARY_EPS
++        && frac < 1.0 - POW34_BOUNDARY_EPS
++    {
++        mag
++    } else {
++        // Near a floor boundary (or outside the valid quantizer envelope):
++        // use the naive powf path, preserving every floor decision.
++        abs_f.powf(0.75) * gain_scale + k_frac
++    };
+     let q = mag.floor() as i32;
+     let q = q as i16;
+-    if spec_f < 0.0 {
++    if neg {
+         q.wrapping_neg()
+     } else {
+         q
+     }
+ }
+ 
+-/// Exact continuous inverse quantizer in the Q31 spectral units the reference
+-/// inverse uses (half the original Q31 spectral scale, hence the +30).
+-#[inline]
+-fn inv_quantize_line_exact(gain: i32, q: i16) -> f64 {
+-    if q == 0 {
+-        return 0.0;
++/// Exact continuous forward quantizer on Q31 input (`spec / 2^31`), with
++/// band-invariant `gain_scale`/`k_frac` supplied by the caller.
++/// Returns the wrapped i16 line exactly like C's `(SHORT)` cast and the naive
++/// prototype (bit-identical).
++#[inline(always)]
++fn quantize_line_exact(gain_scale: f64, k_frac: f64, spec: i32) -> i16 {
++    if spec == 0 {
++        return 0;
+     }
+-    let mag = (q as f64).abs().powf(4.0 / 3.0)
+-        * (gain as f64 / 4.0 + 30.0).exp2();
+-    if q < 0 {
+-        -mag
+-    } else {
+-        mag
+-    }
++    let abs_f = (spec as f64 * INV_Q31).abs();
++    quantize_magnitude_exact(abs_f, spec < 0, gain_scale, k_frac)
+ }
+ 
++/// Exact continuous inverse magnitude `|q|^(4/3) * 2^(gain/4 + 30)`.
++/// Uses the precomputed `|q|^(4/3)` table; identical to naive per-line powf.
++/// Sign is intentionally omitted: both callers consume only `inv.abs()` and
++/// `inv*inv`, which are sign-invariant.
++#[inline(always)]
++fn inv_magnitude_exact(table: &[f64; (MAX_QUANT as usize) + 1], gain_scale: f64, q: i16) -> f64 {
++    table[q.unsigned_abs() as usize] * gain_scale
++}
++
+ /// Exact-float `calc_sfb_dist` returning Q31 Ld (rounded once at the result).
+ pub(crate) fn calc_sfb_dist_q31(
+     spec: &[i32],
+@@ -59,15 +122,25 @@
+     quant: &mut [i16],
+ ) -> i32 {
+     assert_eq!(spec.len(), quant.len());
++    let gain_scale = forward_scale(gain);
++    let inv_scale = inverse_scale(gain);
++    let k_frac = k_frac(dzone_quant_enable);
++    let table = &*POW43;
+     let mut xfsf = 0.0f64;
+     for (&s, q_out) in spec.iter().zip(quant.iter_mut()) {
+-        let q = quantize_line_exact(gain, s, dzone_quant_enable);
++        if s == 0 {
++            *q_out = 0;
++            continue;
++        }
++        let abs_f = (s as f64 * INV_Q31).abs();
++        let q = quantize_magnitude_exact(abs_f, s < 0, gain_scale, k_frac);
+         *q_out = q;
+-        if (q as i32).abs() > MAX_QUANT {
++        if q.unsigned_abs() > MAX_Q_U16 {
+             return 0;
+         }
+-        let inv = inv_quantize_line_exact(gain, q);
+-        let diff = (inv.abs() - (s as f64 * 0.5).abs()).abs();
++        let inv = inv_magnitude_exact(table, inv_scale, q);
++        // `abs_f * 2^30` is exact |spec|*0.5 without a second int→float cast.
++        let diff = (inv - abs_f * 1_073_741_824.0).abs();
+         xfsf += diff * diff / 536_870_912.0; // 2^29: distortion accumulation unit
+     }
+     q31_of_ld_f(ld_f(xfsf))
+@@ -80,15 +153,20 @@
+     gain: i32,
+ ) -> (i32, i32) {
+     debug_assert_eq!(spec.len(), quant.len());
++    let inv_scale = inverse_scale(gain);
++    let table = &*POW43;
+     let mut energy = 0.0f64;
+     let mut xfsf = 0.0f64;
+     for (&s, &q) in spec.iter().zip(quant.iter()) {
+-        if (q as i32).abs() > MAX_QUANT {
++        if q.unsigned_abs() > MAX_Q_U16 {
+             return (0, 0);
+         }
+-        let inv = inv_quantize_line_exact(gain, q);
++        if s == 0 && q == 0 {
++            continue;
++        }
++        let inv = inv_magnitude_exact(table, inv_scale, q);
+         energy += inv * inv / Q31;
+-        let diff = (inv.abs() - (s as f64 * 0.5).abs()).abs();
++        let diff = (inv - (s.unsigned_abs() as f64 * 0.5)).abs();
+         xfsf += diff * diff / 536_870_912.0;
+     }
+     (
+@@ -104,10 +182,12 @@
+     dzone_quant_enable: bool,
+     quant: &mut [i16],
+ ) {
++    let gain_scale = forward_scale(gain);
++    let k_frac = k_frac(dzone_quant_enable);
+     for (&s, q_out) in spec.iter().zip(quant.iter_mut()) {
+-        let q = quantize_line_exact(gain, s, dzone_quant_enable);
++        let q = quantize_line_exact(gain_scale, k_frac, s);
+         *q_out = q;
+-        if (q as i32).abs() > MAX_QUANT {
++        if q.unsigned_abs() > MAX_Q_U16 {
+             return;
+         }
+     }
+@@ -126,14 +206,16 @@
+     out: &mut [i16],
+     dzone_quant_enable: bool,
+ ) {
++    let k_frac = k_frac(dzone_quant_enable);
+     let mut sfb_offs = 0;
+     while sfb_offs < cnt {
+         for sfb in 0..max_per {
+             let qss = global_gain.wrapping_sub(scf[sfb_offs + sfb]);
++            let gain_scale = forward_scale(qss);
+             let start = off[sfb_offs + sfb] as usize;
+             let end = off[sfb_offs + sfb + 1] as usize;
+             for i in start..end {
+-                out[i] = quantize_line_exact(qss, spec[i], dzone_quant_enable);
++                out[i] = quantize_line_exact(gain_scale, k_frac, spec[i]);
+             }
+         }
+         sfb_offs += per;

@@ -6,6 +6,9 @@ docs/evidence/aac-enc-*/** -whitespace
 # Rate-control evidence CSVs are script-generated (python csv.writer emits
 # CRLF); preserve them byte-for-byte, same rationale as above.
 docs/evidence/cbr-ratecontrol-2026-12-18/*.csv -whitespace
+# Float-quantizer study evidence preserves verbatim reports (markdown hard
+# breaks), unified-diff patches and python-generated CSVs (CRLF) byte-for-byte.
+docs/evidence/float-quantizer-2026-12-19/** -whitespace
 # Benchmark CSVs are script-generated evidence (python csv.writer emits CRLF);
 # preserve them byte-for-byte, same rationale as above.
 rust/docs/benchmarks/*.csv -whitespace

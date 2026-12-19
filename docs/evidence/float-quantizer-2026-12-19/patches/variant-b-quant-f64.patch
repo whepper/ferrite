@@ -1,0 +1,144 @@
+--- /dev/null	2026-12-19 12:55:53
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-b/src/aac_enc/quant_f64.rs	2026-12-19 12:42:10
+@@ -0,0 +1,141 @@
++//! Scratch-only exact-float quantization prototype (Variant B).
++//!
++//! Same mathematical quantizer laws as FDK's table-based Q31 implementation,
++//! evaluated in native f64 on the Q31 spectrum fraction convention. Gated by a
++//! thread-local flag set only for the FPE arm; the Q31 reference path is
++//! untouched when the flag is off.
++
++use super::ld_float::{ld_f, q31_of_ld_f};
++use super::quant::MAX_QUANT;
++use super::quant_tables::{QUANT_K0, QUANT_K1};
++
++const Q31: f64 = 2_147_483_648.0;
++
++#[inline]
++fn k_frac(dzone_quant_enable: bool) -> f64 {
++    if dzone_quant_enable {
++        QUANT_K1 as f64 / 32768.0
++    } else {
++        QUANT_K0 as f64 / 32768.0
++    }
++}
++
++/// Exact continuous forward quantizer on Q31 input (`spec / 2^31`).
++/// Returns the wrapped i16 line exactly like C's `(SHORT)` cast.
++#[inline]
++fn quantize_line_exact(gain: i32, spec: i32, dzone_quant_enable: bool) -> i16 {
++    let spec_f = spec as f64 / Q31;
++    let mag = spec_f.abs().powf(0.75) * (-3.0 * gain as f64 / 16.0).exp2() + k_frac(dzone_quant_enable);
++    let q = mag.floor() as i32;
++    let q = q as i16;
++    if spec_f < 0.0 {
++        q.wrapping_neg()
++    } else {
++        q
++    }
++}
++
++/// Exact continuous inverse quantizer in the Q31 spectral units the reference
++/// inverse uses (half the original Q31 spectral scale, hence the +30).
++#[inline]
++fn inv_quantize_line_exact(gain: i32, q: i16) -> f64 {
++    if q == 0 {
++        return 0.0;
++    }
++    let mag = (q as f64).abs().powf(4.0 / 3.0)
++        * (gain as f64 / 4.0 + 30.0).exp2();
++    if q < 0 {
++        -mag
++    } else {
++        mag
++    }
++}
++
++/// Exact-float `calc_sfb_dist` returning Q31 Ld (rounded once at the result).
++pub(crate) fn calc_sfb_dist_q31(
++    spec: &[i32],
++    gain: i32,
++    dzone_quant_enable: bool,
++    quant: &mut [i16],
++) -> i32 {
++    assert_eq!(spec.len(), quant.len());
++    let mut xfsf = 0.0f64;
++    for (&s, q_out) in spec.iter().zip(quant.iter_mut()) {
++        let q = quantize_line_exact(gain, s, dzone_quant_enable);
++        *q_out = q;
++        if (q as i32).abs() > MAX_QUANT {
++            return 0;
++        }
++        let inv = inv_quantize_line_exact(gain, q);
++        let diff = (inv.abs() - (s as f64 * 0.5).abs()).abs();
++        xfsf += diff * diff / 536_870_912.0; // 2^29: distortion accumulation unit
++    }
++    q31_of_ld_f(ld_f(xfsf))
++}
++
++/// Exact-float `calc_sfb_quant_energy_and_dist` returning Q31 Ld pair.
++pub(crate) fn calc_sfb_quant_energy_and_dist_q31(
++    spec: &[i32],
++    quant: &[i16],
++    gain: i32,
++) -> (i32, i32) {
++    debug_assert_eq!(spec.len(), quant.len());
++    let mut energy = 0.0f64;
++    let mut xfsf = 0.0f64;
++    for (&s, &q) in spec.iter().zip(quant.iter()) {
++        if (q as i32).abs() > MAX_QUANT {
++            return (0, 0);
++        }
++        let inv = inv_quantize_line_exact(gain, q);
++        energy += inv * inv / Q31;
++        let diff = (inv.abs() - (s as f64 * 0.5).abs()).abs();
++        xfsf += diff * diff / 536_870_912.0;
++    }
++    (
++        q31_of_ld_f(ld_f(energy) + 0.03125),
++        q31_of_ld_f(ld_f(xfsf)),
++    )
++}
++
++/// Exact-float `quantize_sfb_lines_into`.
++pub(crate) fn quantize_sfb_lines_into_exact(
++    spec: &[i32],
++    gain: i32,
++    dzone_quant_enable: bool,
++    quant: &mut [i16],
++) {
++    for (&s, q_out) in spec.iter().zip(quant.iter_mut()) {
++        let q = quantize_line_exact(gain, s, dzone_quant_enable);
++        *q_out = q;
++        if (q as i32).abs() > MAX_QUANT {
++            return;
++        }
++    }
++}
++
++/// Exact-float `quantize_spectrum` on Q31 spectrum/scf contract.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn quantize_spectrum_exact(
++    cnt: usize,
++    max_per: usize,
++    per: usize,
++    off: &[i32],
++    spec: &[i32],
++    global_gain: i32,
++    scf: &[i32],
++    out: &mut [i16],
++    dzone_quant_enable: bool,
++) {
++    let mut sfb_offs = 0;
++    while sfb_offs < cnt {
++        for sfb in 0..max_per {
++            let qss = global_gain.wrapping_sub(scf[sfb_offs + sfb]);
++            let start = off[sfb_offs + sfb] as usize;
++            let end = off[sfb_offs + sfb + 1] as usize;
++            for i in start..end {
++                out[i] = quantize_line_exact(qss, spec[i], dzone_quant_enable);
++            }
++        }
++        sfb_offs += per;
++    }
++}

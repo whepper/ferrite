@@ -1,0 +1,70 @@
+date_utc=2026-12-19T13:02:41Z
+repo_HEAD=d307e71e5beb4c0c06d7d46eaed524b88180e09f
+repo_status_lines=0
+rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+ffmpeg=ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers
+image=jonashaag/visqol@sha256:693652aa4c919538ecfdd2759a813493e34f01216d20c4b6dcae2104f40658d1
+binary_base_sha256=6b9a8fc93321bf76dcccdd313f25e11199d5c25d8bfb820bf8e1e962049ad8f2
+binary_b_sha256=16929b4924c095a53557567df6785ae6d1a73c896dddd8479b0547943a32b5a2
+binary_b-opt_sha256=5adf29a142c6838abd3c4a6a5828a1588e2f7c7b553d36130537a886b673f06c
+target_b sha_equals_source_b=yes
+--- source-copy diff vs repo rust/ (code/text differs only by scratch OD-40 test; copied fixture audio removed) ---
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: boundary-48k-24.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: cover-jpeg-48k-24.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: cover-unsupported-48k-24.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: float-stereo-48k.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: hires-mono-882k-24.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: hires-stereo-882k-24.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: hires-stereo-96k-24.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: int32-stereo-48k.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-clip-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-mono-441k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-quiet-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-silence-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-tagged-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: loud-tone-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: md5-mismatch-stereo-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-32k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-441k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-441k-16.m4a
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-441k-16.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-441k-24.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: mono-441k-24.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: no-md5-stereo-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-16.m4a
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-16.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-24.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-24.m4a
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: stereo-48k-24.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-alac-48k-16.m4a
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-core-441k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-core-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-jpeg-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-jpeg-alt-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-legacy-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-multi-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-png-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-cover-unsupported-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-edge-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-full-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-invalid-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-multivalue-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-unicode-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: tagged-wav-48k-16.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: three-channel-48k-16.flac
+Only in /Users/jeroen/Documents/Code/ferrite/rust/convert/tests/fixtures: truncated-stereo-48k-16.flac
+Files /Users/jeroen/Documents/Code/ferrite/rust/src/aac_enc/fpe/tests/is_ms.rs and /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc/fpe/tests/is_ms.rs differ
+Only in /Users/jeroen/Documents/Code/ferrite/rust/src/aac_enc/testdata: m7-music-stereo-48k.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/src/aac_enc/testdata: m7-speech-clean-stereo-48k.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/src/aac_enc/testdata: m7-speech-pauses-stereo-48k.wav
+Only in /Users/jeroen/Documents/Code/ferrite/rust/src/aac_enc/testdata: m8-music-eroica-stereo-48k.wav
+--- baseline FPE vs repo prebuilt main binary (4 fixtures, VBR-6) ---
+m7-music-stereo-48k IDENTICAL bytes=255079
+m7-speech-clean-stereo-48k IDENTICAL bytes=125211
+m7-speech-pauses-stereo-48k IDENTICAL bytes=122754
+m8-music-eroica-stereo-48k IDENTICAL bytes=239990
+baseline_fpe_matches_repo_prebuilt=4/4
+--- Q31 lane parity: base vs naive B vs optimized B (4 fixtures x 9 profiles) ---
+q31_identical_pairs=72/72
+PARITY_OK

@@ -1,0 +1,471 @@
+{
+  "base_total_f_len": 31733,
+  "variants": {
+    "a": {
+      "total_f_len": 31072,
+      "base_total": 31733,
+      "delta_bytes": -661,
+      "delta_pct": -2.0830050735827057,
+      "median_pct": -1.5627906976744186,
+      "min_pct": -4.950186799501868,
+      "max_pct": 3.994490358126722,
+      "within_1pct": 2,
+      "within_3pct": 10,
+      "n": 15
+    },
+    "b": {
+      "total_f_len": 34096,
+      "base_total": 31733,
+      "delta_bytes": 2363,
+      "delta_pct": 7.446506791037721,
+      "median_pct": 8.928571428571429,
+      "min_pct": 0.0,
+      "max_pct": 17.033773861967695,
+      "within_1pct": 1,
+      "within_3pct": 1,
+      "n": 15
+    },
+    "c": {
+      "total_f_len": 33414,
+      "base_total": 31733,
+      "delta_bytes": 1681,
+      "delta_pct": 5.297324551728485,
+      "median_pct": 7.1366782006920415,
+      "min_pct": 0.0,
+      "max_pct": 14.390602055800294,
+      "within_1pct": 1,
+      "within_3pct": 3,
+      "n": 15
+    }
+  },
+  "rows": {
+    "base": {
+      "sine-stereo": {
+        "material": "sine-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 3212,
+        "q_len": 3147
+      },
+      "onset-stereo": {
+        "material": "onset-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2475,
+        "q_len": 2359
+      },
+      "stepdown-stereo": {
+        "material": "stepdown-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2326,
+        "q_len": 2236
+      },
+      "multitone-stereo": {
+        "material": "multitone-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2312,
+        "q_len": 2846
+      },
+      "tonal-noise-stereo": {
+        "material": "tonal-noise-stereo",
+        "sample_rate": 48000,
+        "frames": 26,
+        "f_len": 10750,
+        "q_len": 10645
+      },
+      "quiet-sine-stereo": {
+        "material": "quiet-sine-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2543,
+        "q_len": 2709
+      },
+      "sine-stereo-44100": {
+        "material": "sine-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1697,
+        "q_len": 1968
+      },
+      "onset-stereo-44100": {
+        "material": "onset-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1120,
+        "q_len": 1220
+      },
+      "silence-stereo": {
+        "material": "silence-stereo",
+        "sample_rate": 48000,
+        "frames": 8,
+        "f_len": 120,
+        "q_len": 120
+      },
+      "probe-panned-48k": {
+        "material": "probe-panned-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 726,
+        "q_len": 686
+      },
+      "probe-outphase-48k": {
+        "material": "probe-outphase-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 714,
+        "q_len": 672
+      },
+      "probe-centred-48k": {
+        "material": "probe-centred-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 681,
+        "q_len": 667
+      },
+      "probe-narrow-48k": {
+        "material": "probe-narrow-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1303,
+        "q_len": 1336
+      },
+      "probe-quiet-48k": {
+        "material": "probe-quiet-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1048,
+        "q_len": 1060
+      },
+      "probe-panned-44100": {
+        "material": "probe-panned-44100",
+        "sample_rate": 44100,
+        "frames": 12,
+        "f_len": 706,
+        "q_len": 717
+      }
+    },
+    "a": {
+      "sine-stereo": {
+        "material": "sine-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 3053,
+        "q_len": 3147
+      },
+      "onset-stereo": {
+        "material": "onset-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2416,
+        "q_len": 2359
+      },
+      "stepdown-stereo": {
+        "material": "stepdown-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2224,
+        "q_len": 2236
+      },
+      "multitone-stereo": {
+        "material": "multitone-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2290,
+        "q_len": 2846
+      },
+      "tonal-noise-stereo": {
+        "material": "tonal-noise-stereo",
+        "sample_rate": 48000,
+        "frames": 26,
+        "f_len": 10582,
+        "q_len": 10645
+      },
+      "quiet-sine-stereo": {
+        "material": "quiet-sine-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2492,
+        "q_len": 2709
+      },
+      "sine-stereo-44100": {
+        "material": "sine-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1669,
+        "q_len": 1968
+      },
+      "onset-stereo-44100": {
+        "material": "onset-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1108,
+        "q_len": 1220
+      },
+      "silence-stereo": {
+        "material": "silence-stereo",
+        "sample_rate": 48000,
+        "frames": 8,
+        "f_len": 120,
+        "q_len": 120
+      },
+      "probe-panned-48k": {
+        "material": "probe-panned-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 755,
+        "q_len": 686
+      },
+      "probe-outphase-48k": {
+        "material": "probe-outphase-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 691,
+        "q_len": 672
+      },
+      "probe-centred-48k": {
+        "material": "probe-centred-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 656,
+        "q_len": 667
+      },
+      "probe-narrow-48k": {
+        "material": "probe-narrow-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1285,
+        "q_len": 1336
+      },
+      "probe-quiet-48k": {
+        "material": "probe-quiet-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1035,
+        "q_len": 1060
+      },
+      "probe-panned-44100": {
+        "material": "probe-panned-44100",
+        "sample_rate": 44100,
+        "frames": 12,
+        "f_len": 696,
+        "q_len": 717
+      }
+    },
+    "b": {
+      "sine-stereo": {
+        "material": "sine-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 3522,
+        "q_len": 3147
+      },
+      "onset-stereo": {
+        "material": "onset-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2694,
+        "q_len": 2359
+      },
+      "stepdown-stereo": {
+        "material": "stepdown-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2492,
+        "q_len": 2236
+      },
+      "multitone-stereo": {
+        "material": "multitone-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2504,
+        "q_len": 2846
+      },
+      "tonal-noise-stereo": {
+        "material": "tonal-noise-stereo",
+        "sample_rate": 48000,
+        "frames": 26,
+        "f_len": 11190,
+        "q_len": 10645
+      },
+      "quiet-sine-stereo": {
+        "material": "quiet-sine-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2622,
+        "q_len": 2709
+      },
+      "sine-stereo-44100": {
+        "material": "sine-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1946,
+        "q_len": 1968
+      },
+      "onset-stereo-44100": {
+        "material": "onset-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1220,
+        "q_len": 1220
+      },
+      "silence-stereo": {
+        "material": "silence-stereo",
+        "sample_rate": 48000,
+        "frames": 8,
+        "f_len": 120,
+        "q_len": 120
+      },
+      "probe-panned-48k": {
+        "material": "probe-panned-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 845,
+        "q_len": 686
+      },
+      "probe-outphase-48k": {
+        "material": "probe-outphase-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 792,
+        "q_len": 672
+      },
+      "probe-centred-48k": {
+        "material": "probe-centred-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 797,
+        "q_len": 667
+      },
+      "probe-narrow-48k": {
+        "material": "probe-narrow-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1451,
+        "q_len": 1336
+      },
+      "probe-quiet-48k": {
+        "material": "probe-quiet-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1109,
+        "q_len": 1060
+      },
+      "probe-panned-44100": {
+        "material": "probe-panned-44100",
+        "sample_rate": 44100,
+        "frames": 12,
+        "f_len": 792,
+        "q_len": 717
+      }
+    },
+    "c": {
+      "sine-stereo": {
+        "material": "sine-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 3449,
+        "q_len": 3147
+      },
+      "onset-stereo": {
+        "material": "onset-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2651,
+        "q_len": 2359
+      },
+      "stepdown-stereo": {
+        "material": "stepdown-stereo",
+        "sample_rate": 48000,
+        "frames": 49,
+        "f_len": 2439,
+        "q_len": 2236
+      },
+      "multitone-stereo": {
+        "material": "multitone-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2477,
+        "q_len": 2846
+      },
+      "tonal-noise-stereo": {
+        "material": "tonal-noise-stereo",
+        "sample_rate": 48000,
+        "frames": 26,
+        "f_len": 10934,
+        "q_len": 10645
+      },
+      "quiet-sine-stereo": {
+        "material": "quiet-sine-stereo",
+        "sample_rate": 48000,
+        "frames": 32,
+        "f_len": 2574,
+        "q_len": 2709
+      },
+      "sine-stereo-44100": {
+        "material": "sine-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1897,
+        "q_len": 1968
+      },
+      "onset-stereo-44100": {
+        "material": "onset-stereo-44100",
+        "sample_rate": 44100,
+        "frames": 32,
+        "f_len": 1197,
+        "q_len": 1220
+      },
+      "silence-stereo": {
+        "material": "silence-stereo",
+        "sample_rate": 48000,
+        "frames": 8,
+        "f_len": 120,
+        "q_len": 120
+      },
+      "probe-panned-48k": {
+        "material": "probe-panned-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 828,
+        "q_len": 686
+      },
+      "probe-outphase-48k": {
+        "material": "probe-outphase-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 784,
+        "q_len": 672
+      },
+      "probe-centred-48k": {
+        "material": "probe-centred-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 779,
+        "q_len": 667
+      },
+      "probe-narrow-48k": {
+        "material": "probe-narrow-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1426,
+        "q_len": 1336
+      },
+      "probe-quiet-48k": {
+        "material": "probe-quiet-48k",
+        "sample_rate": 48000,
+        "frames": 12,
+        "f_len": 1091,
+        "q_len": 1060
+      },
+      "probe-panned-44100": {
+        "material": "probe-panned-44100",
+        "sample_rate": 44100,
+        "frames": 12,
+        "f_len": 768,
+        "q_len": 717
+      }
+    }
+  }
+}

@@ -1,0 +1,126 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc/scf.rs	2026-12-18 10:50:26
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-c/src/aac_enc/scf.rs	2026-12-19 12:41:09
+@@ -194,7 +194,7 @@
+ //!   bit-exactly and panic loudly on the table index instead of
+ //!   OOB-reading; the envelope test proves absence on committed outputs.
+ 
+-use super::ld_float::{inv_ld_f, ld_f_of_q31, q31_of_ld_f};
++use super::ld_float::{inv_ld_f, ld_f, ld_f_of_q31, q31_of_ld_f};
+ use super::pe::bit_count_scf_delta;
+ use super::q31::{calc_inv_ld_data, calc_ld_data, fmult};
+ use super::quant::{calc_sfb_dist, calc_sfb_quant_energy_and_dist, quantize_sfb_lines_into};
+@@ -756,7 +756,7 @@
+     }
+     #[inline]
+     fn shr(self, k: u32) -> Self {
+-        Self::from_q31(self.to_q31().wrapping_shr(k))
++        self / (k as f64).exp2()
+     }
+     #[inline]
+     fn mul_const(self, c: i32) -> Self {
+@@ -772,6 +772,14 @@
+     }
+     #[inline]
+     fn inv_ld_shr(self, k: u32) -> Self {
++        inv_ld_f(self) / (k as f64).exp2()
++    }
++    #[inline]
++    fn table_ld_of_q31(x: i32) -> Self {
++        ld_f(x as f64 / 2_147_483_648.0)
++    }
++    #[inline]
++    fn table_inv_ld_shr(self, k: u32) -> Self {
+         inv_ld_f(self) / (k as f64).exp2()
+     }
+     #[inline]
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc.rs	2026-12-18 10:50:26
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-c/src/aac_enc.rs	2026-12-19 12:43:07
+@@ -157,6 +157,7 @@
+ pub(crate) mod psy_config;
+ pub(crate) mod q31;
+ pub(crate) mod quant;
++pub(crate) mod quant_f64;
+ #[allow(unexpected_cfgs)]
+ #[cfg(target_arch = "x86_64")]
+ pub(crate) mod quant_avx2;
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc/quant.rs	2026-12-18 20:11:16
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-c/src/aac_enc/quant.rs	2026-12-19 12:43:07
+@@ -238,6 +238,16 @@
+ /// the distortion functions.
+ pub const MAX_QUANT: i32 = 8191;
+ 
++thread_local! {
++    static FLOAT_QUANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++pub(crate) fn set_float_quant(on: bool) {
++    FLOAT_QUANT.with(|c| c.set(on));
++}
++fn float_quant_enabled() -> bool {
++    FLOAT_QUANT.with(|c| c.get())
++}
++
+ /// `fixmuldiv2_SS`: 16x16-bit fixed-point multiply-div2 is a plain
+ /// 32-bit product with no shift (`fixmul.h:157-162`).
+ fn fixmuldiv2_ss(a: i16, b: i16) -> i32 {
+@@ -404,6 +414,12 @@
+     out: &mut [i16],
+     dzone_quant_enable: bool,
+ ) {
++    if float_quant_enabled() {
++        super::quant_f64::quantize_spectrum_exact(
++            cnt, max_per, per, off, spec, global_gain, scf, out, dzone_quant_enable,
++        );
++        return;
++    }
+     let mut sfb_offs = 0;
+     while sfb_offs < cnt {
+         for sfb in 0..max_per {
+@@ -534,6 +550,9 @@
+ /// the early-out, the inverse quantization, and the distortion
+ /// accumulation are unchanged.
+ pub fn calc_sfb_dist(spec: &[i32], gain: i32, dzone_quant_enable: bool, quant: &mut [i16]) -> i32 {
++    if float_quant_enabled() {
++        return super::quant_f64::calc_sfb_dist_q31(spec, gain, dzone_quant_enable, quant);
++    }
+     // All callers pass paired band slices. State the contract once so the
+     // line loop can carry no per-line `quant[i]` bounds check.
+     assert_eq!(
+@@ -680,6 +699,10 @@
+     dzone_quant_enable: bool,
+     quant: &mut [i16],
+ ) {
++    if float_quant_enabled() {
++        super::quant_f64::quantize_sfb_lines_into_exact(spec, gain, dzone_quant_enable, quant);
++        return;
++    }
+     let quantizer = QUANT_TABLE_Q[(gain.wrapping_neg() & 3) as usize];
+     let quantizer_shift = (gain.wrapping_neg() >> 2) + 1;
+     let k = if dzone_quant_enable {
+@@ -702,6 +725,9 @@
+ /// `(0, 0)`; otherwise `(CalcLdData(energy) + 0.03125,
+ /// CalcLdData(distortion))`.
+ pub fn calc_sfb_quant_energy_and_dist(spec: &[i32], quant: &[i16], gain: i32) -> (i32, i32) {
++    if float_quant_enabled() {
++        return super::quant_f64::calc_sfb_quant_energy_and_dist_q31(spec, quant, gain);
++    }
+     #[cfg(target_arch = "aarch64")]
+     {
+         // SAFETY: NEON is part of the AArch64 baseline. Bit-identical sums;
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc/stream_driver.rs	2026-12-18 22:05:15
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-c/src/aac_enc/stream_driver.rs	2026-12-19 12:43:07
+@@ -3513,6 +3513,7 @@
+         pe_f: &Option<PeResultF64>,
+         s2_f: &Option<AdaptResultF64>,
+     ) -> S4StageOut {
++        super::quant::set_float_quant(matches!(self.psy_engine, PsyEngineKind::Fpe));
+         let s2 = self
+             .scratch
+             .pe_lane
+@@ -3667,6 +3668,7 @@
+         s1static: i32,
+         r22_early: R22EarlyCaptures,
+     ) -> Result<QcStageOut, ()> {
++        super::quant::set_float_quant(matches!(self.psy_engine, PsyEngineKind::Fpe));
+         #[cfg(test)]
+         let R22EarlyCaptures {
+             s1: r22_s1,

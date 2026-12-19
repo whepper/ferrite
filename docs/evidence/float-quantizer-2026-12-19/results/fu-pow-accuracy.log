@@ -1,0 +1,4 @@
+samples=4000000 gen_s=0.027 max_ulp_a=2 max_abs_a=2.220e-16 max_rel_a=4.440e-16 mean_abs_a=3.390e-17
+samples=4000000 max_ulp_b=1 max_abs_b=1.110e-16 max_rel_b=2.220e-16 mean_abs_b=1.411e-17
+inv_int q=1..8191 cbrt_mul vs powf: max_ulp=7 max_abs=1.455e-10
+per-pair timing (s for 2M): powf=0.0085 fast_a=0.0011 fast_b=0.0011 exp2=0.0028 acc=4549100.426497557

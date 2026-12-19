@@ -1,0 +1,2745 @@
+{
+  "sqam16": {
+    "vbr2": {
+      "a": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": -4.398697937350315,
+          "mean": -4.420274912561157,
+          "min": -5.723463533286367,
+          "max": -3.6945995392128683,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0,
+          "min_track": {
+            "track": "sqam-31",
+            "value": -5.723463533286367
+          },
+          "max_track": {
+            "track": "sqam-44",
+            "value": -3.6945995392128683
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": -4.323894736842107,
+          "mean": -4.318739971323341,
+          "min": -5.329599999999999,
+          "max": -3.1709333333333234,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.0011420650000002475,
+          "mean": -0.0017571399999999904,
+          "min": -0.006778440000000607,
+          "max": 0.001411880000000032,
+          "positive": 5,
+          "negative": 11,
+          "zero": 0,
+          "improved_or_higher": 5,
+          "regressed_or_lower": 11,
+          "min_track": {
+            "track": "sqam-48",
+            "value": -0.006778440000000607
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.001411880000000032
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": -0.014037370681762695,
+          "mean": -0.013642221689224243,
+          "min": -0.027856826782226562,
+          "max": -0.0032711029052734375,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 16,
+          "min_track": {
+            "track": "sqam-63",
+            "value": -0.027856826782226562
+          },
+          "max_track": {
+            "track": "sqam-35",
+            "value": -0.0032711029052734375
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": 5.640089511871338e-05,
+          "mean": 5.52888959646225e-05,
+          "min": 1.2725591659545898e-05,
+          "max": 0.00011560320854187012,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": -1.0690943199290168,
+          "mean": -0.37825077051239003,
+          "min": -4.92093624016468,
+          "max": 11.289839251700023,
+          "positive": 3,
+          "negative": 13,
+          "zero": 0,
+          "lower": 13,
+          "higher": 3,
+          "min_track": {
+            "track": "sqam-48",
+            "value": -4.92093624016468
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 11.289839251700023
+          }
+        }
+      },
+      "b": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 17.670873984350187,
+          "mean": 20.19133197209733,
+          "min": 12.180916708164656,
+          "max": 35.29510149115144,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 12.180916708164656
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 35.29510149115144
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 18.09987368421052,
+          "mean": 19.53509146153935,
+          "min": 11.039698113207564,
+          "max": 32.63893333333334,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": 0.004428890000000241,
+          "mean": 0.006314935624999907,
+          "min": -0.005254620000000543,
+          "max": 0.022466849999999816,
+          "positive": 13,
+          "negative": 3,
+          "zero": 0,
+          "improved_or_higher": 13,
+          "regressed_or_lower": 3,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.005254620000000543
+          },
+          "max_track": {
+            "track": "sqam-31",
+            "value": 0.022466849999999816
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.039320945739746094,
+          "mean": 0.03674799203872681,
+          "min": 0.004970550537109375,
+          "max": 0.06906938552856445,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 0.004970550537109375
+          },
+          "max_track": {
+            "track": "sqam-63",
+            "value": 0.06906938552856445
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -0.00015686452388763428,
+          "mean": -0.00014762207865715027,
+          "min": -0.0002829432487487793,
+          "max": -1.9311904907226562e-05,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 92.6379456494697,
+          "mean": 91.74438069106255,
+          "min": 68.62958959113986,
+          "max": 108.93521342374761,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-65",
+            "value": 68.62958959113986
+          },
+          "max_track": {
+            "track": "sqam-28",
+            "value": 108.93521342374761
+          }
+        }
+      },
+      "c": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 13.598308763959878,
+          "mean": 15.933752863774261,
+          "min": 8.149479290709513,
+          "max": 30.631035904711656,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 8.149479290709513
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 30.631035904711656
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 13.64627368421052,
+          "mean": 15.363275026516636,
+          "min": 7.3859622641509475,
+          "max": 28.32586666666667,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": 0.002063364999999706,
+          "mean": 0.002791339375000146,
+          "min": -0.006456149999999994,
+          "max": 0.014646980000000198,
+          "positive": 11,
+          "negative": 5,
+          "zero": 0,
+          "improved_or_higher": 11,
+          "regressed_or_lower": 5,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.006456149999999994
+          },
+          "max_track": {
+            "track": "sqam-65",
+            "value": 0.014646980000000198
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.02763843536376953,
+          "mean": 0.025453507900238037,
+          "min": -8.20159912109375e-05,
+          "max": 0.05212545394897461,
+          "positive": 15,
+          "negative": 1,
+          "zero": 0,
+          "improved_or_higher": 15,
+          "regressed_or_lower": 1,
+          "min_track": {
+            "track": "sqam-40",
+            "value": -8.20159912109375e-05
+          },
+          "max_track": {
+            "track": "sqam-63",
+            "value": 0.05212545394897461
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -0.00011046230792999268,
+          "mean": -0.00010243803262710571,
+          "min": -0.00021401047706604004,
+          "max": 3.2782554626464844e-07,
+          "positive": 1,
+          "negative": 15,
+          "zero": 0,
+          "lower": 15,
+          "higher": 1
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 87.14744192823214,
+          "mean": 86.35415068249341,
+          "min": 62.43786449566553,
+          "max": 103.95751856767446,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-48",
+            "value": 62.43786449566553
+          },
+          "max_track": {
+            "track": "sqam-28",
+            "value": 103.95751856767446
+          }
+        }
+      }
+    },
+    "vbr5": {
+      "a": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": -2.6727961908557987,
+          "mean": -2.7921609541174,
+          "min": -3.6133183268186437,
+          "max": -2.238584530028375,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -3.6133183268186437
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": -2.238584530028375
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": -4.653199999999998,
+          "mean": -4.80053088859858,
+          "min": -6.020266666666657,
+          "max": -3.626169491525417,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.0004636899999996835,
+          "mean": -0.0005223006249998607,
+          "min": -0.0033482199999994577,
+          "max": 0.001488049999999852,
+          "positive": 5,
+          "negative": 11,
+          "zero": 0,
+          "improved_or_higher": 5,
+          "regressed_or_lower": 11,
+          "min_track": {
+            "track": "sqam-31",
+            "value": -0.0033482199999994577
+          },
+          "max_track": {
+            "track": "sqam-39",
+            "value": 0.001488049999999852
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": -0.0022885799407958984,
+          "mean": -0.002400130033493042,
+          "min": -0.004656791687011719,
+          "max": -0.0005712509155273438,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 16,
+          "min_track": {
+            "track": "sqam-63",
+            "value": -0.004656791687011719
+          },
+          "max_track": {
+            "track": "sqam-28",
+            "value": -0.0005712509155273438
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": 8.881092071533203e-06,
+          "mean": 9.324401617050171e-06,
+          "min": 2.205371856689453e-06,
+          "max": 1.817941665649414e-05,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": -1.4760243062099052,
+          "mean": -0.5750885798024306,
+          "min": -6.850010759627688,
+          "max": 25.65374363127118,
+          "positive": 2,
+          "negative": 14,
+          "zero": 0,
+          "lower": 14,
+          "higher": 2,
+          "min_track": {
+            "track": "sqam-08",
+            "value": -6.850010759627688
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 25.65374363127118
+          }
+        }
+      },
+      "b": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 8.636392381577352,
+          "mean": 10.642128577710817,
+          "min": 6.098076238663531,
+          "max": 24.464964440683822,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 6.098076238663531
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 24.464964440683822
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 16.07129523809523,
+          "mean": 17.34609163516985,
+          "min": 10.500528301886817,
+          "max": 33.69386666666668,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": 0.00027302000000029025,
+          "mean": 0.00026270812500006624,
+          "min": -0.0026580000000002713,
+          "max": 0.0017627799999999638,
+          "positive": 10,
+          "negative": 6,
+          "zero": 0,
+          "improved_or_higher": 10,
+          "regressed_or_lower": 6,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.0026580000000002713
+          },
+          "max_track": {
+            "track": "sqam-63",
+            "value": 0.0017627799999999638
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.004985809326171875,
+          "mean": 0.006384432315826416,
+          "min": 0.0013885498046875,
+          "max": 0.02020406723022461,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 0.0013885498046875
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.02020406723022461
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -1.9311904907226562e-05,
+          "mean": -2.4767592549324036e-05,
+          "min": -7.838010787963867e-05,
+          "max": -5.364418029785156e-06,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 136.17946478611725,
+          "mean": 138.5536328782143,
+          "min": 113.49122461288786,
+          "max": 192.59540439315893,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 113.49122461288786
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 192.59540439315893
+          }
+        }
+      },
+      "c": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 5.515872862071592,
+          "mean": 7.413896746275206,
+          "min": 2.816128528926564,
+          "max": 20.64570219242111,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 2.816128528926564
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 20.64570219242111
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 9.933123809523806,
+          "mean": 11.760399581471773,
+          "min": 4.84920754716984,
+          "max": 28.43386666666666,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": 0.00041429000000015037,
+          "mean": 0.00023840687500009672,
+          "min": -0.005202010000000534,
+          "max": 0.003018370000000381,
+          "positive": 10,
+          "negative": 6,
+          "zero": 0,
+          "improved_or_higher": 10,
+          "regressed_or_lower": 6,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.005202010000000534
+          },
+          "max_track": {
+            "track": "sqam-28",
+            "value": 0.003018370000000381
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.0032050609588623047,
+          "mean": 0.00446164608001709,
+          "min": 0.000377655029296875,
+          "max": 0.018279075622558594,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 0.000377655029296875
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.018279075622558594
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -1.2412667274475098e-05,
+          "mean": -1.7313286662101746e-05,
+          "min": -7.092952728271484e-05,
+          "max": -1.4603137969970703e-06,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 134.37693402955597,
+          "mean": 132.3813021608483,
+          "min": 108.61236018799038,
+          "max": 153.53612039005137,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 108.61236018799038
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 153.53612039005137
+          }
+        }
+      }
+    },
+    "vbr6": {
+      "a": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": -2.6543733953732698,
+          "mean": -2.792621608976612,
+          "min": -3.660959127383817,
+          "max": -2.256449732377179,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -3.660959127383817
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": -2.256449732377179
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": -4.711333333333329,
+          "mean": -4.908176129606514,
+          "min": -6.139200000000017,
+          "max": -3.730847457627121,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.0004936049999999526,
+          "mean": -0.0006635881249998921,
+          "min": -0.004055829999999538,
+          "max": 0.001607160000000718,
+          "positive": 5,
+          "negative": 11,
+          "zero": 0,
+          "improved_or_higher": 5,
+          "regressed_or_lower": 11,
+          "min_track": {
+            "track": "sqam-31",
+            "value": -0.004055829999999538
+          },
+          "max_track": {
+            "track": "sqam-39",
+            "value": 0.001607160000000718
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": -0.0020904541015625,
+          "mean": -0.0021300017833709717,
+          "min": -0.003806591033935547,
+          "max": 0.0003390312194824219,
+          "positive": 1,
+          "negative": 15,
+          "zero": 0,
+          "improved_or_higher": 1,
+          "regressed_or_lower": 15,
+          "min_track": {
+            "track": "sqam-61",
+            "value": -0.003806591033935547
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 0.0003390312194824219
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": 8.106231689453125e-06,
+          "mean": 8.27200710773468e-06,
+          "min": -1.3113021850585938e-06,
+          "max": 1.4841556549072266e-05,
+          "positive": 15,
+          "negative": 1,
+          "zero": 0,
+          "lower": 1,
+          "higher": 15
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": -1.6787345870402075,
+          "mean": -1.8165168877633528,
+          "min": -5.498017738178827,
+          "max": 1.1759324040344996,
+          "positive": 3,
+          "negative": 13,
+          "zero": 0,
+          "lower": 13,
+          "higher": 3,
+          "min_track": {
+            "track": "sqam-10",
+            "value": -5.498017738178827
+          },
+          "max_track": {
+            "track": "sqam-69",
+            "value": 1.1759324040344996
+          }
+        }
+      },
+      "b": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 8.523322677290004,
+          "mean": 10.78191100146633,
+          "min": 6.142434656407018,
+          "max": 24.71092872259198,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 6.142434656407018
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 24.71092872259198
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 16.79074285714283,
+          "mean": 17.951441831123724,
+          "min": 10.834716981132061,
+          "max": 34.780533333333324,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": 0.0002424699999998836,
+          "mean": 0.000330485000000047,
+          "min": -0.003317619999999799,
+          "max": 0.0031659600000004673,
+          "positive": 10,
+          "negative": 6,
+          "zero": 0,
+          "improved_or_higher": 10,
+          "regressed_or_lower": 6,
+          "min_track": {
+            "track": "sqam-28",
+            "value": -0.003317619999999799
+          },
+          "max_track": {
+            "track": "sqam-63",
+            "value": 0.0031659600000004673
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.0048139095306396484,
+          "mean": 0.006246000528335571,
+          "min": 0.0013499259948730469,
+          "max": 0.019652843475341797,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 0.0013499259948730469
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.019652843475341797
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -1.8641352653503418e-05,
+          "mean": -2.4219974875450134e-05,
+          "min": -7.623434066772461e-05,
+          "max": -5.21540641784668e-06,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 140.32274614516052,
+          "mean": 138.48669981785164,
+          "min": 113.83979358470393,
+          "max": 153.6073789072393,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 113.83979358470393
+          },
+          "max_track": {
+            "track": "sqam-08",
+            "value": 153.6073789072393
+          }
+        }
+      },
+      "c": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 5.464085329900255,
+          "mean": 7.559431217713935,
+          "min": 2.872088804304671,
+          "max": 20.88853775309722,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 2.872088804304671
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 20.88853775309722
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 10.528828571428562,
+          "mean": 12.248792071088626,
+          "min": 5.0661132075471755,
+          "max": 29.40053333333333,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -7.002999999983217e-05,
+          "mean": -0.00010116874999993586,
+          "min": -0.005099529999999852,
+          "max": 0.0020264399999998517,
+          "positive": 7,
+          "negative": 9,
+          "zero": 0,
+          "improved_or_higher": 7,
+          "regressed_or_lower": 9,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.005099529999999852
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 0.0020264399999998517
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.003229379653930664,
+          "mean": 0.004370182752609253,
+          "min": 0.0003008842468261719,
+          "max": 0.017766475677490234,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 0.0003008842468261719
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.017766475677490234
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -1.2531876564025879e-05,
+          "mean": -1.695007085800171e-05,
+          "min": -6.893277168273926e-05,
+          "max": -1.1622905731201172e-06,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 134.89990173406574,
+          "mean": 133.72549601911385,
+          "min": 107.52360288512008,
+          "max": 151.87382207592975,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 107.52360288512008
+          },
+          "max_track": {
+            "track": "sqam-08",
+            "value": 151.87382207592975
+          }
+        }
+      }
+    },
+    "vbr7": {
+      "a": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": -2.2993399512148978,
+          "mean": -2.429386941006559,
+          "min": -3.514833423446,
+          "max": -2.0087541396278734,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -3.514833423446
+          },
+          "max_track": {
+            "track": "sqam-10",
+            "value": -2.0087541396278734
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": -5.074399999999983,
+          "mean": -5.277265614327624,
+          "min": -6.389599999999973,
+          "max": -4.336813559322039,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.00044261499999942444,
+          "mean": -0.0006050837499999018,
+          "min": -0.002815500000000526,
+          "max": 0.0012643799999993988,
+          "positive": 5,
+          "negative": 11,
+          "zero": 0,
+          "improved_or_higher": 5,
+          "regressed_or_lower": 11,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.002815500000000526
+          },
+          "max_track": {
+            "track": "sqam-44",
+            "value": 0.0012643799999993988
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": -0.0008521080017089844,
+          "mean": -0.0009655952453613281,
+          "min": -0.0028476715087890625,
+          "max": -0.000339508056640625,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 16,
+          "min_track": {
+            "track": "sqam-41",
+            "value": -0.0028476715087890625
+          },
+          "max_track": {
+            "track": "sqam-35",
+            "value": -0.000339508056640625
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": 3.293156623840332e-06,
+          "mean": 3.732740879058838e-06,
+          "min": 1.3113021850585938e-06,
+          "max": 1.1026859283447266e-05,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": -1.9574064422694928,
+          "mean": -0.8160697763500577,
+          "min": -3.3168953859245747,
+          "max": 14.422418597234397,
+          "positive": 2,
+          "negative": 14,
+          "zero": 0,
+          "lower": 14,
+          "higher": 2,
+          "min_track": {
+            "track": "sqam-67",
+            "value": -3.3168953859245747
+          },
+          "max_track": {
+            "track": "sqam-27",
+            "value": 14.422418597234397
+          }
+        }
+      },
+      "b": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 7.98480952260668,
+          "mean": 9.594791090749956,
+          "min": 5.2708397718652575,
+          "max": 21.408409631565515,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 5.2708397718652575
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 21.408409631565515
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 19.694933333333353,
+          "mean": 20.05833004901014,
+          "min": 11.327094339622647,
+          "max": 36.02133333333333,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.00020467499999954342,
+          "mean": -8.574374999847922e-06,
+          "min": -0.003547550000000399,
+          "max": 0.002907380000000792,
+          "positive": 7,
+          "negative": 9,
+          "zero": 0,
+          "improved_or_higher": 7,
+          "regressed_or_lower": 9,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.003547550000000399
+          },
+          "max_track": {
+            "track": "sqam-31",
+            "value": 0.002907380000000792
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.00193023681640625,
+          "mean": 0.002458900213241577,
+          "min": 0.00043201446533203125,
+          "max": 0.009203910827636719,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 0.00043201446533203125
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.009203910827636719
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -7.450580596923828e-06,
+          "mean": -9.499490261077881e-06,
+          "min": -3.55839729309082e-05,
+          "max": -1.6689300537109375e-06,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 157.4510058048225,
+          "mean": 160.05495609854216,
+          "min": 132.17148615294667,
+          "max": 181.7732077128394,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 132.17148615294667
+          },
+          "max_track": {
+            "track": "sqam-08",
+            "value": 181.7732077128394
+          }
+        }
+      },
+      "c": {
+        "n": 16,
+        "delta_kbps_pct": {
+          "n": 16,
+          "median": 5.320980916356652,
+          "mean": 6.653627599791395,
+          "min": 2.436785322956779,
+          "max": 17.946897381321037,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 2.436785322956779
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 17.946897381321037
+          }
+        },
+        "delta_kbps": {
+          "n": 16,
+          "median": 12.759599999999992,
+          "mean": 13.58348526672162,
+          "min": 5.236679245283057,
+          "max": 30.197066666666643,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16
+        },
+        "delta_visqol": {
+          "n": 16,
+          "median": -0.0006253149999997376,
+          "mean": -0.00042855625000004505,
+          "min": -0.0037889200000007506,
+          "max": 0.00260086000000026,
+          "positive": 7,
+          "negative": 9,
+          "zero": 0,
+          "improved_or_higher": 7,
+          "regressed_or_lower": 9,
+          "min_track": {
+            "track": "sqam-35",
+            "value": -0.0037889200000007506
+          },
+          "max_track": {
+            "track": "sqam-28",
+            "value": 0.00260086000000026
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 16,
+          "median": 0.0011379718780517578,
+          "mean": 0.001726776361465454,
+          "min": 2.288818359375e-05,
+          "max": 0.00827789306640625,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 16,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "sqam-40",
+            "value": 2.288818359375e-05
+          },
+          "max_track": {
+            "track": "sqam-41",
+            "value": 0.00827789306640625
+          }
+        },
+        "delta_zim_distance": {
+          "n": 16,
+          "median": -4.395842552185059e-06,
+          "mean": -6.671994924545288e-06,
+          "min": -3.2007694244384766e-05,
+          "max": -8.940696716308594e-08,
+          "positive": 0,
+          "negative": 16,
+          "zero": 0,
+          "lower": 16,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 16,
+          "median": 154.84624712868367,
+          "mean": 157.03052576642202,
+          "min": 129.37942981364412,
+          "max": 182.33296117497554,
+          "positive": 16,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 16,
+          "min_track": {
+            "track": "sqam-35",
+            "value": 129.37942981364412
+          },
+          "max_track": {
+            "track": "sqam-63",
+            "value": 182.33296117497554
+          }
+        }
+      }
+    }
+  },
+  "fixtures4": {
+    "vbr2": {
+      "a": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": -3.2360439536029113,
+          "mean": -3.3549255138277183,
+          "min": -4.155071563824811,
+          "max": -2.792542584280239,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -4.155071563824811
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": -2.792542584280239
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": -2.6831999999999923,
+          "mean": -2.947199999999995,
+          "min": -4.3359999999999985,
+          "max": -2.0863999999999976,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.00028691500000022074,
+          "mean": 0.00028557249999994205,
+          "min": -0.004962609999999756,
+          "max": 0.006678729999999966,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -0.004962609999999756
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.006678729999999966
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": -0.01031494140625,
+          "mean": -0.010299444198608398,
+          "min": -0.015608787536621094,
+          "max": -0.0049591064453125,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -0.015608787536621094
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.0049591064453125
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": 4.0724873542785645e-05,
+          "mean": 4.128366708755493e-05,
+          "min": 1.9371509552001953e-05,
+          "max": 6.431341171264648e-05,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 1.0748880745816973,
+          "mean": 0.9855945877386674,
+          "min": -1.7084460162360142,
+          "max": 3.501048218027289,
+          "positive": 3,
+          "negative": 1,
+          "zero": 0,
+          "lower": 1,
+          "higher": 3,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -1.7084460162360142
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 3.501048218027289
+          }
+        }
+      },
+      "b": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 17.99577395740588,
+          "mean": 16.170936781865635,
+          "min": 8.347896710006319,
+          "max": 20.344302502644453,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 8.347896710006319
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 20.344302502644453
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 13.362000000000002,
+          "mean": 13.376800000000003,
+          "min": 9.209600000000009,
+          "max": 17.5736,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 0.00795393000000022,
+          "mean": 0.006997005000000334,
+          "min": -9.829999999766414e-06,
+          "max": 0.012089990000000661,
+          "positive": 3,
+          "negative": 1,
+          "zero": 0,
+          "improved_or_higher": 3,
+          "regressed_or_lower": 1,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -9.829999999766414e-06
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.012089990000000661
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.014562368392944336,
+          "mean": 0.024332046508789062,
+          "min": 0.011821746826171875,
+          "max": 0.0563817024230957,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.011821746826171875
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0563817024230957
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -5.7190656661987305e-05,
+          "mean": -9.763985872268677e-05,
+          "min": -0.0002301037311553955,
+          "max": -4.607439041137695e-05,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 68.50142842229863,
+          "mean": 69.34369305205233,
+          "min": 63.408632650962474,
+          "max": 76.96328271264962,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": 63.408632650962474
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 76.96328271264962
+          }
+        }
+      },
+      "c": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 13.581643384834946,
+          "mean": 12.271742895724998,
+          "min": 4.846885129402565,
+          "max": 17.076799683827538,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 4.846885129402565
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 17.076799683827538
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 11.01639999999999,
+          "mean": 9.894400000000001,
+          "min": 5.347200000000015,
+          "max": 12.197600000000008,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 0.0015513400000002342,
+          "mean": 0.0019641500000002754,
+          "min": -0.0018370799999996024,
+          "max": 0.0065910000000002356,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0018370799999996024
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": 0.0065910000000002356
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.007419586181640625,
+          "mean": 0.014240145683288574,
+          "min": 0.005654335021972656,
+          "max": 0.03646707534790039,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.005654335021972656
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.03646707534790039
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -2.9161572456359863e-05,
+          "mean": -5.739927291870117e-05,
+          "min": -0.00014922022819519043,
+          "max": -2.205371856689453e-05,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 61.96424141669827,
+          "mean": 62.12431190145649,
+          "min": 51.93770589999123,
+          "max": 72.63105887243817,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 51.93770589999123
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 72.63105887243817
+          }
+        }
+      }
+    },
+    "vbr5": {
+      "a": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": -2.528168962658503,
+          "mean": -2.575336237026674,
+          "min": -2.8205931181817743,
+          "max": -2.4244139046079156,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -2.8205931181817743
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -2.4244139046079156
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": -3.735599999999998,
+          "mean": -3.782599999999995,
+          "min": -5.259999999999991,
+          "max": -2.3991999999999933,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.00035396999999992573,
+          "mean": -0.0007156800000001073,
+          "min": -0.002258880000000296,
+          "max": 0.0001040999999997183,
+          "positive": 1,
+          "negative": 3,
+          "zero": 0,
+          "improved_or_higher": 1,
+          "regressed_or_lower": 3,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.002258880000000296
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": 0.0001040999999997183
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": -0.0006906986236572266,
+          "mean": -0.0015891790390014648,
+          "min": -0.004542827606201172,
+          "max": -0.0004324913024902344,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -0.004542827606201172
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0004324913024902344
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": 2.6673078536987305e-06,
+          "mean": 6.191432476043701e-06,
+          "min": 1.6689300537109375e-06,
+          "max": 1.7762184143066406e-05,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": -1.0126143059269284,
+          "mean": -1.0292614317593993,
+          "min": -1.737035628246595,
+          "max": -0.3547814869371457,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -1.737035628246595
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": -0.3547814869371457
+          }
+        }
+      },
+      "b": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 11.230389952597134,
+          "mean": 10.860450224662902,
+          "min": 6.1596790371113315,
+          "max": 14.821341956346007,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 6.1596790371113315
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 14.821341956346007
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 14.037200000000006,
+          "mean": 14.117,
+          "min": 12.282399999999996,
+          "max": 16.111199999999997,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.00027851499999975715,
+          "mean": 5.432500000068785e-06,
+          "min": -0.0020801900000000373,
+          "max": 0.0026589499999998267,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.0020801900000000373
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0026589499999998267
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.001565694808959961,
+          "mean": 0.0036154985427856445,
+          "min": 0.0006327629089355469,
+          "max": 0.01069784164428711,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.0006327629089355469
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.01069784164428711
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -6.0498714447021484e-06,
+          "mean": -1.4074146747589111e-05,
+          "min": -4.175305366516113e-05,
+          "max": -2.4437904357910156e-06,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 94.19998859526089,
+          "mean": 95.55792663879262,
+          "min": 72.46735133754754,
+          "max": 121.3643780271012,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 72.46735133754754
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 121.3643780271012
+          }
+        }
+      },
+      "c": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 8.00073297581905,
+          "mean": 7.6854617494419,
+          "min": 2.826880641925774,
+          "max": 11.913500404203727,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 2.826880641925774
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 11.913500404203727
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 10.020800000000001,
+          "mean": 9.367,
+          "min": 5.636799999999994,
+          "max": 11.789600000000007,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.0005803700000002188,
+          "mean": -0.00045230750000024855,
+          "min": -0.0019518300000003208,
+          "max": 0.0013033399999997641,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.0019518300000003208
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0013033399999997641
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.0006053447723388672,
+          "mean": 0.0019451379776000977,
+          "min": -4.673004150390625e-05,
+          "max": 0.0066165924072265625,
+          "positive": 3,
+          "negative": 1,
+          "zero": 0,
+          "improved_or_higher": 3,
+          "regressed_or_lower": 1,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -4.673004150390625e-05
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0066165924072265625
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -2.339482307434082e-06,
+          "mean": -7.584691047668457e-06,
+          "min": -2.5838613510131836e-05,
+          "max": 1.7881393432617188e-07,
+          "positive": 1,
+          "negative": 3,
+          "zero": 0,
+          "lower": 3,
+          "higher": 1
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 91.90135312553139,
+          "mean": 92.51305605439282,
+          "min": 69.25954101681978,
+          "max": 116.9899769496887,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 69.25954101681978
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 116.9899769496887
+          }
+        }
+      }
+    },
+    "vbr6": {
+      "a": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": -2.60793366076011,
+          "mean": -2.64908085642819,
+          "min": -2.8647026959456645,
+          "max": -2.515753408246875,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -2.8647026959456645
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -2.515753408246875
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": -3.9084000000000145,
+          "mean": -3.9592000000000063,
+          "min": -5.5,
+          "max": -2.519999999999996,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.0008257999999998766,
+          "mean": -0.0010224924999999718,
+          "min": -0.0023583000000000354,
+          "max": -8.007000000009867e-05,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0023583000000000354
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": -8.007000000009867e-05
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": -0.0007483959197998047,
+          "mean": -0.0015774965286254883,
+          "min": -0.0044269561767578125,
+          "max": -0.00038623809814453125,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -0.0044269561767578125
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.00038623809814453125
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": 2.8908252716064453e-06,
+          "mean": 6.139278411865234e-06,
+          "min": 1.4901161193847656e-06,
+          "max": 1.728534698486328e-05,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": -0.11996825517994747,
+          "mean": -0.4022980202973325,
+          "min": -2.0223998533596257,
+          "max": 0.6531442825301906,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "lower": 2,
+          "higher": 2,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": -2.0223998533596257
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.6531442825301906
+          }
+        }
+      },
+      "b": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 11.41106651448524,
+          "mean": 11.17311214077593,
+          "min": 6.2039603416980595,
+          "max": 15.666355192435175,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 6.2039603416980595
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 15.666355192435175
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 14.9844,
+          "mean": 14.633799999999997,
+          "min": 12.659999999999997,
+          "max": 15.90639999999999,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 0.0006954949999999904,
+          "mean": 0.00014060750000011168,
+          "min": -0.0019611199999998163,
+          "max": 0.0011325600000002822,
+          "positive": 3,
+          "negative": 1,
+          "zero": 0,
+          "improved_or_higher": 3,
+          "regressed_or_lower": 1,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0019611199999998163
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0011325600000002822
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.0014927387237548828,
+          "mean": 0.003491044044494629,
+          "min": 0.0007104873657226562,
+          "max": 0.010268211364746094,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.0007104873657226562
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.010268211364746094
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -5.766749382019043e-06,
+          "mean": -1.3574957847595215e-05,
+          "min": -4.0024518966674805e-05,
+          "max": -2.7418136596679688e-06,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 102.53199479108105,
+          "mean": 102.15024704566966,
+          "min": 80.04463699631152,
+          "max": 123.492361604205,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 80.04463699631152
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": 123.492361604205
+          }
+        }
+      },
+      "c": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 8.258003127839679,
+          "mean": 8.008089887685147,
+          "min": 2.8481372437558474,
+          "max": 12.66821605130538,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-music",
+            "value": 2.8481372437558474
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 12.66821605130538
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 10.371200000000009,
+          "mean": 9.810999999999996,
+          "min": 5.811999999999983,
+          "max": 12.689599999999984,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 2.617000000038061e-05,
+          "mean": -0.0005748799999998333,
+          "min": -0.002918969999999632,
+          "max": 0.0005671099999995377,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.002918969999999632
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": 0.0005671099999995377
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.0005822181701660156,
+          "mean": 0.0016760826110839844,
+          "min": 0.0,
+          "max": 0.005539894104003906,
+          "positive": 3,
+          "negative": 0,
+          "zero": 1,
+          "improved_or_higher": 3,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 0.0
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.005539894104003906
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -2.250075340270996e-06,
+          "mean": -6.5267086029052734e-06,
+          "min": -2.16066837310791e-05,
+          "max": 0.0,
+          "positive": 0,
+          "negative": 3,
+          "zero": 1,
+          "lower": 3,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 99.09281964244448,
+          "mean": 103.50108261812485,
+          "min": 78.58408822379873,
+          "max": 137.23460296381174,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 78.58408822379873
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": 137.23460296381174
+          }
+        }
+      }
+    },
+    "vbr7": {
+      "a": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": -2.4272693970291783,
+          "mean": -2.396311112940487,
+          "min": -2.5558597672419503,
+          "max": -2.1748458904616426,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -2.5558597672419503
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -2.1748458904616426
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": -4.354800000000019,
+          "mean": -4.344000000000008,
+          "min": -5.936000000000007,
+          "max": -2.730399999999989,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": -0.0010742700000001548,
+          "mean": -0.0013979950000000407,
+          "min": -0.003131040000000418,
+          "max": -0.00031239999999943535,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.003131040000000418
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": -0.00031239999999943535
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": -0.00042891502380371094,
+          "mean": -0.0005865097045898438,
+          "min": -0.0013337135314941406,
+          "max": -0.0001544952392578125,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "improved_or_higher": 0,
+          "regressed_or_lower": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": -0.0013337135314941406
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -0.0001544952392578125
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": 1.6540288925170898e-06,
+          "mean": 2.2649765014648438e-06,
+          "min": 5.960464477539062e-07,
+          "max": 5.155801773071289e-06,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": -1.027904405757946,
+          "mean": -1.2837300301819239,
+          "min": -3.290964007096976,
+          "max": 0.21185269788517302,
+          "positive": 1,
+          "negative": 3,
+          "zero": 0,
+          "lower": 3,
+          "higher": 1,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": -3.290964007096976
+          },
+          "max_track": {
+            "track": "fixture-m7-music",
+            "value": 0.21185269788517302
+          }
+        }
+      },
+      "b": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 9.495722145168493,
+          "mean": 9.632909936053082,
+          "min": 5.2247794524561435,
+          "max": 14.315416001419198,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 5.2247794524561435
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 14.315416001419198
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 14.40120000000001,
+          "mean": 14.735000000000007,
+          "min": 13.998400000000004,
+          "max": 16.139200000000002,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 0.00023567999999984934,
+          "mean": 0.0010684749999996246,
+          "min": -0.0005675300000005379,
+          "max": 0.0043700699999993375,
+          "positive": 3,
+          "negative": 1,
+          "zero": 0,
+          "improved_or_higher": 3,
+          "regressed_or_lower": 1,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0005675300000005379
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0043700699999993375
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.0007531642913818359,
+          "mean": 0.0009397268295288086,
+          "min": 0.000324249267578125,
+          "max": 0.0019283294677734375,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": 0.000324249267578125
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0019283294677734375
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -2.905726432800293e-06,
+          "mean": -3.6284327507019043e-06,
+          "min": -7.450580596923828e-06,
+          "max": -1.2516975402832031e-06,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 96.69933743327994,
+          "mean": 107.56981369167981,
+          "min": 78.44827586208169,
+          "max": 158.4323040380777,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 78.44827586208169
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 158.4323040380777
+          }
+        }
+      },
+      "c": {
+        "n": 4,
+        "delta_kbps_pct": {
+          "n": 4,
+          "median": 6.6345243610096265,
+          "mean": 6.8103006932092045,
+          "min": 2.5142863907146666,
+          "max": 11.457867660102899,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 2.5142863907146666
+          },
+          "max_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 11.457867660102899
+          }
+        },
+        "delta_kbps": {
+          "n": 4,
+          "median": 9.235200000000006,
+          "mean": 9.511,
+          "min": 6.6559999999999775,
+          "max": 12.917600000000007,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4
+        },
+        "delta_visqol": {
+          "n": 4,
+          "median": 0.0005571999999998134,
+          "mean": 0.0008640324999997784,
+          "min": -0.0008912300000005757,
+          "max": 0.0032329600000000625,
+          "positive": 2,
+          "negative": 2,
+          "zero": 0,
+          "improved_or_higher": 2,
+          "regressed_or_lower": 2,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": -0.0008912300000005757
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0032329600000000625
+          }
+        },
+        "delta_zimtohrli": {
+          "n": 4,
+          "median": 0.0002741813659667969,
+          "mean": 0.0003336668014526367,
+          "min": 9.250640869140625e-05,
+          "max": 0.0006937980651855469,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "improved_or_higher": 4,
+          "regressed_or_lower": 0,
+          "min_track": {
+            "track": "fixture-m7-speech-pauses",
+            "value": 9.250640869140625e-05
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 0.0006937980651855469
+          }
+        },
+        "delta_zim_distance": {
+          "n": 4,
+          "median": -1.0579824447631836e-06,
+          "mean": -1.2889504432678223e-06,
+          "min": -2.682209014892578e-06,
+          "max": -3.5762786865234375e-07,
+          "positive": 0,
+          "negative": 4,
+          "zero": 0,
+          "lower": 4,
+          "higher": 0
+        },
+        "cpu_pct": {
+          "n": 4,
+          "median": 93.48702249031872,
+          "mean": 104.7625455374103,
+          "min": 76.89088849737846,
+          "max": 155.18524867162532,
+          "positive": 4,
+          "negative": 0,
+          "zero": 0,
+          "lower": 0,
+          "higher": 4,
+          "min_track": {
+            "track": "fixture-m7-speech-clean",
+            "value": 76.89088849737846
+          },
+          "max_track": {
+            "track": "fixture-m8-music-eroica",
+            "value": 155.18524867162532
+          }
+        }
+      }
+    }
+  },
+  "sqam16_all_profiles": {
+    "a": {
+      "n": 64,
+      "delta_kbps_pct": {
+        "n": 64,
+        "median": -2.707356565964144,
+        "mean": -3.108611104165432,
+        "min": -5.723463533286367,
+        "max": -2.0087541396278734,
+        "positive": 0,
+        "negative": 64,
+        "zero": 0,
+        "lower": 64,
+        "higher": 0
+      },
+      "delta_visqol": {
+        "n": 64,
+        "median": -0.0005161999999998557,
+        "mean": -0.0008870281249999112,
+        "min": -0.006778440000000607,
+        "max": 0.001607160000000718,
+        "positive": 20,
+        "negative": 44,
+        "zero": 0,
+        "improved_or_higher": 20,
+        "regressed_or_lower": 44
+      },
+      "delta_zimtohrli": {
+        "n": 64,
+        "median": -0.0023593902587890625,
+        "mean": -0.004784487187862396,
+        "min": -0.027856826782226562,
+        "max": 0.0003390312194824219,
+        "positive": 1,
+        "negative": 63,
+        "zero": 0,
+        "improved_or_higher": 1,
+        "regressed_or_lower": 63
+      },
+      "cpu_pct": {
+        "n": 64,
+        "median": -1.4409506000990164,
+        "mean": -0.8964815036070578,
+        "min": -6.850010759627688,
+        "max": 25.65374363127118,
+        "positive": 10,
+        "negative": 54,
+        "zero": 0,
+        "lower": 54,
+        "higher": 10
+      }
+    },
+    "b": {
+      "n": 64,
+      "delta_kbps_pct": {
+        "n": 64,
+        "median": 9.554637341147597,
+        "mean": 12.802540660506109,
+        "min": 5.2708397718652575,
+        "max": 35.29510149115144,
+        "positive": 64,
+        "negative": 0,
+        "zero": 0,
+        "lower": 0,
+        "higher": 64
+      },
+      "delta_visqol": {
+        "n": 64,
+        "median": 0.0005229400000001938,
+        "mean": 0.001724888593750043,
+        "min": -0.005254620000000543,
+        "max": 0.022466849999999816,
+        "positive": 40,
+        "negative": 24,
+        "zero": 0,
+        "improved_or_higher": 40,
+        "regressed_or_lower": 24
+      },
+      "delta_zimtohrli": {
+        "n": 64,
+        "median": 0.005046844482421875,
+        "mean": 0.012959331274032593,
+        "min": 0.00043201446533203125,
+        "max": 0.06906938552856445,
+        "positive": 64,
+        "negative": 0,
+        "zero": 0,
+        "improved_or_higher": 64,
+        "regressed_or_lower": 0
+      },
+      "cpu_pct": {
+        "n": 64,
+        "median": 136.84929740317827,
+        "mean": 132.20991737141767,
+        "min": 68.62958959113986,
+        "max": 192.59540439315893,
+        "positive": 64,
+        "negative": 0,
+        "zero": 0,
+        "lower": 0,
+        "higher": 64
+      }
+    },
+    "c": {
+      "n": 64,
+      "delta_kbps_pct": {
+        "n": 64,
+        "median": 6.550615543429844,
+        "mean": 9.3901771068887,
+        "min": 2.436785322956779,
+        "max": 30.631035904711656,
+        "positive": 64,
+        "negative": 0,
+        "zero": 0,
+        "lower": 0,
+        "higher": 64
+      },
+      "delta_visqol": {
+        "n": 64,
+        "median": 0.00033679499999994533,
+        "mean": 0.0006250053125000654,
+        "min": -0.006456149999999994,
+        "max": 0.014646980000000198,
+        "positive": 35,
+        "negative": 29,
+        "zero": 0,
+        "improved_or_higher": 35,
+        "regressed_or_lower": 29
+      },
+      "delta_zimtohrli": {
+        "n": 64,
+        "median": 0.003403902053833008,
+        "mean": 0.009003028273582458,
+        "min": -8.20159912109375e-05,
+        "max": 0.05212545394897461,
+        "positive": 63,
+        "negative": 1,
+        "zero": 0,
+        "improved_or_higher": 63,
+        "regressed_or_lower": 1
+      },
+      "cpu_pct": {
+        "n": 64,
+        "median": 133.85082408958493,
+        "mean": 127.3728686572194,
+        "min": 62.43786449566553,
+        "max": 182.33296117497554,
+        "positive": 64,
+        "negative": 0,
+        "zero": 0,
+        "lower": 0,
+        "higher": 64
+      }
+    }
+  }
+}

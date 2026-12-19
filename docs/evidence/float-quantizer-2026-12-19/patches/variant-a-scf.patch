@@ -1,0 +1,35 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/base/src/aac_enc/scf.rs	2026-12-18 10:50:26
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/float-quant-study/src/variant-a/src/aac_enc/scf.rs	2026-12-19 12:41:09
+@@ -194,7 +194,7 @@
+ //!   bit-exactly and panic loudly on the table index instead of
+ //!   OOB-reading; the envelope test proves absence on committed outputs.
+ 
+-use super::ld_float::{inv_ld_f, ld_f_of_q31, q31_of_ld_f};
++use super::ld_float::{inv_ld_f, ld_f, ld_f_of_q31, q31_of_ld_f};
+ use super::pe::bit_count_scf_delta;
+ use super::q31::{calc_inv_ld_data, calc_ld_data, fmult};
+ use super::quant::{calc_sfb_dist, calc_sfb_quant_energy_and_dist, quantize_sfb_lines_into};
+@@ -756,7 +756,7 @@
+     }
+     #[inline]
+     fn shr(self, k: u32) -> Self {
+-        Self::from_q31(self.to_q31().wrapping_shr(k))
++        self / (k as f64).exp2()
+     }
+     #[inline]
+     fn mul_const(self, c: i32) -> Self {
+@@ -772,6 +772,14 @@
+     }
+     #[inline]
+     fn inv_ld_shr(self, k: u32) -> Self {
++        inv_ld_f(self) / (k as f64).exp2()
++    }
++    #[inline]
++    fn table_ld_of_q31(x: i32) -> Self {
++        ld_f(x as f64 / 2_147_483_648.0)
++    }
++    #[inline]
++    fn table_inv_ld_shr(self, k: u32) -> Self {
+         inv_ld_f(self) / (k as f64).exp2()
+     }
+     #[inline]
