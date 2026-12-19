@@ -12,6 +12,24 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Docs: M4.4 WP1 libm re-validation accepted by addendum** (`docs`;
+  owner acceptance by addendum, docs-only; no code, test, pin, default, CI,
+  gate, or authorization change). Records the 2026-12-19 digest decision
+  ("Accept the M4.4 WP1 re-validation evidence by addendum?" → "Accept by
+  addendum (recommended)"; no OD number recorded) accepting
+  `docs/evidence/m44-wp1-revalidation-2026-12-19/` (manifest SHA-256
+  `3bc8f62ffd70cebb39f432641ab2c24af9a8e0e08de4d6874883b879953d3489`;
+  baseline `main @ 6e01b07`, Ferrite 2.0.2) as post-libm re-validation
+  evidence for continued project use within its recorded limitations
+  (reference-platform-only; re-implementation, not production instrumentation;
+  A1–A6 conditional; two-run determinism on this machine only; no independent
+  review performed; raw artifacts external with manifest hashes). Addendum:
+  [docs/fpe/assessment/M4.4-WP1-revalidation-libm-owner-addendum-2026-12-19.md](docs/fpe/assessment/M4.4-WP1-revalidation-libm-owner-addendum-2026-12-19.md).
+  Does not reopen or alter the 1 December 2026 M4.4 owner acceptance, its
+  limitations, or any gate, milestone, or authorization; the proposed draft
+  remains preserved verbatim (still DRAFT); the addendum supersedes the
+  pending disposition for current state only.
+
 - **Docs: archive transient pre-echo falsification evidence** (`docs`;
   report-only objective evidence, not listening, not owner acceptance, not
   implementation authorization; owner disposition "Keep parked + archive
