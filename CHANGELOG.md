@@ -12,6 +12,23 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Docs: archive transient pre-echo falsification evidence** (`docs`;
+  report-only objective evidence, not listening, not owner acceptance, not
+  implementation authorization; owner disposition "Keep parked + archive
+  evidence"). Filed `RESULTS.md`/`REPORT.md` verbatim with compact scripts,
+  generator, result JSONs, and a manifest (included + external SHA-256/bytes)
+  under
+  [docs/evidence/transient-pre-echo-falsification-2026-12-19/README.md](docs/evidence/transient-pre-echo-falsification-2026-12-19/README.md).
+  `MIN_REMAINING_F` floor ÷10/÷100 was falsified as a lever; `MIN_ATTACK_NRG`
+  ÷100 is a quiet-attack-only fix already shipped as `MIN_ATTACK_NRG_FPE`
+  (bit-identical above the gate); grant caps ×2/×4 are non-binding and
+  destabilize castanet, and finest `[2,2,2,2]` grouping is null. Cross-links
+  the FDK-family-shared Phase 3 transient pre-echo oracle (fdkaac parity,
+  Apple `aac_at` outlier). Reopen trigger is listening ABX on exposed
+  percussion in musical context at defaults (OD-11 deferred); do not run
+  Perplexity WP-2/WP-3 sweeps. No code, default, pin, test, gate, acceptance,
+  or authorization change; no audio, binaries, or repo copies included.
+
 - **Docs: M4.4 WP1 full-domain re-validation with deterministic libm**
   (`docs`; report-only evidence, pending owner acceptance by addendum; no
   code, pin, default, gate or authorization change). Re-ran the M4.4 WP1

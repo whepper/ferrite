@@ -222,6 +222,19 @@ decisions were reached, not as current normative guidance.
   acceptance by addendum; not an acceptance, gate closure, or authorization;
   no code/test/pin/default/CI change; reference-platform-only and other
   limitations in the README.
+- [Transient pre-echo falsification archive (2026-12-17/18; archived 2026-12-19)](evidence/transient-pre-echo-falsification-2026-12-19/README.md) —
+  report-only objective evidence (`RESULTS.md`, `REPORT.md`, compact scripts,
+  result JSONs, manifest with included/external SHA-256): `MIN_REMAINING_F`
+  floor ÷10/÷100 falsified as a lever (null everywhere), `MIN_ATTACK_NRG`
+  ÷100 a quiet-attack-only fix (already shipped as `MIN_ATTACK_NRG_FPE`;
+  bit-identical above gate), grant caps ×2/×4 non-binding and destabilizing
+  on castanet, finest `[2,2,2,2]` grouping null; cross-references the
+  FDK-family-shared Phase 3 oracle (fdkaac parity, Apple outlier). Owner
+  disposition 2026-12-19: pre-echo parked, reopen on listening ABX of exposed
+  percussion in musical context at defaults (OD-11 deferred); do not run
+  Perplexity WP-2/WP-3 sweeps. Not listening, not acceptance, not a gate
+  closure, not implementation authorization; no code/default/pin/CI change;
+  no audio, binaries, or repo copies included.
 
 ### C versus Rust benchmark (evidence)
 
