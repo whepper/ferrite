@@ -393,7 +393,8 @@ pub(crate) fn is_alac_codec(codec: AudioCodecId) -> bool {
 ///
 /// 16-bit input is handed to the caller unchanged. Wider sources are decoded
 /// as normalized `f64`, clamped, and reduced to the `i16` encoder interface
-/// with the selected [`DitherMode`] (TPDF dither by default). A resampling
+/// with the selected [`DitherMode`] (TPDF dither by default; exact-zero
+/// samples stay `0` while the generator still advances). A resampling
 /// conversion uses [`AudioSource::next_pcm_wide`] instead, so the source rate
 /// is never quantized to 16 bits before the rate conversion.
 pub(crate) struct AudioSource {
@@ -561,8 +562,9 @@ impl AudioSource {
     /// converted by Symphonia exactly as before. Wider sources are decoded as
     /// normalized `f64`, clamped to full scale (NaN/Inf become silence), and
     /// reduced with the source's [`DitherMode`]; with [`DitherMode::Tpdf`] one
-    /// noise draw advances per sample, so the reduction depends only on the
-    /// sample sequence, never on packet or container boundaries.
+    /// noise draw advances per sample (exact-zero samples still advance it but
+    /// render `0`), so the reduction depends only on the sample sequence,
+    /// never on packet or container boundaries.
     pub(crate) fn next_pcm(&mut self, pcm: &mut Vec<i16>) -> Result<bool, ConvertError> {
         loop {
             let packet = match self.format.next_packet() {

@@ -409,6 +409,17 @@ fn golden_m4a(input: &str) -> String {
 /// reproduces: VBR-6, FPE with the OD-38 perceptual default, TPDF dither,
 /// embedded cover art, user tags on.
 ///
+/// **Re-recorded for the exact-zero TPDF skip (2026-12-19).** Only
+/// `stereo-48k-24.flac` moves: the fixture contains one exact-zero frame
+/// (frame 500, sample indices 1000 and 1001); index 1000 had legacy dither
+/// output `-1` and now emits `0`, while index 1001 was already `0`. All other
+/// samples keep their pre-change dither values (feeding the old and new
+/// dithered 16-bit PCM through `--dither none` reproduces the old and new
+/// ADTS/M4A hashes exactly). Superseded 2.0.1 hashes retained verbatim:
+///
+/// - `stereo-48k-24.flac` ADTS: `a321b7bbe6f9fdb1ae162e1e6bb876cee098658611ccb864215f0d31b5f286d4`
+/// - `stereo-48k-24.flac` M4A: `5734080d63314d6c7563e9626a51febe499a8362d861328ca0a46f9eca4ea318`
+///
 /// **Re-recorded for OD-42 (2026-12-18).** Both perceptual models are off
 /// by default again (owner decision reversing OD-38/OD-41), so every golden
 /// below moves to the both-off stream (default == `--no-perceptual`
@@ -541,8 +552,8 @@ const GOLDENS: [(&str, u32, &str, &str); 4] = [
     (
         "stereo-48k-24.flac",
         48_000,
-        "a321b7bbe6f9fdb1ae162e1e6bb876cee098658611ccb864215f0d31b5f286d4",
-        "5734080d63314d6c7563e9626a51febe499a8362d861328ca0a46f9eca4ea318",
+        "daebdd779982940f134376704047c7ebd186456850f37ab48f6d19fd27e18a36",
+        "5e45974004bb4f82ef69bbb75397e223749a7f5a5d3d14d744b9b7a56250e765",
     ),
     (
         "tagged-full-48k-16.flac",

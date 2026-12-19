@@ -332,6 +332,75 @@ fn dither_none_restores_truncation_and_16_bit_output_is_unchanged() {
     );
 }
 
+/// Minimal 48 kHz PCM WAV carrying `frames` frames of exact-zero samples.
+fn zero_pcm_wav(channels: u16, bits: u16, frames: u32) -> Vec<u8> {
+    let rate = 48_000u32;
+    let block_align = u32::from(channels) * u32::from(bits / 8);
+    let data_len = frames * block_align;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * block_align).to_le_bytes());
+    bytes.extend_from_slice(&(block_align as u16).to_le_bytes());
+    bytes.extend_from_slice(&bits.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.resize(bytes.len() + data_len as usize, 0);
+    bytes
+}
+
+#[test]
+fn exact_zero_24_bit_input_encodes_identically_to_16_bit_and_no_dither() {
+    for (channels, label) in [(1u16, "mono"), (2u16, "stereo")] {
+        let directory = TempDir::new("zero-silence");
+        let input_24 = directory.join(&format!("silence-24-{label}.wav"));
+        let input_16 = directory.join(&format!("silence-16-{label}.wav"));
+        fs::write(&input_24, zero_pcm_wav(channels, 24, 4_096)).unwrap();
+        fs::write(&input_16, zero_pcm_wav(channels, 16, 4_096)).unwrap();
+
+        let mut outputs = Vec::new();
+        for (input, bits, dither) in [
+            (&input_24, 24u32, DitherMode::Tpdf),
+            (&input_24, 24, DitherMode::None),
+            (&input_16, 16, DitherMode::Tpdf),
+            (&input_16, 16, DitherMode::None),
+        ] {
+            let output = directory.join(&format!("out-{}.aac", outputs.len()));
+            let (summary, _, _) = convert_file_with_options(
+                input,
+                &output,
+                &ConvertOptions {
+                    format: OutputFormat::Adts,
+                    dither,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    summary.properties.channels,
+                    summary.properties.bits_per_sample
+                ),
+                (u32::from(channels), bits),
+                "{label}"
+            );
+            outputs.push(fs::read(&output).unwrap());
+        }
+        for (index, output) in outputs.iter().enumerate().skip(1) {
+            assert_eq!(
+                output, &outputs[0],
+                "{label}: output {index} must match default 24-bit exact-zero silence"
+            );
+        }
+        assert!(temp_output_files(directory.path()).is_empty());
+    }
+}
+
 /// Build a minimal AIFF-C file (`FORM/AIFC`) carrying `frames` stereo 48 kHz
 /// frames of the same ramp, as 32-bit integer (`in32`) or 32-bit float
 /// (`fl32`) samples. Both encodings describe identical PCM at 16-bit values, so

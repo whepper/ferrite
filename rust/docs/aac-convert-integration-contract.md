@@ -55,10 +55,12 @@ not an oversight.
 - 24-bit integer, 32-bit integer, and 32-bit float input is accepted by
   `aac-convert` and reduced to 16-bit PCM before encoding. The default
   reduction adds deterministic triangular-PDF dither (2 LSB peak-to-peak from
-  a fixed per-track seed) and rounds to the 16-bit grid; `--dither none`
-  selects the pre-dither policy, which truncates toward negative infinity by
-  arithmetic right shift (`>> 8` for 24-bit input). Both results are always
-  within the `i16` range, including negative full scale.
+  a fixed per-track seed) and rounds to the 16-bit grid; exact-zero samples
+  (`+0.0`/`-0.0`) stay `0` while the generator still advances so nonzero
+  samples keep their sequence. `--dither none` selects the pre-dither policy,
+  which truncates toward negative infinity by arithmetic right shift (`>> 8`
+  for 24-bit input). Both results are always within the `i16` range, including
+  negative full scale.
 - Float sources are clamped to `[-1.0, 1.0]` before scaling, and NaN/±Inf
   samples become silence, so out-of-range floats never wrap.
 - The reduction happens before the encoder sees the samples. Ferrite’s

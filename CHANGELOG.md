@@ -12,6 +12,21 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Converter: exact-zero samples skip TPDF dither** (`aac-convert`; converter
+  only, no encoder change). With the default TPDF reduction enabled,
+  exact-zero wide-source samples (`+0.0`/`-0.0`, covering 24-bit integer,
+  32-bit integer and 32-bit float inputs) now render as `0` instead of ±1 LSB
+  dither noise. The deterministic splitmix64 generator still advances once per
+  sample exactly as before, so every nonzero sample keeps its pre-change
+  dither value and output byte-for-byte; sub-LSB/small nonzero values, NaN/Inf,
+  16-bit input and `--dither none` are unchanged. Measured mono 10 s 24-bit
+  48 kHz exact digital silence at default FPE VBR-6 drops from 106,422 ADTS
+  bytes (85.14 kbit/s, decoded −97.17 dBFS noise) to 6,123 bytes
+  (4.90 kbit/s, decoded digital zero), matching 16-bit silence and
+  `--dither none`. Nonzero audio output is unchanged; the
+  `stereo-48k-24.flac` zero-touch golden moves only because that fixture
+  contains an exact-zero frame (frame 500).
+
 - **Docs: archive float-quantizer study and close P1 item** (`docs`;
   report-only). The exact-float SCF/quantizer variants A/B/C and optimized B
   study are filed under `docs/evidence/float-quantizer-2026-12-19/` with the

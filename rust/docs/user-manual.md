@@ -88,7 +88,7 @@ Other channel counts and bit depths are rejected. Ferrite never downmixes or cha
 
 24-bit integer, 32-bit integer and 32-bit float input is accepted, but it is **not** passed to the encoder at its original precision. Each decoded sample is reduced to 16-bit PCM before encoding, and the encoded AAC is therefore 16-bit-derived audio.
 
-The default reduction adds deterministic triangular-PDF (TPDF) dither, so the discarded low-order bits become a small amount of decorrelated noise instead of correlated quantization distortion. `--dither none` restores the older behaviour, which truncates each sample to its top 16 bits with no dithering at all. A warning is printed for each converted wide input file; it names the source width and the policy actually used (for example `24-bit → 16-bit (TPDF dither)`).
+The default reduction adds deterministic triangular-PDF (TPDF) dither, so the discarded low-order bits become a small amount of decorrelated noise instead of correlated quantization distortion. Exact-zero source samples (`+0.0`/`-0.0`) stay `0` without dither noise, while the generator still advances so nonzero samples keep their identical dither sequence; 24-bit digital silence therefore encodes at the 16-bit silence rate and decodes to digital zero. `--dither none` restores the older behaviour, which truncates each sample to its top 16 bits with no dithering at all. A warning is printed for each converted wide input file; it names the source width and the policy actually used (for example `24-bit → 16-bit (TPDF dither)`).
 
 16-bit input is never dithered and is used as-is, which is the straightforward path when you want to avoid this conversion entirely.
 
@@ -638,7 +638,7 @@ By default the converter accepts only 44.1 or 48 kHz, mono or stereo input (FLAC
 
 ### “24-bit → 16-bit (TPDF dither)…”
 
-This is an informational warning, not a conversion failure. Ferrite encodes 16-bit PCM, so input wider than 16 bits is reduced before encoding; by default that reduction is dithered. Pass `--dither none` if you need the older plain-truncation reduction for comparison.
+This is an informational warning, not a conversion failure. Ferrite encodes 16-bit PCM, so input wider than 16 bits is reduced before encoding; by default that reduction is dithered (exact-zero samples stay silent and still advance the generator). Pass `--dither none` if you need the older plain-truncation reduction for comparison.
 
 ### “Output already exists” / publication failure
 
@@ -683,7 +683,7 @@ Ferrite 2.0.1 is deliberately focused:
   behavior. See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
 - 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
-- 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (`--dither none` truncates instead).
+- 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (exact-zero samples stay silent; `--dither none` truncates instead).
 - No downmixing or channel-layout change. The encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
 - Single-atom native metadata for the core and extended text tags (repeated text values joined with `; `), a freeform atom for every other text tag, one JPEG/PNG cover image per output directory (embedded and/or external).
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.

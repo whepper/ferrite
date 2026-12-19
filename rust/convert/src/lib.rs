@@ -27,8 +27,10 @@
 //! The encoder's `i16` PCM interface is unchanged; input wider than 16 bits is
 //! reduced to 16-bit PCM in the decode path with a per-file warning disclosing
 //! the reduction. The default reduction adds deterministic TPDF dither so the
-//! quantization error is decorrelated from the signal; [`DitherMode::None`]
-//! restores the pre-dither truncation (see the README).
+//! quantization error is decorrelated from the signal; exact-zero samples stay
+//! `0` while the generator still advances, so nonzero samples keep their
+//! dither sequence. [`DitherMode::None`] restores the pre-dither truncation
+//! (see the README).
 //!
 //! Directory batch conversion is available under [`batch`]: recursive
 //! discovery, deterministic planning, and bounded-concurrency execution

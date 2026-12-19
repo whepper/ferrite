@@ -43,8 +43,10 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
 Sources wider than 16 bits are accepted with an explicit per-file warning and
 reduced to the encoder's `i16` interface before AAC encoding. The default
 reduction adds deterministic triangular-PDF (TPDF) dither, so the quantization
-error is decorrelated from the signal instead of correlated with it; `--dither
-none` restores the pre-dither truncation. The reduction is described under
+error is decorrelated from the signal instead of correlated with it; exact-zero
+samples stay `0` (no dither noise is added) while the generator still advances
+so nonzero samples keep their sequence; `--dither none` restores the
+pre-dither truncation. The reduction is described under
 [16-bit reduction](#16-bit-reduction-of-24-bit-and-32-bit-input). Sample rates,
 channel counts, and other bit depths — 8-bit integer, 64-bit float, and
 exotic widths — are rejected with `UnsupportedBitDepth`. Downmixing is out of
@@ -215,7 +217,7 @@ the flag has no effect on it.
 
 | Flag | Effect |
 |---|---|
-| `--dither tpdf` | Triangular-PDF dither (the default). The noise is the difference of two uniform `[-0.5, 0.5)` draws per sample: a triangular distribution over `(-1, 1)` 16-bit LSB, zero mean, variance `1/6` LSB², flat spectrum (no noise shaping). The reduced sample is rounded to the 16-bit grid after the noise is added. |
+| `--dither tpdf` | Triangular-PDF dither (the default). The noise is the difference of two uniform `[-0.5, 0.5)` draws per sample: a triangular distribution over `(-1, 1)` 16-bit LSB, zero mean, variance `1/6` LSB², flat spectrum (no noise shaping). The reduced sample is rounded to the 16-bit grid after the noise is added. Exact-zero input samples (`+0.0`/`-0.0`) output `0` without dither noise; the generator still advances once per sample, so nonzero samples keep the identical sequence and output. |
 | `--dither none` | Plain truncation to the 16-bit grid (arithmetic floor), with no dither. This is the pre-dither reduction of earlier releases, kept for debugging and legacy parity. |
 
 Determinism is a contract, not a side effect:
@@ -227,7 +229,10 @@ Determinism is a contract, not a side effect:
   on where the file lives or on batch worker order.
 - The generator advances once per sample in stream order, never per packet, so
   the same audio yields the same PCM regardless of container (FLAC, WAV, AIFF,
-  or ALAC) or decoder block size.
+  or ALAC) or decoder block size. Exact-zero samples advance the generator the
+  same way but emit `0`, so nonzero samples keep their pre-change dither values
+  and output; 24-bit exact digital silence therefore encodes at the 16-bit
+  silence rate (4.90 kbit/s mono 48 kHz VBR-6) and decodes to digital zero.
 - `--dither none` reproduces the previous truncation exactly: the 32-bit
   fixtures carry the same PCM as `stereo-48k-16.flac`, and converting them with
   `--dither none` gives byte-identical output to the 16-bit source.

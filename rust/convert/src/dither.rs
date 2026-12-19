@@ -21,6 +21,12 @@
 //! The noise is the difference of two uniform draws on `[-0.5, 0.5)`, i.e. a
 //! triangular distribution over `(-1, 1)` 16-bit LSB with zero mean and
 //! variance `1/6` LSB². Its spectrum is flat (no noise shaping).
+//!
+//! Exact-zero source samples (`+0.0` and `-0.0`) are not dithered: a sample
+//! with no quantization error stays silent (`0`) even in TPDF mode. The
+//! generator still advances for every sample as before, so nonzero samples
+//! keep the identical dither sequence and output. Sub-LSB nonzero samples and
+//! non-finite inputs are not exact zeros and are dithered unchanged.
 
 use std::fmt;
 use std::str::FromStr;
@@ -39,6 +45,8 @@ const SEED: u64 = 0x4665_7272_6974_6532;
 #[non_exhaustive]
 pub enum DitherMode {
     /// Triangular-PDF dither (2 LSB peak-to-peak), deterministic per track.
+    /// Exact-zero samples output `0` instead of noise; the generator still
+    /// advances once per sample.
     #[default]
     Tpdf,
     /// No dither: truncate to the 16-bit grid (arithmetic floor), which is the
@@ -208,6 +216,10 @@ impl WideTo16 {
     /// Replace `out` with the 16-bit rendering of `samples`, where each sample
     /// is the decoder's normalized value (`1.0` is full scale, matching
     /// Symphonia's integer-to-float scaling).
+    ///
+    /// With TPDF dither enabled, exact-zero samples (`+0.0` or `-0.0`) render
+    /// as `0`; the generator still advances for them so every nonzero sample
+    /// keeps the same noise sequence.
     pub(crate) fn reduce(&mut self, samples: &[f64], out: &mut Vec<i16>) {
         self.clip.record_slice(samples);
         out.clear();
@@ -226,6 +238,12 @@ impl WideTo16 {
 /// Out-of-range floats are clamped to full scale rather than wrapped, and
 /// NaN/Inf resolve to `0.0` (silence), so a malformed float stream can never
 /// turn into a full-scale artefact.
+///
+/// In TPDF mode, an exact-zero source sample (`sample == 0.0`, covering
+/// `+0.0` and `-0.0`) advances the generator by one draw but returns `0`
+/// without adding noise. Nonzero samples, including sub-LSB values and NaN
+/// (whose normalized value is `0.0`), consume the same draw and keep the
+/// pre-change dither output.
 pub(crate) fn quantize(sample: f64, dither: Option<&mut TpdfDither>) -> i16 {
     let normalized = if sample.is_nan() {
         0.0
@@ -234,7 +252,13 @@ pub(crate) fn quantize(sample: f64, dither: Option<&mut TpdfDither>) -> i16 {
     };
     let scaled = normalized * 32_768.0;
     let value = match dither {
-        Some(dither) => (scaled + dither.next_lsb_noise()).round(),
+        Some(dither) => {
+            let noise = dither.next_lsb_noise();
+            if sample == 0.0 {
+                return 0;
+            }
+            (scaled + noise).round()
+        }
         None => scaled.floor(),
     };
     value.clamp(-32_768.0, 32_767.0) as i16
@@ -247,6 +271,165 @@ mod tests {
     /// Reconstruct the normalized sample for a 24-bit integer source value.
     fn s24(value: i32) -> f64 {
         f64::from(value) / 8_388_608.0
+    }
+
+    /// Pre-change TPDF rendering of one sample: every sample, including exact
+    /// zero, consumes one triangular draw and adds it before rounding.
+    fn legacy_quantize(sample: f64, dither: &mut TpdfDither) -> i16 {
+        let normalized = if sample.is_nan() {
+            0.0
+        } else {
+            sample.clamp(-1.0, 1.0)
+        };
+        let scaled = normalized * 32_768.0;
+        (scaled + dither.next_lsb_noise())
+            .round()
+            .clamp(-32_768.0, 32_767.0) as i16
+    }
+
+    #[test]
+    fn exact_zero_runs_stay_silent_in_mono_and_stereo() {
+        let mono = vec![0.0; 97];
+        let mut out = Vec::new();
+        WideTo16::new(DitherMode::Tpdf).reduce(&mono, &mut out);
+        assert_eq!(out, vec![0; mono.len()]);
+
+        // Stereo interleaving with both signed zeros: every channel sample is
+        // exact zero, so the reduced run must be digital silence.
+        let mut stereo = Vec::new();
+        for frame in 0..64 {
+            stereo.push(if frame % 2 == 0 { 0.0 } else { -0.0 });
+            stereo.push(if frame % 3 == 0 { -0.0 } else { 0.0 });
+        }
+        let mut out = Vec::new();
+        WideTo16::new(DitherMode::Tpdf).reduce(&stereo, &mut out);
+        assert_eq!(out, vec![0; stereo.len()]);
+        assert!(stereo.iter().all(|&sample| sample == 0.0));
+    }
+
+    #[test]
+    fn signed_zero_is_silent_and_advances_the_generator_once() {
+        let mut positive = TpdfDither::new(SEED);
+        let mut negative = TpdfDither::new(SEED);
+        assert_eq!(quantize(0.0, Some(&mut positive)), 0);
+        assert_eq!(quantize(-0.0, Some(&mut negative)), 0);
+        assert_eq!(
+            quantize(0.75, Some(&mut positive)),
+            quantize(0.75, Some(&mut negative)),
+            "positive and negative zero must consume identical generator state"
+        );
+
+        let mut after_zero = TpdfDither::new(SEED);
+        assert_eq!(quantize(-0.0, Some(&mut after_zero)), 0);
+        let mut after_draw = TpdfDither::new(SEED);
+        let _ = after_draw.next_lsb_noise();
+        assert_eq!(
+            after_zero.next_lsb_noise().to_bits(),
+            after_draw.next_lsb_noise().to_bits(),
+            "an exact-zero sample must consume exactly one TPDF draw"
+        );
+    }
+
+    #[test]
+    fn mixed_zeros_and_nonzeros_preserve_the_legacy_dither_sequence() {
+        let samples = [
+            0.0,
+            s24(1),
+            -0.0,
+            s24(-1),
+            0.0,
+            0.0,
+            s24(123_456),
+            -0.0,
+            s24(-654_321),
+            1.0 / 8_388_608.0,
+            -1.0 / 8_388_608.0,
+            f64::NAN,
+            0.0,
+            s24(8_388_607),
+            -0.0,
+            s24(-8_388_608),
+            1e-12,
+            -1e-12,
+            0.0,
+        ];
+        let mut legacy = TpdfDither::new(SEED);
+        let legacy_outputs: Vec<i16> = samples
+            .iter()
+            .map(|&sample| legacy_quantize(sample, &mut legacy))
+            .collect();
+        assert!(
+            samples
+                .iter()
+                .zip(&legacy_outputs)
+                .any(|(&sample, &out)| sample == 0.0 && out != 0),
+            "fixture must include a zero sample whose legacy dither was nonzero"
+        );
+
+        let mut out = Vec::new();
+        WideTo16::new(DitherMode::Tpdf).reduce(&samples, &mut out);
+        assert_eq!(out.len(), samples.len());
+        for (index, ((&sample, &actual), &legacy_value)) in
+            samples.iter().zip(&out).zip(&legacy_outputs).enumerate()
+        {
+            if sample == 0.0 {
+                assert_eq!(actual, 0, "exact-zero sample {index} must stay silent");
+            } else {
+                assert_eq!(
+                    actual, legacy_value,
+                    "nonzero sample {index} must keep its pre-change dither output"
+                );
+            }
+        }
+
+        let mut chunked_reduction = WideTo16::new(DitherMode::Tpdf);
+        let mut chunked = Vec::new();
+        let mut chunk_out = Vec::new();
+        for chunk in samples.chunks(4) {
+            chunked_reduction.reduce(chunk, &mut chunk_out);
+            chunked.extend_from_slice(&chunk_out);
+        }
+        assert_eq!(
+            out, chunked,
+            "generator state must survive chunk boundaries"
+        );
+    }
+
+    #[test]
+    fn sub_lsb_nonzero_samples_keep_the_legacy_dither_sequence() {
+        let mut samples = Vec::new();
+        for index in 0..64 {
+            let sign = if index % 2 == 0 { 1.0 } else { -1.0 };
+            samples.push(sign / 8_388_608.0);
+            samples.push(sign * 1e-12);
+            samples.push(if sign > 0.0 {
+                f64::from_bits(1)
+            } else {
+                -f64::from_bits(1)
+            });
+        }
+        let mut legacy = TpdfDither::new(SEED);
+        let expected: Vec<i16> = samples
+            .iter()
+            .map(|&sample| legacy_quantize(sample, &mut legacy))
+            .collect();
+        let mut out = Vec::new();
+        WideTo16::new(DitherMode::Tpdf).reduce(&samples, &mut out);
+        assert_eq!(out, expected);
+        assert!(samples.iter().all(|&sample| sample != 0.0));
+        assert!(
+            out.iter().any(|&sample| sample != 0),
+            "sub-LSB nonzero samples must still receive dither"
+        );
+    }
+
+    #[test]
+    fn none_mode_truncation_is_unchanged_for_zero_and_nonzero_samples() {
+        let samples = [0.0, -0.0, s24(1), s24(-1), s24(0x12_3456), -1.0, 1.0];
+        let expected = [0, 0, 0, -1, 0x12_34, -32_768, 32_767];
+        let mut out = Vec::new();
+        WideTo16::new(DitherMode::None).reduce(&samples, &mut out);
+        assert_eq!(out, expected);
     }
 
     #[test]
