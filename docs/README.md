@@ -216,8 +216,9 @@ decisions were reached, not as current normative guidance.
 - [SQAM validation matrix (2026-12-18)](evidence/sqam-matrix-2026-12-18/SUMMARY.md) —
   current shipped-default FPE VBR-1..7 medians over 16 local 44.1 kHz
   stereo SQAM excerpts: actual kbps, ViSQOL v3 (conformance 300) and
-  Zimtohrli MOS (`aac-convert` 1.3.0 at `d1c99c3`; default arithmetic
-  identical to 2.0.0 after the ATH/tonality removal). Report-only objective
+  Zimtohrli MOS (`aac-convert` 1.3.0 at `d1c99c3`; default VBR arithmetic
+  identical to 2.0.0 and 2.0.1 after the ATH/tonality removal; FPE CBR bytes
+  intentionally changed in 2.0.1). Report-only objective
   measurement, not a listening test; the held-out copyrighted excerpts are
   local and not distributed in the repository.
 - [Historical: VBR-1 through VBR-6 ViSQOL v3 sweep (2026-12-10, `aac-convert` 0.9.0)](../rust/docs/benchmarks/visqol-vbr-sweep.md) —

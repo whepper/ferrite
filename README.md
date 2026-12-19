@@ -6,7 +6,7 @@ Ferrite is an audio encoding project built around a native Rust implementation o
 
 The project is designed as a complete encoding pipeline: from PCM input and AAC-LC encoding through metadata, cover-art handling, loudness analysis, and safe single-file or parallel batch conversion.
 
-> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 2.0.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
+> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 2.0.1. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
 
 ## What Ferrite provides
 
@@ -68,8 +68,8 @@ ATH-only at VBR-5 spent 51.5% fewer bits while scoring worse on
 effect). They had been off by default since OD-42, so removing the
 opt-in flags and library builders changes no default output; Q31 is
 unchanged. Every M4A file records the encoder in
-`Ferrite <version> (<engine>)` — for example `Ferrite 2.0.0 (FPE)` or
-`Ferrite 2.0.0 (Q31)` — in its `©too` atom; ADTS has no metadata
+`Ferrite <version> (<engine>)` — for example `Ferrite 2.0.1 (FPE)` or
+`Ferrite 2.0.1 (Q31)` — in its `©too` atom; ADTS has no metadata
 container. See [default engine](rust/docs/default-engine.md) for the
 promotion record, the authority, and the post-M6 listening
 confirmation deferred under the pre-registered OD-11 protocol.
@@ -107,7 +107,7 @@ Or use the encoder library directly in another Rust project:
 
 ```toml
 [dependencies]
-ferrite-aac = "2.0.0"
+ferrite-aac = "2.0.1"
 ```
 
 Building from a repository checkout gives the same result and is what CI
@@ -182,7 +182,8 @@ bitrate, ViSQOL v3 MOS-LQO and Zimtohrli MOS over 16 local 44.1 kHz stereo excer
 for the shipped-default FPE VBR ladder (VBR-6 is the default; VBR-7 is the opt-in top
 tier tuned to quality factor 0.035). The encodes were measured at shipped defaults
 (both perceptual models off) with `aac-convert` 1.3.0 at `d1c99c3`; after the
-2026-12-18 removal of ATH/tonality, that default arithmetic is identical to 2.0.0.
+2026-12-18 removal of ATH/tonality, that default **VBR** arithmetic is identical
+to 2.0.0 and 2.0.1 (FPE CBR bytes intentionally changed in 2.0.1).
 
 | Profile | Median bitrate (kbps) | ViSQOL v3 MOS-LQO | Zimtohrli MOS |
 |---|---:|---:|---:|

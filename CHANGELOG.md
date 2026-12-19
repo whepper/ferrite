@@ -10,7 +10,7 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
-## [Unreleased]
+## [2.0.1] - 2026-12-19
 
 - **Docs: README quality section cites current SQAM evidence** (`docs`; no encoder
   change). The README perceptual-quality section now reports the 16-track SQAM
@@ -19,6 +19,16 @@ every release, including 1.1.0, live there too).
   `aac-convert` 0.9.0 ViSQOL sweep as current output; that benchmark is marked
   historical in `rust/docs/benchmarks/visqol-vbr-sweep.md` (numbers preserved) and
   related docs.
+
+- **CI hygiene** (`ci`, docs; no behavior change). Workflow action references
+  are pinned and the latest-stable toolchain check is fixed; stale integration
+  docs are refreshed, and the quality-invariants summary parser accepts the
+  delivered-bitrate field.
+
+- **Evidence archive** (`docs`; report-only). The P2 platform-determinism and
+  evidence-weight studies are filed under
+  `docs/evidence/p2-engineering-2026-12-18/`; no encoder, converter, or gate
+  change.
 
 - **P3 polish fixes** (`aac-convert`, docs; encoder output unchanged). The
   ADTS CRC doc comment now states the correct `0xAEE7` check value. Unknown
@@ -32,6 +42,10 @@ every release, including 1.1.0, live there too).
   delivered bitrate alongside nominal bitrate. A fast stop-band attenuation
   test now pins the resampler's alias rejection (measured ~84 dB on the 16-bit
   output floor).
+
+- **Internal refactor** (`ferrite-aac`; no API or output change).
+  `StreamEncoder::step_frame_inner` is split into stage helpers in
+  `stream_driver.rs`; pinned outputs are unchanged.
 
 - **FPE CBR rate-control rework** (`ferrite-aac`, `aac-convert`). On the
   FPE engine only, CBR now uses a 6,144-bit/effective-channel reservoir
@@ -49,7 +63,9 @@ every release, including 1.1.0, live there too).
   to the previous baseline (pinned), and the fixed 160 kbit/s per
   effective channel FPE CBR profile mapping is unchanged. FPE CBR bytes
   intentionally change, and FPE CBR valid ADTS frames can peak up to the
-  element-buffer cap.
+  element-buffer cap. A follow-up test-only fix keeps the FPE CBR MAX_QUANT
+  test within the scalar quantizer envelope; production code is unchanged
+  by it.
 
 - **FPE CBR mapping threshold corrected to 160 kbit/s per effective channel**
   (`ferrite-aac`, `aac-convert`). On the FPE engine, CBR targets now resolve
@@ -60,6 +76,11 @@ every release, including 1.1.0, live there too).
   rule that resolved FPE CBR targets at or above 96 kbit/s per effective
   channel to VBR-7; `VbrMode::ALL`, the public API and the Q31 mapping are
   unchanged.
+
+- **Docs: encoder pipeline explainer** (`rust/docs`; no behavior change). New
+  `encoder-pipeline.md` describes the converter/encoder pipeline, frame
+  control, thresholds, quantization and rate control, with a settings-effect
+  table; linked from the user manual.
 
 ## [2.0.0] - 2026-12-18
 
