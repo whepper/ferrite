@@ -51,6 +51,13 @@ preserved as recorded, and **no history rewrite is authorized**.
   reports, patches, selected result summaries, and a snapshot SHA-256
   manifest of external scratch files are committed; raw logs, scripts,
   and source copies remain external.
+- [M4.4 WP1 full-domain re-validation with deterministic libm (2026-12-19)](m44-wp1-revalidation-2026-12-19/README.md) —
+  report-only evidence package (README, manifest with included/external
+  SHA-256, harness source, normalized summaries) accepted by owner addendum
+  in the 2026-12-19 digest decision; the
+  [owner acceptance addendum](../fpe/assessment/M4.4-WP1-revalidation-libm-owner-addendum-2026-12-19.md)
+  records the acceptance and its limitations without modifying the package.
+  The package's proposed addendum draft remains preserved verbatim (DRAFT).
 
 For the documentation map and historical archive overview, see
 [`docs/README.md`](../README.md).

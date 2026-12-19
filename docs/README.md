@@ -222,6 +222,22 @@ decisions were reached, not as current normative guidance.
   acceptance by addendum; not an acceptance, gate closure, or authorization;
   no code/test/pin/default/CI change; reference-platform-only and other
   limitations in the README.
+- [M4.4 WP1 re-validation libm owner acceptance addendum (2026-12-19)](fpe/assessment/M4.4-WP1-revalidation-libm-owner-addendum-2026-12-19.md) —
+  owner acceptance by addendum of the
+  [M4.4 WP1 full-domain re-validation evidence](evidence/m44-wp1-revalidation-2026-12-19/README.md)
+  (manifest SHA-256 `3bc8f62f…`) via the 2026-12-19 digest decision ("Accept
+  the M4.4 WP1 re-validation evidence by addendum?" → "Accept by addendum
+  (recommended)"; no OD number recorded). Accepts the package as post-libm
+  re-validation evidence for continued project use within its recorded
+  limitations (reference-platform-only, re-implementation not production
+  instrumentation, A1–A6 conditional, two-run determinism on this machine
+  only, no independent review performed, raw artifacts external with manifest
+  hashes). Does not reopen or alter the 1 December 2026 M4.4 owner
+  acceptance, its limitations, or any gate, milestone, or authorization; no
+  production code, test, tolerance, pin, default, CI skip, gate, or
+  authorization change; the proposed draft remains preserved verbatim (still
+  DRAFT); this addendum supersedes the pending disposition for current state
+  only.
 - [Transient pre-echo falsification archive (2026-12-17/18; archived 2026-12-19)](evidence/transient-pre-echo-falsification-2026-12-19/README.md) —
   report-only objective evidence (`RESULTS.md`, `REPORT.md`, compact scripts,
   result JSONs, manifest with included/external SHA-256): `MIN_REMAINING_F`
