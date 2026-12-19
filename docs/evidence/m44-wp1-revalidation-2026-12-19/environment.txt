@@ -1,0 +1,92 @@
+M4.4 WP1 full-domain re-validation — recorded environment and build (2026-12-19)
+
+Repository baseline (public Ferrite)
+  branch (worktree): docs-m44-wp1-revalidation
+  HEAD: 6e01b078b6265dc68254da143a15efe995732ace
+  origin/main: 6e01b078b6265dc68254da143a15efe995732ace (main checkout observed at same commit; untouched)
+  git status --short at session start: empty (clean)
+  worktree: /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/m44-wp1-reval-worktree
+
+Private workbench reference (stage 1 verification)
+  repo: https://github.com/whepper/ferrite-fpe-workbench
+  branch: archive/wp2-m44-2026-11-30
+  HEAD: f1d43a892daee0448ea116f6b487ad9ba3a36aa1
+  clone: git clone --depth 1 --branch archive/wp2-m44-2026-11-30 (scratch/workbench)
+  git status --short: empty
+  verified SHA-256 against the workbench manifest:
+    harness/src/main.rs e7f136edd936241291ec07ed79bcc9db7f111c4e0d7e80fa4648a37a96ec556e
+    harness/target/release/m4_4_wp2_exhaustive af500e725c38c8e88ce9e8cd335589eb1eb4233c9c7e92c89c4d0f9f1e65cba2
+    run1/chunks.txt 7b55f72026d4b18474773b31375197ef05c79ab00e769b84380cd9b3e3c055ba
+    run2/chunks.txt 7b55f72026d4b18474773b31375197ef05c79ab00e769b84380cd9b3e3c055ba
+    run1/summary.json e02b9323aab7c2cb477389ee3328784d2124ebc0befc568193cea2afb7ac4d26
+    run2/summary.json e02b9323aab7c2cb477389ee3328784d2124ebc0befc568193cea2afb7ac4d26
+    MANIFEST-sha256.txt abf6ccc6cd1e449c2731aa5f7eafdaf29e4340fe02b739c7ba7114edc2cb8365
+
+Toolchain (rustup active stable-aarch64-apple-darwin)
+  rustc 1.99.1 (58cf8f9c3 2026-10-13)
+    binary: rustc
+    commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67
+    commit-date: 2026-10-13
+    host: aarch64-apple-darwin
+    release: 1.99.1
+    LLVM version: 23.1.1
+  cargo 1.99.1 (5f94df478 2026-08-27)
+    release: 1.99.1
+    commit-hash: 5f94df4789f005f9a352888e8355ffc645b7ed0e
+    commit-date: 2026-08-27
+    host: aarch64-apple-darwin
+    libgit2: 1.9.6 (sys:0.21.0 vendored)
+    libcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)
+    ssl: OpenSSL 3.6.3 9 Jun 2026
+    os: Mac OS 27.0.1 [64-bit]
+
+Host
+  uname -a: Darwin MacBook-Pro.local 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:02:59 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T8142 arm64
+  sw_vers: ProductName macOS, ProductVersion 27.0.1, BuildVersion 26A434
+  CPU: Apple M5
+  RUSTFLAGS in invoking shell: present but empty; build and runs executed with `env -u RUSTFLAGS` (unset)
+  build profile: release (`[profile.release]` default flags; no fast-math; single-threaded)
+
+Dependency
+  libm = "=0.2.16" (MIT)
+  rust/Cargo.toml:63 exact pin; rust/Cargo.lock:130-133 libm 0.2.16
+  Cargo.lock checksum: b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981
+  cached crate SHA-256: b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981
+
+Scratch paths (not committed)
+  SCRATCH=/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/m44-wp1-reval
+  harness: $SCRATCH/reval-harness
+  runs: $SCRATCH/runs/<variant>/<run1|run2>
+
+Build command and result
+  cd "$SCRATCH/reval-harness"
+  env -u RUSTFLAGS cargo build --release --offline
+  exit 0, "Finished `release` profile [optimized] target(s) in 1.41s"
+  source hashes:
+    src/main.rs bdc526377cf91de5215faa3af94b27e03438e7c47c0e3e45d1a7a6876b24d082
+    Cargo.toml f7a98b0f0d9e01ef835c4931f4398798206385082205ed014045f995beb02e84
+    Cargo.lock c0ffec2f13db360f8c4f07c5789c505bddd3cc477f38b0e95138ca90d55fdc0e
+    target/release/m4_4_wp1_reval 69d619f33ebca31573eef42b4e63cf99f00941fd7792ec740afef4dee6410863
+
+Run command per run
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/time.log"
+  m4_4_wp1_reval --out="$OUT" --variant="$VARIANT" > "$OUT/stdout.log" 2> "$OUT/stderr.log"
+  rc=$?
+  date -u +%Y-%m-%dT%H:%M:%SZ >> "$OUT/time.log"
+  echo "$rc" > "$OUT/exit_code.txt"
+
+  Variants (all full-domain, twice): libm-exp2-stored (primary), libm-exp2-arg31,
+  powf-arg31, hist-stdlib-powf.
+  Smoke self-tests (not evidence): each variant with --smoke, 0..=2^22-1 in 16 chunks,
+  all exit 0.
+
+Observed run timestamps (UTC) and elapsed stdout
+  libm-exp2-stored run1 2026-12-19T15:46:16Z..15:46:45Z elapsed 29.353727083s exit 0
+  libm-exp2-stored run2 2026-12-19T15:46:45Z..15:47:15Z elapsed 29.410922209s exit 0
+  libm-exp2-arg31  run1 2026-12-19T15:47:15Z..15:47:43Z elapsed 28.355299625s exit 0
+  libm-exp2-arg31  run2 2026-12-19T15:47:43Z..15:48:11Z elapsed 28.322688125s exit 0
+  powf-arg31       run1 2026-12-19T15:48:11Z..15:48:36Z elapsed 24.950036291s exit 0
+  powf-arg31       run2 2026-12-19T15:48:36Z..15:49:01Z elapsed 25.040238625s exit 0
+  hist-stdlib-powf run1 2026-12-19T15:49:01Z..15:49:17Z elapsed 15.649694875s exit 0
+  hist-stdlib-powf run2 2026-12-19T15:49:17Z..15:49:33Z elapsed 15.788859417s exit 0
+  (full per-run hashes are in the manifest external section)

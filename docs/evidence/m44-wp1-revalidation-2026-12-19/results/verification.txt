@@ -1,0 +1,21 @@
+variant=libm-exp2-stored exit(run1,run2)=(0,0) evaluated=2147483648 failures=0 violations=0 aborted=False coverage=VALID(records=2048 sum=2147483648)
+  max_ge1=1.19209289550781250e-7 at_st=721653899 attainers=46479404 cap_margin=128.000000x
+  st=0: ld=-5.15625000000000000e-1 e=2.50000000000000000e-1 recovered=0 abs_err=2.50000000000000000e-1
+  boundary_probes=94 all_ok=True summary_field=True calibration={'st1536_e': '1.53600000000000182e3', 'st1536_err': '1.81898940354585648e-12', 'stmax_err': '0.00000000000000000e0'}
+  chunks_sha256=c22f425ef2fe09cb325b3212fee389ca4fde0f48e4e10f903d07df10f3ab9231 summary_sha256=7c053c8b6318a3d609eec53c09c1d1d946f6876429aefe71e6e1272458c62368 run1_run2_byte_identical=True
+variant=libm-exp2-arg31 exit(run1,run2)=(0,0) evaluated=2147483648 failures=0 violations=0 aborted=False coverage=VALID(records=2048 sum=2147483648)
+  max_ge1=2.62260437011718750e-6 at_st=2025384061 attainers=3111417 cap_margin=5.818182x
+  st=0: ld=-5.15625000000000000e-1 e=2.50000000000000000e-1 recovered=0 abs_err=2.50000000000000000e-1
+  boundary_probes=94 all_ok=True summary_field=True calibration={'st1536_e': '1.53600000000000182e3', 'st1536_err': '1.81898940354585648e-12', 'stmax_err': '4.76837158203125000e-7'}
+  chunks_sha256=d09c6b0e6b8da9bfa82d96c84a8ade808fa81fe5d09b88ffc50480d98c139740 summary_sha256=c0563ec332e50c524fb57d773ccb88128308a27521cfe659c495275f3bc6ad03 run1_run2_byte_identical=True
+variant=powf-arg31 exit(run1,run2)=(0,0) evaluated=2147483648 failures=0 violations=0 aborted=False coverage=VALID(records=2048 sum=2147483648)
+  max_ge1=2.62260437011718750e-6 at_st=2023184933 attainers=3116324 cap_margin=5.818182x
+  st=0: ld=-5.15625000000000000e-1 e=2.50000000000000000e-1 recovered=0 abs_err=2.50000000000000000e-1
+  boundary_probes=94 all_ok=True summary_field=True calibration={'st1536_e': '1.53600000000000182e3', 'st1536_err': '1.81898940354585648e-12', 'stmax_err': '4.76837158203125000e-7'}
+  chunks_sha256=8326320d96ab6a698cdae171dffc1c9ff01837c3b8ab6b64d0f0be9613cca693 summary_sha256=64aecc1f2e0cf620dfa82079b41bb5e4ed1717648064dad81faa28a90ce58e7f run1_run2_byte_identical=True
+variant=hist-stdlib-powf exit(run1,run2)=(0,0) evaluated=2147483648 failures=0 violations=0 aborted=False coverage=VALID(records=2048 sum=2147483648)
+  max_ge1=2.62260437011718750e-6 at_st=2023184933 attainers=3116318 cap_margin=5.818182x
+  st=0: ld=-5.15625000000000000e-1 e=2.50000000000000000e-1 recovered=0 abs_err=2.50000000000000000e-1
+  boundary_probes=94 all_ok=True summary_field=True calibration={'st1536_e': '1.53600000000000182e3', 'st1536_err': '1.81898940354585648e-12', 'stmax_err': '4.76837158203125000e-7'}
+  chunks_sha256=7b55f72026d4b18474773b31375197ef05c79ab00e769b84380cd9b3e3c055ba summary_sha256=2576dc76e398ca468ce77bcbf2a3c7b29433c650e215f3f06ce37c1ef6cb4ace run1_run2_byte_identical=True
+VERIFICATION PASSED: all variants, invariants, hashes and probes verified

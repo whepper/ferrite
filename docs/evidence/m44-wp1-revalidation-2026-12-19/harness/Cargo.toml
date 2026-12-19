@@ -1,0 +1,10 @@
+[package]
+name = "m4_4_wp1_reval"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libm = "=0.2.16"
+
+[profile.release]
+# default flags (no fast-math); RUSTFLAGS must be unset/empty at build time

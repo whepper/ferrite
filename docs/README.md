@@ -210,6 +210,18 @@ decisions were reached, not as current normative guidance.
   independent Kimi K3.1 Pro review (PASS WITH FINDINGS) and its
   qualifications. Not listening, not owner acceptance, not implementation
   authorization; no code, pin, default or gate change.
+- [M4.4 WP1 full-domain re-validation with deterministic libm (2026-12-19)](evidence/m44-wp1-revalidation-2026-12-19/README.md) —
+  scratch-only full-domain re-validation (`0..=2^31−1`) of the FPE M4.4 WP1
+  recovery invariant and D1/D2 cap at baseline `6e01b07` (Ferrite 2.0.2)
+  after the libm 0.2.16 rollout: primary `libm-exp2-stored` semantics, two
+  byte-identical runs, 0 failures/violations, max error
+  `1.19209289550781250e-7` stored LSB at `st = 721653899` (128× below the
+  `2^-16` cap), exact `0.25` at `st = 0`, 94/94 boundary probes; comparison
+  variants all pass and the historical-platform variant reproduces the
+  archived WP2 `chunks.txt` byte-for-byte. Evidence delivered — pending owner
+  acceptance by addendum; not an acceptance, gate closure, or authorization;
+  no code/test/pin/default/CI change; reference-platform-only and other
+  limitations in the README.
 
 ### C versus Rust benchmark (evidence)
 
