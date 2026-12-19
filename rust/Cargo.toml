@@ -1,6 +1,6 @@
 [package]
 name = "ferrite-aac"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 # MSRV policy: `rust-version` tracks the current stable toolchain and is
 # the exact version CI tests; it may rise on minor releases and is not a
@@ -55,9 +55,12 @@ crate-type = ["lib"]
 
 [dependencies]
 itertools = "0.15.0"
-# Pure-Rust deterministic f64 transcendentals (MIT); replaces platform libm
-# calls on the encoder math path so output is byte-identical across targets.
-libm = "0.2.16"
+# Pure-Rust deterministic f64 transcendentals (MIT, exact-pinned); replaces
+# platform libm calls on the encoder math path only, so encoder output is
+# byte-identical across targets for the pinned ADTS corpus. Converter
+# loudness analysis and rubato resampling still use platform math and are
+# outside this determinism scope.
+libm = "=0.2.16"
 num-complex = "0.4.6"
 
 # Cargo build profiles

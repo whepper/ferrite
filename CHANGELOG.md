@@ -10,7 +10,7 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
-## [Unreleased]
+## [2.0.2] - 2026-12-19
 
 - **Converter: exact-zero samples skip TPDF dither** (`aac-convert`; converter
   only, no encoder change). With the default TPDF reduction enabled,
@@ -44,12 +44,16 @@ every release, including 1.1.0, live there too).
   provenance; existing evidence history is preserved and no history rewrite
   is authorized.
 
-- **Deterministic pure-Rust encoder math** (`ferrite-aac`, `aac-convert`; no
+- **Deterministic pure-Rust encoder math** (`ferrite-aac`; no
   output or pin change). Production f64 `log2`/`ln`/`exp2`/`atan` call sites
   in `config.rs`, `energy.rs`, `fpe/energy.rs`, `ld_float.rs`, `psy.rs`,
-  `scf.rs` and `sfb.rs` now use the pure-Rust `libm` crate pin (`libm 0.2.16`,
-  MIT) instead of platform libm, so the encoder math path is deterministic
-  across macOS arm64 and Linux x86-64. Exact `2f64.powi`, hardware `sqrt`,
+  `scf.rs` and `sfb.rs` now use the pure-Rust `libm` crate (exact-pinned
+  `libm = "=0.2.16"`, MIT) instead of platform libm, so the encoder math
+  path is deterministic across macOS arm64 and Linux x86-64 for the pinned
+  ADTS corpus (byte-identical hashes verified). Converter loudness analysis
+  and rubato resampling still use platform math; no universal converter,
+  resampled-stream, or M4A cross-platform determinism is claimed. Exact
+  `2f64.powi`, hardware `sqrt`,
   rounding helpers and test-only helpers are unchanged. Every existing pin is
   unchanged (full suite and cross-platform pinned-suite hashes verified;
   r21b digest `0x4a759b85b5ff74a6`); no pin re-record. `rust/NOTICE` and

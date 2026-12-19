@@ -142,3 +142,25 @@ No pin moved; no pin was re-recorded.
   hardware; native hardware verification remains out of scope of this run.
 - Dependency-license documentation is factual inventory, not a legal opinion
   or clearance.
+
+## Addendum — 2026-12-19 post-review qualification (Kimi K3.1 Pro review)
+
+The independent Kimi K3.1 Pro review of the 2.0.2 release range returned
+PASS WITH FINDINGS and GO for 2.0.2 after normal release preparation, with
+the following scope qualifications recorded here without altering the
+original text above:
+
+- The determinism claim is scoped to the **encoder math path** and to
+  **byte-identical output on the pinned ADTS corpus** across macOS arm64
+  and Linux x86-64 (Rosetta-emulated, per §7). It is not a claim of
+  universal `aac-convert`, resampled-stream, or M4A cross-platform
+  determinism: converter loudness analysis and its warning paths
+  (`loudness.rs`/`dither.rs` `log10` uses) and rubato resampling still use
+  platform math.
+- The `libm` dependency is exact-pinned (`libm = "=0.2.16"`) in the 2.0.2
+  release preparation; the lockfile entry is unchanged. Broadening to
+  further converter paths is a follow-up decision, not part of 2.0.2.
+- M4.4 WP1 re-validation remains an explicit owner decision to be taken
+  after the 2.0.2 release. No M4.4 gate is required to publish 2.0.2, and
+  this addendum claims no WP1 re-validation or acceptance disposition;
+  the §7 preservation of the existing M4.4 state stands.

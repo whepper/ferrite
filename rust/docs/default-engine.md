@@ -28,7 +28,7 @@ caller's choice.
 ## Encoder identification in output files
 
 Every M4A file records `©too` = `Ferrite <crate version> (<engine>)`, for
-example `Ferrite 2.0.1 (FPE)` or `Ferrite 2.0.1 (Q31)`. The version comes from
+example `Ferrite 2.0.2 (FPE)` or `Ferrite 2.0.2 (Q31)`. The version comes from
 Cargo package metadata (`CARGO_PKG_VERSION`), never a hardcoded string, and the
 engine name is the lane the file was actually encoded with — including when it
 differs from the default.
@@ -44,7 +44,7 @@ OD-41 / OD-42 records it indexes.
 
 **ADTS limitation:** ADTS has no metadata container, so ADTS output carries no
 encoder identity. For `--format adts` the identity appears only in the tool's
-summary line (`encoder Ferrite 2.0.1 (FPE)` for the default lane); it is not
+summary line (`encoder Ferrite 2.0.2 (FPE)` for the default lane); it is not
 recoverable from the bitstream.
 
 ## Known limitation carried by the promotion
