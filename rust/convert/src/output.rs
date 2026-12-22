@@ -1,11 +1,18 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ConvertError;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// User-space buffer size for each temporary output file's streaming writes.
+///
+/// Matches the M4A fast-start relocation copy chunk (64 KiB): frame writes
+/// coalesce to roughly one syscall per buffer while per-worker memory stays
+/// bounded in parallel batch conversion.
+const OUTPUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Canonical input path and resolved destination path.
 pub(crate) struct ResolvedPaths {
@@ -65,7 +72,7 @@ pub(crate) fn resolve_paths(input: &Path, output: &Path) -> Result<ResolvedPaths
 /// successfully.
 pub(crate) struct TempOutput {
     path: PathBuf,
-    file: Option<File>,
+    file: Option<BufWriter<File>>,
     published: bool,
 }
 
@@ -87,7 +94,7 @@ impl TempOutput {
                 Ok(file) => {
                     return Ok(Self {
                         path,
-                        file: Some(file),
+                        file: Some(BufWriter::with_capacity(OUTPUT_BUFFER_BYTES, file)),
                         published: false,
                     });
                 }
@@ -130,7 +137,10 @@ impl TempOutput {
             .file
             .as_mut()
             .expect("temporary output is open until publish");
-        file.set_len(len)
+        file.flush()
+            .map_err(|err| ConvertError::TempWrite(self.path.clone(), err))?;
+        file.get_mut()
+            .set_len(len)
             .map_err(|err| ConvertError::TempWrite(self.path.clone(), err))
     }
 
@@ -142,7 +152,10 @@ impl TempOutput {
             .file
             .as_mut()
             .expect("temporary output is open until publish");
-        file.read_exact(buf)
+        file.flush()
+            .map_err(|err| ConvertError::TempWrite(self.path.clone(), err))?;
+        file.get_mut()
+            .read_exact(buf)
             .map_err(|err| ConvertError::TempWrite(self.path.clone(), err))
     }
 
@@ -159,7 +172,8 @@ impl TempOutput {
             .expect("temporary output is open until publish");
         file.flush()
             .map_err(|err| ConvertError::Finalize(output.to_path_buf(), err))?;
-        file.sync_all()
+        file.get_ref()
+            .sync_all()
             .map_err(|err| ConvertError::Finalize(output.to_path_buf(), err))?;
         drop(file);
 
