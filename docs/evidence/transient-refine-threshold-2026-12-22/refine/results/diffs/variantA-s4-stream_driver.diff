@@ -1,0 +1,21 @@
+--- orig/stream_driver.rs	2026-12-22 17:24:21
++++ repo/rust/src/aac_enc/stream_driver.rs	2026-12-22 17:24:29
+@@ -3823,6 +3823,10 @@
+             .mirror_pe
+             .as_ref()
+             .expect("PE result produced on every arm");
++        let vbr_transient_spend = matches!(self.psy_engine, PsyEngineKind::Fpe)
++            && seqs[..self.channels]
++                .iter()
++                .any(|s| *s == WindowSequence::Short);
+         let qc_out = match super::rate::qc_main_frame_slice(
+             &mut self.qc,
+             &mut self.dist,
+@@ -3843,6 +3847,7 @@
+             } else {
+                 MAX_ITERATIONS
+             },
++            vbr_transient_spend,
+         ) {
+             Ok(o) => o,
+             Err(e) => {

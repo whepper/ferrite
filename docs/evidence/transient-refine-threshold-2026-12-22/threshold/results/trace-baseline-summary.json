@@ -1,0 +1,91 @@
+{
+  "tag": "baseline",
+  "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/bin-trace-baseline",
+  "binary_sha256": "62ad8c5bf011fbe514fbc7e8e3842798301d9cf591aa3d6b45c98b6dea82bd2a",
+  "signals": {
+    "burst": {
+      "encode_rc": 0,
+      "aac_sha256": "18e2e71680fa998aadba19165def7e389a1c9d6681e701072cea9b6d1d10e352",
+      "measurement_aac_sha256": "18e2e71680fa998aadba19165def7e389a1c9d6681e701072cea9b6d1d10e352",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-baseline/burst.jsonl",
+      "valid": true
+    },
+    "castanet": {
+      "encode_rc": 0,
+      "aac_sha256": "48d87dae3b7de0f82246c2f6a4ac2b7a0bc9f93757717031633b5a3786b2cae6",
+      "measurement_aac_sha256": "48d87dae3b7de0f82246c2f6a4ac2b7a0bc9f93757717031633b5a3786b2cae6",
+      "adts_matches_measurement": true,
+      "frames": 494,
+      "seq_counts": {
+        "0": 434,
+        "1": 20,
+        "2": 20,
+        "3": 20
+      },
+      "crash_frames": [
+        118,
+        329
+      ],
+      "crash_frame_count": 2,
+      "crash_max_values": [
+        -1,
+        12
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-baseline/castanet.jsonl",
+      "valid": true
+    },
+    "quiet50": {
+      "encode_rc": 0,
+      "aac_sha256": "076fd222557bdc8be963620ad348eac7a4e90ec3a54a7f00382990a36fff4886",
+      "measurement_aac_sha256": "076fd222557bdc8be963620ad348eac7a4e90ec3a54a7f00382990a36fff4886",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-baseline/quiet50.jsonl",
+      "valid": true
+    },
+    "stereo": {
+      "encode_rc": 0,
+      "aac_sha256": "2400cd659f51440ace30efb76669ca30461fcd73ed88f22085a13fb7d6048fa2",
+      "measurement_aac_sha256": "2400cd659f51440ace30efb76669ca30461fcd73ed88f22085a13fb7d6048fa2",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-baseline/stereo.jsonl",
+      "valid": true
+    }
+  }
+}

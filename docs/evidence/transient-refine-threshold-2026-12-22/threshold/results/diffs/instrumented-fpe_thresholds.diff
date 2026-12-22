@@ -1,0 +1,144 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/orig/thresholds.rs	2026-12-22 17:52:45
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/fpe_thresholds.rs	2026-12-22 17:56:12
+@@ -142,6 +142,23 @@
+ //! `thresholds.rs:130/137/149/167`, `psy.rs:1256-1292`.
+ 
+ use super::constants::{C_RATIO_F, MAXVAL_F, MAX_INCREASE_F, MIN_REMAINING_F};
++/// Scratch threshold-lowering experiment T1: threshold-spreading coefficient
++/// scale. 1.0 = baseline; values < 1 reduce the spreading envelope (lower
++/// effective thresholds in quiet bands adjacent to loud bands).
++const SPREAD_SCALE_T1: f64 = 1.0;
++
++#[inline]
++fn trace_mean_ld(slice: &[f64]) -> f64 {
++    let mut sum = 0.0f64;
++    let mut n = 0usize;
++    for &v in slice {
++        if v > 0.0 {
++            sum += v.log2() / 64.0;
++            n += 1;
++        }
++    }
++    if n > 0 { sum / n as f64 } else { 0.0 }
++}
+ use super::output::fraction_to_stored;
+ use crate::aac_enc::block_switch::WindowSequence;
+ use crate::aac_enc::sfb::SfbConfig;
+@@ -603,6 +620,15 @@
+     test_hooks::record_advance_call();
+     let (mask_hi, mask_lo) = conf.mask_factors();
+     let (spr_hi_f, spr_lo_f) = conf.mask_factors_spr();
++    let mut mask_hi_s = [0f64; 64];
++    let mut mask_lo_s = [0f64; 64];
++    if SPREAD_SCALE_T1 != 1.0 {
++        debug_assert!(active <= 64);
++        for b in 0..active {
++            mask_hi_s[b] = mask_hi[b] * SPREAD_SCALE_T1;
++            mask_lo_s[b] = mask_lo[b] * SPREAD_SCALE_T1;
++        }
++    }
+     let cap_f = clip_cap_f(conf.clip_energy(), mdct_scale, short_window);
+     let mut energy_shift = 2 * mdct_scale;
+     let mut buf = [0f64; 64];
+@@ -622,7 +648,11 @@
+         // envelope with tabulated factors, no boundary round.
+         #[cfg(test)]
+         test_hooks::record_spreading_f_call();
+-        spreading_max_f(active, mask_lo, mask_hi, &mut buf[..active]);
++        if SPREAD_SCALE_T1 != 1.0 {
++            spreading_max_f(active, &mask_lo_s[..active], &mask_hi_s[..active], &mut buf[..active]);
++        } else {
++            spreading_max_f(active, mask_lo, mask_hi, &mut buf[..active]);
++        }
+         // M5 PCM-floor stage (FPE-5.1, `05` §6.4): the float floor law on the
+         // tabulated `pcm_quant()` fractions with the exact integer
+         // `energyShift` semantics (owned above exactly as in the Q31
+@@ -634,9 +664,19 @@
+         test_hooks::record_pcm_floor_f_call();
+         apply_pcm_floor_f(&mut buf[..n], conf.pcm_quant(), &mut energy_shift);
+         if !is_lfe {
++            let trace_on = crate::aac_enc::frame_trace::enabled();
++            let trace_cmp = active.min(n);
++            let trace_before = if trace_on {
++                Some(buf[..trace_cmp].to_vec())
++            } else {
++                None
++            };
++            let trace_enabled_before_reset = preecho.is_enabled();
++            let trace_reset_before = seq == WindowSequence::Stop;
+             if seq == WindowSequence::Stop {
+                 preecho.reset_for_transition(active);
+             }
++            let trace_enabled_at_control = preecho.is_enabled();
+             // M6 pre-echo stage (FPE-6.1/6.2, `05` §6.5): the persistent
+             // float state runs the §6.5 law on the continuous lane and
+             // memorizes pre-clamp f64 values; no boundary round.
+@@ -646,9 +686,68 @@
+             test_hooks::record_pre_echo_f_call();
+             preecho.control(&mut buf[..n], mdct_scale);
+             preecho.set_enabled(true);
++            let trace_reset_after = seq == WindowSequence::Start;
+             if seq == WindowSequence::Start {
+                 preecho.reset_for_transition(active);
+             }
++            if let Some(before) = trace_before {
++                let mut bands_clamped = 0usize;
++                let mut factor_max = 1.0f64;
++                let mut db_sum = 0.0f64;
++                let mut db_max = 0.0f64;
++                let mut pre_nonzero = 0usize;
++                let mut post_nonzero = 0usize;
++                for b in 0..trace_cmp {
++                    let pre = before[b];
++                    let post = buf[b];
++                    if pre > 0.0 {
++                        pre_nonzero += 1;
++                    }
++                    if post > 0.0 {
++                        post_nonzero += 1;
++                    }
++                    if pre > 0.0 && post > 0.0 && post < pre {
++                        let factor = pre / post;
++                        let db = 10.0 * factor.log10();
++                        bands_clamped += 1;
++                        if factor > factor_max {
++                            factor_max = factor;
++                        }
++                        if db > db_max {
++                            db_max = db;
++                        }
++                        db_sum += db;
++                    }
++                }
++                let pre_mean_ld = trace_mean_ld(&before);
++                let post_mean_ld = trace_mean_ld(&buf[..trace_cmp]);
++                crate::aac_enc::frame_trace::record_preecho(
++                    crate::aac_enc::frame_trace::PreechoWinRec {
++                        window_index: w,
++                        window_count: thr.len(),
++                        seq: seq as i32,
++                        short_window,
++                        active,
++                        enabled_before_reset: trace_enabled_before_reset,
++                        reset_before: trace_reset_before,
++                        enabled_at_control: trace_enabled_at_control,
++                        reset_after: trace_reset_after,
++                        bands_considered: trace_cmp,
++                        bands_clamped,
++                        reduction_factor_max: if bands_clamped > 0 { factor_max } else { 0.0 },
++                        max_reduction_db: db_max,
++                        mean_reduction_db: if bands_clamped > 0 {
++                            db_sum / bands_clamped as f64
++                        } else {
++                            0.0
++                        },
++                        pre_mean_ld,
++                        post_mean_ld,
++                        pre_nonzero,
++                        post_nonzero,
++                    },
++                );
++            }
+         }
+         // Float lane readout (Phase 2, P2.1): the continuous pre-boundary
+         // threshold in the fraction domain, i.e. exactly the value the §7

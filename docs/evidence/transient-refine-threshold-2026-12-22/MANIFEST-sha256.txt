@@ -1,0 +1,235 @@
+# Transient refine/threshold evidence — SHA-256 manifest (2026-12-22)
+# Archive baseline: main @ c69d8a608d017f243557289556d450c00e256e3d (Ferrite 2.0.2 + docs)
+# Format: <sha256> <bytes> <path>
+
+[included files, relative to docs/evidence/transient-refine-threshold-2026-12-22/]
+9c5576658fbd3ff1db612842a6d8d67949f6e1f0964e13b65ab649fe6ba4ccf5 23107 README.md
+f90f9ddf085015188403227732408e4830d52eec4702596de850eb9cf6b745a4 18840 refine/RESULTS.md
+ebbc94ce0301d6031ba06a954e1281434bf24e65dfb5a6b91fe2a11ed5691385 27663 refine/results/combined-results.json
+13d3880546260c304505db8b56a3eeec2bf44da63be6db157803a248cb512430 3020 refine/results/diffs/variantA-s4-rate.diff
+d596cfe9d58df9fc721243f15e1806ba7ca2bfa7308354ab94297d9334277803 743 refine/results/diffs/variantA-s4-stream_driver.diff
+b88f0bb1a8d8a73881bb19c47a91674d67ae1f271d1483fbd83c21b109208baa 3021 refine/results/diffs/variantA16-rate.diff
+d596cfe9d58df9fc721243f15e1806ba7ca2bfa7308354ab94297d9334277803 743 refine/results/diffs/variantA16-stream_driver.diff
+02e0e33f451cbf04faa2aaa6d55b43f4dad358340207c84317a6d5d9fc2daf0e 426 refine/results/diffs/variantAPE16-fpe_mod.diff
+bbd263d12aef72e5a77bfc9657ede3aa4ede4390467b937d0d119a4bb566593b 1650 refine/results/diffs/variantAPE16-fpe_thresholds.diff
+0728334c38897dc8658ac78da2c662da163bca8dfa42f564963df7121257db4e 3012 refine/results/diffs/variantAPE16-rate.diff
+94125dff8c199d640ccbdb3e1d10d80e38f33571fe16544864348fc674bb6126 1281 refine/results/diffs/variantAPE16-stream_driver.diff
+7477db482a78dbd4a47cebfd945332c0bd0bb0be88786946bd6b8e1f0b076d41 2173 refine/results/diffs/variantB48-stream_driver.diff
+026776e3fc73b3d6762297469c380c51eee773565bb0ce9f9448af27b66d25b7 2173 refine/results/diffs/variantB54-stream_driver.diff
+cbadc2a74a2254453d4b659d6f7f3c575eb1caa6077676dc2089b8f86d631ae0 2173 refine/results/diffs/variantB60-stream_driver.diff
+d0233339e2abb52f3afa39bb4afb7c6833d940ff235e5d66dfc987f857fcbf4b 2083 refine/results/results-baseline.json
+6c5e01c729a9107937ac6276265e411edb7a4c13f118a069853bb3bd57ce7ee3 2083 refine/results/results-variantA.json
+7522b0471a5fd05fa494b538de388add8e45e13e18b4d8178ad15cc1013a5d79 2088 refine/results/results-variantA16.json
+a4232a1224057c2080213286d8bcbe68bffc0a51ae581b5267d7c571bd34b2f3 2093 refine/results/results-variantAPE16.json
+5e2203faad60e22f9ec005f0941944e319638409a891004530fa77b32afd8f2e 2087 refine/results/results-variantB48.json
+4b000e0149b02ff140f182c19f4193ad205abc9c847f8f79315bf9b637f59a38 2088 refine/results/results-variantB54.json
+d9203c1e8690fbabd440d0d89f13cadcdceeb726e3d96e7437de91dde0d61635 2089 refine/results/results-variantB60.json
+f7ac360db403891089001b8dda760902be1b41768313bcbcb28e78da6436a5e2 791071 refine/results/trace/trace-summary.json
+62eb82597787c15d36b35cb1430b351a39c561c68865486b7f57c9fcaab2f6f8 6843 refine/scripts/analyze_trace.py
+ed9a86b2be077018cf56e597fb257b761703cd315b09a80293b8ff172d488445 1273 refine/scripts/compare_frames.py
+5a4d20e7e439a374a09fd49759c743cf70b495408c204e73e4a59b895df93417 1313 refine/scripts/inspect_variant_trace.py
+ab69d07514f9840f989c4e59d04042d1615d2d52544b8f0aac11ea30aefcce28 11561 refine/scripts/measure.py
+cb279344cd95ad7eb93ba4db7d07188925f3ab84e028d14d3ffefd58e4a9eeea 1074 refine/scripts/show_trace_frame.py
+8a929deec9475836948e86a12a1b20c174f0b5e48f6cf3237e1a08dbb161d1f2 3611 refine/scripts/summarize_results.py
+dd9669eff49d2b7cc135f113be8bf2668d3eda21b9eaf7ff29275df6c9f894d4 26271 threshold/RESULTS.md
+1780c2f6ac4fe713aee45179157651563abd33a691f060b7dbaf4659517c5759 26419 threshold/results/attack-summary.txt
+2bf2ec7721051b45ba5a5f72890a6be205c8372f31b1cb98e40f6c2b11185333 71447 threshold/results/combined-results-compact.json
+f48a902858d493e872a0b8c021114c486760bb557db89912fb2ea3111b31bac2 615 threshold/results/diffs/instrumented-aac_enc.diff
+299c2b03b10c965eee4a81ab0d68aa22835914fb72451df782b127f62e4513d6 6495 threshold/results/diffs/instrumented-fpe_thresholds.diff
+8866ed5fd4e1e3f4d4989610abd33bd5892152045cb2d7d26ec2677db0498e6d 11010 threshold/results/diffs/instrumented-stream_driver.diff
+8875f0c1a4c3efe7acafbcc4d07c28080706f5c103fd2008412e309945529aff 5677 threshold/results/diffs/instrumented-threshold_vbr_f64.diff
+c98883d342464b962ae9eb79a7ce4bb774bcbf70cb843569909e6312d79e3e28 670 threshold/results/diffs/variantT1-025-fpe_thresholds.diff
+a6aa8a6a32884fbbbe971f95d7fb4d6cacbe800bac19f1cb32e154a11e53e1f7 669 threshold/results/diffs/variantT1-050-fpe_thresholds.diff
+65f87f8ec127b7c6479e2831d520af57c4e32442a0a6bed15bb81d2798676744 670 threshold/results/diffs/variantT1-075-fpe_thresholds.diff
+caf4b3bc5074fb94b4fed0ff04df4da7eb10aca49e548ee78a4132a79c148348 800 threshold/results/diffs/variantT2-15-threshold_vbr_f64.diff
+53a41627c022ddb0263e7cd028440b362b8dd5529cc930933de6f9f2c1fc5b81 799 threshold/results/diffs/variantT2-30-threshold_vbr_f64.diff
+a714f178036bcf88673562bf6c69be14a20024aa12804f4bb55cfb5e387b4683 799 threshold/results/diffs/variantT2-60-threshold_vbr_f64.diff
+52cee325c74a1f8a37db87dab948e457391d6d9641605c9c72b4f55a4f038285 718 threshold/results/diffs/variantT3-3-threshold_vbr_f64.diff
+6071a2a954c7ad254a53ba94e8c4f814e53a7d866dd656855ff96ce35148a24b 718 threshold/results/diffs/variantT3-6-threshold_vbr_f64.diff
+69abd0b1658da43f3448e2a1c5fa675b08a364e508b084111c0af8868e856ac1 2085 threshold/results/results-T1-025.json
+bd2a4e881209937c161db2932a5b26f9152a43a28db3d487dd86e380ac15d198 2085 threshold/results/results-T1-050.json
+0e319cd28cb897a86111f58d779e56fd84fc26b95c3a14461d3644c710a480ca 2085 threshold/results/results-T1-075.json
+47aae2ab01ac1e00720ad3fac657392f8ac6cc20a04d56e9130f04ba6222712a 2084 threshold/results/results-T2-15.json
+06ad78bb68beed1a4a5194d350dd11c8de438f9f4d6b47fc4e65c82e6fdd9250 2084 threshold/results/results-T2-30.json
+dc74dfc35e043ef3f76db366f5221b656f02afb50daa0da3befce5fa16fb759b 2084 threshold/results/results-T2-60.json
+0d18e2f896a900356edcb9c730f43b3408afbeb1a196850719e1f8852ee6782a 2081 threshold/results/results-T3-3.json
+9f5768a6bd627d03e70b266526b551bf4d8e9d6d832cce3a235acfa752c34841 2081 threshold/results/results-T3-6.json
+fe5dd8662875a585484191d78bbdb7136577b309dfbe24a5eb8daee53c27c3e7 2089 threshold/results/results-baseline.json
+c1fd5bf771a8ce6ad1f7b77139fb50f548477a4af1021bbaa87e5d0625049191 7957 threshold/results/tables.txt
+6c8f0151c070886ca3e2c3d3f438a9382cfa5b4592ed084e020719999ace7082 2944 threshold/results/trace-T1-025-summary.json
+337172eb8bce7bcc3fa2c75c9da2f01a404768ff940bb92980f8f379c6f26682 2944 threshold/results/trace-T1-050-summary.json
+3213040c56b3f49366617bb71ce420cead9e2e8367954e71195331dda1ddd981 2944 threshold/results/trace-T1-075-summary.json
+fa7336ce0700b70a851c2209ba12c01b3a6711e7b2bc5fe5ecd8d94e8b2f8b3b 2950 threshold/results/trace-T2-15-summary.json
+4f52786087b1fe54c984f11fabe60ae5cb2ce395c5b44ee805cda627da7b7950 3001 threshold/results/trace-T2-30-summary.json
+1f878fc027193f8eb7bc42051e46a008c68b3eece95b6c10d283a74e8353f4c8 3014 threshold/results/trace-T2-60-summary.json
+ce52b233eb2fe80f0fafeb7c363cf6ac20e45517f3c2d08a893faa61d69c7997 2932 threshold/results/trace-T3-3-summary.json
+d7555ff654d5573f5ee85cc34b24dc43f7163ebe28ab89f8727a33d3a2010a86 2932 threshold/results/trace-T3-6-summary.json
+838167db3e886f9f21fd2f2799e9de10cbe2d5562fa3d228148b83f487c8ba80 2962 threshold/results/trace-baseline-summary.json
+ae14f909b40a0a32c6540013b34a7e06a07fe1fed3c1b3b8381b14c4b5705d28 97264 threshold/results/trace-comparison.txt
+13932b9f186b9c8389d73325dde033939e47893ab3d38336eda8e9b89add99ad 6460 threshold/scripts/analyze_trace.py
+47215ae4d291980242d8b53a6b07fa26a93580ddb762810e430cd0363965c69b 1709 threshold/scripts/attack_summary.py
+324b3400fec09553e72b9d67e0f7313809786cb29dab64aed1756aed894c10cc 2931 threshold/scripts/build_variant.py
+84d23addf28baa8734bfd83e95c80e3a0f604c3bf3ab5e47f6e388a46ade0221 4984 threshold/scripts/compare_traces.py
+138c4c655f4d8669ddcc718bcf3b774b0916543f5cb6ffbbc375d03ad032665f 1261 threshold/scripts/inspect_refine_trace.py
+003b528da9c91b01230d0f45942a62cf199820bc338b410dea8d2da84b1f2582 3612 threshold/scripts/make_tables.py
+580f958cf32f157c473beafd0ba42121945e6ba687d1fd31e75df78df4324f33 11567 threshold/scripts/measure.py
+cb9968e16eb765ecc7beeca783906974f29c5906d6ee0610de5f5a3b9bd6bb77 3363 threshold/scripts/run_trace.py
+17c95eb0f7be49e5a00ee4b01757b383b0c3e3e63a185d8eb080e3b23ae7923d 3676 threshold/scripts/summarize_results.py
+
+[derived-file note]
+# threshold/results/combined-results-compact.json is a deterministic normalization of scratch
+# transient-threshold-exp/results/combined-results.json (12,812,482 bytes; sha256 below)
+# with only the duplicated per-variant trace_analysis member omitted; all other members are unchanged.
+
+[external scratch result/trace files not copied; paths relative to each scratch root]
+# transient-refine-exp/
+f513e5a19472e50bd725e09eac0a9b8ef8de85bb61329e4ee10b3074abf2594d 497889 results/trace/burst-trace.json
+d51316976b8cf3b7709eb7be018a251a6070e6db27e5311e373216907a050bb0 1045570 results/trace/castanet-trace.json
+4d828e6691609dec2eaf6638d9badbf4d4209db1577ff717e322df3ccce7e2a5 497890 results/trace/quiet50-trace.json
+5cbe0e442efa6a8e7c2a10970eb94da723f46fb04b0cc8eb50edf9803147118e 672218 results/trace/stereo-trace.json
+# transient-threshold-exp/
+8ec5edd6106b18d581aaab340764f5858dec38e7f60dfd3df20efc13572dbedc 12812482 results/combined-results.json
+e785e1e9f399aaf9c562d4e05b6963c0a48c461eb510c9ccb6780653bf28354e 1155409 results/trace-T1-025-analysis.json
+72d6f42afbc9d62600d984dcbf261594adcb8509c2df4d21f796698054f56ce4 1155362 results/trace-T1-050-analysis.json
+9d02563d5a5c54dc69ed43abe849ccb01ac94a272c5ba6e43aea4c7f62260311 1155390 results/trace-T1-075-analysis.json
+79191e443c051e077e8489b37984e66d32cf660f49b4069e15ae9207e4c308e6 1155363 results/trace-T2-15-analysis.json
+55bf9a366fae53aae9e843da68cc3a9d671223f3503836a45d43e6cd9eb93c9a 1155428 results/trace-T2-30-analysis.json
+08ff588a97ddfb1c4e02a48025a309916b4c09596f50899a674b17020059a61f 1155453 results/trace-T2-60-analysis.json
+d4fdffb3859fb0066f038569b36dcfbf368a158da9f0a5d15ab567bf0fb1f483 1155736 results/trace-T3-3-analysis.json
+cadb528ff41a9368fbe59365aa33715fe555db26fd2763d5ba5d9e4584de4a48 1155751 results/trace-T3-6-analysis.json
+5ade2e856f3efdad496b33fe156f0dd7ebe16e9cc0fffff397444a30412ebaf7 1155362 results/trace-baseline-analysis.json
+afd3fe51097c7489ee90b8695f33d9a243fb6b7b5503eb7a80b1ad4953c267f8 272943 results/trace/T1-025-burst-trace.json
+8b1c2cc7abc1d362817670353d05fb6ac2618a47f2ee63026e2c52a59497dc96 569960 results/trace/T1-025-castanet-trace.json
+592abe23c6a0a0b87c04f00b50d3e78d9f891c2a01d4daab530bc0e9ff7508c9 272921 results/trace/T1-025-quiet50-trace.json
+d5acd97bed854a9f88a36e37e7588502d341c4b325a1ea9c8cbd5d52f3a62b45 498531 results/trace/T1-025-stereo-trace.json
+e7a0f19218f2fde5b403ec3097ff636a9d89d51a7e261a33e1e9764ab246e848 272936 results/trace/T1-050-burst-trace.json
+c2d90e7599d786965431b8fcd664e1eed4911b61cf7bd417de3dab862ba4f447 569978 results/trace/T1-050-castanet-trace.json
+a81d7edd54e5ea7a855e9e3273e643ab926d48167841bcecea84c3910e78a5ce 272927 results/trace/T1-050-quiet50-trace.json
+4dd9923acb0d8403d1326c8642fa75fafa9aed87f79d4a46e9f791d928b09e07 498505 results/trace/T1-050-stereo-trace.json
+8a3abdc6ed9dce1b3611237d141b5e3ac7c3d558175950c5436eb94495f23db5 272945 results/trace/T1-075-burst-trace.json
+fc72977e3bc4efb36df24d18d38f51b9a0292e91056005eb038a2042930cc6a3 569967 results/trace/T1-075-castanet-trace.json
+10950d9358364829a7903e3bfc464c689277003bf476fc139022008ba4ddf792 272930 results/trace/T1-075-quiet50-trace.json
+105d0124057d32c25609538c1937caf04f773c99986306d8836c239798bf10dc 498532 results/trace/T1-075-stereo-trace.json
+8282aeba6fd40e4e816b93ec9b2d325c18996548278f139aa24ba320bb621bac 272938 results/trace/T2-15-burst-trace.json
+363b405d8f14e5e718876de96bfcd9728a77d045df1cd7d570eedb994afe9fbb 569964 results/trace/T2-15-castanet-trace.json
+410f897e7b73ab5d81991651a9baf35e904ac943c1435cbcab273cf03ce23fad 272933 results/trace/T2-15-quiet50-trace.json
+6b37ab243c67a379c54100ef38c19c15b222721b13d7d7c7766f3d054b2da3e5 498514 results/trace/T2-15-stereo-trace.json
+f503b16841e4ed4b1f398f690640c4fcdbb008357f9592c788302d23a5700d48 272940 results/trace/T2-30-burst-trace.json
+f2ba03d42ec14afb16242819faa9a577089e21aff402435f83430ae5c06a011b 570000 results/trace/T2-30-castanet-trace.json
+489cf85eb032d103d3613aa3c35b377a117aa169fbbfb3227c2f7d4d2f7eb410 272935 results/trace/T2-30-quiet50-trace.json
+f5888fcb731d86027c3e083f6cf8aa5d2f86af543589d219658657b09f1a45e8 498526 results/trace/T2-30-stereo-trace.json
+aed973c7fff0f5b9b24e5514dc26003c8e79f965dc8bad676e46d5490a1fdbba 272946 results/trace/T2-60-burst-trace.json
+ae44985309a270d46bc3d0527629e240b7790951c05fe4d2c11e60a3ff85b230 570038 results/trace/T2-60-castanet-trace.json
+8f276c76073da33a1534389642a1359af271763375cce135598449301a322ace 272937 results/trace/T2-60-quiet50-trace.json
+558791c01a325ed340dba54d6881a9cfd67b9d3305d8bb6ae6b9a952faad2167 498537 results/trace/T2-60-stereo-trace.json
+fd9acc36bc7f72f802d31a164dee1658db507535f8fa9cc7e6cb1fbd0ac8a023 273169 results/trace/T3-3-burst-trace.json
+2680e80f2eba3e9dc36897a90bf4b5e955fac31ac4e96f626422e3b1ff06f4ae 570436 results/trace/T3-3-castanet-trace.json
+249c16d5997e5751aaa39af8dd011078556e0ff490b229465ad5c6b6a713d176 273169 results/trace/T3-3-quiet50-trace.json
+8b229ae236d99478cfa46394118eb3106f83b8fa796b8197a60a61b0d95bf342 498983 results/trace/T3-3-stereo-trace.json
+e317e504846bcbf3e921a8a1064f275d4fb709904376a3658c140e132b0e7450 273169 results/trace/T3-6-burst-trace.json
+bb4cafe152bae4b344ab3fdc75a99629c9e7c3073623fc75698e0decaf595e4c 570456 results/trace/T3-6-castanet-trace.json
+be5c72d62305902465b6bc04cda8e85d37a24b28eca072efc3b8e9370b2ab565 273175 results/trace/T3-6-quiet50-trace.json
+74a233e3312bb0c63efacc21afa52c2cce97f9777c6e54d0b67c05501a0aae38 498992 results/trace/T3-6-stereo-trace.json
+eb401c25c082ea9d219436528ccb680cada0a9fa760d04a005884d22426fe5e4 272934 results/trace/baseline-burst-trace.json
+1300853debf14bf3e0f579446a1f3770f10617dca31cdff20c86fe4bddbff67c 569947 results/trace/baseline-castanet-trace.json
+910c9f12492a3e2976321e5d409ee6a60debf7a20e65f5ab36b84826ec6b04ba 272931 results/trace/baseline-quiet50-trace.json
+d7d174de37400a4cb4069d7199e8e44301b198d6638603286f15bdb42798af44 498518 results/trace/baseline-stereo-trace.json
+
+[external scratch binary/audio/source inputs and excluded trees; not committed]
+# transient-refine-exp/
+b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae 480044 signals/burst.wav
+9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2 960044 signals/burst_stereo.wav
+cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00 1008044 signals/castanet.wav
+55c6fbb545425953953ea3c30432f1162913aa77ea1aaf89c9146ac864cc763e 480044 signals/quiet45.wav
+16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017 480044 signals/quiet50.wav
+908b8af9f4bf2b4ad3538b6fb725f786e728113bb60f33200c46ffdb92afdf51 3954352 work/bin-baseline
+f6849737592ace21ca7e99af99c6f6b4c08f1263af617a42100a808b463dcb2f 3979824 work/bin-trace
+34cea42e4304b6b9392498902abb3666e5fc4b4991dab99a10e9b8d0dab2e46c 3979824 work/bin-trace-variantA16
+2c20cf7f90c3793412f6490ab50f6ba69948e6b243d788100fa053430563b21c 3979824 work/bin-trace-variantA4
+5080dd0998dfd1111754eaf55831fcbee125cff7e76ae1200865af70fdd26490 3980336 work/bin-trace-variantAPE16
+a27ef48449207890102ecc337ec2fe6f687ca19bc3caceceb957281cde20b803 3979824 work/bin-trace-variantB48
+fcfb4e92f9439ffeef4e8827a43dd74286430fe2e2a1cf70dd3cc3d5c670be39 3979824 work/bin-trace-variantB54
+8b85dd946e936d8905af17eedd35cc730335d0bd2f5175e4e3f7efb3890c478d 3979824 work/bin-trace-variantB60
+3e42f2eb28a1399ecc208c2ce4e45b4c7603143aae369649a06853887f2d907d 3954336 work/bin-variantA
+6d114e092d12983a4e6d6bd6064ac5574cc987d1472186ce101a4d4f4db56bb1 3954336 work/bin-variantA16
+6113050002417ac5b51483b4dcec0f8f5d2eeb69310b7ba13f3667db420099ae 3954880 work/bin-variantAPE16
+d0098f433bcca219592634592579423fc9688cbb602d3063f8ab9f3c5dcdb224 3954352 work/bin-variantB48
+8f39e9cd14adf0f0620046187de263bdc5835919b031dbb84f72ae200addc9b6 3954352 work/bin-variantB54
+6ba2eec56aa8f228ed8aa4094fc2a3885b5f6d48da0a9ae8bd1dd3fd4b47512e 3954352 work/bin-variantB60
+615f1d7d5afe3841f6878f60c1c3ade25d6d9ed01406b147408daa9d8c30e22d 483406 work/check-old-burst.wav
+00dd71993ca768e51db77b6f87be7d18d553ec7278e6d98f491894da22b951f9 1011790 work/check-old-castanet.wav
+# work/baseline/ — directory, 8 files, 3092564 bytes (excluded per-run enc/dec/trace bulk)
+# work/default-check/ — directory, 2 files, 15292 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace/ — directory, 6 files, 3535589 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-A16/ — directory, 8 files, 2208912 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-A4/ — directory, 8 files, 2133007 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-APE16/ — directory, 8 files, 2346583 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-B48/ — directory, 8 files, 2110375 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-B54/ — directory, 8 files, 2113414 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-B60/ — directory, 8 files, 2116837 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-raw/ — directory, 8 files, 2105239 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantA/ — directory, 8 files, 3095265 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantA16/ — directory, 8 files, 3101939 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantAPE16/ — directory, 8 files, 3124509 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantB48/ — directory, 8 files, 3097420 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantB54/ — directory, 8 files, 3100350 bytes (excluded per-run enc/dec/trace bulk)
+# work/variantB60/ — directory, 8 files, 3103678 bytes (excluded per-run enc/dec/trace bulk)
+23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f 3204504 ffmpeg-src/ffmpeg
+c1fa942fd2681d4a921854d86057e0d4d2369953aa9bda0dbafbc3edc4eb82dd 3837208 ffmpeg-src/ffmpeg_g
+55ccca5b94239742f5814da30faa16568db90f721335bc68a863513bc53a317a 3012520 ffmpeg-src/ffprobe
+b06eb5a6186f14512e87f13820781516649fc7b160834507eea76655cfc888dd 3610136 ffmpeg-src/ffprobe_g
+# ffmpeg-src/ (all other files) — directory, 11148 files, 137635493 bytes (scratch ffmpeg 9.0.2 source/build tree; excluded, no ffmpeg source included in package)
+c4116022c58ecd805d10baa4480d43f4ab6ec710cfd89b72cc592921b21a929e 2253 ffmpeg-configure.log
+6b87001c3f2f6993b2fc030f48e3de4c22a4a0df5297b8df8a0134deef1690c2 11031 ffmpeg-make.log
+# repo/ — directory, 2534 files, 364941637 bytes (scratch source/build copy (git archive HEAD c69d8a6 + variant edits, including rust/target))
+# repo-trace/ — directory, 2535 files, 365179274 bytes (scratch trace source/build copy (git archive HEAD c69d8a6 + trace instrumentation, including rust/target))
+# orig/ — directory, 7 files, 940988 bytes (scratch baseline source snapshots (verbatim, excluded))
+# libcompat/ — directory, 1 files, 7758240 bytes (scratch compatibility library (excluded))
+# transient-threshold-exp/
+b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae 480044 signals/burst.wav
+9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2 960044 signals/burst_stereo.wav
+cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00 1008044 signals/castanet.wav
+16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017 480044 signals/quiet50.wav
+93145138ff1c48f09b72f49caa8f947d1fa775b93047d6481bcc8f645ea7ec18 3981088 work/bin-T1-025
+b7c4eedebe3c39789577b67643e4d88050297bc0f1526d586b2f2f4df428aaca 3981088 work/bin-T1-050
+2c255077b98ac159501ba2ede03b3fbaf19a0b432b339d1defdd071bc92da802 3981088 work/bin-T1-075
+e85d7fafe3ef8383d66648e0ad4b96695ac91ca0332b1b58fea5957295a547f5 3981072 work/bin-T2-15
+035c25216aa8e18937dcc4c897cbbf0ec247a4af71c62222a231394098cba36f 3981072 work/bin-T2-30
+0d4d4c686c53d87681955f238963f9d4347f7166d75978122caca6f4bfdcb090 3981072 work/bin-T2-60
+8eab43cf319accee1c518511105ad54c6a298b044ccaabc7cc9130758b4df6db 3981072 work/bin-T3-3
+d14929e1fd811c463fadcafce9971d2063e701ac842d39d7b99f1605d232ad95 3981072 work/bin-T3-6
+908b8af9f4bf2b4ad3538b6fb725f786e728113bb60f33200c46ffdb92afdf51 3954352 work/bin-baseline
+62ad8c5bf011fbe514fbc7e8e3842798301d9cf591aa3d6b45c98b6dea82bd2a 3981088 work/bin-trace-baseline
+7a2a850f5cbb23902433213f12589fb6bc13a2a6a808e7b9b5b37097a96f549c 1083 work/build-trace-baseline.log
+# work/T1-025/ — directory, 8 files, 3093544 bytes (excluded per-run enc/dec/trace bulk)
+# work/T1-050/ — directory, 8 files, 3093429 bytes (excluded per-run enc/dec/trace bulk)
+# work/T1-075/ — directory, 8 files, 3093218 bytes (excluded per-run enc/dec/trace bulk)
+# work/T2-15/ — directory, 8 files, 3101657 bytes (excluded per-run enc/dec/trace bulk)
+# work/T2-30/ — directory, 8 files, 3110610 bytes (excluded per-run enc/dec/trace bulk)
+# work/T2-60/ — directory, 8 files, 3132551 bytes (excluded per-run enc/dec/trace bulk)
+# work/T3-3/ — directory, 8 files, 3094319 bytes (excluded per-run enc/dec/trace bulk)
+# work/T3-6/ — directory, 8 files, 3095840 bytes (excluded per-run enc/dec/trace bulk)
+# work/baseline/ — directory, 8 files, 3092564 bytes (excluded per-run enc/dec/trace bulk)
+# work/baseline-check/ — directory, 8 files, 3092564 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T1-025/ — directory, 8 files, 1933073 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T1-050/ — directory, 8 files, 1932958 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T1-075/ — directory, 8 files, 1932745 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T2-15/ — directory, 8 files, 1941229 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T2-30/ — directory, 8 files, 1950222 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T2-60/ — directory, 8 files, 1972241 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T3-3/ — directory, 8 files, 1933847 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-T3-6/ — directory, 8 files, 1935373 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-baseline/ — directory, 8 files, 1932091 bytes (excluded per-run enc/dec/trace bulk)
+# work/trace-check/ — directory, 9 files, 1544998 bytes (excluded per-run enc/dec/trace bulk)
+23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f 3204504 ffmpeg-src/ffmpeg
+# ffmpeg-src/ (all other files) — directory, 1 files, 3204504 bytes (scratch ffmpeg 9.0.2 source/build tree; excluded, no ffmpeg source included in package)
+# repo/ — directory, 2533 files, 364919055 bytes (scratch source/build copy (git archive HEAD c69d8a6 + variant edits, including rust/target))
+# repo-trace/ — directory, 2534 files, 365191300 bytes (scratch trace source/build copy (git archive HEAD c69d8a6 + trace instrumentation, including rust/target))
+# orig/ — directory, 8 files, 904654 bytes (scratch baseline source snapshots (verbatim, excluded))
+# base-trace/ — directory, 5 files, 587698 bytes (scratch trace source snapshots (verbatim, excluded))
+
+[external source inputs recorded in archived evidence; absolute paths]
+b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae 480044 /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/psy/p_burst.wav
+cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00 1008044 /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/blackbox/src/castanet.wav
+# quiet45.wav/quiet50.wav/burst_stereo.wav are deterministic scratch-derived signals whose hashes are listed above under signals/.
+# No audio, binaries, repo/build-tree copies, or ffmpeg source are included in this package.

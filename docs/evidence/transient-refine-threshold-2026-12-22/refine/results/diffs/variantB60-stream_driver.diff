@@ -1,0 +1,40 @@
+--- orig/stream_driver.rs	2026-12-22 17:24:21
++++ repo/rust/src/aac_enc/stream_driver.rs	2026-12-22 17:27:18
+@@ -3586,6 +3586,10 @@
+                     self.scratch.s4_scf[ch].clear();
+                     self.scratch.s4_scf[ch].extend_from_slice(b.scf);
+                     self.scratch.s4_gain[ch] = b.global_gain;
++                    // VARIANT B scratch: short-window seed-gain floor.
++                    if live[ch].short && self.scratch.s4_gain[ch] > -60 {
++                        self.scratch.s4_gain[ch] = -60;
++                    }
+                     self.scratch.s4_quant[ch].clear();
+                     self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
+                     self.scratch.s4_mutated[ch].clear();
+@@ -3603,6 +3607,10 @@
+                     self.scratch.s4_scf[ch].clear();
+                     self.scratch.s4_scf[ch].extend_from_slice(b.scf);
+                     self.scratch.s4_gain[ch] = b.global_gain;
++                    // VARIANT B scratch: short-window seed-gain floor.
++                    if live[ch].short && self.scratch.s4_gain[ch] > -60 {
++                        self.scratch.s4_gain[ch] = -60;
++                    }
+                     self.scratch.s4_quant[ch].clear();
+                     self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
+                     self.scratch.s4_mutated[ch].clear();
+@@ -3717,7 +3725,14 @@
+                 // The pooled S4 slots outlive the QC call (same borrow as `spectrum`
+                 // / `scf` above); QC copies the seed into its owned
+                 // working buffer and never mutates the S4 output.
+-                seed_quant: Some(&self.scratch.s4_quant[ch]),
++                // VARIANT B scratch: short frames clamp the seed gain (floor),
++                // so pass 0 must re-quantize at the adjusted gain rather than
++                // copy S4's old-gain quantization.
++                seed_quant: if live[ch].short {
++                    None
++                } else {
++                    Some(&self.scratch.s4_quant[ch])
++                },
+             }
+         };
+         let qc_inputs = [make_qc_input(0), make_qc_input(qc_second)];

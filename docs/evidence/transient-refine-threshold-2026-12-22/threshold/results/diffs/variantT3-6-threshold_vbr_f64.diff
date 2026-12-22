@@ -1,0 +1,11 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/threshold_vbr_f64.rs	2026-12-22 17:56:12
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/repo-trace/rust/src/aac_enc/threshold_vbr_f64.rs	2026-12-22 17:57:52
+@@ -74,7 +74,7 @@
+ /// minSnr requirement after avoid-hole adaptation, before VBR reduction.
+ /// Negative values make the minSnr bound stricter (higher required SNR;
+ /// -0.0155715 Ld = +3 dB required SNR, -0.0311431 Ld = +6 dB).
+-const MIN_SNR_LD_DELTA_T3: f64 = 0.0;
++const MIN_SNR_LD_DELTA_T3: f64 = -0.031143075889569022;
+ 
+ /// Lane value of a Q31 integer: the same real number, `q / 2^31`.
+ #[inline]

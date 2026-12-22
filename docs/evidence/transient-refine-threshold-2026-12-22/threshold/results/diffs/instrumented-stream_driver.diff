@@ -1,0 +1,235 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/orig/stream_driver.rs	2026-12-22 17:52:45
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/stream_driver.rs	2026-12-22 17:56:12
+@@ -2630,6 +2630,7 @@
+             frame,
+             ..FrameSnapshot::default()
+         };
++        crate::aac_enc::frame_trace::clear_frame();
+         assert_eq!(fresh.len(), self.channels);
+         let mut fresh1024 = [[0i16; 1024]; 2];
+         for (ch, v) in fresh.iter().enumerate() {
+@@ -2682,6 +2683,7 @@
+         let r22_s4 = s4_out.r22_s4;
+         #[cfg(not(test))]
+         let _ = s4_out;
++        let trace_gain_init = [self.scratch.s4_gain[0], self.scratch.s4_gain[1]];
+ 
+         // Step 3b: return pooled float S1/S2 results (last reads were the
+         // S4 estimates + test clones above; fully overwritten next frame).
+@@ -2712,6 +2714,151 @@
+             Err(()) => return (None, snap),
+         };
+ 
++        if crate::aac_enc::frame_trace::enabled() {
++            use std::fmt::Write as _;
++            let pre = crate::aac_enc::frame_trace::take_preecho();
++            let vbr = crate::aac_enc::frame_trace::take_vbr();
++            let s4 = crate::aac_enc::frame_trace::take_s4();
++            let seq_vec: Vec<i32> = seqs[..self.channels].iter().map(|s| *s as i32).collect();
++            let prev_seq = crate::aac_enc::frame_trace::prev_and_update_seqs(&seq_vec);
++            let gain_init = &trace_gain_init[..self.channels];
++            let gain_final = &qc_out.final_gains;
++            let maxq_overall = qc_out
++                .final_qmaxs
++                .iter()
++                .flat_map(|v| v.iter())
++                .copied()
++                .max()
++                .unwrap_or(0);
++            let crash_max = qc_out.passes.iter().map(|p| p.crash).max().unwrap_or(-1);
++            let pe_no_red = self
++                .scratch
++                .pe_lane
++                .mirror_pe
++                .as_ref()
++                .map(|p| p.data.pe)
++                .unwrap_or(-1);
++            let mut j = String::with_capacity(8192);
++            let _ = write!(
++                j,
++                "{{\"frame\":{},\"channels\":{},\"seqs\":{:?},\"prev_seqs\":{:?},\"groupings\":[",
++                frame, self.channels, seq_vec, prev_seq
++            );
++            for ci in 0..self.channels {
++                if ci > 0 {
++                    j.push(',');
++                }
++                let (n, gl) = groupings[ci];
++                let _ = write!(j, "[{},{},{},{},{}]", n, gl[0], gl[1], gl[2], gl[3]);
++            }
++            let _ = write!(
++                j,
++                "],\"gain_init\":{:?},\"gain_final\":{:?},\"npass\":{},\"iterations_last\":{},\"used_dyn_bits\":{},\"el_cap_bits\":{},\"total_bits\":{},\"total_avail\":{},\"el_granted\":{},\"granted_pe\":{},\"granted_pe_corr\":{},\"pe_no_red_pe\":{},\"maxq_overall\":{},\"crash_max\":{},\"passes\":[",
++                gain_init,
++                gain_final,
++                qc_out.passes.len(),
++                qc_out.passes.last().map(|p| p.iterations).unwrap_or(-1),
++                qc_out.used_dyn_bits,
++                6144 * self.channels as i32,
++                qc_out.total_bits,
++                qc_out.total_avail,
++                qc_out.el_granted,
++                qc_out.granted_pe,
++                qc_out.granted_pe_corr,
++                pe_no_red,
++                maxq_overall,
++                crash_max
++            );
++            for (pi, p) in qc_out.passes.iter().enumerate() {
++                if pi > 0 {
++                    j.push(',');
++                }
++                let _ = write!(
++                    j,
++                    "{{\"pass\":{},\"iterations\":{},\"gains\":[{},{}],\"dyn_bits\":[{},{}],\"el_dyn\":{},\"crash\":{}}}",
++                    pi,
++                    p.iterations,
++                    p.gains[0],
++                    p.gains[1],
++                    p.dyn_bits[0],
++                    p.dyn_bits[1],
++                    p.el_dyn,
++                    p.crash
++                );
++            }
++            j.push_str("],\"preecho_windows\":[");
++            for (wi, w) in pre.iter().enumerate() {
++                if wi > 0 {
++                    j.push(',');
++                }
++                let _ = write!(
++                    j,
++                    "{{\"w\":{},\"nwin\":{},\"seq\":{},\"short\":{},\"active\":{},\"enabled_before_reset\":{},\"reset_before\":{},\"enabled_at_control\":{},\"reset_after\":{},\"bands_considered\":{},\"bands_clamped\":{},\"max_factor\":{:.4},\"max_db\":{:.3},\"mean_db\":{:.3},\"pre_mean_ld\":{:.6},\"post_mean_ld\":{:.6},\"pre_nonzero\":{},\"post_nonzero\":{}}}",
++                    w.window_index,
++                    w.window_count,
++                    w.seq,
++                    w.short_window,
++                    w.active,
++                    w.enabled_before_reset,
++                    w.reset_before,
++                    w.enabled_at_control,
++                    w.reset_after,
++                    w.bands_considered,
++                    w.bands_clamped,
++                    w.reduction_factor_max,
++                    w.max_reduction_db,
++                    w.mean_reduction_db,
++                    w.pre_mean_ld,
++                    w.post_mean_ld,
++                    w.pre_nonzero,
++                    w.post_nonzero
++                );
++            }
++            j.push_str("],\"vbr_thr_red\":[");
++            for (vi, v) in vbr.iter().enumerate() {
++                if vi > 0 {
++                    j.push(',');
++                }
++                let _ = write!(
++                    j,
++                    "{{\"ch\":{},\"bands_considered\":{},\"bands_lifted\":{},\"bands_lowered\":{},\"bands_changed\":{},\"min_snr_bound_hits\":{},\"ah_active\":{},\"pre_mean_ld\":{:.6},\"post_pre_enfac_mean_ld\":{:.6},\"final_mean_ld\":{:.6},\"min_snr_mean\":{:.6},\"min_snr_min\":{:.6},\"max_red_val\":{:.6},\"chaos\":{:.6}}}",
++                    v.ch,
++                    v.bands_considered,
++                    v.bands_lifted,
++                    v.bands_lowered,
++                    v.bands_changed,
++                    v.min_snr_bound_hits,
++                    v.ah_active,
++                    v.pre_mean_ld,
++                    v.post_pre_enfac_mean_ld,
++                    v.final_mean_ld,
++                    v.min_snr_mean,
++                    v.min_snr_min,
++                    v.max_red_val,
++                    v.chaos_measure
++                );
++            }
++            j.push_str("],\"s4\":[");
++            for (si, s) in s4.iter().enumerate() {
++                if si > 0 {
++                    j.push(',');
++                }
++                let _ = write!(
++                    j,
++                    "{{\"ch\":{},\"coded_bands\":{},\"nonzero_lines\":{},\"max_abs_quant\":{},\"group_coded_bands\":{:?},\"threshold_ld_mean\":{:.6},\"global_gain\":{}}}",
++                    s.ch,
++                    s.coded_bands,
++                    s.nonzero_lines,
++                    s.max_abs_quant,
++                    s.group_coded_bands,
++                    s.threshold_ld_mean,
++                    s.global_gain
++                );
++            }
++            j.push_str("]}");
++            crate::aac_enc::frame_trace::log_line(&j);
++        }
++
+         // Multi-pass outer gain loop: C's `do..while (!quantizationDone)`
+         // (`qc_main.cpp:903-1112`) is a bit-budget retry, not an error. Pass 1
+         // quantizes at the S4 gain; when the frame exceeds the budget the exit
+@@ -3590,6 +3737,64 @@
+                     self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
+                     self.scratch.s4_mutated[ch].clear();
+                     self.scratch.s4_mutated[ch].extend_from_slice(b.mutated_spectrum);
++                    if crate::aac_enc::frame_trace::enabled() {
++                        let q = &self.scratch.s4_quant[ch];
++                        let mut nonzero_lines = 0usize;
++                        let mut max_abs_quant = 0i32;
++                        for &v in q.iter() {
++                            if v != 0 {
++                                nonzero_lines += 1;
++                                let a = (v as i32).abs();
++                                if a > max_abs_quant {
++                                    max_abs_quant = a;
++                                }
++                            }
++                        }
++                        let group_cnt = if c.short { c.cnt / c.per.max(1) } else { 1 };
++                        let mut group_coded = vec![0usize; group_cnt.max(1)];
++                        let mut coded_bands = 0usize;
++                        if c.offsets.len() > c.cnt {
++                            for b in 0..c.cnt {
++                                let s0 = (c.offsets[b].max(0) as usize).min(1024);
++                                let s1 = (c.offsets[b + 1].max(0) as usize).min(1024);
++                                let mut any = false;
++                                if s1 > s0 {
++                                    for &v in &q[s0..s1] {
++                                        if v != 0 {
++                                            any = true;
++                                            break;
++                                        }
++                                    }
++                                } else if s0 < q.len() && q[s0] != 0 {
++                                    any = true;
++                                }
++                                if any {
++                                    coded_bands += 1;
++                                    let g = if c.short {
++                                        (b / c.per.max(1)).min(group_cnt.max(1) - 1)
++                                    } else {
++                                        0
++                                    };
++                                    group_coded[g] += 1;
++                                }
++                            }
++                        }
++                        let th = &s2f.threshold_ld[ch];
++                        let th_mean = if th.is_empty() {
++                            0.0
++                        } else {
++                            th.iter().sum::<f64>() / th.len() as f64
++                        };
++                        crate::aac_enc::frame_trace::record_s4(crate::aac_enc::frame_trace::S4Rec {
++                            ch,
++                            coded_bands,
++                            nonzero_lines,
++                            max_abs_quant,
++                            group_coded_bands: group_coded,
++                            threshold_ld_mean: th_mean,
++                            global_gain: self.scratch.s4_gain[ch],
++                        });
++                    }
+                 }
+                 _ => {
+                     let mut input = ScfChannelInput {

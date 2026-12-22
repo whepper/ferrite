@@ -1,0 +1,12 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/repo/rust/src/aac_enc.rs	2026-12-19 17:28:51
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/aac_enc.rs	2026-12-22 17:56:15
+@@ -124,6 +124,9 @@
+ // the selectable numerical reference).
+ pub(crate) mod fpe;
+ pub(crate) mod frame;
++// Scratch-only threshold-experiment observation trace (disabled unless
++// FERRITE_TRACE_FILE is set; value-neutral).
++pub(crate) mod frame_trace;
+ pub(crate) mod intensity;
+ #[allow(unexpected_cfgs)]
+ #[cfg(target_arch = "x86_64")]

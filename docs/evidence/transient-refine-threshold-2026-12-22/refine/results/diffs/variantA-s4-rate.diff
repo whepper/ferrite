@@ -1,0 +1,76 @@
+--- orig/rate.rs	2026-12-22 17:24:21
++++ repo/rust/src/aac_enc/rate.rs	2026-12-22 17:24:29
+@@ -2157,6 +2157,7 @@
+         input.bit_res_mode,
+         None,
+         max_iterations,
++        false,
+     )
+ }
+ 
+@@ -2189,9 +2190,19 @@
+     bit_res_mode: BitResMode,
+     cbr: Option<CbrQcParams>,
+     max_iterations: i32,
++    // VARIANT A scratch: bounded gain-refinement spend on FPE VBR transient
++    // (short-window) frames that converge well under the frame cap.
++    vbr_transient_spend: bool,
+ ) -> Result<QcFrameOutput, QcError> {
+     let mut max_iterations = max_iterations;
+-    let max_outer_passes = cbr.map_or(MAX_OUTER_PASSES, |c| c.max_outer_passes);
++    let vbr_spend = cbr.is_none() && vbr_transient_spend;
++    let max_outer_passes = cbr.map_or(
++        if vbr_spend { 100 } else { MAX_OUTER_PASSES },
++        |c| c.max_outer_passes,
++    );
++    if vbr_spend {
++        max_iterations = max_iterations.max(48);
++    }
+     use super::bitcount::BLOCK_SHORT;
+     use super::quant::quantize_spectrum;
+ 
+@@ -2318,8 +2329,8 @@
+     passes.clear();
+     let mut outer_guard = 0i32;
+     // FPE CBR: bounded filler-to-quantization spending state.
+-    let spend_enabled = cbr.is_some_and(|c| c.spend_to_min);
+-    let spend_max_steps = cbr.map_or(0, |c| c.spend_max_steps.max(0));
++    let spend_enabled = cbr.is_some_and(|c| c.spend_to_min) || vbr_spend;
++    let spend_max_steps = cbr.map_or(if vbr_spend { 4 } else { 0 }, |c| c.spend_max_steps.max(0));
+     let mut spend_attempts = 0i32;
+     let mut spend_locked = false;
+     let mut spend_before_bits = -1i32;
+@@ -2435,7 +2446,8 @@
+                                     },
+                                 });
+                             }
+-                            let no_crash_drop = cbr.is_some_and(|c| c.no_crash_drop);
++                            let no_crash_drop =
++                                cbr.is_some_and(|c| c.no_crash_drop) || vbr_spend;
+                             if no_crash_drop {
+                                 // Smooth gain bump instead of crash-recovery
+                                 // band dropping; extend the iteration bound.
+@@ -2671,7 +2683,14 @@
+         // FPE CBR: spend spare frame budget on quantization quality instead
+         // of fill padding, bounded by `spend_max_steps` and the max envelope.
+         let raw_sum = sum_bits - glob_hdr_bits;
+-        let spend_target = cbr.map_or(0, |c| c.min_raw_bits);
++        let spend_target = cbr.map_or(
++            if vbr_spend {
++                max_bits_per_frame - glob_hdr_bits - 32
++            } else {
++                0
++            },
++            |c| c.min_raw_bits,
++        );
+         if spend_enabled && is_spend_pass {
+             if next_done && raw_sum <= spend_before_bits {
+                 // Downward step made no progress (e.g. MAX_QUANT restore).
+@@ -3896,6 +3915,7 @@
+             input.bit_res_mode,
+             Some(cbr),
+             max_iterations,
++            false,
+         )?;
+         Ok((out, qc, dist))
+     }

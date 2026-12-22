@@ -1,0 +1,137 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/orig/threshold_vbr_f64.rs	2026-12-22 17:52:45
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/threshold_vbr_f64.rs	2026-12-22 17:56:12
+@@ -64,6 +64,18 @@
+ 
+ const TWO31: f64 = 2_147_483_648.0;
+ 
++/// Scratch threshold-lowering experiment T2: Ld delta added to the final
++/// FPE S2 thresholds (after enFac, clamped at the existing MIN_LDTHRESH
++/// floor). Negative values lower effective thresholds (e.g. -1.5 dB energy =
++/// -0.0077858 Ld; -3 dB = -0.0155715 Ld; -6 dB = -0.0311431 Ld).
++const THR_OFFSET_LD_DELTA_T2: f64 = 0.0;
++
++/// Scratch threshold-lowering experiment T3: Ld delta added to the FPE
++/// minSnr requirement after avoid-hole adaptation, before VBR reduction.
++/// Negative values make the minSnr bound stricter (higher required SNR;
++/// -0.0155715 Ld = +3 dB required SNR, -0.0311431 Ld = +6 dB).
++const MIN_SNR_LD_DELTA_T3: f64 = 0.0;
++
+ /// Lane value of a Q31 integer: the same real number, `q / 2^31`.
+ #[inline]
+ fn lane(q: i32) -> f64 {
+@@ -656,6 +668,7 @@
+                         reduced = ld_f(thr_e + red_val[0]) * 4.0;
+                     }
+                     if reduced - en_ld > m[s] && a[s] != NO_AH {
++                        crate::aac_enc::frame_trace::add_vbr_bound(ch);
+                         reduced = if m[s] > neg_one() - en_ld {
+                             (m[s] + en_ld).max(thr_ld)
+                         } else {
+@@ -837,6 +850,14 @@
+     for (slot, lane) in trefs.iter_mut().zip(out.threshold_ld.iter_mut()) {
+         *slot = lane.as_mut_slice();
+     }
++    if MIN_SNR_LD_DELTA_T3 != 0.0 {
++        for ms in out.min_snr_ld.iter_mut() {
++            for m in ms.iter_mut() {
++                *m += MIN_SNR_LD_DELTA_T3;
++            }
++        }
++    }
++    crate::aac_enc::frame_trace::clear_vbr_bounds();
+     out.reduce.chaos_measure = reduce_thresholds_vbr_f64_into(
+         &wvecs[..nch],
+         &mut trefs[..nch],
+@@ -867,8 +888,92 @@
+                 out.threshold_ld[i][s] += ch.enfac_ld[s];
+             }
+             grp += ch.geo.sfb_per_group;
++        }
++    }
++    if THR_OFFSET_LD_DELTA_T2 != 0.0 {
++        for (i, ch) in channels.iter().enumerate() {
++            let mut grp = 0;
++            while grp < ch.geo.sfb_cnt {
++                for sfb in 0..ch.geo.max_sfb_per_group {
++                    let s = grp + sfb;
++                    out.threshold_ld[i][s] =
++                        (out.threshold_ld[i][s] + THR_OFFSET_LD_DELTA_T2).max(lane(MIN_LDTHRESH));
++                }
++                grp += ch.geo.sfb_per_group;
++            }
+         }
+     }
++    if crate::aac_enc::frame_trace::enabled() {
++        let hits = crate::aac_enc::frame_trace::take_vbr_bounds();
++        let max_red_val = out.reduce.red_val.iter().copied().fold(0.0f64, f64::max);
++        for (i, ch) in channels.iter().enumerate() {
++            let pre = ch.threshold_ld;
++            let post = &out.threshold_pre_enfac[i];
++            let fin = &out.threshold_ld[i];
++            let n = pre.len().min(post.len());
++            let (mut lifted, mut lowered, mut changed) = (0usize, 0usize, 0usize);
++            let (mut sum_pre, mut sum_post) = (0.0f64, 0.0f64);
++            let mut cnt_pre = 0usize;
++            let mut cnt_post = 0usize;
++            for b in 0..n {
++                let d = post[b] - pre[b];
++                if d > 1e-12 {
++                    lifted += 1;
++                } else if d < -1e-12 {
++                    lowered += 1;
++                }
++                if d.abs() > 1e-12 {
++                    changed += 1;
++                }
++                if pre[b].is_finite() {
++                    sum_pre += pre[b];
++                    cnt_pre += 1;
++                }
++                if post[b].is_finite() {
++                    sum_post += post[b];
++                    cnt_post += 1;
++                }
++            }
++            let mut sum_fin = 0.0f64;
++            let mut cnt_fin = 0usize;
++            for &v in fin.iter() {
++                if v.is_finite() {
++                    sum_fin += v;
++                    cnt_fin += 1;
++                }
++            }
++            let ms = &out.min_snr_ld[i];
++            let mut sum_m = 0.0f64;
++            let mut min_m = f64::INFINITY;
++            let mut cnt_m = 0usize;
++            for &v in ms.iter() {
++                if v.is_finite() {
++                    sum_m += v;
++                    cnt_m += 1;
++                    if v < min_m {
++                        min_m = v;
++                    }
++                }
++            }
++            let ah_active = out.ah_flag[i].iter().filter(|&&a| a == AH_ACTIVE).count();
++            crate::aac_enc::frame_trace::record_vbr(crate::aac_enc::frame_trace::VbrRec {
++                ch: i,
++                bands_considered: n,
++                bands_lifted: lifted,
++                bands_lowered: lowered,
++                bands_changed: changed,
++                min_snr_bound_hits: hits[i.min(1)],
++                ah_active,
++                pre_mean_ld: if cnt_pre > 0 { sum_pre / cnt_pre as f64 } else { 0.0 },
++                post_pre_enfac_mean_ld: if cnt_post > 0 { sum_post / cnt_post as f64 } else { 0.0 },
++                final_mean_ld: if cnt_fin > 0 { sum_fin / cnt_fin as f64 } else { 0.0 },
++                min_snr_mean: if cnt_m > 0 { sum_m / cnt_m as f64 } else { 0.0 },
++                min_snr_min: if cnt_m > 0 { min_m } else { 0.0 },
++                max_red_val,
++                chaos_measure: out.reduce.chaos_measure,
++            });
++        }
++    }
+ }
+ 
+ #[cfg(test)]
