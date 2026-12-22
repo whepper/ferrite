@@ -968,7 +968,52 @@ fn convert_inner(
     .map_err(ConvertError::EncoderConfig)?
     .with_psy_engine(engine);
     let mut encoder = Encoder::new(config).map_err(ConvertError::Encoder)?;
-    let mut sink = Sink::create(format, &paths.output, properties, config)?;
+    let is_m4a = matches!(format, OutputFormat::M4a);
+    // The fast-start M4A writer can reserve the exact final `moov` size before
+    // streaming when the container reports the source frame count. Metadata is
+    // built up front for that sizing; its error is deferred until after decode
+    // verification and gapless accounting so corrupt inputs keep the historical
+    // failure precedence (decode error before metadata error).
+    let predicted_source_frames = if is_m4a {
+        source
+            .total_frames()
+            .and_then(|input_frames| match resample_target {
+                Some(target_rate) => {
+                    let source_rate = u128::from(source_properties.sample_rate);
+                    let numerator = u128::from(input_frames)
+                        .checked_mul(u128::from(target_rate))?
+                        .checked_add(source_rate / 2)?;
+                    u64::try_from(numerator / source_rate).ok()
+                }
+                None => Some(input_frames),
+            })
+    } else {
+        None
+    };
+    let tag_result = if is_m4a {
+        Some(build_m4a_tags(
+            &paths.input,
+            write_tags,
+            embed_cover,
+            resolved_cover,
+            loudness,
+            engine,
+        ))
+    } else {
+        None
+    };
+    let planned_tags = match &tag_result {
+        Some(Ok((tags, _))) => Some(tags.as_slice()),
+        _ => None,
+    };
+    let mut sink = Sink::create(
+        format,
+        &paths.output,
+        properties,
+        config,
+        planned_tags.and(predicted_source_frames),
+        planned_tags.unwrap_or(&[]),
+    )?;
 
     let mut pcm = Vec::new();
     let mut wide = Vec::new();
@@ -981,7 +1026,6 @@ fn convert_inner(
     // failure modes when ADTS is requested. With resampling active the count is
     // the resampled count, which is what the container's `iTunSMPB` must
     // describe.
-    let is_m4a = matches!(format, OutputFormat::M4a);
     let mut source_frames = 0u64;
     let mut resampler = match resample_target {
         Some(target) => Some(resample::StreamResampler::new(
@@ -1063,82 +1107,13 @@ fn convert_inner(
         Some(result) => Some(result?),
         None => None,
     };
-    // User metadata is read after integrity verification so corrupt or
-    // tagless inputs keep today's failure semantics, and tag errors can
-    // never resurrect a failed decode. ADTS never reads tags.
-    let (tag_ilst, mut diagnostics) = match (is_m4a, write_tags) {
-        (false, _) => (Vec::new(), TagDiagnostics::default()),
-        (true, true) => {
-            // Album artwork may already have been resolved once by the batch
-            // preparation pass. In that case the file's own picture metadata
-            // is not re-selected (no second extraction), and the member-level
-            // warnings from that pass are attached here.
-            let mut set = match resolved_cover {
-                Some(resolved) => {
-                    let mut set = meta::read_tags(&paths.input, false)?;
-                    if embed_cover {
-                        set.cover = resolved.cover;
-                    }
-                    set.warnings.extend(resolved.warnings);
-                    set
-                }
-                None => meta::read_tags(&paths.input, true)?,
-            };
-            // Keys that no atom can carry are reported once per file, after
-            // the tag and cover warnings and before the loudness warnings.
-            let not_copied = set.not_copied_warnings(loudness.is_some());
-            set.warnings.extend(not_copied);
-            let diagnostics = TagDiagnostics {
-                mapped: set.mapped_count(),
-                freeform: set.freeform_names(),
-                unmapped: set.unmapped(),
-                warnings: set.warnings.clone(),
-            };
-            // External-only mode still selects artwork so invalid/unsupported
-            // candidates warn, but the selected image is not serialized into
-            // the M4A.
-            if !embed_cover {
-                set.cover = None;
-            }
-            (set.ilst_children()?, diagnostics)
-        }
-        (true, false) => {
-            // `--no-tags`: report what was seen but write nothing and warn
-            // about nothing. Cover art is not selected either.
-            let set = meta::read_tags(&paths.input, false).unwrap_or_default();
-            (
-                Vec::new(),
-                TagDiagnostics {
-                    mapped: 0,
-                    freeform: Vec::new(),
-                    unmapped: set.unmapped(),
-                    warnings: Vec::new(),
-                },
-            )
-        }
+    // Metadata was built before streaming for exact M4A moov sizing, but its
+    // error is reported only here so decode/verify/gapless failures still take
+    // precedence exactly as before. ADTS never reads tags.
+    let (tag_ilst, mut diagnostics) = match tag_result {
+        Some(result) => result?,
+        None => (Vec::new(), TagDiagnostics::default()),
     };
-    // Precomputed loudness atoms (batch album pre-pass or the degenerate
-    // one-member single-file pass) extend the tag list after text atoms and
-    // cover art (L2 ilst order). Loudness warnings follow tag/cover warnings.
-    // ADTS, `--no-tags`, and `--no-loudness` conversions never carry loudness.
-    let mut tag_ilst = tag_ilst;
-    // Every M4A file identifies its encoder. This is deliberately independent
-    // of `write_tags`: `--no-tags` omits user metadata, not the identification
-    // of the generated file. It is inserted before user atoms so it cannot be
-    // displaced by any source-derived metadata, and ADTS writes none.
-    if is_m4a {
-        tag_ilst.insert(0, meta::encoder_identification_atom(engine)?);
-    }
-    if let Some(precomputed) = loudness {
-        debug_assert!(
-            is_m4a && write_tags,
-            "loudness atoms are M4A-with-tags only"
-        );
-        tag_ilst.extend(precomputed.atoms.iter().cloned());
-        diagnostics
-            .warnings
-            .extend(precomputed.warnings.iter().cloned());
-    }
     // Per-file notices, up front. Sources wider than 16 bits reach the encoder
     // as reduced 16-bit PCM via the decode path, a resampled source changes
     // sample rate, and hot input may have been clamped to full scale; each is
@@ -1222,6 +1197,87 @@ pub(crate) fn publish_cover_file(destination: &Path, bytes: &[u8]) -> CoverArtAc
     }
 }
 
+/// Build the complete M4A `ilst` children (user tags, cover art, encoder
+/// identity, precomputed loudness atoms) and their diagnostics.
+///
+/// The caller builds this before streaming so the M4A writer can size the
+/// exact reserved `moov`; any error is deferred until after decode integrity
+/// verification to preserve the historical failure order.
+fn build_m4a_tags(
+    input: &Path,
+    write_tags: bool,
+    embed_cover: bool,
+    resolved_cover: Option<ResolvedCover>,
+    loudness: Option<&loudness::FileLoudness>,
+    engine: PsyEngineKind,
+) -> Result<(Vec<Vec<u8>>, TagDiagnostics), ConvertError> {
+    let (tag_ilst, mut diagnostics) = if write_tags {
+        // Album artwork may already have been resolved once by the batch
+        // preparation pass. In that case the file's own picture metadata
+        // is not re-selected (no second extraction), and the member-level
+        // warnings from that pass are attached here.
+        let mut set = match resolved_cover {
+            Some(resolved) => {
+                let mut set = meta::read_tags(input, false)?;
+                if embed_cover {
+                    set.cover = resolved.cover;
+                }
+                set.warnings.extend(resolved.warnings);
+                set
+            }
+            None => meta::read_tags(input, true)?,
+        };
+        // Keys that no atom can carry are reported once per file, after
+        // the tag and cover warnings and before the loudness warnings.
+        let not_copied = set.not_copied_warnings(loudness.is_some());
+        set.warnings.extend(not_copied);
+        let diagnostics = TagDiagnostics {
+            mapped: set.mapped_count(),
+            freeform: set.freeform_names(),
+            unmapped: set.unmapped(),
+            warnings: set.warnings.clone(),
+        };
+        // External-only mode still selects artwork so invalid/unsupported
+        // candidates warn, but the selected image is not serialized into
+        // the M4A.
+        if !embed_cover {
+            set.cover = None;
+        }
+        (set.ilst_children()?, diagnostics)
+    } else {
+        // `--no-tags`: report what was seen but write nothing and warn
+        // about nothing. Cover art is not selected either.
+        let set = meta::read_tags(input, false).unwrap_or_default();
+        (
+            Vec::new(),
+            TagDiagnostics {
+                mapped: 0,
+                freeform: Vec::new(),
+                unmapped: set.unmapped(),
+                warnings: Vec::new(),
+            },
+        )
+    };
+    // Precomputed loudness atoms (batch album pre-pass or the degenerate
+    // one-member single-file pass) extend the tag list after text atoms and
+    // cover art (L2 ilst order). Loudness warnings follow tag/cover warnings.
+    // `--no-tags` and `--no-loudness` conversions never carry loudness.
+    let mut tag_ilst = tag_ilst;
+    // Every M4A file identifies its encoder. This is deliberately independent
+    // of `write_tags`: `--no-tags` omits user metadata, not the identification
+    // of the generated file. It is inserted before user atoms so it cannot be
+    // displaced by any source-derived metadata, and ADTS writes none.
+    tag_ilst.insert(0, meta::encoder_identification_atom(engine)?);
+    if let Some(precomputed) = loudness {
+        debug_assert!(write_tags, "loudness atoms are M4A-with-tags only");
+        tag_ilst.extend(precomputed.atoms.iter().cloned());
+        diagnostics
+            .warnings
+            .extend(precomputed.warnings.iter().cloned());
+    }
+    Ok((tag_ilst, diagnostics))
+}
+
 /// Add the frame count of one decoded (or resampled) block to the gapless
 /// accounting, rejecting a channel-unaligned block.
 fn count_source_frames(
@@ -1277,6 +1333,8 @@ impl Sink {
         output: &Path,
         properties: AudioProperties,
         config: EncoderConfig,
+        predicted_source_frames: Option<u64>,
+        tag_ilst: &[Vec<u8>],
     ) -> Result<Self, ConvertError> {
         match format {
             OutputFormat::Adts => Ok(Self::Adts {
@@ -1284,7 +1342,11 @@ impl Sink {
                 written: 0,
             }),
             OutputFormat::M4a => Ok(Self::M4a(m4a::M4aWriter::create(
-                output, properties, config,
+                output,
+                properties,
+                config,
+                predicted_source_frames,
+                tag_ilst,
             )?)),
         }
     }

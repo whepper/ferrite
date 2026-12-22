@@ -402,6 +402,9 @@ pub(crate) struct AudioSource {
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     properties: AudioProperties,
+    /// Total source sample frames reported by the container, when it carries
+    /// an exact count (WAV/AIFF data length, FLAC STREAMINFO, ALAC duration).
+    total_frames: Option<u64>,
     /// True when the admitted codec is IEEE floating-point PCM, which only
     /// changes the diagnostic wording (`32-bit float` vs `32-bit integer`).
     is_float: bool,
@@ -472,10 +475,11 @@ impl AudioSource {
             )
             .map_err(|_| ConvertError::UnsupportedInput(path.to_path_buf()))?;
 
-        let (track_id, properties, is_float, decoder) = {
+        let (track_id, properties, is_float, decoder, total_frames) = {
             let track = format
                 .default_track(TrackType::Audio)
                 .ok_or(ConvertError::MissingAudioTrack)?;
+            let total_frames = track.num_frames;
             let params = track
                 .codec_params
                 .as_ref()
@@ -518,6 +522,7 @@ impl AudioSource {
                 properties,
                 float_pcm_bits(params.codec).is_some(),
                 decoder,
+                total_frames,
             )
         };
 
@@ -526,6 +531,7 @@ impl AudioSource {
             decoder,
             track_id,
             properties,
+            total_frames,
             is_float,
             reduction: WideTo16::new(dither),
             wide: Vec::new(),
@@ -534,6 +540,11 @@ impl AudioSource {
 
     pub(crate) fn properties(&self) -> AudioProperties {
         self.properties
+    }
+
+    /// Total source sample frames reported by the container, when known.
+    pub(crate) fn total_frames(&self) -> Option<u64> {
+        self.total_frames
     }
 
     /// Clamping accounting accumulated by the 16-bit reduction so far.
