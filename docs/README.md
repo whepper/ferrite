@@ -251,6 +251,25 @@ decisions were reached, not as current normative guidance.
   Perplexity WP-2/WP-3 sweeps. Not listening, not acceptance, not a gate
   closure, not implementation authorization; no code/default/pin/CI change;
   no audio, binaries, or repo copies included.
+- [Transient refine/threshold evidence archive (2026-12-22)](evidence/transient-refine-threshold-2026-12-22/README.md) —
+  report-only objective evidence (`refine/RESULTS.md`, `threshold/RESULTS.md`
+  verbatim, compact scripts, per-variant/combined result JSONs, trace summaries,
+  variant/instrumented diffs, manifest with included/external SHA-256):
+  attack-frame refinement spend rejected (burst pre3 unchanged −28.1 dB,
+  castanet inSNR +0.2 dB, A16 burst kbps +30.6 %); Short seed-gain floors
+  −48/−54/−60 rejected/invalid (castanet inSNR 6.8→4.1/3.6/3.4 dB, crashes
+  10/12/12 vs baseline 2; burst crashes 0/2/5); forced block-switch stopped
+  (FPE already emits Start/Short/Stop on all attacks); spreading ×0.75/0.5/0.25
+  null, post-S2 threshold offset −1.5/−3/−6 dB rejected/invalid (thresholds drop
+  ≈1.05/2.09/4.18 dB yet attack coded bands/lines unchanged, castanet inSNR
+  −0.2/−0.8/−1.2 dB, crashes 2→6/7, T2-60 castanet kbps +29.8 %), minSNR
+  +3/+6 dB rejected (zero attack-frame bound hits). Seven falsified lever
+  families total; pre-echo stays parked, reopen trigger listening ABX on exposed
+  percussion in musical context at defaults (OD-11 deferred); Apple-class
+  pre-window/PE redesign gated by that listening; do not re-propose archived
+  levers. Not listening, not acceptance, not a gate closure, not implementation
+  authorization; no code/default/pin/CI change; no audio, binaries, repo copies,
+  or ffmpeg source included.
 
 ### C versus Rust benchmark (evidence)
 

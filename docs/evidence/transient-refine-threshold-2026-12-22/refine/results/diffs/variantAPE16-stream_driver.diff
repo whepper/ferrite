@@ -1,0 +1,34 @@
+--- orig/stream_driver.rs	2026-12-22 17:24:21
++++ repo/rust/src/aac_enc/stream_driver.rs	2026-12-22 17:30:51
+@@ -2296,6 +2296,9 @@
+         _frame: u32,
+         fresh1024: &[[i16; 1024]],
+     ) -> Result<FrontendOut, String> {
++        if matches!(self.psy_engine, PsyEngineKind::Fpe) {
++            fpe::clear_preecho_clamp_flag();
++        }
+         // --- M2 frontend + sync ---
+         for (sw, fr) in self.switches.iter_mut().zip(fresh1024.iter()) {
+             sw.process(fr, false);
+@@ -3823,6 +3826,13 @@
+             .mirror_pe
+             .as_ref()
+             .expect("PE result produced on every arm");
++        let pe_triggered =
++            matches!(self.psy_engine, PsyEngineKind::Fpe) && fpe::preecho_clamp_flag();
++        let vbr_transient_spend = matches!(self.psy_engine, PsyEngineKind::Fpe)
++            && (seqs[..self.channels]
++                .iter()
++                .any(|s| *s == WindowSequence::Short)
++                || pe_triggered);
+         let qc_out = match super::rate::qc_main_frame_slice(
+             &mut self.qc,
+             &mut self.dist,
+@@ -3843,6 +3853,7 @@
+             } else {
+                 MAX_ITERATIONS
+             },
++            vbr_transient_spend,
+         ) {
+             Ok(o) => o,
+             Err(e) => {

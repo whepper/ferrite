@@ -1,0 +1,46 @@
+--- orig/fpe_thresholds.rs	2026-12-22 17:24:21
++++ repo/rust/src/aac_enc/fpe/thresholds.rs	2026-12-22 17:30:35
+@@ -361,6 +361,21 @@
+ ///
+ /// Upstream: `pre_echo_control.cpp:106-176`. Q31 mirror (read-only):
+ /// [`crate::aac_enc::thresholds::PreEchoState`].
++std::thread_local! {
++    static PREECHO_CLAMP_FLAG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// Scratch Variant A-PE instrumentation: clear the per-frame pre-echo clamp flag.
++pub(crate) fn clear_preecho_clamp_flag() {
++    PREECHO_CLAMP_FLAG.with(|f| f.set(false));
++}
++
++/// Scratch Variant A-PE instrumentation: whether pre-echo control clamped any
++/// threshold in the current frame.
++pub(crate) fn preecho_clamp_flag() -> bool {
++    PREECHO_CLAMP_FLAG.with(|f| f.get())
++}
++
+ pub(super) struct FpePreEchoState {
+     prev_f: Vec<f64>,
+     prev_scale: i32,
+@@ -500,7 +515,11 @@
+                 let cap_f = MAX_INCREASE_F * *p * cap_scale;
+                 let floor_f = t_f * MIN_REMAINING_F;
+                 *p = stored_image_f(t_f); // memorize PRE-clamp
++                let before = t_f;
+                 *c = t_f.min(cap_f).max(floor_f);
++                if *c < before {
++                    PREECHO_CLAMP_FLAG.with(|f| f.set(true));
++                }
+             }
+         } else {
+             let scaling = 2 * (self.prev_scale - mdct_scale);
+@@ -518,6 +537,9 @@
+                     out = cap_f * up;
+                 }
+                 *c = out.max(floor_f);
++                if *c < t_f {
++                    PREECHO_CLAMP_FLAG.with(|f| f.set(true));
++                }
+             }
+         }
+         self.prev_scale = mdct_scale;

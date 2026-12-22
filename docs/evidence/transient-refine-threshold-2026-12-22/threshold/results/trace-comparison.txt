@@ -1,0 +1,840 @@
+=== T1-075 burst: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.00175, -0.00055, -9e-05) bound_frames=4 coded-diff-frames=3
+  attack f12 T1-075
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31271 postLD -0.41600->-0.41650 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388675, 'final_mean_ld': -0.388838, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 317, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388838, 'global_gain': -42}
+  attack f130 T1-075
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   first threshold diff frames: [(12, 2, -0.00012), (13, 3, -0.00175), (59, 2, -0.00028), (106, 2, -0.00014), (153, 2, -9e-05), (177, 3, -0.00135), (200, 2, -0.00015)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 31, 319, 327, [31]), (177, 30, 30, 310, 311, [30]), (200, 39, 39, 413, 414, [13, 13, 13, 0])]
+=== T1-050 burst: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.00231, -0.00086, -0.0002) bound_frames=4 coded-diff-frames=3
+  attack f12 T1-050
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31332 postLD -0.41600->-0.41711 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388817, 'final_mean_ld': -0.388981, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 317, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388981, 'global_gain': -42}
+  attack f130 T1-050
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   first threshold diff frames: [(12, 2, -0.00026), (13, 3, -0.00231), (59, 2, -0.00062), (106, 2, -0.00032), (153, 2, -0.0002), (177, 3, -0.00196), (200, 2, -0.00037)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 31, 319, 331, [31]), (177, 30, 30, 310, 313, [30]), (200, 39, 39, 413, 414, [13, 13, 13, 0])]
+=== T1-025 burst: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.0027, -0.00122, -0.00026) bound_frames=4 coded-diff-frames=3
+  attack f12 T1-025
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31332 postLD -0.41600->-0.41711 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388817, 'final_mean_ld': -0.388981, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 317, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388981, 'global_gain': -42}
+  attack f130 T1-025
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   first threshold diff frames: [(12, 2, -0.00026), (13, 3, -0.0027), (59, 2, -0.00117), (106, 2, -0.00052), (153, 2, -0.00055), (177, 3, -0.00267), (200, 2, -0.00067)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 31, 319, 335, [31]), (177, 30, 30, 310, 317, [30]), (200, 39, 39, 413, 415, [13, 13, 13, 0])]
+=== T2-15 burst: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.00779, -0.00107, -0.00085) bound_frames=4 coded-diff-frames=6
+  attack f12 T2-15
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31221 postLD -0.41600->-0.41600 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.394145, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 508, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.394145, 'global_gain': -44}
+  attack f130 T2-15
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.384986, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 207, 'max_abs_quant': 71, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.384986, 'global_gain': -32}
+   first threshold diff frames: [(0, 0, -0.00085), (1, 0, -0.00085), (2, 0, -0.00085), (3, 0, -0.00085), (4, 0, -0.00085), (5, 0, -0.00085), (6, 0, -0.00085), (7, 0, -0.00085), (8, 0, -0.00085), (9, 0, -0.00085), (10, 0, -0.00085), (11, 1, -0.00085)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 31, 319, 325, [31]), (83, 26, 26, 309, 312, [13, 13, 0, 0]), (130, 26, 26, 206, 207, [13, 13, 0, 0]), (153, 39, 39, 415, 417, [13, 13, 13, 0]), (177, 30, 32, 310, 336, [32]), (200, 39, 39, 413, 417, [13, 13, 13, 0])]
+=== T2-30 burst: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.01557, -0.00214, -0.00169) bound_frames=4 coded-diff-frames=8
+  attack f12 T2-30
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31221 postLD -0.41600->-0.41600 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.399567, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 411, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.399567, 'global_gain': -44}
+  attack f130 T2-30
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.388601, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 207, 'max_abs_quant': 71, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.388601, 'global_gain': -33}
+   first threshold diff frames: [(0, 0, -0.00169), (1, 0, -0.00169), (2, 0, -0.00169), (3, 0, -0.00169), (4, 0, -0.00169), (5, 0, -0.00169), (6, 0, -0.00169), (7, 0, -0.00169), (8, 0, -0.00169), (9, 0, -0.00169), (10, 0, -0.00169), (11, 1, -0.00169)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 32, 319, 346, [32]), (59, 39, 39, 439, 441, [0, 13, 13, 13]), (83, 26, 26, 309, 313, [13, 13, 0, 0]), (106, 26, 26, 431, 433, [0, 13, 13, 0]), (130, 26, 26, 206, 207, [13, 13, 0, 0]), (153, 39, 39, 415, 422, [13, 13, 13, 0]), (177, 30, 36, 310, 432, [36]), (200, 39, 39, 413, 422, [13, 13, 13, 0])]
+=== T2-60 burst: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.03114, -0.00428, -0.00338) bound_frames=4 coded-diff-frames=8
+  attack f12 T2-60
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31221 postLD -0.41600->-0.41600 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.410412, 'min_snr_mean': -0.035539}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 691, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.410412, 'global_gain': -47}
+  attack f130 T2-60
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.395831, 'min_snr_mean': -0.027976}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 210, 'max_abs_quant': 105, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.395831, 'global_gain': -34}
+   first threshold diff frames: [(0, 0, -0.00338), (1, 0, -0.00338), (2, 0, -0.00338), (3, 0, -0.00338), (4, 0, -0.00338), (5, 0, -0.00338), (6, 0, -0.00338), (7, 0, -0.00338), (8, 0, -0.00338), (9, 0, -0.00338), (10, 0, -0.00338), (11, 1, -0.00338)]
+   bound frames: [(13, [23]), (83, [3]), (130, [3]), (177, [23])]
+   coded diff frames: [(13, 31, 33, 319, 408, [33]), (59, 39, 39, 439, 442, [0, 13, 13, 13]), (83, 26, 26, 309, 321, [13, 13, 0, 0]), (106, 26, 26, 431, 435, [0, 13, 13, 0]), (130, 26, 26, 206, 210, [13, 13, 0, 0]), (153, 39, 39, 415, 426, [13, 13, 13, 0]), (177, 30, 41, 310, 534, [41]), (200, 39, 39, 413, 427, [13, 13, 13, 0])]
+=== T3-3 burst: frames=236 threshold-diff-frames=4 delta_final_mean_ld[min/mean/max]=(-0.00612, -0.0031, -0.00102) bound_frames=4 coded-diff-frames=2
+  attack f12 T3-3
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31221 postLD -0.41600->-0.41600 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.051111}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+  attack f130 T3-3
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 4, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.382394, 'min_snr_mean': -0.043547}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.382394, 'global_gain': -31}
+   first threshold diff frames: [(13, 3, -0.0041), (83, 2, -0.00118), (130, 2, -0.00102), (177, 3, -0.00612)]
+   bound frames: [(13, [24]), (83, [5]), (130, [4]), (177, [25])]
+   coded diff frames: [(13, 31, 31, 319, 320, [31]), (177, 30, 31, 310, 335, [31])]
+=== T3-6 burst: frames=236 threshold-diff-frames=5 delta_final_mean_ld[min/mean/max]=(-0.01039, -0.00438, -0.00027) bound_frames=5 coded-diff-frames=2
+  attack f12 T3-6
+   w0 preLD -0.52650->-0.52650 postLD -0.52650->-0.52650 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.31221->-0.31221 postLD -0.41600->-0.41600 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.28285->-0.28285 postLD -0.30037->-0.30037 clamp 9/9 maxdB 11.99/11.99
+   w7 preLD -0.28285->-0.28285 postLD -0.28285->-0.28285 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.035539}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.388559, 'final_mean_ld': -0.388723, 'min_snr_mean': -0.066683}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 326, 'max_abs_quant': 446, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.388723, 'global_gain': -42}
+  attack f130 T3-6
+   w0 preLD -0.28432->-0.28432 postLD -0.28443->-0.28443 clamp 1/1 maxdB 0.25/0.25
+   w1 preLD -0.28403->-0.28403 postLD -0.28430->-0.28430 clamp 1/1 maxdB 0.67/0.67
+   w2 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 3, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.381372, 'min_snr_mean': -0.027976}
+   vbr var  {'bands_lifted': 26, 'bands_lowered': 0, 'min_snr_bound_hits': 6, 'pre_mean_ld': -0.408253, 'final_mean_ld': -0.383654, 'min_snr_mean': -0.059119}
+   s4 base {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.381372, 'global_gain': -31}
+   s4 var  {'ch': 0, 'coded_bands': 26, 'nonzero_lines': 206, 'max_abs_quant': 55, 'group_coded_bands': [13, 13, 0, 0], 'threshold_ld_mean': -0.383654, 'global_gain': -31}
+   first threshold diff frames: [(13, 3, -0.00626), (83, 2, -0.0027), (130, 2, -0.00228), (153, 2, -0.00027), (177, 3, -0.01039)]
+   bound frames: [(13, [24]), (83, [7]), (130, [6]), (153, [2]), (177, [25])]
+   coded diff frames: [(13, 31, 31, 319, 322, [31]), (177, 30, 31, 310, 334, [31])]
+=== T1-075 castanet: frames=494 threshold-diff-frames=213 delta_final_mean_ld[min/mean/max]=(-0.00103, -0.00053, -1e-05) bound_frames=282 coded-diff-frames=142
+  attack f24 T1-075
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353511, 'final_mean_ld': -0.353683, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353683, 'global_gain': -35}
+  attack f47 T1-075
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+  attack f71 T1-075
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349867, 'final_mean_ld': -0.350041, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350041, 'global_gain': -36}
+  attack f118 T1-075
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347849, 'final_mean_ld': -0.348026, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348026, 'global_gain': -36}
+  attack f329 T1-075
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25436 postLD -0.25680->-0.25693 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341291, 'final_mean_ld': -0.34147, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34147, 'global_gain': -35}
+   first threshold diff frames: [(24, 2, -2e-05), (25, 3, -0.00021), (26, 0, -0.00103), (27, 0, -0.00049), (28, 0, -0.00091), (29, 0, -0.00054), (30, 0, -0.00039), (31, 0, -0.00055), (32, 0, -0.00062), (33, 0, -0.00053), (34, 0, -0.001), (48, 3, -8e-05)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 794, [46]), (27, 46, 46, 786, 787, [46]), (28, 46, 46, 789, 790, [46]), (29, 46, 46, 786, 787, [46]), (32, 46, 46, 781, 782, [46]), (34, 46, 46, 807, 810, [46]), (49, 46, 46, 764, 769, [46]), (51, 46, 46, 787, 789, [46]), (52, 46, 46, 795, 797, [46]), (53, 46, 46, 782, 783, [46]), (54, 46, 46, 780, 786, [46]), (55, 46, 46, 780, 783, [46])]
+=== T1-050 castanet: frames=494 threshold-diff-frames=213 delta_final_mean_ld[min/mean/max]=(-0.00146, -0.00068, -1e-05) bound_frames=282 coded-diff-frames=161
+  attack f24 T1-050
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353511, 'final_mean_ld': -0.353683, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353683, 'global_gain': -35}
+  attack f47 T1-050
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+  attack f71 T1-050
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349867, 'final_mean_ld': -0.350041, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350041, 'global_gain': -36}
+  attack f118 T1-050
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347849, 'final_mean_ld': -0.348026, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348026, 'global_gain': -36}
+  attack f329 T1-050
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25436 postLD -0.25680->-0.25693 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341291, 'final_mean_ld': -0.34147, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34147, 'global_gain': -35}
+   first threshold diff frames: [(24, 2, -2e-05), (25, 3, -0.00033), (26, 0, -0.00131), (27, 0, -0.00071), (28, 0, -0.00116), (29, 0, -0.00054), (30, 0, -0.00076), (31, 0, -0.00073), (32, 0, -0.00083), (33, 0, -0.00075), (34, 0, -0.00123), (48, 3, -0.00012)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 794, [46]), (26, 46, 46, 767, 768, [46]), (27, 46, 46, 786, 789, [46]), (28, 46, 46, 789, 790, [46]), (29, 46, 46, 786, 787, [46]), (30, 46, 46, 790, 791, [46]), (31, 46, 46, 786, 788, [46]), (32, 46, 46, 781, 783, [46]), (34, 46, 46, 807, 812, [46]), (49, 46, 46, 764, 769, [46]), (51, 46, 46, 787, 791, [46]), (52, 46, 46, 795, 797, [46])]
+=== T1-025 castanet: frames=494 threshold-diff-frames=213 delta_final_mean_ld[min/mean/max]=(-0.00153, -0.00072, -1e-05) bound_frames=282 coded-diff-frames=161
+  attack f24 T1-025
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353511, 'final_mean_ld': -0.353683, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353683, 'global_gain': -35}
+  attack f47 T1-025
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+  attack f71 T1-025
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349867, 'final_mean_ld': -0.350041, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350041, 'global_gain': -36}
+  attack f118 T1-025
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27706 postLD -0.38074->-0.38085 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347849, 'final_mean_ld': -0.348026, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348026, 'global_gain': -36}
+  attack f329 T1-025
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25436 postLD -0.25680->-0.25693 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341291, 'final_mean_ld': -0.34147, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34147, 'global_gain': -35}
+   first threshold diff frames: [(24, 2, -2e-05), (25, 3, -0.00046), (26, 0, -0.00138), (27, 0, -0.00071), (28, 0, -0.00119), (29, 0, -0.00054), (30, 0, -0.00084), (31, 0, -0.00081), (32, 0, -0.00095), (33, 0, -0.00075), (34, 0, -0.00123), (48, 3, -0.00012)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 794, [46]), (26, 46, 46, 767, 768, [46]), (27, 46, 46, 786, 789, [46]), (28, 46, 46, 789, 790, [46]), (29, 46, 46, 786, 787, [46]), (30, 46, 46, 790, 791, [46]), (31, 46, 46, 786, 788, [46]), (32, 46, 46, 781, 783, [46]), (34, 46, 46, 807, 812, [46]), (49, 46, 46, 764, 769, [46]), (51, 46, 46, 787, 791, [46]), (52, 46, 46, 795, 797, [46])]
+=== T2-15 castanet: frames=494 threshold-diff-frames=494 delta_final_mean_ld[min/mean/max]=(-0.00779, -0.00514, -0.00085) bound_frames=282 coded-diff-frames=291
+  attack f24 T2-15
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.360193, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 281, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.360193, 'global_gain': -38}
+  attack f47 T2-15
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.448778, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.448778, 'global_gain': -46}
+  attack f71 T2-15
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.356551, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 190, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.356551, 'global_gain': -37}
+  attack f118 T2-15
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.354536, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 742, 'max_abs_quant': 190, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.354536, 'global_gain': -37}
+  attack f329 T2-15
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25424 postLD -0.25680->-0.25680 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.347995, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 738, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.347995, 'global_gain': -36}
+   first threshold diff frames: [(0, 0, -0.00085), (1, 0, -0.00085), (2, 0, -0.00085), (3, 0, -0.00085), (4, 0, -0.00085), (5, 0, -0.00085), (6, 0, -0.00085), (7, 0, -0.00085), (8, 0, -0.00085), (9, 0, -0.00085), (10, 0, -0.00085), (11, 0, -0.00085)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 802, [46]), (26, 46, 46, 767, 789, [46]), (27, 46, 46, 786, 798, [46]), (28, 46, 46, 789, 801, [46]), (29, 46, 46, 786, 805, [46]), (30, 46, 46, 790, 798, [46]), (31, 46, 46, 786, 801, [46]), (32, 46, 46, 781, 796, [46]), (33, 46, 46, 789, 804, [46]), (34, 46, 46, 807, 821, [46]), (35, 46, 46, 776, 791, [46]), (36, 46, 46, 731, 753, [46])]
+=== T2-30 castanet: frames=494 threshold-diff-frames=494 delta_final_mean_ld[min/mean/max]=(-0.01557, -0.01028, -0.00169) bound_frames=282 coded-diff-frames=293
+  attack f24 T2-30
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.366728, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 281, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.366728, 'global_gain': -38}
+  attack f47 T2-30
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.452393, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 347, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.452393, 'global_gain': -48}
+  attack f71 T2-30
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.363086, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 638, 'max_abs_quant': 281, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.363086, 'global_gain': -39}
+  attack f118 T2-30
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.36107, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 744, 'max_abs_quant': 281, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.36107, 'global_gain': -38}
+  attack f329 T2-30
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25424 postLD -0.25680->-0.25680 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.354529, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 738, 'max_abs_quant': 347, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.354529, 'global_gain': -38}
+   first threshold diff frames: [(0, 0, -0.00169), (1, 0, -0.00169), (2, 0, -0.00169), (3, 0, -0.00169), (4, 0, -0.00169), (5, 0, -0.00169), (6, 0, -0.00169), (7, 0, -0.00169), (8, 0, -0.00169), (9, 0, -0.00169), (10, 0, -0.00169), (11, 0, -0.00169)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 816, [46]), (26, 46, 46, 767, 811, [46]), (27, 46, 46, 786, 808, [46]), (28, 46, 46, 789, 806, [46]), (29, 46, 46, 786, 822, [46]), (30, 46, 46, 790, 817, [46]), (31, 46, 46, 786, 810, [46]), (32, 46, 46, 781, 807, [46]), (33, 46, 46, 789, 815, [46]), (34, 46, 46, 807, 827, [46]), (35, 46, 46, 776, 799, [46]), (36, 46, 46, 731, 775, [46])]
+=== T2-60 castanet: frames=494 threshold-diff-frames=494 delta_final_mean_ld[min/mean/max]=(-0.03114, -0.02055, -0.00338) bound_frames=282 coded-diff-frames=294
+  attack f24 T2-60
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.379797, 'min_snr_mean': -0.035906}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 371, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.379797, 'global_gain': -41}
+  attack f47 T2-60
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.459623, 'min_snr_mean': -0.021732}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 530, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.459623, 'global_gain': -50}
+  attack f71 T2-60
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.376155, 'min_snr_mean': -0.035839}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 638, 'max_abs_quant': 371, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.376155, 'global_gain': -41}
+  attack f118 T2-60
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.374139, 'min_snr_mean': -0.035911}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 744, 'max_abs_quant': 371, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.374139, 'global_gain': -41}
+  attack f329 T2-60
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25424 postLD -0.25680->-0.25680 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.367598, 'min_snr_mean': -0.038769}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 741, 'max_abs_quant': 530, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.367598, 'global_gain': -41}
+   first threshold diff frames: [(0, 0, -0.00338), (1, 0, -0.00338), (2, 0, -0.00338), (3, 0, -0.00338), (4, 0, -0.00338), (5, 0, -0.00338), (6, 0, -0.00338), (7, 0, -0.00338), (8, 0, -0.00338), (9, 0, -0.00338), (10, 0, -0.00338), (11, 0, -0.00338)]
+   bound frames: [(25, [15]), (26, [16]), (27, [15]), (28, [14]), (29, [15]), (30, [15]), (31, [15]), (32, [15]), (33, [15]), (34, [14]), (35, [15]), (36, [16])]
+   coded diff frames: [(25, 46, 46, 793, 826, [46]), (26, 46, 46, 767, 827, [46]), (27, 46, 46, 786, 828, [46]), (28, 46, 46, 789, 821, [46]), (29, 46, 46, 786, 835, [46]), (30, 46, 46, 790, 833, [46]), (31, 46, 46, 786, 832, [46]), (32, 46, 46, 781, 822, [46]), (33, 46, 46, 789, 824, [46]), (34, 46, 46, 807, 837, [46]), (35, 46, 46, 776, 823, [46]), (36, 46, 46, 731, 797, [46])]
+=== T3-3 castanet: frames=494 threshold-diff-frames=280 delta_final_mean_ld[min/mean/max]=(-0.00571, -0.00422, -9e-05) bound_frames=282 coded-diff-frames=207
+  attack f24 T3-3
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.051478}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+  attack f47 T3-3
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.037304}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+  attack f71 T3-3
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.051411}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+  attack f118 T3-3
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.051483}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+  attack f329 T3-3
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25424 postLD -0.25680->-0.25680 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.05434}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   first threshold diff frames: [(25, 3, -0.00548), (26, 0, -0.00556), (27, 0, -0.00528), (28, 0, -0.00493), (29, 0, -0.00528), (30, 0, -0.00534), (31, 0, -0.00527), (32, 0, -0.00527), (33, 0, -0.00527), (34, 0, -0.00475), (35, 0, -0.0027), (36, 0, -0.00134)]
+   bound frames: [(25, [17]), (26, [17]), (27, [16]), (28, [16]), (29, [17]), (30, [16]), (31, [16]), (32, [17]), (33, [16]), (34, [15]), (35, [16]), (36, [19])]
+   coded diff frames: [(25, 46, 46, 793, 794, [46]), (26, 46, 46, 767, 773, [46]), (27, 46, 46, 786, 790, [46]), (29, 46, 46, 786, 790, [46]), (31, 46, 46, 786, 787, [46]), (32, 46, 46, 781, 783, [46]), (33, 46, 46, 789, 792, [46]), (34, 46, 46, 807, 808, [46]), (36, 46, 46, 731, 732, [46]), (37, 46, 46, 593, 597, [46]), (48, 46, 46, 796, 797, [46]), (49, 46, 46, 764, 768, [46])]
+=== T3-6 castanet: frames=494 threshold-diff-frames=287 delta_final_mean_ld[min/mean/max]=(-0.01012, -0.0069, 1e-05) bound_frames=289 coded-diff-frames=235
+  attack f24 T3-6
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w5 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w6 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w7 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.035906}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.353487, 'final_mean_ld': -0.353659, 'min_snr_mean': -0.06705}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 532, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.353659, 'global_gain': -35}
+  attack f47 T3-6
+   w0 preLD -0.43275->-0.43275 postLD -0.43275->-0.43275 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.57337->-0.57337 clamp 0/0 maxdB 0.00/0.00
+   w2 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w4 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w5 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w6 preLD -0.57337->-0.57337 postLD -0.67716->-0.67716 clamp 13/13 maxdB 20.00/20.00
+   w7 preLD -0.19072->-0.19072 postLD -0.29451->-0.29451 clamp 13/13 maxdB 20.00/20.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.021732}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 13, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.445105, 'final_mean_ld': -0.445164, 'min_snr_mean': -0.052875}
+   s4 base {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+   s4 var  {'ch': 0, 'coded_bands': 13, 'nonzero_lines': 110, 'max_abs_quant': 335, 'group_coded_bands': [0, 0, 0, 13], 'threshold_ld_mean': -0.445164, 'global_gain': -45}
+  attack f71 T3-6
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.57337->-0.57337 postLD -0.61329->-0.61329 clamp 5/5 maxdB 20.00/20.00
+   w2 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w3 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w4 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w5 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w6 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w7 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350017, 'min_snr_mean': -0.035839}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 38, 'min_snr_bound_hits': 1, 'pre_mean_ld': -0.349843, 'final_mean_ld': -0.350012, 'min_snr_mean': -0.066982}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350017, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 637, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.350012, 'global_gain': -36}
+  attack f118 T3-6
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.27695->-0.27695 postLD -0.38074->-0.38074 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25344->-0.25344 postLD -0.26613->-0.26613 clamp 9/9 maxdB 10.03/10.03
+   w3 preLD -0.25551->-0.25551 postLD -0.25614->-0.25614 clamp 1/1 maxdB 1.58/1.58
+   w4 preLD -0.25353->-0.25353 postLD -0.25576->-0.25576 clamp 1/1 maxdB 5.59/5.59
+   w5 preLD -0.25318->-0.25318 postLD -0.25377->-0.25377 clamp 1/1 maxdB 1.47/1.47
+   w6 preLD -0.25369->-0.25369 postLD -0.25369->-0.25369 clamp 0/0 maxdB 0.00/0.00
+   w7 preLD -0.25622->-0.25622 postLD -0.25681->-0.25681 clamp 1/1 maxdB 1.47/1.47
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.035911}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.347825, 'final_mean_ld': -0.348001, 'min_snr_mean': -0.067054}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 743, 'max_abs_quant': 320, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.348001, 'global_gain': -36}
+  attack f329 T3-6
+   w0 preLD -0.49525->-0.49525 postLD -0.49525->-0.49525 clamp 0/0 maxdB 0.00/0.00
+   w1 preLD -0.25322->-0.25322 postLD -0.35701->-0.35701 clamp 13/13 maxdB 20.00/20.00
+   w2 preLD -0.25236->-0.25236 postLD -0.25254->-0.25254 clamp 1/1 maxdB 0.46/0.46
+   w3 preLD -0.25160->-0.25160 postLD -0.25160->-0.25160 clamp 0/0 maxdB 0.00/0.00
+   w4 preLD -0.25364->-0.25364 postLD -0.25364->-0.25364 clamp 0/0 maxdB 0.00/0.00
+   w5 preLD -0.25537->-0.25537 postLD -0.25537->-0.25537 clamp 0/0 maxdB 0.00/0.00
+   w6 preLD -0.25424->-0.25424 postLD -0.25680->-0.25680 clamp 1/1 maxdB 6.42/6.42
+   w7 preLD -0.25854->-0.25854 postLD -0.25968->-0.25968 clamp 1/1 maxdB 2.84/2.84
+   vbr base {'bands_lifted': 0, 'bands_lowered': 39, 'min_snr_bound_hits': 0, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.34146, 'min_snr_mean': -0.038769}
+   vbr var  {'bands_lifted': 0, 'bands_lowered': 38, 'min_snr_bound_hits': 1, 'pre_mean_ld': -0.341282, 'final_mean_ld': -0.341456, 'min_snr_mean': -0.069912}
+   s4 base {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.34146, 'global_gain': -35}
+   s4 var  {'ch': 0, 'coded_bands': 39, 'nonzero_lines': 737, 'max_abs_quant': 335, 'group_coded_bands': [0, 13, 13, 13], 'threshold_ld_mean': -0.341456, 'global_gain': -35}
+   first threshold diff frames: [(25, 3, -0.00892), (26, 0, -0.00881), (27, 0, -0.00919), (28, 0, -0.00818), (29, 0, -0.00965), (30, 0, -0.00888), (31, 0, -0.00918), (32, 0, -0.00878), (33, 0, -0.00806), (34, 0, -0.00804), (35, 0, -0.00456), (36, 0, -0.00291)]
+   bound frames: [(25, [18]), (26, [18]), (27, [18]), (28, [18]), (29, [18]), (30, [18]), (31, [19]), (32, [18]), (33, [17]), (34, [17]), (35, [19]), (36, [21])]
+   coded diff frames: [(25, 46, 46, 793, 794, [46]), (26, 46, 46, 767, 776, [46]), (27, 46, 46, 786, 792, [46]), (29, 46, 46, 786, 794, [46]), (30, 46, 46, 790, 791, [46]), (31, 46, 46, 786, 787, [46]), (32, 46, 46, 781, 786, [46]), (33, 46, 46, 789, 792, [46]), (34, 46, 46, 807, 808, [46]), (36, 46, 46, 731, 732, [46]), (37, 46, 46, 593, 602, [46]), (38, 20, 20, 89, 109, [20])]
+=== T1-075 quiet50: frames=236 threshold-diff-frames=12 delta_final_mean_ld[min/mean/max]=(-0.00263, -0.00041, -9e-05) bound_frames=5 coded-diff-frames=4
+   first threshold diff frames: [(12, 2, -0.00035), (36, 2, -9e-05), (59, 2, -0.00051), (83, 2, -0.00016), (106, 2, -0.00023), (129, 2, -0.00012), (130, 2, -0.00016), (153, 2, -0.00015)]
+   coded diff frames: [(106, 26, 26, 404, 406, [0, 13, 13, 0]), (129, 13, 13, 107, 108, [0, 0, 0, 13]), (177, 30, 31, 302, 311, [31]), (200, 39, 39, 346, 349, [13, 13, 13, 0])]
+=== T1-050 quiet50: frames=236 threshold-diff-frames=12 delta_final_mean_ld[min/mean/max]=(-0.00457, -0.00077, -0.00012) bound_frames=5 coded-diff-frames=5
+   first threshold diff frames: [(12, 2, -0.0007), (36, 2, -0.00012), (59, 2, -0.00077), (83, 2, -0.00038), (106, 2, -0.00056), (129, 2, -0.00029), (130, 2, -0.00039), (153, 2, -0.00027)]
+   coded diff frames: [(59, 39, 39, 423, 419, [0, 13, 13, 13]), (83, 26, 26, 291, 288, [13, 13, 0, 0]), (106, 26, 26, 404, 410, [0, 13, 13, 0]), (177, 30, 31, 302, 313, [31]), (200, 39, 39, 346, 345, [13, 13, 13, 0])]
+=== T1-025 quiet50: frames=236 threshold-diff-frames=12 delta_final_mean_ld[min/mean/max]=(-0.00603, -0.00116, -0.00022) bound_frames=5 coded-diff-frames=6
+   first threshold diff frames: [(12, 2, -0.0007), (36, 2, -0.00038), (59, 2, -0.00175), (83, 2, -0.00041), (106, 2, -0.00089), (129, 2, -0.00055), (130, 2, -0.00076), (153, 2, -0.00048)]
+   coded diff frames: [(59, 39, 39, 423, 419, [0, 13, 13, 13]), (83, 26, 26, 291, 288, [13, 13, 0, 0]), (106, 26, 26, 404, 412, [0, 13, 13, 0]), (130, 26, 26, 187, 189, [13, 13, 0, 0]), (177, 30, 31, 302, 318, [31]), (200, 39, 39, 346, 344, [13, 13, 13, 0])]
+=== T2-15 quiet50: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.00779, -0.0011, -0.00085) bound_frames=5 coded-diff-frames=9
+   first threshold diff frames: [(0, 0, -0.00085), (1, 0, -0.00085), (2, 0, -0.00085), (3, 0, -0.00085), (4, 0, -0.00085), (5, 0, -0.00085), (6, 0, -0.00085), (7, 0, -0.00085)]
+   coded diff frames: [(13, 27, 27, 287, 297, [27]), (36, 26, 26, 317, 320, [0, 13, 13, 0]), (83, 26, 26, 291, 294, [13, 13, 0, 0]), (106, 26, 26, 404, 414, [0, 13, 13, 0]), (130, 26, 26, 187, 195, [13, 13, 0, 0]), (153, 39, 39, 370, 380, [13, 13, 13, 0]), (177, 30, 31, 302, 321, [31]), (200, 39, 39, 346, 363, [13, 13, 13, 0])]
+=== T2-30 quiet50: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.01557, -0.00221, -0.00169) bound_frames=5 coded-diff-frames=11
+   first threshold diff frames: [(0, 0, -0.00169), (1, 0, -0.00169), (2, 0, -0.00169), (3, 0, -0.00169), (4, 0, -0.00169), (5, 0, -0.00169), (6, 0, -0.00169), (7, 0, -0.00169)]
+   coded diff frames: [(13, 27, 27, 287, 305, [27]), (36, 26, 26, 317, 321, [0, 13, 13, 0]), (59, 39, 39, 423, 427, [0, 13, 13, 13]), (83, 26, 26, 291, 300, [13, 13, 0, 0]), (106, 26, 26, 404, 417, [0, 13, 13, 0]), (129, 13, 13, 107, 108, [0, 0, 0, 13]), (130, 26, 26, 187, 198, [13, 13, 0, 0]), (153, 39, 39, 370, 393, [13, 13, 13, 0])]
+=== T2-60 quiet50: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.03114, -0.00442, -0.00338) bound_frames=5 coded-diff-frames=11
+   first threshold diff frames: [(0, 0, -0.00338), (1, 0, -0.00338), (2, 0, -0.00338), (3, 0, -0.00338), (4, 0, -0.00338), (5, 0, -0.00338), (6, 0, -0.00338), (7, 0, -0.00338)]
+   coded diff frames: [(13, 27, 29, 287, 332, [29]), (36, 26, 26, 317, 322, [0, 13, 13, 0]), (59, 39, 39, 423, 434, [0, 13, 13, 13]), (83, 26, 26, 291, 309, [13, 13, 0, 0]), (106, 26, 26, 404, 426, [0, 13, 13, 0]), (129, 13, 13, 107, 108, [0, 0, 0, 13]), (130, 26, 26, 187, 206, [13, 13, 0, 0]), (153, 39, 39, 370, 401, [13, 13, 13, 0])]
+=== T3-3 quiet50: frames=236 threshold-diff-frames=6 delta_final_mean_ld[min/mean/max]=(-0.00683, -0.002, -0.00053) bound_frames=6 coded-diff-frames=4
+   first threshold diff frames: [(13, 3, -0.00099), (83, 2, -0.00159), (130, 2, -0.00147), (153, 2, -0.00059), (177, 3, -0.00683), (200, 2, -0.00053)]
+   coded diff frames: [(13, 27, 27, 287, 292, [27]), (153, 39, 39, 370, 372, [13, 13, 13, 0]), (177, 30, 30, 302, 324, [30]), (200, 39, 39, 346, 343, [13, 13, 13, 0])]
+=== T3-6 quiet50: frames=236 threshold-diff-frames=10 delta_final_mean_ld[min/mean/max]=(-0.01141, -0.00219, 1e-05) bound_frames=10 coded-diff-frames=4
+   first threshold diff frames: [(12, 2, 1e-05), (13, 3, -0.00135), (59, 2, 1e-05), (83, 2, -0.00265), (130, 2, -0.00276), (153, 2, -0.00176), (176, 2, 0.0), (177, 3, -0.01141)]
+   coded diff frames: [(13, 27, 27, 287, 289, [27]), (153, 39, 39, 370, 372, [13, 13, 13, 0]), (177, 30, 30, 302, 324, [30]), (200, 39, 39, 346, 342, [13, 13, 13, 0])]
+=== T1-075 stereo: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.00175, -0.00055, -9e-05) bound_frames=4 coded-diff-frames=3
+   first threshold diff frames: [(12, 2, -0.00012), (13, 3, -0.00175), (59, 2, -0.00028), (106, 2, -0.00014), (153, 2, -9e-05), (177, 3, -0.00135), (200, 2, -0.00015)]
+   coded diff frames: [(13, 31, 31, 315, 323, [31]), (177, 30, 30, 305, 307, [30]), (200, 39, 39, 413, 414, [13, 13, 13, 0])]
+=== T1-050 stereo: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.00231, -0.00086, -0.0002) bound_frames=4 coded-diff-frames=3
+   first threshold diff frames: [(12, 2, -0.00026), (13, 3, -0.00231), (59, 2, -0.00062), (106, 2, -0.00032), (153, 2, -0.0002), (177, 3, -0.00196), (200, 2, -0.00037)]
+   coded diff frames: [(13, 31, 31, 315, 327, [31]), (177, 30, 30, 305, 309, [30]), (200, 39, 39, 413, 414, [13, 13, 13, 0])]
+=== T1-025 stereo: frames=236 threshold-diff-frames=7 delta_final_mean_ld[min/mean/max]=(-0.0027, -0.00122, -0.00026) bound_frames=4 coded-diff-frames=3
+   first threshold diff frames: [(12, 2, -0.00026), (13, 3, -0.0027), (59, 2, -0.00117), (106, 2, -0.00052), (153, 2, -0.00055), (177, 3, -0.00267), (200, 2, -0.00067)]
+   coded diff frames: [(13, 31, 31, 315, 331, [31]), (177, 30, 30, 305, 313, [30]), (200, 39, 39, 413, 415, [13, 13, 13, 0])]
+=== T2-15 stereo: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.00779, -0.00107, -0.00085) bound_frames=4 coded-diff-frames=6
+   first threshold diff frames: [(0, 0, -0.00085), (1, 0, -0.00085), (2, 0, -0.00085), (3, 0, -0.00085), (4, 0, -0.00085), (5, 0, -0.00085), (6, 0, -0.00085), (7, 0, -0.00085)]
+   coded diff frames: [(13, 31, 31, 315, 322, [31]), (83, 26, 26, 309, 312, [13, 13, 0, 0]), (130, 26, 26, 206, 207, [13, 13, 0, 0]), (153, 39, 39, 415, 417, [13, 13, 13, 0]), (177, 30, 32, 305, 333, [32]), (200, 39, 39, 413, 417, [13, 13, 13, 0])]
+=== T2-30 stereo: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.01557, -0.00214, -0.00169) bound_frames=4 coded-diff-frames=8
+   first threshold diff frames: [(0, 0, -0.00169), (1, 0, -0.00169), (2, 0, -0.00169), (3, 0, -0.00169), (4, 0, -0.00169), (5, 0, -0.00169), (6, 0, -0.00169), (7, 0, -0.00169)]
+   coded diff frames: [(13, 31, 32, 315, 346, [32]), (59, 39, 39, 439, 441, [0, 13, 13, 13]), (83, 26, 26, 309, 314, [13, 13, 0, 0]), (106, 26, 26, 431, 433, [0, 13, 13, 0]), (130, 26, 26, 206, 207, [13, 13, 0, 0]), (153, 39, 39, 415, 422, [13, 13, 13, 0]), (177, 30, 36, 305, 427, [36]), (200, 39, 39, 413, 422, [13, 13, 13, 0])]
+=== T2-60 stereo: frames=236 threshold-diff-frames=236 delta_final_mean_ld[min/mean/max]=(-0.03114, -0.00428, -0.00338) bound_frames=4 coded-diff-frames=8
+   first threshold diff frames: [(0, 0, -0.00338), (1, 0, -0.00338), (2, 0, -0.00338), (3, 0, -0.00338), (4, 0, -0.00338), (5, 0, -0.00338), (6, 0, -0.00338), (7, 0, -0.00338)]
+   coded diff frames: [(13, 31, 33, 315, 408, [33]), (59, 39, 39, 439, 442, [0, 13, 13, 13]), (83, 26, 26, 309, 321, [13, 13, 0, 0]), (106, 26, 26, 431, 435, [0, 13, 13, 0]), (130, 26, 26, 206, 210, [13, 13, 0, 0]), (153, 39, 39, 415, 426, [13, 13, 13, 0]), (177, 30, 41, 305, 533, [41]), (200, 39, 39, 413, 427, [13, 13, 13, 0])]
+=== T3-3 stereo: frames=236 threshold-diff-frames=4 delta_final_mean_ld[min/mean/max]=(-0.00638, -0.00323, -0.0008) bound_frames=4 coded-diff-frames=2
+   first threshold diff frames: [(13, 3, -0.00455), (83, 2, -0.00118), (130, 2, -0.0008), (177, 3, -0.00638)]
+   coded diff frames: [(13, 31, 31, 315, 320, [31]), (177, 30, 31, 305, 325, [31])]
+=== T3-6 stereo: frames=236 threshold-diff-frames=5 delta_final_mean_ld[min/mean/max]=(-0.01081, -0.00453, -0.00027) bound_frames=5 coded-diff-frames=2
+   first threshold diff frames: [(13, 3, -0.00689), (83, 2, -0.0027), (130, 2, -0.002), (153, 2, -0.00027), (177, 3, -0.01081)]
+   coded diff frames: [(13, 31, 31, 315, 320, [31]), (177, 30, 31, 305, 328, [31])]

@@ -1,0 +1,80 @@
+{
+  "tag": "baseline",
+  "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-baseline",
+  "binary_sha256": "908b8af9f4bf2b4ad3538b6fb725f786e728113bb60f33200c46ffdb92afdf51",
+  "vbr": 6,
+  "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+  "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+  "signal_sha256": {
+    "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+    "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+    "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+    "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+  },
+  "burst": {
+    "lag": 1600,
+    "pre3": -28.1,
+    "last128": -27.6,
+    "inSNR": 7.8,
+    "valid": true,
+    "burst_rms_dbfs": -7.6,
+    "lag_corr": 296553078204,
+    "encode_rc": 0,
+    "decode_rc": 0,
+    "delivered_kbps": 12.1,
+    "adts_frames": 236,
+    "bytes": 7646
+  },
+  "lag": 1600,
+  "castanet": {
+    "lag": 1600,
+    "pre3": -24.7,
+    "last128": -24.2,
+    "inSNR": 6.8,
+    "valid": true,
+    "ref_rms_dbfs": -14.8,
+    "encode_rc": 0,
+    "decode_rc": 0,
+    "delivered_kbps": 94.6,
+    "adts_frames": 494,
+    "bytes": 124573
+  },
+  "quiet50": {
+    "lag": 1600,
+    "pre3": -28.0,
+    "last128": -27.5,
+    "inSNR": 7.7,
+    "w-25..-5ms": -999.0,
+    "w-5..-3ms": -54.1,
+    "w-3..0ms": -28.0,
+    "valid": true,
+    "lag_corr": 16992188,
+    "encode_rc": 0,
+    "decode_rc": 0,
+    "delivered_kbps": 10.6,
+    "adts_frames": 236,
+    "bytes": 6681
+  },
+  "stereo": {
+    "valid": true,
+    "ch": [
+      {
+        "lag": 1600,
+        "pre3": -28.1,
+        "last128": -27.6,
+        "inSNR": 7.8
+      },
+      {
+        "lag": 1600,
+        "pre3": -28.1,
+        "last128": -27.6,
+        "inSNR": 7.8
+      }
+    ],
+    "encode_rc": 0,
+    "decode_rc": 0,
+    "delivered_kbps": 13.2,
+    "adts_frames": 236,
+    "bytes": 8328
+  }
+}

@@ -1,0 +1,11 @@
+--- /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/base-trace/threshold_vbr_f64.rs	2026-12-22 17:56:12
++++ /private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/repo-trace/rust/src/aac_enc/threshold_vbr_f64.rs	2026-12-22 17:57:29
+@@ -68,7 +68,7 @@
+ /// FPE S2 thresholds (after enFac, clamped at the existing MIN_LDTHRESH
+ /// floor). Negative values lower effective thresholds (e.g. -1.5 dB energy =
+ /// -0.0077858 Ld; -3 dB = -0.0155715 Ld; -6 dB = -0.0311431 Ld).
+-const THR_OFFSET_LD_DELTA_T2: f64 = 0.0;
++const THR_OFFSET_LD_DELTA_T2: f64 = -0.0077857689723922555;
+ 
+ /// Scratch threshold-lowering experiment T3: Ld delta added to the FPE
+ /// minSnr requirement after avoid-hole adaptation, before VBR reduction.

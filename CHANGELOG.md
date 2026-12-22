@@ -12,6 +12,29 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Docs: archive transient refine/threshold evidence** (`docs`;
+  report-only objective evidence, not listening, not owner acceptance, not
+  implementation authorization; no code/default/pin/test/gate change). Filed
+  both scratch `RESULTS.md` reports verbatim (`refine/RESULTS.md`,
+  `threshold/RESULTS.md`), per-variant/combined result JSONs, trace summaries,
+  variant/instrumented diffs, scripts, and a manifest (included + external
+  SHA-256/bytes) under
+  [docs/evidence/transient-refine-threshold-2026-12-22/README.md](docs/evidence/transient-refine-threshold-2026-12-22/README.md).
+  Attack-frame refinement spend rejected (burst pre3 unchanged −28.1 dB,
+  castanet inSNR +0.2 dB, A16 burst kbps +30.6 %); Short seed-gain floors
+  −48/−54/−60 rejected/invalid (castanet inSNR 6.8→4.1/3.6/3.4 dB, crashes
+  10/12/12 vs baseline 2; burst crashes 0/2/5); forced block-switch stopped
+  because FPE already emits Start/Short/Stop on all attacks; threshold
+  spreading ×0.75/0.5/0.25 null, post-S2 threshold offset −1.5/−3/−6 dB
+  rejected/invalid (thresholds drop ≈1.05/2.09/4.18 dB yet attack coded
+  bands/lines unchanged, castanet inSNR −0.2/−0.8/−1.2 dB, crashes 2→6/7,
+  T2-60 castanet kbps +29.8 %), minSNR +3/+6 dB rejected (zero attack-frame
+  bound hits). Seven falsified lever families total; pre-echo stays parked,
+  reopen trigger is listening ABX on exposed percussion in musical context at
+  defaults (OD-11 deferred); Apple-class pre-window/PE redesign gated by that
+  listening; do not re-propose archived levers. No audio, binaries, repo copies,
+  or ffmpeg source included.
+
 - **Docs: M4.4 WP1 libm re-validation accepted by addendum** (`docs`;
   owner acceptance by addendum, docs-only; no code, test, pin, default, CI,
   gate, or authorization change). Records the 2026-12-19 digest decision

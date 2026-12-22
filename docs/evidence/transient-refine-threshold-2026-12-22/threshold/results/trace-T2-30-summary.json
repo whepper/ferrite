@@ -1,0 +1,96 @@
+{
+  "tag": "T2-30",
+  "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/bin-T2-30",
+  "binary_sha256": "035c25216aa8e18937dcc4c897cbbf0ec247a4af71c62222a231394098cba36f",
+  "signals": {
+    "burst": {
+      "encode_rc": 0,
+      "aac_sha256": "8c0e68f4451cb972243c18478bbc0c0049863ef2afd524272647ef8ee224cff6",
+      "measurement_aac_sha256": "8c0e68f4451cb972243c18478bbc0c0049863ef2afd524272647ef8ee224cff6",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-T2-30/burst.jsonl",
+      "valid": true
+    },
+    "castanet": {
+      "encode_rc": 0,
+      "aac_sha256": "3b2dfb0977dc218d86a62c05805b6043f8b19eeb16533c725f351ba8c004562e",
+      "measurement_aac_sha256": "3b2dfb0977dc218d86a62c05805b6043f8b19eeb16533c725f351ba8c004562e",
+      "adts_matches_measurement": true,
+      "frames": 494,
+      "seq_counts": {
+        "0": 434,
+        "1": 20,
+        "2": 20,
+        "3": 20
+      },
+      "crash_frames": [
+        71,
+        118,
+        165,
+        282,
+        329,
+        446
+      ],
+      "crash_frame_count": 6,
+      "crash_max_values": [
+        -1,
+        11,
+        12
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-T2-30/castanet.jsonl",
+      "valid": true
+    },
+    "quiet50": {
+      "encode_rc": 0,
+      "aac_sha256": "bcb2bf384eeb74eae40a7d5a45fa2ee6dcb3375f00373c722ab60b9d4a3acbe6",
+      "measurement_aac_sha256": "bcb2bf384eeb74eae40a7d5a45fa2ee6dcb3375f00373c722ab60b9d4a3acbe6",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-T2-30/quiet50.jsonl",
+      "valid": true
+    },
+    "stereo": {
+      "encode_rc": 0,
+      "aac_sha256": "667ae6200212cfda5d9021a5582635cd3d050f8e001d70146e6810146c5007b3",
+      "measurement_aac_sha256": "667ae6200212cfda5d9021a5582635cd3d050f8e001d70146e6810146c5007b3",
+      "adts_matches_measurement": true,
+      "frames": 236,
+      "seq_counts": {
+        "0": 205,
+        "1": 10,
+        "2": 11,
+        "3": 10
+      },
+      "crash_frames": [],
+      "crash_frame_count": 0,
+      "crash_max_values": [
+        -1
+      ],
+      "trace_lines": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-threshold-exp/work/trace-T2-30/stereo.jsonl",
+      "valid": true
+    }
+  }
+}

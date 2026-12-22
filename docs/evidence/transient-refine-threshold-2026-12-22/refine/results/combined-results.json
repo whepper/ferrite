@@ -1,0 +1,814 @@
+{
+  "variants": {
+    "baseline": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-baseline",
+      "binary_sha256": "908b8af9f4bf2b4ad3538b6fb725f786e728113bb60f33200c46ffdb92afdf51",
+      "results": {
+        "tag": "baseline",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-baseline",
+        "binary_sha256": "908b8af9f4bf2b4ad3538b6fb725f786e728113bb60f33200c46ffdb92afdf51",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 296553078204,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 12.1,
+          "adts_frames": 236,
+          "bytes": 7646
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -24.7,
+          "last128": -24.2,
+          "inSNR": 6.8,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 94.6,
+          "adts_frames": 494,
+          "bytes": 124573
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.0,
+          "last128": -27.5,
+          "inSNR": 7.7,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -54.1,
+          "w-3..0ms": -28.0,
+          "valid": true,
+          "lag_corr": 16992188,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 10.6,
+          "adts_frames": 236,
+          "bytes": 6681
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 13.2,
+          "adts_frames": 236,
+          "bytes": 8328
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "7d399a57a65c6622a4684970e2d202aaec5032afd0a934996915aa7c6796abc3",
+          "channels": 1
+        },
+        "castanet": {
+          "sha256": "f78833a2936971701918db2c4553ffde71bfe3f02c570ba76b7ea29e6b8f983d",
+          "channels": 1
+        },
+        "quiet50": {
+          "sha256": "57da500c1beb712dcdb1123838c18520f3248391077dd30d3085ebd044b6f274",
+          "channels": 1
+        },
+        "stereo": {
+          "sha256": "4df96b78e5dd0e3676fef30c124ef4f9e3a8a7906367e531c938da56bc4c5b49",
+          "channels": 2
+        }
+      }
+    },
+    "variantA": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantA",
+      "binary_sha256": "3e42f2eb28a1399ecc208c2ce4e45b4c7603143aae369649a06853887f2d907d",
+      "results": {
+        "tag": "variantA",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantA",
+        "binary_sha256": "3e42f2eb28a1399ecc208c2ce4e45b4c7603143aae369649a06853887f2d907d",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 296574936208,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 13.1,
+          "adts_frames": 236,
+          "bytes": 8230
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -24.7,
+          "last128": -24.2,
+          "inSNR": 7.0,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 95.3,
+          "adts_frames": 494,
+          "bytes": 125576
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.5,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17000019,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 11.5,
+          "adts_frames": 236,
+          "bytes": 7211
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 14.2,
+          "adts_frames": 236,
+          "bytes": 8912
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "62b90e484c5da4d086497514bbc325a7c0072eea5a4d629fedbbf80e24959615",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5222,
+          "diff_fraction": 0.0216,
+          "max_abs_diff": 2390,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "5585cc5a16924aa705c68b8495bc5dc692d423a42c86f900379b2fe1e0a0312e",
+          "channels": 1,
+          "diff_samples_vs_baseline": 12960,
+          "diff_fraction": 0.0256,
+          "max_abs_diff": 5649,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "a8f7bdbf8c19f4a7835b59e94df4c5de790a58d7a2d0da1fe56d067269ca8170",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2969,
+          "diff_fraction": 0.0123,
+          "max_abs_diff": 33,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "e2bfdaba7521a63313e67bbdfd728c8f875a8343467b4a96c0023991eb756c75",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10460,
+          "diff_fraction": 0.0216,
+          "max_abs_diff": 2306,
+          "identical_to_baseline": false
+        }
+      }
+    },
+    "variantA16": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantA16",
+      "binary_sha256": "6d114e092d12983a4e6d6bd6064ac5574cc987d1472186ce101a4d4f4db56bb1",
+      "results": {
+        "tag": "variantA16",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantA16",
+        "binary_sha256": "6d114e092d12983a4e6d6bd6064ac5574cc987d1472186ce101a4d4f4db56bb1",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 296987273457,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 15.8,
+          "adts_frames": 236,
+          "bytes": 9939
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -24.7,
+          "last128": -24.1,
+          "inSNR": 7.0,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 96.4,
+          "adts_frames": 494,
+          "bytes": 126967
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.7,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17081419,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 14.2,
+          "adts_frames": 236,
+          "bytes": 8919
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 17.1,
+          "adts_frames": 236,
+          "bytes": 10778
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "97c68832e9a6d82757e4def81dd051107fe207673c735fc0ce3d63e43bf98081",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5163,
+          "diff_fraction": 0.0214,
+          "max_abs_diff": 2340,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "f26c9350c2128160b7db4f36d5736d30e7e685c77e4547bc6fe06cacb97477c1",
+          "channels": 1,
+          "diff_samples_vs_baseline": 12852,
+          "diff_fraction": 0.0254,
+          "max_abs_diff": 5649,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "b8d1a25e648350da1da2258701b2fa15d7b59e304343d38c9209bfcfa2ac3ac4",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2815,
+          "diff_fraction": 0.0116,
+          "max_abs_diff": 28,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "6d45fdd40b301991609f1609d7d272baf731d16cee3c9ce8634103386656650e",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10332,
+          "diff_fraction": 0.0214,
+          "max_abs_diff": 2226,
+          "identical_to_baseline": false
+        }
+      }
+    },
+    "variantAPE16": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantAPE16",
+      "binary_sha256": "6113050002417ac5b51483b4dcec0f8f5d2eeb69310b7ba13f3667db420099ae",
+      "results": {
+        "tag": "variantAPE16",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantAPE16",
+        "binary_sha256": "6113050002417ac5b51483b4dcec0f8f5d2eeb69310b7ba13f3667db420099ae",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 296987273457,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 15.8,
+          "adts_frames": 236,
+          "bytes": 9939
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -24.7,
+          "last128": -24.1,
+          "inSNR": 7.0,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 113.5,
+          "adts_frames": 494,
+          "bytes": 149537
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.7,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17081419,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 14.2,
+          "adts_frames": 236,
+          "bytes": 8919
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 17.1,
+          "adts_frames": 236,
+          "bytes": 10778
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "97c68832e9a6d82757e4def81dd051107fe207673c735fc0ce3d63e43bf98081",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5163,
+          "diff_fraction": 0.0214,
+          "max_abs_diff": 2340,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "090aad07a4c0b6cd96a0be755c23169cc25f78aed2cf93a2016c4f2cca6b03f2",
+          "channels": 1,
+          "diff_samples_vs_baseline": 108161,
+          "diff_fraction": 0.2138,
+          "max_abs_diff": 5649,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "b8d1a25e648350da1da2258701b2fa15d7b59e304343d38c9209bfcfa2ac3ac4",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2815,
+          "diff_fraction": 0.0116,
+          "max_abs_diff": 28,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "6d45fdd40b301991609f1609d7d272baf731d16cee3c9ce8634103386656650e",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10332,
+          "diff_fraction": 0.0214,
+          "max_abs_diff": 2226,
+          "identical_to_baseline": false
+        }
+      }
+    },
+    "variantB48": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB48",
+      "binary_sha256": "d0098f433bcca219592634592579423fc9688cbb602d3063f8ab9f3c5dcdb224",
+      "results": {
+        "tag": "variantB48",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB48",
+        "binary_sha256": "d0098f433bcca219592634592579423fc9688cbb602d3063f8ab9f3c5dcdb224",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 296859139867,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 14.3,
+          "adts_frames": 236,
+          "bytes": 9008
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -26.9,
+          "last128": -26.4,
+          "inSNR": 4.1,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 95.3,
+          "adts_frames": 494,
+          "bytes": 125519
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.5,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17060272,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 12.5,
+          "adts_frames": 236,
+          "bytes": 7871
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 15.4,
+          "adts_frames": 236,
+          "bytes": 9686
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "524e265c3931f40e350ab58e587ae51c52b5524702f2040d7a4752528077f14e",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5102,
+          "diff_fraction": 0.0211,
+          "max_abs_diff": 2340,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "ea1704274001db3fb2dc994abc146a58a01170f145ab716cdb9c42fc5807eddc",
+          "channels": 1,
+          "diff_samples_vs_baseline": 13148,
+          "diff_fraction": 0.026,
+          "max_abs_diff": 10760,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "bc8cf2d5aaa4da7f546c20e7fcbfb0d50a6f3847f1170b3bc9b54c52115cba05",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2867,
+          "diff_fraction": 0.0119,
+          "max_abs_diff": 26,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "08a9996378ff5cb8962b3befed8a02e1d528d5e6c695ea3cc37bdc9cb0f110fd",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10200,
+          "diff_fraction": 0.0211,
+          "max_abs_diff": 2226,
+          "identical_to_baseline": false
+        }
+      }
+    },
+    "variantB54": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB54",
+      "binary_sha256": "8f39e9cd14adf0f0620046187de263bdc5835919b031dbb84f72ae200addc9b6",
+      "results": {
+        "tag": "variantB54",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB54",
+        "binary_sha256": "8f39e9cd14adf0f0620046187de263bdc5835919b031dbb84f72ae200addc9b6",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -28.4,
+          "last128": -27.9,
+          "inSNR": 7.4,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 291321385417,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 15.5,
+          "adts_frames": 236,
+          "bytes": 9747
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -27.2,
+          "last128": -26.7,
+          "inSNR": 3.6,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 95.6,
+          "adts_frames": 494,
+          "bytes": 125898
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.7,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17082446,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 13.9,
+          "adts_frames": 236,
+          "bytes": 8746
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 16.9,
+          "adts_frames": 236,
+          "bytes": 10623
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "778949a806ff6fa11d80c063cfdef7b24ec6fe65780db9045eb14b405304f49e",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5237,
+          "diff_fraction": 0.0217,
+          "max_abs_diff": 13903,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "ea6d88b8710e8ef66af57badcdc34be8c65a7c351533afe73b4b8518414f5a80",
+          "channels": 1,
+          "diff_samples_vs_baseline": 13171,
+          "diff_fraction": 0.026,
+          "max_abs_diff": 12492,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "3cc21c8ed34c8363f790b5a9a5b207ad19a3adc8574a7e2955cfec135aa9fc39",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2779,
+          "diff_fraction": 0.0115,
+          "max_abs_diff": 27,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "7072ddd1cc24407ba9199e68a774953a195a2b81c108645968f1bc6bd209170a",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10420,
+          "diff_fraction": 0.0216,
+          "max_abs_diff": 2370,
+          "identical_to_baseline": false
+        }
+      }
+    },
+    "variantB60": {
+      "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB60",
+      "binary_sha256": "6ba2eec56aa8f228ed8aa4094fc2a3885b5f6d48da0a9ae8bd1dd3fd4b47512e",
+      "results": {
+        "tag": "variantB60",
+        "binary": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/work/bin-variantB60",
+        "binary_sha256": "6ba2eec56aa8f228ed8aa4094fc2a3885b5f6d48da0a9ae8bd1dd3fd4b47512e",
+        "vbr": 6,
+        "ffmpeg": "/private/var/folders/6h/83xm7ljx4sz5njxdhkjsq53h0000gn/T/opencode/transient-refine-exp/ffmpeg-src/ffmpeg",
+        "ffmpeg_sha256": "23145c58221c5331f57ac2e938030c230326ed9f7e7995062994aacca515a41f",
+        "signal_sha256": {
+          "burst.wav": "b4528f88c0a90648fbe0066010bbb6c3b3f5f4d28533480677cc08eb7fa9f9ae",
+          "castanet.wav": "cfaf6a69ce7eca539e9832971b74af3169fa44e6100fbb0013fa4f1483795b00",
+          "quiet50.wav": "16229bb5bdfd2102d59773593e306431d0b643b3df36fcf6244ff04bcf120017",
+          "burst_stereo.wav": "9d9b3227f8e0dd4303079377433001cb9dcadd2f6eccb63be37582f212b115c2"
+        },
+        "burst": {
+          "lag": 1600,
+          "pre3": -26.5,
+          "last128": -26.0,
+          "inSNR": 6.5,
+          "valid": true,
+          "burst_rms_dbfs": -7.6,
+          "lag_corr": 275893315767,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 16.1,
+          "adts_frames": 236,
+          "bytes": 10163
+        },
+        "lag": 1600,
+        "castanet": {
+          "lag": 1600,
+          "pre3": -27.6,
+          "last128": -27.1,
+          "inSNR": 3.4,
+          "valid": true,
+          "ref_rms_dbfs": -14.8,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 96.4,
+          "adts_frames": 494,
+          "bytes": 126937
+        },
+        "quiet50": {
+          "lag": 1600,
+          "pre3": -28.1,
+          "last128": -27.6,
+          "inSNR": 7.8,
+          "w-25..-5ms": -999.0,
+          "w-5..-3ms": -55.7,
+          "w-3..0ms": -28.1,
+          "valid": true,
+          "lag_corr": 17098330,
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 15.3,
+          "adts_frames": 236,
+          "bytes": 9643
+        },
+        "stereo": {
+          "valid": true,
+          "ch": [
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            },
+            {
+              "lag": 1600,
+              "pre3": -28.1,
+              "last128": -27.6,
+              "inSNR": 7.8
+            }
+          ],
+          "encode_rc": 0,
+          "decode_rc": 0,
+          "delivered_kbps": 18.4,
+          "adts_frames": 236,
+          "bytes": 11599
+        }
+      },
+      "decoded": {
+        "burst": {
+          "sha256": "893f4919f648cbd4bcc98cd47e1354bef3df24f353056454a82cdfdb430e652e",
+          "channels": 1,
+          "diff_samples_vs_baseline": 5354,
+          "diff_fraction": 0.0222,
+          "max_abs_diff": 19189,
+          "identical_to_baseline": false
+        },
+        "castanet": {
+          "sha256": "f5101fa702f0e6aef892e098ee51a69c46fb3466a87be64fd7b364e39bd4c0d8",
+          "channels": 1,
+          "diff_samples_vs_baseline": 13158,
+          "diff_fraction": 0.026,
+          "max_abs_diff": 12491,
+          "identical_to_baseline": false
+        },
+        "quiet50": {
+          "sha256": "2c54b712bb532307cbd477d23bf315ad7dd5fef02a5d65d234ef9260368f45b2",
+          "channels": 1,
+          "diff_samples_vs_baseline": 2813,
+          "diff_fraction": 0.0116,
+          "max_abs_diff": 27,
+          "identical_to_baseline": false
+        },
+        "stereo": {
+          "sha256": "9a9f05ad42bb65f2bc80bdec911c959a4c0cead1e9355e723fec775fec60a7cd",
+          "channels": 2,
+          "diff_samples_vs_baseline": 10422,
+          "diff_fraction": 0.0216,
+          "max_abs_diff": 2408,
+          "identical_to_baseline": false
+        }
+      }
+    }
+  }
+}

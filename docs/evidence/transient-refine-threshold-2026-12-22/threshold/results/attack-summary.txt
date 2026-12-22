@@ -1,0 +1,263 @@
+##### burst
+-- baseline
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.38872 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 446 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3980 maxq_overall 446
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38137 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1566 maxq_overall 55
+-- T1-075
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3127, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.4165, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38867 finalLD -0.38884 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 317 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3974 maxq_overall 317
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38137 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1566 maxq_overall 55
+-- T1-050
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3133, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.4171, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38882 finalLD -0.38898 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 317 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3974 maxq_overall 317
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38137 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1566 maxq_overall 55
+-- T1-025
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3133, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.4171, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38882 finalLD -0.38898 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 317 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3974 maxq_overall 317
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38137 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1566 maxq_overall 55
+-- T2-15
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32551 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32551 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.39415 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 508 groups [0, 13, 13, 13] gain -44 crash -1 npass 1 dyn 4123 maxq_overall 508
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38499 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 207 maxq 71 groups [13, 13, 0, 0] gain -32 crash -1 npass 1 dyn 1637 maxq_overall 71
+-- T2-30
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32636 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32636 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.39957 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 411 groups [0, 13, 13, 13] gain -44 crash -1 npass 1 dyn 4279 maxq_overall 411
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.38860 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 207 maxq 71 groups [13, 13, 0, 0] gain -33 crash -1 npass 1 dyn 1742 maxq_overall 71
+-- T2-60
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32805 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32805 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.41041 minSNRmean -0.03554 ahActive 0
+   s4 coded 39 lines 326 maxq 691 groups [0, 13, 13, 13] gain -47 crash -1 npass 1 dyn 4554 maxq_overall 691
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/3 preLD -0.40825 finalLD -0.39583 minSNRmean -0.02798 ahActive 3
+   s4 coded 26 lines 210 maxq 105 groups [13, 13, 0, 0] gain -34 crash -1 npass 1 dyn 1939 maxq_overall 105
+-- T3-3
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.06938 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.06938 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.38872 minSNRmean -0.05111 ahActive 0
+   s4 coded 39 lines 326 maxq 446 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3980 maxq_overall 446
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/4 preLD -0.40825 finalLD -0.38239 minSNRmean -0.04355 ahActive 4
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1580 maxq_overall 55
+-- T3-6
+ f10 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.08495 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f11 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.08495 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f12 seq[2] group[[4, 3, 3, 1, 1]] clamp[0, 13, 13, 13, 13, 13, 9, 0] pre[-0.5265, -0.5734, -0.5734, -0.5734, -0.5734, -0.3122, -0.2829, -0.2829] post[-0.5265, -0.6772, -0.6772, -0.6772, -0.6772, -0.416, -0.3004, -0.2829]
+   vbr lift/lo/hits 0/39/0 preLD -0.38856 finalLD -0.38872 minSNRmean -0.06668 ahActive 0
+   s4 coded 39 lines 326 maxq 446 groups [0, 13, 13, 13] gain -42 crash -1 npass 1 dyn 3980 maxq_overall 446
+ f130 seq[2] group[[4, 1, 3, 3, 1]] clamp[1, 1, 0, 13, 13, 13, 13, 13] pre[-0.2843, -0.284, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734, -0.5734] post[-0.2844, -0.2843, -0.5734, -0.6772, -0.6772, -0.6772, -0.6772, -0.6772]
+   vbr lift/lo/hits 26/0/6 preLD -0.40825 finalLD -0.38365 minSNRmean -0.05912 ahActive 6
+   s4 coded 26 lines 206 maxq 55 groups [13, 13, 0, 0] gain -31 crash -1 npass 1 dyn 1615 maxq_overall 55
+##### castanet
+-- baseline
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.35366 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4828 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 46/0/15 preLD -0.20086 finalLD -0.16293 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 793 maxq 18 groups [46] gain -23 crash -1 npass 1 dyn 3370 maxq_overall 18
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.34800 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5739 maxq_overall 320
+-- T1-075
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35351 finalLD -0.35368 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4842 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.2104] post[-0.2104]
+   vbr lift/lo/hits 46/0/15 preLD -0.20124 finalLD -0.16315 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 794 maxq 18 groups [46] gain -23 crash -1 npass 1 dyn 3373 maxq_overall 18
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34785 finalLD -0.34803 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5750 maxq_overall 320
+-- T1-050
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35351 finalLD -0.35368 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4842 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.2106] post[-0.2106]
+   vbr lift/lo/hits 46/0/15 preLD -0.20147 finalLD -0.16327 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 794 maxq 18 groups [46] gain -23 crash -1 npass 1 dyn 3373 maxq_overall 18
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34785 finalLD -0.34803 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5750 maxq_overall 320
+-- T1-025
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35351 finalLD -0.35368 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4842 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.2109] post[-0.2109]
+   vbr lift/lo/hits 46/0/15 preLD -0.20171 finalLD -0.16339 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 794 maxq 18 groups [46] gain -23 crash -1 npass 1 dyn 3373 maxq_overall 18
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.2771, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3808, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34785 finalLD -0.34803 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5750 maxq_overall 320
+-- T2-15
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32551 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32551 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.36019 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 281 groups [0, 13, 13, 13] gain -38 crash -1 npass 1 dyn 5134 maxq_overall 281
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 46/0/15 preLD -0.20086 finalLD -0.17072 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 802 maxq 18 groups [46] gain -22 crash -1 npass 1 dyn 3577 maxq_overall 18
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.35454 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 742 maxq 190 groups [0, 13, 13, 13] gain -37 crash 11 npass 1 dyn 5022 maxq_overall 190
+-- T2-30
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32636 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32636 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.36673 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 281 groups [0, 13, 13, 13] gain -38 crash -1 npass 1 dyn 5286 maxq_overall 281
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 46/0/15 preLD -0.20086 finalLD -0.17851 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 816 maxq 23 groups [46] gain -24 crash -1 npass 1 dyn 3840 maxq_overall 23
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.36107 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 744 maxq 281 groups [0, 13, 13, 13] gain -38 crash 11 npass 1 dyn 5246 maxq_overall 281
+-- T2-60
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32805 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32805 minSNRmean -0.05381 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.37980 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 532 maxq 371 groups [0, 13, 13, 13] gain -41 crash -1 npass 1 dyn 5740 maxq_overall 371
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 46/0/15 preLD -0.20086 finalLD -0.19408 minSNRmean -0.05406 ahActive 15
+   s4 coded 46 lines 826 maxq 31 groups [46] gain -26 crash -1 npass 1 dyn 4424 maxq_overall 31
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.37414 minSNRmean -0.03591 ahActive 0
+   s4 coded 39 lines 744 maxq 371 groups [0, 13, 13, 13] gain -41 crash 11 npass 1 dyn 5715 maxq_overall 371
+-- T3-3
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.06938 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.06938 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.35366 minSNRmean -0.05148 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4828 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 46/0/17 preLD -0.20086 finalLD -0.16841 minSNRmean -0.06963 ahActive 17
+   s4 coded 46 lines 794 maxq 23 groups [46] gain -23 crash -1 npass 1 dyn 3412 maxq_overall 23
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.34800 minSNRmean -0.05148 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5739 maxq_overall 320
+-- T3-6
+ f22 seq[0] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.08495 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f23 seq[1] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.3247] post[-0.3247]
+   vbr lift/lo/hits 0/0/0 preLD -0.32467 finalLD -0.32467 minSNRmean -0.08495 ahActive 0
+   s4 coded 0 lines 0 maxq 0 groups [0] gain 0 crash -1 npass 1 dyn 9 maxq_overall 0
+ f24 seq[2] group[[4, 3, 1, 3, 1]] clamp[0, 5, 13, 13, 9, 1, 1, 1] pre[-0.4952, -0.5734, -0.5734, -0.277, -0.2534, -0.2555, -0.2535, -0.2532] post[-0.4952, -0.6133, -0.6772, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538]
+   vbr lift/lo/hits 0/39/0 preLD -0.35349 finalLD -0.35366 minSNRmean -0.06705 ahActive 0
+   s4 coded 39 lines 532 maxq 320 groups [0, 13, 13, 13] gain -35 crash -1 npass 1 dyn 4828 maxq_overall 320
+ f25 seq[3] group[[1, 1, 0, 0, 0]] clamp[0] pre[-0.21] post[-0.21]
+   vbr lift/lo/hits 35/0/18 preLD -0.20086 finalLD -0.17185 minSNRmean -0.08521 ahActive 18
+   s4 coded 46 lines 794 maxq 27 groups [46] gain -23 crash -1 npass 1 dyn 3464 maxq_overall 27
+ f118 seq[2] group[[4, 1, 1, 3, 3]] clamp[0, 13, 9, 1, 1, 1, 0, 1] pre[-0.4952, -0.277, -0.2534, -0.2555, -0.2535, -0.2532, -0.2537, -0.2562] post[-0.4952, -0.3807, -0.2661, -0.2561, -0.2558, -0.2538, -0.2537, -0.2568]
+   vbr lift/lo/hits 0/39/0 preLD -0.34782 finalLD -0.34800 minSNRmean -0.06705 ahActive 0
+   s4 coded 39 lines 743 maxq 320 groups [0, 13, 13, 13] gain -36 crash 12 npass 1 dyn 5739 maxq_overall 320
