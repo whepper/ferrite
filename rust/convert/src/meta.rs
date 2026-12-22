@@ -1232,8 +1232,10 @@ fn compilation_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -
     }
 }
 
-/// `tmpo` from `bpm`: a 16-bit integer, first value wins, and an unparseable
-/// value skips the atom with a warning, never a failure.
+/// `tmpo` from `bpm`: nearest 16-bit integer (fractional values round to
+/// nearest, half away from zero), first value wins, and an unparseable,
+/// negative, non-finite or out-of-range value skips the atom with a warning,
+/// never a failure.
 fn bpm_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -> Option<u16> {
     let values = text_values(pairs, "bpm");
     if has_opaque(pairs, "bpm") {
@@ -1245,9 +1247,15 @@ fn bpm_slot(pairs: &[(String, &TagValue)], warnings: &mut Vec<String>) -> Option
             "multi-valued bpm: using first value '{raw}' (numeric fields are not joined)"
         ));
     }
-    match raw.parse::<u16>() {
-        Ok(bpm) => Some(bpm),
-        Err(_) => {
+    let bpm = raw
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(f64::round)
+        .filter(|rounded| *rounded <= f64::from(u16::MAX));
+    match bpm {
+        Some(rounded) => Some(rounded as u16),
+        None => {
             warnings.push(format!("invalid bpm '{raw}': skipped"));
             None
         }
@@ -1896,6 +1904,28 @@ mod tests {
         );
         assert_eq!(build_tag_set(&pairs(&[("bpm", "65536")])).bpm, None);
         assert_eq!(build_tag_set(&pairs(&[("bpm", "65535")])).bpm, Some(65535));
+
+        for (raw, expected) in [
+            ("168.75", 169),
+            ("124.2", 124),
+            ("91.88", 92),
+            ("120.0", 120),
+            ("65535.4", 65535),
+        ] {
+            let set = build_tag_set(&pairs(&[("bpm", raw)]));
+            assert_eq!(set.bpm, Some(expected), "bpm={raw:?}");
+            assert!(set.warnings.is_empty(), "bpm={raw:?}: {:?}", set.warnings);
+        }
+        for raw in ["fast", "-1", "inf", "NaN", "65535.5"] {
+            let set = build_tag_set(&pairs(&[("bpm", raw)]));
+            assert_eq!(set.bpm, None, "bpm={raw:?}");
+            let expected = format!("invalid bpm '{raw}': skipped");
+            assert!(
+                set.warnings.iter().any(|w| w == &expected),
+                "bpm={raw:?}: {:?}",
+                set.warnings
+            );
+        }
     }
 
     #[test]
