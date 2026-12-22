@@ -694,8 +694,9 @@ Rules (revised metadata policy):
   `tracktotal`/`totaltracks` and `disctotal`/`totaldiscs`, else `0` (unknown).
   Unparseable numbers skip the atom with a warning, never a failure. A
   multi-valued numeric total likewise keeps the first parseable value and
-  warns. `bpm` follows the same rules (an integer up to 65535; anything else
-  skips `tmpo` with a warning), and so does `compilation`.
+  warns. `bpm` follows the same rules (fractional values round to the nearest
+  integer; an integer up to 65535; anything else skips `tmpo` with a warning),
+  and so does `compilation`.
 - Unsupported opaque values warn. If a recognized text key has both usable
   text and an opaque value, the text is kept and the opaque value warns.
 - Text atoms use the M4A UTF-8 data type; `tmpo` and `cpil` use the integer

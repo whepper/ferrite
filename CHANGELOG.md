@@ -12,6 +12,8 @@ every release, including 1.1.0, live there too).
 
 ## [Unreleased]
 
+- **Metadata: round fractional BPM tags for `tmpo`** (`aac-convert`): fractional `bpm` values round to the nearest integer (half away from zero); non-numeric, negative, non-finite or out-of-range values still skip `tmpo` with a warning.
+
 - **Docs: archive transient refine/threshold evidence** (`docs`;
   report-only objective evidence, not listening, not owner acceptance, not
   implementation authorization; no code/default/pin/test/gate change). Filed
