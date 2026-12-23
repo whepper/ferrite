@@ -286,7 +286,7 @@ decisions were reached, not as current normative guidance.
   current shipped-default FPE VBR-1..7 medians over 16 local 44.1 kHz
   stereo SQAM excerpts: actual kbps, ViSQOL v3 (conformance 300) and
   Zimtohrli MOS (`aac-convert` 1.3.0 at `d1c99c3`; default VBR arithmetic
-  identical to 2.0.0, 2.0.1 and 2.0.2 after the ATH/tonality removal; FPE CBR bytes
+  identical to 2.0.0, 2.0.1, 2.0.2 and 2.0.3 after the ATH/tonality removal; FPE CBR bytes
   intentionally changed in 2.0.1). Report-only objective
   measurement, not a listening test; the held-out copyrighted excerpts are
   local and not distributed in the repository.

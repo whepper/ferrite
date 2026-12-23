@@ -10,9 +10,26 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
-## [Unreleased]
+## [2.0.3] - 2026-12-23
 
 - **Metadata: round fractional BPM tags for `tmpo`** (`aac-convert`): fractional `bpm` values round to the nearest integer (half away from zero); non-numeric, negative, non-finite or out-of-range values still skip `tmpo` with a warning.
+
+- **Converter: buffer temp output and write M4A payload once** (`aac-convert`;
+  converter only, no encoder or output change). Temp output is buffered
+  through a 64 KiB `BufWriter` so frame writes coalesce, and the exact
+  final M4A `moov` size is reserved before streaming (predicted source
+  frames plus pre-built tags/gapless sizing), the head sparse-extended
+  via `set_len`/`seek`, the AAC payload written once at its final offset,
+  and `ftyp`/`moov`/`mdat` patched in place in `finish`; the legacy
+  relocation path and payload-shift fallback are retained for unavailable
+  frame counts, co64/>4 GiB boundaries, or size mismatches. Container-
+  reported total frames are exposed from `AudioSource` with metadata
+  errors deferred to preserve decode/verify/gapless failure precedence.
+  Measured on the standard 30 s fixture: M4A byte-identical (sha256
+  `659dd37c51f3203216ed4e73950b06a35e605dc4a5b24c80bd8f2ac8123e7ba5`) with
+  859,166 write bytes / 17 writes = 1.0000× file size (was 1,724,692 B /
+  35 writes); ADTS, tagged/cover, resampled, gapless and ALAC outputs
+  unchanged.
 
 - **Docs: archive transient refine/threshold evidence** (`docs`;
   report-only objective evidence, not listening, not owner acceptance, not

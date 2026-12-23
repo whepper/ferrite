@@ -14,7 +14,7 @@ dependency against a checkout of this repository:
 
 ```toml
 [dependencies]
-ferrite-aac = "2.0.2"
+ferrite-aac = "2.0.3"
 # or: ferrite-aac = { path = "path/to/ferrite/rust" }
 ```
 
