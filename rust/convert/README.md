@@ -116,7 +116,7 @@ extension, keeps the historical ADTS default. The success message names the
 selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, delivered 51429 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.0.2 (FPE))
+converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, delivered 51429 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.0.3 (FPE))
 ```
 
 The summary reports both the nominal profile/reference rate and the delivered

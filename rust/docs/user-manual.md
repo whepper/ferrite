@@ -1,7 +1,7 @@
 # Ferrite User Manual
 
-**Version:** 2.0.2<br>
-**Release:** 19 December 2026<br>
+**Version:** 2.0.3<br>
+**Release:** 23 December 2026<br>
 **Audience:** Users converting FLAC music files with `aac-convert`
 
 Ferrite is a native Rust AAC-LC encoder. Its companion command-line application, **`aac-convert`**, converts FLAC files into AAC audio in an M4A container or an ADTS stream.
@@ -12,11 +12,11 @@ This manual explains how to build and use the standalone converter. It focuses o
 
 ## 1. What you need
 
-Ferrite 2.0.2 is distributed as source. Released versions are published to
+Ferrite 2.0.3 is distributed as source. Released versions are published to
 crates.io; build locally with:
 
 - Rust and Cargo **1.99.1**.
-- Either the crates.io-published `aac-convert` package or the Ferrite 2.0.2
+- Either the crates.io-published `aac-convert` package or the Ferrite 2.0.3
   source tree, including its workspace files and committed `Cargo.lock`.
 - Network access to resolve crates.io dependencies on the first build (unless they are already cached).
 
@@ -42,7 +42,7 @@ Download or clone the repository, then select the release tag:
 ```sh
 git clone https://github.com/whepper/ferrite.git
 cd ferrite
-git checkout v2.0.2
+git checkout v2.0.3
 ```
 
 Install the required Rust toolchain with rustup if necessary:
@@ -390,7 +390,7 @@ An output root inside the input tree is allowed because generated `.m4a` and `.a
 
 M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output carries no tags.
 
-Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 2.0.2 (FPE)` or `Ferrite 2.0.2 (Q31)`: the engine field is always the bare lane label. This identifies the encoder and the engine lane that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
+Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 2.0.3 (FPE)` or `Ferrite 2.0.3 (Q31)`: the engine field is always the bare lane label. This identifies the encoder and the engine lane that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
 ### Text tags
 
@@ -670,7 +670,7 @@ If the process was forcibly terminated or the machine shut down during conversio
 
 ## 11. Scope and limitations
 
-Ferrite 2.0.2 is deliberately focused:
+Ferrite 2.0.3 is deliberately focused:
 
 - AAC-LC VBR-1 through VBR-7 (default VBR-6; VBR-7 opt-in), or CBR target bitrate
   (`--bitrate <kbps>`; with the FPE engine, targets at or above 160 kbit/s per
@@ -699,6 +699,7 @@ Ferrite 2.0.2 is deliberately focused:
 - [How Ferrite's encoder pipeline works](encoder-pipeline.md)
 - [VBR profile reference](vbr-profiles.md)
 - [aac-convert integration contract](aac-convert-integration-contract.md)
+- [Ferrite 2.0.3 release notes](releases/v2.0.3.md)
 - [Ferrite 2.0.2 release notes](releases/v2.0.2.md)
 - [Ferrite 2.0.1 release notes](releases/v2.0.1.md)
 - [Ferrite 2.0.0 release notes](releases/v2.0.0.md)
