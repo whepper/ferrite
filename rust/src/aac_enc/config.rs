@@ -1957,14 +1957,9 @@ mod tests {
                 "{channels}ch range"
             );
             for bps in [min_ok, max_ok] {
-                let cfg = EncoderConfig::new_cbr(
-                    48000,
-                    channels,
-                    FRAME_LENGTH,
-                    TransportType::Raw,
-                    bps,
-                )
-                .unwrap_or_else(|e| panic!("{channels}ch {bps}: {e:?}"));
+                let cfg =
+                    EncoderConfig::new_cbr(48000, channels, FRAME_LENGTH, TransportType::Raw, bps)
+                        .unwrap_or_else(|e| panic!("{channels}ch {bps}: {e:?}"));
                 assert_eq!(cfg.nominal_bitrate(), bps, "{channels}ch {bps}");
                 assert_eq!(
                     cfg.channel_bitrate(),
@@ -1973,14 +1968,8 @@ mod tests {
                 );
             }
             for bps in [min_ok - 1, max_ok + 1] {
-                match EncoderConfig::new_cbr(
-                    48000,
-                    channels,
-                    FRAME_LENGTH,
-                    TransportType::Raw,
-                    bps,
-                )
-                .unwrap_err()
+                match EncoderConfig::new_cbr(48000, channels, FRAME_LENGTH, TransportType::Raw, bps)
+                    .unwrap_err()
                 {
                     ConfigError::UnsupportedBitrate {
                         bitrate_bps,

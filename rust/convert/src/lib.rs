@@ -179,8 +179,7 @@ pub(crate) fn validate_format_for_channels(
     channels: u32,
 ) -> Result<(), ConvertError> {
     if matches!(format, OutputFormat::Adts)
-        && ChannelMode::from_channel_count(channels)
-            .is_some_and(|mode| mode.channel_config() > 7)
+        && ChannelMode::from_channel_count(channels).is_some_and(|mode| mode.channel_config() > 7)
     {
         return Err(ConvertError::UnsupportedChannelsForFormat(channels, format));
     }
@@ -1679,8 +1678,8 @@ mod tests {
         for channels in 1u32..=8 {
             crate::validate_format_for_channels(OutputFormat::M4a, channels).unwrap();
             if channels == 7 {
-                let err = crate::validate_format_for_channels(OutputFormat::Adts, channels)
-                    .unwrap_err();
+                let err =
+                    crate::validate_format_for_channels(OutputFormat::Adts, channels).unwrap_err();
                 assert!(matches!(
                     err,
                     ConvertError::UnsupportedChannelsForFormat(7, OutputFormat::Adts)
@@ -1702,9 +1701,8 @@ mod tests {
             let pcm: Vec<i16> = (0..frame_count)
                 .flat_map(|frame| {
                     let base = (frame as i32 % 4096 - 2048) as i16;
-                    (0..channels).map(move |channel| {
-                        base.wrapping_add((channel as i16).wrapping_mul(37))
-                    })
+                    (0..channels)
+                        .map(move |channel| base.wrapping_add((channel as i16).wrapping_mul(37)))
                 })
                 .collect();
             let transport = if channels == 7 {

@@ -598,7 +598,6 @@ fn cbr_m4a_decodes_with_ffmpeg() {
     probe_and_decode(&output, 44_100, 1);
 }
 
-
 // ---------------------------------------------------------------------------
 // Multichannel converter FFmpeg-gated validation (OD-AAC-CONVERT-MC-1 / WP6)
 // ---------------------------------------------------------------------------
@@ -668,7 +667,14 @@ fn ffprobe_multichannel_stream(path: &Path, tag: &str, sample_rate: u32, channel
 
 fn ffprobe_json(path: &Path, tag: &str) -> String {
     let probe = Command::new("ffprobe")
-        .args(["-v", "error", "-show_format", "-show_streams", "-of", "json"])
+        .args([
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-of",
+            "json",
+        ])
         .arg(path)
         .output()
         .expect("ffprobe must be on PATH for multichannel converter tests");
@@ -809,7 +815,10 @@ fn assert_lfe_isolation(
     let mut max_mid_in_lfe_ratio = 0.0f64;
     for (out_ch, window) in windows.iter().enumerate() {
         let level = rms(window);
-        assert!(level > 500.0, "{tag} out ch{out_ch}: RMS {level:.1} too low");
+        assert!(
+            level > 500.0,
+            "{tag} out ch{out_ch}: RMS {level:.1} too low"
+        );
         let low_power = goertzel_power(window, sample_rate, common::LFE_TONE_HZ);
         let mid_powers: Vec<(usize, f64)> = frequencies
             .iter()
@@ -833,7 +842,10 @@ fn assert_lfe_isolation(
             }
         } else {
             let expected_wav = expected_tone_for_output[out_ch];
-            assert_ne!(expected_wav, lfe_wav, "{tag} out ch{out_ch}: unexpected LFE tone");
+            assert_ne!(
+                expected_wav, lfe_wav,
+                "{tag} out ch{out_ch}: unexpected LFE tone"
+            );
             let own_power = mid_powers
                 .iter()
                 .find(|&&(wav, _)| wav == expected_wav)
@@ -1080,8 +1092,14 @@ fn ffmpeg_multichannel_m4a_decode_channel_order_lfe_and_audio_only_metadata() {
             let root = parse_mp4(&bytes);
             let trak = root.require("trak");
             if layout.channels > 2 {
-                assert!(trak.find("edts").is_none(), "{tag}: no edts for audio-only M4A");
-                assert!(trak.find("elst").is_none(), "{tag}: no elst for audio-only M4A");
+                assert!(
+                    trak.find("edts").is_none(),
+                    "{tag}: no edts for audio-only M4A"
+                );
+                assert!(
+                    trak.find("elst").is_none(),
+                    "{tag}: no elst for audio-only M4A"
+                );
                 let ilst = root.require("udta").require("meta").require("ilst");
                 assert_eq!(
                     common::mp4_ilst_children(&bytes, ilst)
@@ -1214,9 +1232,9 @@ fn afconvert_decode(input: &Path, tag: &str) -> (u32, usize, Vec<i16>) {
 
 #[cfg(target_os = "macos")]
 fn coreaudio_coder_order(layout: TestLayout) -> (Vec<usize>, usize) {
-    let mode = ferrite_aac::aac_enc::channel_map::ChannelMode::from_channel_count(
-        u32::from(layout.channels),
-    )
+    let mode = ferrite_aac::aac_enc::channel_map::ChannelMode::from_channel_count(u32::from(
+        layout.channels,
+    ))
     .expect("supported layout");
     let mapping = mode.map_cfg().to_vec();
     let lfe_output = layout
@@ -1254,22 +1272,14 @@ fn coreaudio_converter_multichannel_outputs_channel_order_and_lfe() {
         .unwrap();
         let (rate, channels, decoded) = afconvert_decode(&output, &tag);
         assert_eq!(rate, 48_000, "{tag}: decoded rate");
-        assert_eq!(channels, usize::from(layout.channels), "{tag}: decoded channels");
-        assert_decoded_length_tolerance(
-            &decoded,
+        assert_eq!(
             channels,
-            summary.encoded_frames,
-            &tag,
+            usize::from(layout.channels),
+            "{tag}: decoded channels"
         );
+        assert_decoded_length_tolerance(&decoded, channels, summary.encoded_frames, &tag);
         let (mapping, _) = coreaudio_coder_order(layout);
-        let ratio = assert_channel_order(
-            &decoded,
-            channels,
-            48_000,
-            &frequencies,
-            &mapping,
-            &tag,
-        );
+        let ratio = assert_channel_order(&decoded, channels, 48_000, &frequencies, &mapping, &tag);
         eprintln!(
             "CONVERTER_DECODE {tag}: transport=m4a decoder=coreaudio frames={} \
              mapping={mapping:?} min_tone_ratio={ratio:.2}",
@@ -1336,7 +1346,11 @@ fn coreaudio_converter_multichannel_outputs_channel_order_and_lfe() {
         .unwrap();
         let (rate, channels, decoded) = afconvert_decode(&output, &tag);
         assert_eq!(rate, 44_100, "{tag}: decoded rate");
-        assert_eq!(channels, usize::from(layout.channels), "{tag}: decoded channels");
+        assert_eq!(
+            channels,
+            usize::from(layout.channels),
+            "{tag}: decoded channels"
+        );
         assert_decoded_length_tolerance(&decoded, channels, summary.encoded_frames, &tag);
         let (mapping, _) = coreaudio_coder_order(layout);
         let ratio = assert_channel_order(&decoded, channels, 44_100, &frequencies, &mapping, &tag);
@@ -1369,22 +1383,14 @@ fn coreaudio_converter_multichannel_outputs_channel_order_and_lfe() {
         .unwrap();
         let (rate, channels, decoded) = afconvert_decode(&output, &tag);
         assert_eq!(rate, 48_000, "{tag}: decoded rate");
-        assert_eq!(channels, usize::from(layout.channels), "{tag}: decoded channels");
-        assert_decoded_length_tolerance(
-            &decoded,
+        assert_eq!(
             channels,
-            summary.encoded_frames,
-            &tag,
+            usize::from(layout.channels),
+            "{tag}: decoded channels"
         );
+        assert_decoded_length_tolerance(&decoded, channels, summary.encoded_frames, &tag);
         let (mapping, _) = coreaudio_coder_order(layout);
-        let ratio = assert_channel_order(
-            &decoded,
-            channels,
-            48_000,
-            &frequencies,
-            &mapping,
-            &tag,
-        );
+        let ratio = assert_channel_order(&decoded, channels, 48_000, &frequencies, &mapping, &tag);
         eprintln!(
             "CONVERTER_DECODE {tag}: transport=adts decoder=coreaudio frames={} \
              mapping={mapping:?} min_tone_ratio={ratio:.2}",

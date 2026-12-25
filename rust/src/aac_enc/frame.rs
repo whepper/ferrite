@@ -374,7 +374,10 @@ impl fmt::Display for FrameError {
                 write!(f, "element {el} with {channels} channels")
             }
             FrameError::MultiElementUnsupported(n) => {
-                write!(f, "unsupported element count per frame: {n} (expected 1..=5)")
+                write!(
+                    f,
+                    "unsupported element count per frame: {n} (expected 1..=5)"
+                )
             }
             FrameError::UnsupportedSyntax(what) => write!(f, "unsupported syntax: {what}"),
             FrameError::BadInstanceTag(t) => write!(f, "instance tag out of range: {t}"),

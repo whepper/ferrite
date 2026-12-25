@@ -213,10 +213,7 @@ const REL_0_18: i32 = 0x170A_3D80; // FL2FXCONST_DBL(0.18f)
 const REL_0_04: i32 = 0x051E_B850; // FL2FXCONST_DBL(0.04f)
 
 const fn el(kind: ElementKind, channels: &'static [usize], relative_bits_q31: i32) -> ElementDesc {
-    let is_lfe = match kind {
-        ElementKind::Lfe => true,
-        _ => false,
-    };
+    let is_lfe = matches!(kind, ElementKind::Lfe);
     ElementDesc {
         kind,
         channels,

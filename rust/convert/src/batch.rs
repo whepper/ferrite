@@ -1444,23 +1444,20 @@ fn execute_entry(
                 // input the conversion would reject fails here instead of
                 // mid-batch. Destination-exists outcomes above keep their
                 // historical precedence (a known skip never probes).
-                let outcome = match probe_planned_input_for_format(
-                    &entry.input,
-                    format,
-                    options.resample,
-                ) {
-                    PlannedInput::Passthrough { .. } => BatchFileOutcome::Planned,
-                    PlannedInput::Resample {
-                        source_rate,
-                        target_rate,
-                    } => BatchFileOutcome::PlannedResample {
-                        source_rate,
-                        target_rate,
-                    },
-                    PlannedInput::Unsupported { category, message } => {
-                        BatchFileOutcome::Failed { category, message }
-                    }
-                };
+                let outcome =
+                    match probe_planned_input_for_format(&entry.input, format, options.resample) {
+                        PlannedInput::Passthrough { .. } => BatchFileOutcome::Planned,
+                        PlannedInput::Resample {
+                            source_rate,
+                            target_rate,
+                        } => BatchFileOutcome::PlannedResample {
+                            source_rate,
+                            target_rate,
+                        },
+                        PlannedInput::Unsupported { category, message } => {
+                            BatchFileOutcome::Failed { category, message }
+                        }
+                    };
                 BatchFileResult {
                     relative_input: entry.relative_input.clone(),
                     relative_output: relative_output(),

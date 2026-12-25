@@ -207,8 +207,7 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
     match album {
         AlbumState::Absent => {
             if let Some(map) = map_channels(stream.channels) {
-                if let Ok(mut state) =
-                    EbuR128::new(stream.channels, stream.rate, analyzer_modes())
+                if let Ok(mut state) = EbuR128::new(stream.channels, stream.rate, analyzer_modes())
                 {
                     if state.set_channel_map(&map).is_ok() {
                         *album = AlbumState::Live(Box::new(state), spec);

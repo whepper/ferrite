@@ -6,27 +6,34 @@
 # drift (never raise it silently); see docs/validation-lanes.md
 # section 8 for the burn-down rules.
 #
-# Baseline commit: be5902a5af56f2dbf2d1afe8bfd867766e288f6b + prune edits (review-tranche-1, measured post-prune @be5902a+prune)
-# Baseline date:   2026-12-18 (local date of the measurement run)
-# Toolchain:       rustc/cargo/clippy/rustfmt 1.99.1 (rust-toolchain.toml)
+# Original baseline: be5902a5af56f2dbf2d1afe8bfd867766e288f6b + prune edits
+#                    (review-tranche-1, measured post-prune @be5902a+prune; 2026-12-18)
+# Baseline commit:   61e9810645464f99eb4e75948740f1cec9ee9e3e (release/2.1.0, PR #195)
+# Baseline date:     2026-12-25 (local date of the current measurement run)
+# Burn-down:         2026-12-25 — formatted only the 16 Rust files changed since
+#                    da6b227 that carried drift (181 hunks removed); FMT_DIFF_HUNKS
+#                    116 -> 112 (remaining 112 are untouched pre-existing drift).
+#                    Clippy lib counts stayed 80 / 4. Rust 1.99.1.
+# Toolchain:         rustc/cargo/clippy/rustfmt 1.99.1 (rust-toolchain.toml)
 #
 # Method (deterministic; CARGO_TERM_COLOR=never, run from rust/):
 #   fmt:
 #     cargo fmt --all -- --check
 #     FMT_DIFF_HUNKS = number of output lines matching '^Diff in '
-#     (one per rustfmt diff hunk; that run also touched 52 files)
+#     (one per rustfmt diff hunk; the 2026-12-25 measurement has 112 hunks
+#     in 31 files)
 #   clippy (libraries only):
 #     cargo clippy --locked -p ferrite-aac -p aac-convert --lib --message-format=short
 #     CLIPPY_FERRITE_AAC_LIB_WARNINGS  = lines matching '^src/.*:[0-9]+:[0-9]+: warning: '
 #     CLIPPY_AAC_CONVERT_LIB_WARNINGS  = lines matching '^convert/src/.*:[0-9]+:[0-9]+: warning: '
 #     Cross-checked against Cargo's own per-package summaries for
-#     the same runs ("ferrite-aac (lib) generated 81 warnings",
+#     the same runs ("ferrite-aac (lib) generated 80 warnings",
 #     "aac-convert (lib) generated 4 warnings"). A standalone
-#     `-p ferrite-aac --lib` run reports the same 81.
+#     `-p ferrite-aac --lib` run reports the same 80.
 #
 # Scope bound: shipped libraries only. Bins, tests, examples, and
 # --all-targets are excluded so test-code churn and the known Cargo
 # manifest license/license-file warning cannot move the ratchet.
-FMT_DIFF_HUNKS=116
+FMT_DIFF_HUNKS=112
 CLIPPY_FERRITE_AAC_LIB_WARNINGS=80
 CLIPPY_AAC_CONVERT_LIB_WARNINGS=4

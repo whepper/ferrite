@@ -24,9 +24,9 @@ use aac_convert::{
     DitherMode, OutputFormat, ResampleMode,
 };
 use common::{
-    append_wav_list_info, fixture, layout_frequencies, mp4_audio_specific_config, mp4_chunk_offsets,
-    mp4_ilst_children, mp4_ilst_cover, mp4_ilst_freeform, mp4_ilst_text, mp4_itunsmpb,
-    mp4_mdhd, mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4,
+    append_wav_list_info, fixture, layout_frequencies, mp4_audio_specific_config,
+    mp4_chunk_offsets, mp4_ilst_children, mp4_ilst_cover, mp4_ilst_freeform, mp4_ilst_text,
+    mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4,
     seed_unsupported_channels_wav, temp_output_files, tone_pcm16, wav_float32_samples,
     wav_pcm16_samples, wav_pcm24_samples, wav_pcm32_samples, TempDir, TEST_LAYOUTS,
 };
@@ -107,7 +107,11 @@ fn assert_audio_only_m4a(
     expected_frames: u64,
 ) {
     let root = parse_mp4(bytes);
-    let top_kinds: Vec<&str> = root.children.iter().map(|box_| box_.kind.as_str()).collect();
+    let top_kinds: Vec<&str> = root
+        .children
+        .iter()
+        .map(|box_| box_.kind.as_str())
+        .collect();
     assert_eq!(&bytes[8..12], b"M4A ", "M4A brand");
     let moov_pos = top_kinds.iter().position(|&kind| kind == "moov").unwrap();
     let mdat_pos = top_kinds.iter().position(|&kind| kind == "mdat").unwrap();
@@ -127,9 +131,18 @@ fn assert_audio_only_m4a(
     let moov = root.require("moov");
     let trak = moov.require("trak");
     let media_duration = expected_frames * 1024;
-    assert_eq!(mp4_mdhd(bytes, moov.require("mdhd")), (sample_rate, media_duration));
-    assert_eq!(mp4_stts(bytes, moov.require("stts")), vec![(expected_frames as u32, 1024)]);
-    assert_eq!(mp4_sample_sizes(bytes, moov.require("stsz")).len() as u64, expected_frames);
+    assert_eq!(
+        mp4_mdhd(bytes, moov.require("mdhd")),
+        (sample_rate, media_duration)
+    );
+    assert_eq!(
+        mp4_stts(bytes, moov.require("stts")),
+        vec![(expected_frames as u32, 1024)]
+    );
+    assert_eq!(
+        mp4_sample_sizes(bytes, moov.require("stsz")).len() as u64,
+        expected_frames
+    );
     let mdat = root.require("mdat");
     let stco = moov.find("stco").or_else(|| moov.find("co64")).unwrap();
     for offset in mp4_chunk_offsets(bytes, stco) {
@@ -140,9 +153,18 @@ fn assert_audio_only_m4a(
     }
 
     // Audio-only multichannel timeline/durations without gapless boxes.
-    assert!(trak.find("edts").is_none(), "no edts for audio-only masthead");
-    assert!(trak.find("elst").is_none(), "no elst for audio-only masthead");
-    assert_eq!(mp4_mvhd(bytes, moov.require("mvhd")), (sample_rate, media_duration));
+    assert!(
+        trak.find("edts").is_none(),
+        "no edts for audio-only masthead"
+    );
+    assert!(
+        trak.find("elst").is_none(),
+        "no elst for audio-only masthead"
+    );
+    assert_eq!(
+        mp4_mvhd(bytes, moov.require("mvhd")),
+        (sample_rate, media_duration)
+    );
     assert_eq!(mp4_tkhd(bytes, trak.require("tkhd")), (1, media_duration));
 
     let ilst = root.require("udta").require("meta").require("ilst");
@@ -150,10 +172,20 @@ fn assert_audio_only_m4a(
         .into_iter()
         .map(|(kind, _)| kind)
         .collect();
-    assert_eq!(children, vec![*b"\xa9too"], "only ©too in multichannel ilst");
-    assert_eq!(mp4_ilst_text(bytes, ilst, b"\xa9too"), vec![encoder_identification()]);
+    assert_eq!(
+        children,
+        vec![*b"\xa9too"],
+        "only ©too in multichannel ilst"
+    );
+    assert_eq!(
+        mp4_ilst_text(bytes, ilst, b"\xa9too"),
+        vec![encoder_identification()]
+    );
     assert!(mp4_ilst_cover(bytes, ilst).is_none(), "no cover art");
-    assert!(mp4_ilst_freeform(bytes, ilst).is_empty(), "no freeform/loudness/iTunSMPB atoms");
+    assert!(
+        mp4_ilst_freeform(bytes, ilst).is_empty(),
+        "no freeform/loudness/iTunSMPB atoms"
+    );
     let text = String::from_utf8_lossy(bytes);
     for absent in [
         "iTunSMPB",
@@ -161,7 +193,10 @@ fn assert_audio_only_m4a(
         "REPLAYGAIN_TRACK_GAIN",
         "REPLAYGAIN_ALBUM_GAIN",
     ] {
-        assert!(!bytes.windows(absent.len()).any(|w| w == absent.as_bytes()), "{absent} absent");
+        assert!(
+            !bytes.windows(absent.len()).any(|w| w == absent.as_bytes()),
+            "{absent} absent"
+        );
     }
     let _ = text;
 }
@@ -198,7 +233,10 @@ fn three_channel_fixture_converts_as_3_0_and_unsupported_counts_fail_typed() {
 
     let unsupported = seed_unsupported_channels_wav(directory.path(), "nine.wav");
     let err = convert_file(&unsupported, &directory.join("nine.aac")).unwrap_err();
-    assert!(matches!(err, ConvertError::UnsupportedChannels(9)), "{err:?}");
+    assert!(
+        matches!(err, ConvertError::UnsupportedChannels(9)),
+        "{err:?}"
+    );
     assert!(!directory.join("nine.aac").exists());
     assert!(temp_output_files(directory.path()).is_empty());
 }
@@ -208,12 +246,7 @@ fn m4a_all_layouts_all_rates_channelcount_asc_faststart_timing_and_audio_only() 
     for sample_rate in [48_000u32, 44_100] {
         for layout in TEST_LAYOUTS {
             let directory = TempDir::new("mc-m4a-matrix");
-            let input = write_tone_wav(
-                &directory.join("input.wav"),
-                layout,
-                sample_rate,
-                4_096,
-            );
+            let input = write_tone_wav(&directory.join("input.wav"), layout, sample_rate, 4_096);
             let output = directory.join("out.m4a");
             let (summary, diagnostics) = convert_file_with_options(
                 &input,
@@ -232,14 +265,28 @@ fn m4a_all_layouts_all_rates_channelcount_asc_faststart_timing_and_audio_only() 
             let bytes = fs::read(&output).unwrap();
             assert_eq!(summary.output_bytes, bytes.len() as u64);
             if layout.channels > 2 {
-                assert_eq!(diagnostics.warnings, vec![AUDIO_ONLY_NOTICE.to_string()], "{}", layout.label);
+                assert_eq!(
+                    diagnostics.warnings,
+                    vec![AUDIO_ONLY_NOTICE.to_string()],
+                    "{}",
+                    layout.label
+                );
                 assert_eq!(diagnostics.mapped, 0);
                 assert!(diagnostics.freeform.is_empty());
                 assert!(diagnostics.unmapped.is_empty());
-                assert_audio_only_m4a(&bytes, layout.channels, sample_rate, layout, expected_frames);
+                assert_audio_only_m4a(
+                    &bytes,
+                    layout.channels,
+                    sample_rate,
+                    layout,
+                    expected_frames,
+                );
             } else {
                 assert!(
-                    !diagnostics.warnings.iter().any(|warning| warning == AUDIO_ONLY_NOTICE),
+                    !diagnostics
+                        .warnings
+                        .iter()
+                        .any(|warning| warning == AUDIO_ONLY_NOTICE),
                     "{} must not emit the multichannel notice",
                     layout.label
                 );
@@ -324,7 +371,11 @@ fn adts_output_supports_configs_one_through_seven_and_rejects_61_before_output()
             assert_eq!(frames.len() as u64, summary.encoded_frames);
             assert!(!frames.is_empty());
             for frame in &frames {
-                assert_eq!(frame.channel_configuration, layout.channel_config, "{}", layout.label);
+                assert_eq!(
+                    frame.channel_configuration, layout.channel_config,
+                    "{}",
+                    layout.label
+                );
                 assert_eq!(frame.sample_rate_index, 3, "48 kHz index");
                 assert_eq!(frame.profile, 1, "AAC-LC");
             }
@@ -351,12 +402,16 @@ fn format_aware_planning_preserves_public_api_and_reports_61_adts() {
 
     assert_eq!(
         probe_planned_input(&six_one, ResampleMode::Auto),
-        PlannedInput::Passthrough { sample_rate: 48_000 },
+        PlannedInput::Passthrough {
+            sample_rate: 48_000
+        },
         "format-agnostic helper keeps the GUI contract"
     );
     assert_eq!(
         probe_planned_input_for_format(&six_one, OutputFormat::M4a, ResampleMode::Auto),
-        PlannedInput::Passthrough { sample_rate: 48_000 }
+        PlannedInput::Passthrough {
+            sample_rate: 48_000
+        }
     );
     let PlannedInput::Unsupported { category, message } =
         probe_planned_input_for_format(&six_one, OutputFormat::Adts, ResampleMode::Auto)
@@ -364,10 +419,15 @@ fn format_aware_planning_preserves_public_api_and_reports_61_adts() {
         panic!("6.1 + ADTS must be reported as unsupported");
     };
     assert_eq!(category, "UnsupportedChannelsForFormat");
-    assert!(message.contains("use M4A output (--format m4a)"), "{message}");
+    assert!(
+        message.contains("use M4A output (--format m4a)"),
+        "{message}"
+    );
     assert_eq!(
         probe_planned_input_for_format(&seven_one, OutputFormat::Adts, ResampleMode::Auto),
-        PlannedInput::Passthrough { sample_rate: 48_000 }
+        PlannedInput::Passthrough {
+            sample_rate: 48_000
+        }
     );
 
     let output = workspace.join("out-adts");
@@ -454,8 +514,10 @@ fn format_aware_planning_preserves_public_api_and_reports_61_adts() {
     assert_eq!(cli_single.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&cli_single.stderr);
     assert!(
-        stderr.contains("6.1 (7 channels, channel configuration 11) cannot be written as ADTS; \
-                         use M4A output (--format m4a)"),
+        stderr.contains(
+            "6.1 (7 channels, channel configuration 11) cannot be written as ADTS; \
+                         use M4A output (--format m4a)"
+        ),
         "{stderr}"
     );
     assert!(!workspace.join("single.aac").exists());
@@ -482,7 +544,9 @@ fn single_file_multichannel_skips_tags_cover_loudness_and_gapless() {
     fs::write(&input, wav).unwrap();
     fs::write(
         input_dir.join("cover.jpg"),
-        [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0xFF, 0xD9],
+        [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0xFF, 0xD9,
+        ],
     )
     .unwrap();
     let output_dir = workspace.join("out");
@@ -512,7 +576,9 @@ fn single_file_multichannel_skips_tags_cover_loudness_and_gapless() {
     assert_audio_only_m4a(&bytes, 6, 48_000, layout, summary.encoded_frames);
     for hidden in ["Should Not Copy", "Hidden Artist", "Hidden Album"] {
         assert!(
-            !bytes.windows(hidden.len()).any(|window| window == hidden.as_bytes()),
+            !bytes
+                .windows(hidden.len())
+                .any(|window| window == hidden.as_bytes()),
             "source tag {hidden:?} must not be written"
         );
     }
@@ -538,7 +604,10 @@ fn stereo_retains_loudness_tags_cover_and_gapless() {
     .map(|(summary, diagnostics, _)| (summary, diagnostics))
     .unwrap();
     assert!(
-        !diagnostics.warnings.iter().any(|warning| warning == AUDIO_ONLY_NOTICE),
+        !diagnostics
+            .warnings
+            .iter()
+            .any(|warning| warning == AUDIO_ONLY_NOTICE),
         "stereo never emits the audio-only notice: {:?}",
         diagnostics.warnings
     );
@@ -547,13 +616,21 @@ fn stereo_retains_loudness_tags_cover_and_gapless() {
     let root = parse_mp4(&bytes);
     let ilst = root.require("udta").require("meta").require("ilst");
     let freeforms = mp4_ilst_freeform(&bytes, ilst);
-    assert!(freeforms.iter().any(|(name, _)| name == "REPLAYGAIN_TRACK_GAIN"));
+    assert!(freeforms
+        .iter()
+        .any(|(name, _)| name == "REPLAYGAIN_TRACK_GAIN"));
     assert!(freeforms.iter().any(|(name, _)| name == "iTunNORM"));
-    assert!(mp4_ilst_cover(&bytes, ilst).is_some(), "stereo keeps cover art");
+    assert!(
+        mp4_ilst_cover(&bytes, ilst).is_some(),
+        "stereo keeps cover art"
+    );
     assert!(mp4_ilst_text(&bytes, ilst, b"\xa9nam").contains(&"Loud Title".to_string()));
     let trak = root.require("trak");
     assert!(trak.find("edts").is_some(), "stereo keeps edts");
-    assert!(!mp4_itunsmpb(&bytes, &root).is_empty(), "stereo keeps iTunSMPB");
+    assert!(
+        !mp4_itunsmpb(&bytes, &root).is_empty(),
+        "stereo keeps iTunSMPB"
+    );
 }
 
 #[test]
@@ -622,7 +699,13 @@ fn batch_mixed_album_skips_multichannel_prepass_and_keeps_stereo_behavior() {
         })
         .expect("preparation finished event");
     assert_eq!(
-        (prepared, failed, skipped, loudness_completed, loudness_total),
+        (
+            prepared,
+            failed,
+            skipped,
+            loudness_completed,
+            loudness_total
+        ),
         (1, 0, 1, 1, 1),
         "multichannel member is excluded from album loudness preparation"
     );
@@ -675,7 +758,9 @@ fn multichannel_only_album_skips_cover_extraction_and_embedded_reads() {
     fs::create_dir_all(&input).unwrap();
     fs::write(
         input.join("cover.jpg"),
-        [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0xFF, 0xD9],
+        [
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0xFF, 0xD9,
+        ],
     )
     .unwrap();
     let layout = TEST_LAYOUTS[5];
@@ -715,7 +800,9 @@ fn multichannel_only_album_skips_cover_extraction_and_embedded_reads() {
     );
     for hidden in ["Hidden Title", "Hidden Artist"] {
         assert!(
-            !bytes.windows(hidden.len()).any(|window| window == hidden.as_bytes()),
+            !bytes
+                .windows(hidden.len())
+                .any(|window| window == hidden.as_bytes()),
             "{hidden} must not be embedded"
         );
     }
@@ -730,11 +817,7 @@ fn multichannel_resampling_width_dither_and_clipping() {
         let frequencies = layout_frequencies(layout);
         let samples = tone_pcm16(96_000, &frequencies, 4_800, 6_000.0);
         let input = directory.join("hires.wav");
-        fs::write(
-            &input,
-            wav_pcm16_samples(layout.channels, 96_000, &samples),
-        )
-        .unwrap();
+        fs::write(&input, wav_pcm16_samples(layout.channels, 96_000, &samples)).unwrap();
         let output = directory.join("out.m4a");
         let (summary, diagnostics) = convert_file_with_options(
             &input,
@@ -769,7 +852,10 @@ fn multichannel_resampling_width_dither_and_clipping() {
             },
         )
         .unwrap_err();
-        assert!(matches!(err, ConvertError::UnsupportedSampleRate(96_000)), "{err:?}");
+        assert!(
+            matches!(err, ConvertError::UnsupportedSampleRate(96_000)),
+            "{err:?}"
+        );
     }
 
     // Width handling: 24-bit, 32-bit integer, and 32-bit float 5.1 inputs.
@@ -777,9 +863,7 @@ fn multichannel_resampling_width_dither_and_clipping() {
     let channels = layout.channels;
     let mono_frames = 2_048usize;
     let tone: Vec<f64> = (0..mono_frames)
-        .map(|frame| {
-            (std::f64::consts::TAU * 440.0 * frame as f64 / 48_000.0).sin() * 0.35
-        })
+        .map(|frame| (std::f64::consts::TAU * 440.0 * frame as f64 / 48_000.0).sin() * 0.35)
         .collect();
     let mut pcm24 = Vec::with_capacity(mono_frames * usize::from(channels));
     let mut pcm32 = Vec::with_capacity(mono_frames * usize::from(channels));
@@ -798,7 +882,10 @@ fn multichannel_resampling_width_dither_and_clipping() {
     for (label, wav) in [
         ("pcm24", wav_pcm24_samples(channels, 48_000, &pcm24)),
         ("pcm32", wav_pcm32_samples(channels, 48_000, &pcm32)),
-        ("float32", wav_float32_samples(channels, 48_000, mono_frames, &float32)),
+        (
+            "float32",
+            wav_float32_samples(channels, 48_000, mono_frames, &float32),
+        ),
     ] {
         let directory = TempDir::new(&format!("mc-width-{label}"));
         let input = directory.join("in.wav");
@@ -824,7 +911,10 @@ fn multichannel_resampling_width_dither_and_clipping() {
         let (second, _) = convert("tpdf2.m4a", DitherMode::Tpdf);
         let (truncated, _) = convert("none.m4a", DitherMode::None);
         assert_eq!(first, second, "{label}: TPDF must be deterministic");
-        assert_ne!(first, truncated, "{label}: TPDF must differ from truncation");
+        assert_ne!(
+            first, truncated,
+            "{label}: TPDF must differ from truncation"
+        );
         let root = parse_mp4(&first);
         let ilst = root.require("udta").require("meta").require("ilst");
         assert_eq!(
@@ -845,7 +935,11 @@ fn multichannel_resampling_width_dither_and_clipping() {
              precision is replaced by deterministic dither noise"
         );
         assert_eq!(diagnostics.warnings.first().unwrap(), AUDIO_ONLY_NOTICE);
-        assert!(diagnostics.warnings.contains(&precision), "{:?}", diagnostics.warnings);
+        assert!(
+            diagnostics.warnings.contains(&precision),
+            "{:?}",
+            diagnostics.warnings
+        );
         if label == "float32" {
             assert!(
                 diagnostics
@@ -863,7 +957,12 @@ fn multichannel_resampling_width_dither_and_clipping() {
 fn batch_parallel_skip_progress_and_cli_channel_labels() {
     let workspace = TempDir::new("mc-batch-parallel");
     let input = workspace.join("in");
-    for layout in [TEST_LAYOUTS[2], TEST_LAYOUTS[5], TEST_LAYOUTS[6], TEST_LAYOUTS[7]] {
+    for layout in [
+        TEST_LAYOUTS[2],
+        TEST_LAYOUTS[5],
+        TEST_LAYOUTS[6],
+        TEST_LAYOUTS[7],
+    ] {
         write_tone_wav(
             &input.join(format!("{}.wav", layout.label)),
             layout,
@@ -895,7 +994,12 @@ fn batch_parallel_skip_progress_and_cli_channel_labels() {
     )
     .unwrap();
     assert_eq!(par.outcome.summary.converted, 4);
-    for layout in [TEST_LAYOUTS[2], TEST_LAYOUTS[5], TEST_LAYOUTS[6], TEST_LAYOUTS[7]] {
+    for layout in [
+        TEST_LAYOUTS[2],
+        TEST_LAYOUTS[5],
+        TEST_LAYOUTS[6],
+        TEST_LAYOUTS[7],
+    ] {
         let name = format!("{}.m4a", layout.label);
         assert_eq!(
             fs::read(workspace.join("seq").join(&name)).unwrap(),
@@ -956,10 +1060,7 @@ fn batch_parallel_skip_progress_and_cli_channel_labels() {
     );
     let lines = stdout_lines(&cli);
     for layout in TEST_LAYOUTS {
-        let prefix = format!(
-            "ok {}.wav -> {}.m4a ",
-            layout.label, layout.label
-        );
+        let prefix = format!("ok {}.wav -> {}.m4a ", layout.label, layout.label);
         let label = format!(", {}, 16-bit)", layout.label);
         assert!(
             lines
@@ -1095,7 +1196,10 @@ fn multichannel_cli_cbr_range_and_encoder_validation() {
     ]);
     assert_eq!(result.status.code(), Some(1), "{:?}", result.status);
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("unsupported CBR bitrate 801000 bit/s for 6 channel(s)"), "{stderr}");
+    assert!(
+        stderr.contains("unsupported CBR bitrate 801000 bit/s for 6 channel(s)"),
+        "{stderr}"
+    );
     assert!(!out.exists());
 
     // 1121 is outside the generic CLI range: usage error exit 2.
@@ -1151,10 +1255,12 @@ fn help_documents_multichannel_support_and_audio_only_behavior() {
         "multichannel audio-only: loudness/ReplayGain, metadata tags, cover art,",
         "Mono/stereo behavior and output bytes are unchanged.",
     ] {
-        assert!(text.contains(needle), "help must document {needle:?}: {text}");
+        assert!(
+            text.contains(needle),
+            "help must document {needle:?}: {text}"
+        );
     }
 }
-
 
 #[test]
 fn noncanonical_wav_channel_mask_is_passed_through_by_channel_count() {
@@ -1179,10 +1285,7 @@ fn noncanonical_wav_channel_mask_is_passed_through_by_channel_count() {
     fs::write(&quad_path, quad).unwrap();
     let canonical_out = directory.join("canonical.m4a");
     let quad_out = directory.join("quad.m4a");
-    for (input, output) in [
-        (&canonical_path, &canonical_out),
-        (&quad_path, &quad_out),
-    ] {
+    for (input, output) in [(&canonical_path, &canonical_out), (&quad_path, &quad_out)] {
         let (summary, diagnostics) = convert_file_with_options(
             input,
             output,

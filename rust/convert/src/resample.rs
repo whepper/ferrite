@@ -712,7 +712,10 @@ mod tests {
                 let peak = samples
                     .iter()
                     .fold(0.0f64, |peak, sample| peak.max(sample.abs()));
-                assert!((peak - 0.4).abs() < 0.05, "{channels} channels, channel {channel} peak {peak}");
+                assert!(
+                    (peak - 0.4).abs() < 0.05,
+                    "{channels} channels, channel {channel} peak {peak}"
+                );
             }
         }
     }
@@ -734,14 +737,20 @@ mod tests {
         }
         let whole = resample(source, target, channels, DitherMode::Tpdf, &interleaved);
         let again = resample(source, target, channels, DitherMode::Tpdf, &interleaved);
-        assert_eq!(whole, again, "repeat multichannel conversion must be byte-identical");
+        assert_eq!(
+            whole, again,
+            "repeat multichannel conversion must be byte-identical"
+        );
         let mut stream = StreamResampler::new(source, target, channels, DitherMode::Tpdf).unwrap();
         let mut chunked = Vec::new();
         for chunk in interleaved.chunks(137 * channels as usize) {
             stream.push(chunk, &mut chunked).unwrap();
         }
         stream.flush(&mut chunked).unwrap();
-        assert_eq!(whole, chunked, "chunk boundaries must not change multichannel output");
+        assert_eq!(
+            whole, chunked,
+            "chunk boundaries must not change multichannel output"
+        );
     }
 
     #[test]
@@ -756,7 +765,10 @@ mod tests {
             );
         }
         for channels in 1u32..=8 {
-            assert!(StreamResampler::new(96_000, 48_000, channels, DitherMode::None).is_ok(), "{channels}");
+            assert!(
+                StreamResampler::new(96_000, 48_000, channels, DitherMode::None).is_ok(),
+                "{channels}"
+            );
         }
     }
 

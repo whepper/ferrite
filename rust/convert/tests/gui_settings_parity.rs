@@ -199,12 +199,7 @@ fn gui_default_multichannel_path_matches_cli_defaults_byte_for_byte() {
     let root = scratch("multichannel");
     let input = root.join("five-one.wav");
     let layout = common::TEST_LAYOUTS[5];
-    let samples = common::tone_pcm16(
-        48_000,
-        &common::layout_frequencies(layout),
-        4_096,
-        6_000.0,
-    );
+    let samples = common::tone_pcm16(48_000, &common::layout_frequencies(layout), 4_096, 6_000.0);
     fs::write(
         &input,
         common::wav_pcm16_samples(layout.channels, 48_000, &samples),

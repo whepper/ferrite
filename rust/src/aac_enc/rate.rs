@@ -452,11 +452,7 @@ const GET_INV_INT_5: i32 = 0x1999_999A;
 /// arms (`channel_map.cpp:447-457`, `:493-503`, `:538-548`).
 fn calc_max_lfe_bits(lfe_rate: i32, max_channel_bits: i32, average_bits_tot: i32) -> i32 {
     let sc = count_leading_bits(fix_max(max_channel_bits, average_bits_tot));
-    let a = (fmult(
-        lfe_rate,
-        max_channel_bits.wrapping_shl(sc as u32),
-    ) >> sc)
-        .wrapping_shl(1);
+    let a = (fmult(lfe_rate, max_channel_bits.wrapping_shl(sc as u32)) >> sc).wrapping_shl(1);
     let inner = fmult(lfe_rate, average_bits_tot.wrapping_shl(sc as u32));
     let b = (fmult(PECORR_11_2, inner).wrapping_shl(1)) >> sc;
     fix_max(a, b)
@@ -484,9 +480,8 @@ pub fn init_element_bits_for_mode(
     let rel: Vec<i32> = descs.iter().map(|d| d.relative_bits_q31).collect();
     let sc_br = count_leading_bits(bitrate_tot);
     let scaled_tot = bitrate_tot.wrapping_shl(sc_br as u32);
-    let ch_rate = |r: i32, extra_shift: i32| -> i32 {
-        fmult(r, scaled_tot) >> (sc_br + extra_shift)
-    };
+    let ch_rate =
+        |r: i32, extra_shift: i32| -> i32 { fmult(r, scaled_tot) >> (sc_br + extra_shift) };
 
     match mode {
         ChannelMode::Mono => {
@@ -560,8 +555,7 @@ pub fn init_element_bits_for_mode(
             let lfe_idx = if top_front { 3 } else { 4 };
             let cpe3_idx = if top_front { 4 } else { 3 };
             let max_bits_tot = max_channel_bits * 7; // LFE does not add to bit reservoir
-            let max_lfe_bits =
-                calc_max_lfe_bits(rel[lfe_idx], max_channel_bits, average_bits_tot);
+            let max_lfe_bits = calc_max_lfe_bits(rel[lfe_idx], max_channel_bits, average_bits_tot);
             let per_ch = (max_bits_tot - max_lfe_bits) / 7;
             out[0].ch_bitrate_el = ch_rate(rel[0], 0);
             out[1].ch_bitrate_el = ch_rate(rel[1], 1);
@@ -685,12 +679,11 @@ pub fn derive_qc_init_for_mode(
         average_bits - glob_hdr_bits,
         max_bits / n_eff,
     );
-    let bit_distribution_mode =
-        if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
-            1
-        } else {
-            0
-        };
+    let bit_distribution_mode = if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+        1
+    } else {
+        0
+    };
     QcInitParams {
         average_bits,
         max_bits,
@@ -822,12 +815,11 @@ pub fn derive_qc_init_cbr_for_mode(
         average_bits - glob_hdr_bits,
         max_bits / n_eff,
     );
-    let bit_distribution_mode =
-        if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
-            1
-        } else {
-            0
-        };
+    let bit_distribution_mode = if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+        1
+    } else {
+        0
+    };
     QcInitParams {
         average_bits,
         max_bits,
@@ -1412,7 +1404,10 @@ pub fn bit_res_redistribution_multi(
         let delta_bits = fix_max(total_bitreservoir - total_bits, -bit_res_level_el[i]);
         bit_res_level_el[i] += delta_bits;
         total_bits += delta_bits;
-        let delta_max = fix_max(total_bitreservoir_max - total_bits_max, -max_bit_res_bits_el[i]);
+        let delta_max = fix_max(
+            total_bitreservoir_max - total_bits_max,
+            -max_bit_res_bits_el[i],
+        );
         max_bit_res_bits_el[i] += delta_max;
         total_bits_max += delta_max;
     }
@@ -2667,11 +2662,7 @@ fn recount_element_static(
     } else if ms_digest == MsDigest::Some {
         (
             ms_digest,
-            ms_mask_bits(
-                channels[0].sfb_cnt,
-                channels[0].sfb_per_group,
-                surv_max_sfb,
-            ),
+            ms_mask_bits(channels[0].sfb_cnt, channels[0].sfb_per_group, surv_max_sfb),
         )
     } else {
         (ms_digest, 0)
@@ -2785,10 +2776,7 @@ pub fn qc_main_frame_multi<'a>(
     for ei in 0..n_elements {
         let el = &elements[ei];
         let n_channels = el.channels.len();
-        let any_short = el
-            .channels
-            .iter()
-            .any(|c| c.block_type == BLOCK_SHORT);
+        let any_short = el.channels.iter().any(|c| c.block_type == BLOCK_SHORT);
         let (gpe, gpe_corr) = distribute_bits(
             &mut dist[ei],
             any_short,
@@ -3039,12 +3027,12 @@ pub fn qc_main_frame_multi<'a>(
                         }
                     }
                     st.constraints = true;
-                    for ch in 0..n_channels {
+                    for (ch, seed_slot) in seeds[ei].iter_mut().enumerate().take(n_channels) {
                         st.ch_ok[ch] = true;
                         if st.recalc[ch] {
                             st.recalc[ch] = false;
                             let c = &el.channels[ch];
-                            if let Some(seed) = seeds[ei][ch].take() {
+                            if let Some(seed) = seed_slot.take() {
                                 st.quants[ch].copy_from_slice(seed);
                             } else {
                                 quantize_spectrum(
@@ -3161,9 +3149,7 @@ pub fn qc_main_frame_multi<'a>(
         let sum_dyn: i32 = states.iter().map(|s| s.el_dyn).sum();
         let sum_static: i32 = states.iter().map(|s| s.el_static).sum();
         let sum_bits = total_consumed_bits(sum_dyn, sum_static, 0, GLOBAL_EXT_BITS, glob_hdr_bits);
-        let emergency = states
-            .iter()
-            .all(|s| s.iterations >= s.max_iterations);
+        let emergency = states.iter().all(|s| s.iterations >= s.max_iterations);
         #[cfg(test)]
         let probe_exit_inputs = (
             sum_bits,
@@ -3255,9 +3241,7 @@ pub fn qc_main_frame_multi<'a>(
                 spend_locked = true;
             }
         }
-        let iterations_below_bound = states
-            .iter()
-            .all(|s| s.iterations < s.max_iterations);
+        let iterations_below_bound = states.iter().all(|s| s.iterations < s.max_iterations);
         let want_spend = spend_enabled
             && !spend_locked
             && next_done
@@ -3386,11 +3370,7 @@ pub fn qc_main_frame_multi<'a>(
                 .flat_map(|s| s.max_sfb.iter().copied())
                 .collect()
         };
-        let npass = states
-            .iter()
-            .map(|s| s.passes.len())
-            .max()
-            .unwrap_or(0);
+        let npass = states.iter().map(|s| s.passes.len()).max().unwrap_or(0);
         s6_probe::record_frame(s6_probe::FrameRec {
             seq: s6_probe::next_seq(),
             bit_res_level_el: f_lvl,
@@ -6259,11 +6239,7 @@ pub(crate) mod tests {
                 ChannelMode::FiveChannels,
                 5,
                 5,
-                &[
-                    (124_799, 6_144),
-                    (88_800, 12_288),
-                    (88_800, 12_288),
-                ],
+                &[(124_799, 6_144), (88_800, 12_288), (88_800, 12_288)],
             ),
             (
                 ChannelMode::SixChannels51,
@@ -6330,15 +6306,7 @@ pub(crate) mod tests {
             let total_br = 96_000 * eff_ch;
             let abpf = calc_bits_per_frame(total_br, 1024, 48_000);
             let init = derive_qc_init_for_mode(
-                mode,
-                total_br,
-                abpf,
-                total_ch,
-                eff_ch,
-                48_000,
-                19_293,
-                1024,
-                56,
+                mode, total_br, abpf, total_ch, eff_ch, 48_000, 19_293, 1024, 56,
             );
             assert_eq!(init.n_elements, expected.len(), "{mode:?} elements");
             assert_eq!(init.bit_res, 6144 * eff_ch, "{mode:?} bitRes effective");
@@ -6354,10 +6322,7 @@ pub(crate) mod tests {
             let descs = mode.elements();
             for (i, &(ch_br, max_el)) in expected.iter().enumerate() {
                 let eb = init.element_bits[i];
-                assert_eq!(
-                    eb.ch_bitrate_el, ch_br,
-                    "{mode:?} el{i} chBitrateEl"
-                );
+                assert_eq!(eb.ch_bitrate_el, ch_br, "{mode:?} el{i} chBitrateEl");
                 assert_eq!(eb.max_bits_el, max_el, "{mode:?} el{i} maxBitsEl");
                 assert_eq!(
                     eb.relative_bits_el, descs[i].relative_bits_q31,
@@ -6368,10 +6333,7 @@ pub(crate) mod tests {
                 init.ch_bitrate_el, expected[0].0,
                 "{mode:?} scalar chBitrateEl"
             );
-            assert_eq!(
-                init.max_bits_el, expected[0].1,
-                "{mode:?} scalar maxBitsEl"
-            );
+            assert_eq!(init.max_bits_el, expected[0].1, "{mode:?} scalar maxBitsEl");
         }
     }
 
@@ -6389,15 +6351,7 @@ pub(crate) mod tests {
             let total_br = 96_000 * eff_ch;
             let abpf = calc_bits_per_frame(total_br, 1024, 48_000);
             let init = derive_qc_init_for_mode(
-                mode,
-                total_br,
-                abpf,
-                total_ch,
-                eff_ch,
-                48_000,
-                19_293,
-                1024,
-                56,
+                mode, total_br, abpf, total_ch, eff_ch, 48_000, 19_293, 1024, 56,
             );
             assert_eq!(init.bit_res, MIN_BUFSIZE_PER_EFF_CHAN * eff_ch, "{mode:?}");
             assert_eq!(init.max_bits, MIN_BUFSIZE_PER_EFF_CHAN * eff_ch, "{mode:?}");
@@ -6422,16 +6376,7 @@ pub(crate) mod tests {
             // MaxElementBits derivation from its own `max_bits`.
             let reservoir = CBR_RESERVOIR_BITS_PER_EFF_CHAN * eff_ch;
             let cbr = derive_qc_init_cbr_for_mode(
-                mode,
-                total_br,
-                abpf,
-                total_ch,
-                eff_ch,
-                48_000,
-                19_293,
-                1024,
-                reservoir,
-                56,
+                mode, total_br, abpf, total_ch, eff_ch, 48_000, 19_293, 1024, reservoir, 56,
             );
             assert_eq!(cbr.bit_res, reservoir, "{mode:?} CBR bitRes");
             assert_eq!(
@@ -6453,10 +6398,7 @@ pub(crate) mod tests {
             MIN_BUFSIZE_PER_EFF_CHAN * 5
         );
         assert_eq!(cbr_max_raw_bits(5, 40_000, 6_000, false), 46_000);
-        assert_ne!(
-            MIN_BUFSIZE_PER_EFF_CHAN * 5,
-            MIN_BUFSIZE_PER_EFF_CHAN * 6
-        );
+        assert_ne!(MIN_BUFSIZE_PER_EFF_CHAN * 5, MIN_BUFSIZE_PER_EFF_CHAN * 6);
     }
 
     #[test]
@@ -6474,39 +6416,17 @@ pub(crate) mod tests {
         // Two 0.25 elements, target 1 bit: each fMultI(0.25, 1) rounds to 0
         // (sum 0); the positive remaining delta lands on element 0 first.
         let rel_quarter = [0x2000_0000, 0x2000_0000];
-        bit_res_redistribution_multi(
-            1,
-            1,
-            100,
-            99,
-            &rel_quarter,
-            &mut level,
-            &mut max,
-        )
-        .unwrap();
+        bit_res_redistribution_multi(1, 1, 100, 99, &rel_quarter, &mut level, &mut max).unwrap();
         assert_eq!(level, [1, 0], "positive delta lands forward");
         assert_eq!(max, [1, 0], "positive delta lands forward (max)");
 
         // 5.1 relative bits: every element gets a non-negative share whose
         // sum exactly equals the redistributed total (C correction loop).
-        let rel51 = [
-            0x1EB8_51E0,
-            0x2CCC_CCC0,
-            0x2CCC_CCC0,
-            0x07AE_1478,
-        ];
+        let rel51 = [0x1EB8_51E0, 0x2CCC_CCC0, 0x2CCC_CCC0, 0x07AE_1478];
         let mut lvl51 = [0i32; 4];
         let mut max51 = [0i32; 4];
-        bit_res_redistribution_multi(
-            30720,
-            30720,
-            30720,
-            10240,
-            &rel51,
-            &mut lvl51,
-            &mut max51,
-        )
-        .unwrap();
+        bit_res_redistribution_multi(30720, 30720, 30720, 10240, &rel51, &mut lvl51, &mut max51)
+            .unwrap();
         assert_eq!(lvl51.iter().sum::<i32>(), 20480);
         assert_eq!(max51.iter().sum::<i32>(), 20480);
         assert!(lvl51.iter().all(|&v| v >= 0));
@@ -6535,20 +6455,23 @@ pub(crate) mod tests {
         let rel60 = [0x4CCC_CD00, 0x4CCC_CD00, 0x4CCC_CD00];
         let mut grants60 = [0i32; 3];
         distribute_element_dyn_bits_multi(&rel60, 2, &mut grants60);
-        assert_eq!(grants60, [1, 1, 0], "negative delta tie-break reverse order");
+        assert_eq!(
+            grants60,
+            [1, 1, 0],
+            "negative delta tie-break reverse order"
+        );
 
         // 5.1 relative bits: grants sum exactly to codeBits and each is
         // non-negative; the single-element wrapper matches the multi path.
-        let rel51 = [
-            0x1EB8_51E0,
-            0x2CCC_CCC0,
-            0x2CCC_CCC0,
-            0x07AE_1478,
-        ];
+        let rel51 = [0x1EB8_51E0, 0x2CCC_CCC0, 0x2CCC_CCC0, 0x07AE_1478];
         for code_bits in [0, 8, 997, 16_384] {
             let mut g = [0i32; 4];
             distribute_element_dyn_bits_multi(&rel51, code_bits, &mut g);
-            assert_eq!(g.iter().sum::<i32>(), code_bits, "sum == codeBits {code_bits}");
+            assert_eq!(
+                g.iter().sum::<i32>(),
+                code_bits,
+                "sum == codeBits {code_bits}"
+            );
             assert!(g.iter().all(|&v| v >= 0), "non-negative grants {code_bits}");
             for (i, &r) in rel51.iter().enumerate() {
                 let single = distribute_element_dyn_bits(r, code_bits);
@@ -6604,5 +6527,4 @@ pub(crate) mod tests {
             assert_eq!(init.bit_distribution_mode, 1, "{mode:?}");
         }
     }
-
 }

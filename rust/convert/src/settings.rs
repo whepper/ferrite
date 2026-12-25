@@ -207,8 +207,13 @@ mod tests {
         assert!(validate_target_bitrate_bps(15_999).is_err());
         assert!(validate_target_bitrate_bps(1_120_001).is_err());
         assert_eq!(BITRATE_MAX_KBPS, 1120);
-        let text = validate_target_bitrate_bps(1_120_001).unwrap_err().to_string();
-        assert!(text.contains("multichannel 16..=160 per effective channel"), "{text}");
+        let text = validate_target_bitrate_bps(1_120_001)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            text.contains("multichannel 16..=160 per effective channel"),
+            "{text}"
+        );
         assert!(text.contains("7.1 112..=1120"), "{text}");
     }
 

@@ -277,9 +277,7 @@ impl M4aWriter {
             // (`N * frame_length`) and omit `iTunSMPB` and `edts`/`elst`.
             self.sample_count
                 .checked_mul(u64::from(self.frame_length))
-                .ok_or(ConvertError::GaplessSignalling(
-                    "media duration overflowed",
-                ))?
+                .ok_or(ConvertError::GaplessSignalling("media duration overflowed"))?
         } else {
             accounting.source_frames()
         };
@@ -1041,8 +1039,8 @@ fn udta_box_without_gapless(extra_ilst_children: &[Vec<u8>]) -> Result<UnknownBo
     );
     meta_payload.extend_from_slice(&ilst);
     let meta = crate::gapless::boxed(b"meta", &meta_payload).map_err(|_| too_large())?;
-    let size = u32::try_from(meta.len().checked_add(8).ok_or_else(too_large)?)
-        .map_err(|_| too_large())?;
+    let size =
+        u32::try_from(meta.len().checked_add(8).ok_or_else(too_large)?).map_err(|_| too_large())?;
     Ok(UnknownBox {
         box_type: BoxType::Normal(*b"udta"),
         box_size: BoxSize::U32(size),

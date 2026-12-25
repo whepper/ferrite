@@ -1573,12 +1573,7 @@ mod tests {
     #[test]
     fn config_scope_gates() {
         for tp in [TransportType::Adts, TransportType::Raw] {
-            for (sr, ch) in [
-                (44100u32, 1u32),
-                (44100, 2),
-                (48000, 1),
-                (48000, 2),
-            ] {
+            for (sr, ch) in [(44100u32, 1u32), (44100, 2), (48000, 1), (48000, 2)] {
                 assert!(
                     Encoder::new(EncoderConfig::new(sr, ch, 1024, tp).unwrap()).is_ok(),
                     "validated mono/stereo cell {sr}/{ch} {tp:?}"
@@ -1588,10 +1583,7 @@ mod tests {
         for sr in [44100u32, 48000] {
             for ch in 1..=8u32 {
                 let raw = EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap();
-                assert!(
-                    Encoder::new(raw).is_ok(),
-                    "raw validated cell {sr}/{ch}"
-                );
+                assert!(Encoder::new(raw).is_ok(), "raw validated cell {sr}/{ch}");
                 let adts = EncoderConfig::new(sr, ch, 1024, TransportType::Adts).unwrap();
                 if adts.channel_mode().channel_config() > 7 {
                     assert!(
@@ -1602,10 +1594,7 @@ mod tests {
                         "D2 Raw-only cell {sr}/{ch} ADTS"
                     );
                 } else {
-                    assert!(
-                        Encoder::new(adts).is_ok(),
-                        "adts validated cell {sr}/{ch}"
-                    );
+                    assert!(Encoder::new(adts).is_ok(), "adts validated cell {sr}/{ch}");
                 }
             }
         }
@@ -1670,8 +1659,8 @@ mod tests {
                         assert!(!frame.bytes().is_empty(), "{ctx_i}: empty");
                         if tp == TransportType::Adts {
                             assert_adts(frame);
-                            let adts_cfg = ((frame.bytes[2] & 0x01) << 2)
-                                | ((frame.bytes[3] >> 6) & 0x03);
+                            let adts_cfg =
+                                ((frame.bytes[2] & 0x01) << 2) | ((frame.bytes[3] >> 6) & 0x03);
                             assert_eq!(
                                 u32::from(adts_cfg),
                                 mode.channel_config(),
@@ -1751,10 +1740,11 @@ mod tests {
             assert_eq!(u32::from(adts_cfg), 7, "8ch ADTS channel configuration");
         }
 
-        let err = match Encoder::new(EncoderConfig::new(48000, 7, 1024, TransportType::Adts).unwrap()) {
-            Err(e) => e,
-            Ok(_) => panic!("6.1 ADTS unexpectedly accepted"),
-        };
+        let err =
+            match Encoder::new(EncoderConfig::new(48000, 7, 1024, TransportType::Adts).unwrap()) {
+                Err(e) => e,
+                Ok(_) => panic!("6.1 ADTS unexpectedly accepted"),
+            };
         let msg = err.to_string();
         assert!(
             msg.contains("1-8 channels")
@@ -1785,7 +1775,11 @@ mod tests {
                     let cfg = EncoderConfig::new(sr, ch, 1024, tp).unwrap();
                     let enc = Encoder::new(cfg).unwrap_or_else(|e| panic!("{ctx}: {e}"));
                     let asc = enc.audio_specific_config();
-                    assert_eq!(asc, cfg.audio_specific_config().unwrap(), "{ctx}: config ASC");
+                    assert_eq!(
+                        asc,
+                        cfg.audio_specific_config().unwrap(),
+                        "{ctx}: config ASC"
+                    );
                     assert_eq!(asc[0] >> 3, 2, "{ctx}: audioObjectType AAC-LC");
                     assert_eq!(
                         ((asc[0] & 0x07) << 1) | (asc[1] >> 7),

@@ -157,8 +157,8 @@ pub fn wav_pcm24_samples(channels: u16, sample_rate: u32, samples: &[i32]) -> Ve
 
 fn pcm_subformat_guid() -> [u8; 16] {
     [
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38,
-        0x9B, 0x71,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B,
+        0x71,
     ]
 }
 
@@ -186,7 +186,12 @@ pub fn wav_pcm32_samples(channels: u16, sample_rate: u32, samples: &[i32]) -> Ve
 
 /// 32-bit IEEE float WAV bytes (plain format tag 3 plus `fact`) from
 /// interleaved samples.
-pub fn wav_float32_samples(channels: u16, sample_rate: u32, frames: usize, samples: &[f32]) -> Vec<u8> {
+pub fn wav_float32_samples(
+    channels: u16,
+    sample_rate: u32,
+    frames: usize,
+    samples: &[f32],
+) -> Vec<u8> {
     let block_align = channels * 4;
     let mut fmt = Vec::new();
     fmt.extend_from_slice(&3u16.to_le_bytes());
@@ -242,7 +247,12 @@ pub fn append_wav_list_info(mut bytes: Vec<u8>, pairs: &[(&str, &str)]) -> Vec<u
 /// Per-WAV-channel sine tones as interleaved i16 PCM. `frames` is the
 /// number of sample frames (all channels); `frequencies` has one entry per
 /// channel.
-pub fn tone_pcm16(sample_rate: u32, frequencies: &[f64], frames: usize, amplitude: f64) -> Vec<i16> {
+pub fn tone_pcm16(
+    sample_rate: u32,
+    frequencies: &[f64],
+    frames: usize,
+    amplitude: f64,
+) -> Vec<i16> {
     let channels = frequencies.len();
     let mut pcm = vec![0i16; frames * channels];
     for n in 0..frames {
@@ -266,14 +276,54 @@ pub struct TestLayout {
 }
 
 pub const TEST_LAYOUTS: [TestLayout; 8] = [
-    TestLayout { label: "mono", channels: 1, channel_config: 1, lfe_wav: None },
-    TestLayout { label: "stereo", channels: 2, channel_config: 2, lfe_wav: None },
-    TestLayout { label: "3.0", channels: 3, channel_config: 3, lfe_wav: None },
-    TestLayout { label: "4.0", channels: 4, channel_config: 4, lfe_wav: None },
-    TestLayout { label: "5.0", channels: 5, channel_config: 5, lfe_wav: None },
-    TestLayout { label: "5.1", channels: 6, channel_config: 6, lfe_wav: Some(3) },
-    TestLayout { label: "6.1", channels: 7, channel_config: 11, lfe_wav: Some(3) },
-    TestLayout { label: "7.1", channels: 8, channel_config: 7, lfe_wav: Some(3) },
+    TestLayout {
+        label: "mono",
+        channels: 1,
+        channel_config: 1,
+        lfe_wav: None,
+    },
+    TestLayout {
+        label: "stereo",
+        channels: 2,
+        channel_config: 2,
+        lfe_wav: None,
+    },
+    TestLayout {
+        label: "3.0",
+        channels: 3,
+        channel_config: 3,
+        lfe_wav: None,
+    },
+    TestLayout {
+        label: "4.0",
+        channels: 4,
+        channel_config: 4,
+        lfe_wav: None,
+    },
+    TestLayout {
+        label: "5.0",
+        channels: 5,
+        channel_config: 5,
+        lfe_wav: None,
+    },
+    TestLayout {
+        label: "5.1",
+        channels: 6,
+        channel_config: 6,
+        lfe_wav: Some(3),
+    },
+    TestLayout {
+        label: "6.1",
+        channels: 7,
+        channel_config: 11,
+        lfe_wav: Some(3),
+    },
+    TestLayout {
+        label: "7.1",
+        channels: 8,
+        channel_config: 7,
+        lfe_wav: Some(3),
+    },
 ];
 
 pub const MID_TONES_HZ: [f64; 8] = [420.0, 620.0, 860.0, 1120.0, 1420.0, 1760.0, 2140.0, 2540.0];

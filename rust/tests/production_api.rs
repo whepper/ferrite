@@ -286,9 +286,10 @@ fn raw_transport_emits_bare_access_units_with_audio_specific_config() {
 
         // Raw selected through the builder; the encoder reports the
         // transport and the exact two-byte AudioSpecificConfig.
-        let raw_config = EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Raw)
-            .unwrap()
-            .with_transport(TransportType::Raw);
+        let raw_config =
+            EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Raw)
+                .unwrap()
+                .with_transport(TransportType::Raw);
         let mut encoder = Encoder::new(raw_config).unwrap();
         assert_eq!(encoder.transport(), TransportType::Raw, "{ctx}");
         assert_eq!(encoder.audio_specific_config(), asc, "{ctx} ASC");
@@ -297,16 +298,18 @@ fn raw_transport_emits_bare_access_units_with_audio_specific_config() {
         encoder.push_into_buffer(&pcm, &mut buf).unwrap();
         encoder.flush_into_buffer(&mut buf).unwrap();
         assert!(encoder.is_finished(), "{ctx}");
-        assert_eq!(buf.transport(), TransportType::Raw, "{ctx} buffer transport");
+        assert_eq!(
+            buf.transport(),
+            TransportType::Raw,
+            "{ctx} buffer transport"
+        );
         assert_eq!(buf.frame_count(), adts_frames.len(), "{ctx} frame count");
         assert_eq!(
             buf.frame_lengths().iter().sum::<usize>(),
             buf.bytes().len(),
             "{ctx} lengths tile the buffer"
         );
-        for (i, (raw_frame, adts_frame)) in
-            buf.frames().zip(&adts_frames).enumerate()
-        {
+        for (i, (raw_frame, adts_frame)) in buf.frames().zip(&adts_frames).enumerate() {
             assert_eq!(
                 raw_frame,
                 &adts_frame.bytes()[ADTS_HEADER_BYTES..],

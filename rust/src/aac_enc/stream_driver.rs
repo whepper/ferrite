@@ -101,8 +101,7 @@ use super::rate::{
     derive_qc_init_for_mode, distribute_state_init_for_element, element_bitrate_in_element,
     element_ch_bitrate, init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams,
     DistributeState, QcChannelInput, QcElementInput, QcError, QcInitParams, QcMultiFrameOutput,
-    QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
-    MAX_OUTER_PASSES,
+    QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAX_ITERATIONS, MAX_OUTER_PASSES,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -1206,9 +1205,7 @@ pub(crate) const MAX_CHANNELS: usize = MAX_TOTAL_CHANNELS;
 ///
 /// Mirrors `FDKaacEnc_initElement` (`channel_map.cpp:186-211`): a separate
 /// 0-based counter per element type (SCE/CPE/LFE), reset for each frame.
-fn element_instance_tags(
-    elements: &[ElementDesc],
-) -> [i32; super::frame::MAX_ELEMENTS_PER_FRAME] {
+fn element_instance_tags(elements: &[ElementDesc]) -> [i32; super::frame::MAX_ELEMENTS_PER_FRAME] {
     debug_assert!(elements.len() <= super::frame::MAX_ELEMENTS_PER_FRAME);
     let mut next = [0i32; 4];
     let mut tags = [0i32; super::frame::MAX_ELEMENTS_PER_FRAME];
@@ -1805,7 +1802,8 @@ impl StreamEncoder {
         let channels = cfg.channels() as usize;
         let info = mode.info().expect("valid channel mode");
         assert_eq!(
-            info.channels() as usize, channels,
+            info.channels() as usize,
+            channels,
             "channel mode channel count mismatch"
         );
         assert!(
@@ -1947,7 +1945,6 @@ impl StreamEncoder {
             )
         };
         let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
-        debug_assert!(elements.iter().all(|d| d.relative_bits_q31 <= MAXVAL_DBL));
         debug_assert_eq!(init.n_elements, elements.len());
         // Per-element `AdjThrInit` bitrate: `(INT)fMultNorm(relativeBits,
         // totalBitrate)` (CBR keeps the documented profile-keyed
@@ -2548,8 +2545,7 @@ impl StreamEncoder {
         let mut specs = [[0.0f64; 1024]; MAX_TOTAL_CHANNELS];
         let mut live: Vec<LiveChannel> = std::mem::take(&mut self.scratch.live_outer_pool);
         live.clear();
-        let mut element_fronts: Vec<ElementFrontend> =
-            Vec::with_capacity(self.elements.len());
+        let mut element_fronts: Vec<ElementFrontend> = Vec::with_capacity(self.elements.len());
         for desc in self.elements {
             let chans = desc.channels;
             let is_cpe = chans.len() == 2;
@@ -2918,8 +2914,8 @@ impl StreamEncoder {
 
         // Per-channel intensity-stereo buffers, sized to each channel's
         // band geometry (element-local counts may differ, e.g. LFE).
-        for ch in 0..self.channels {
-            let cnt = live[ch].cnt;
+        for (ch, live_ch) in live.iter().enumerate().take(self.channels) {
+            let cnt = live_ch.cnt;
             self.scratch.books[ch].clear();
             self.scratch.books[ch].resize(cnt, 0);
             self.scratch.scales[ch].clear();
@@ -2931,11 +2927,7 @@ impl StreamEncoder {
         let max_cnt = live.iter().map(|c| c.cnt).max().unwrap_or(0);
         self.scratch.noise.clear();
         self.scratch.noise.resize(max_cnt, NO_NOISE_PNS);
-        snap.noise_any_non_pns |= self
-            .scratch
-            .noise
-            .iter()
-            .any(|&n| n != NO_NOISE_PNS);
+        snap.noise_any_non_pns |= self.scratch.noise.iter().any(|&n| n != NO_NOISE_PNS);
 
         // Frame-level S5/S6 budget (computed once; the whole frame shares
         // one redistribution/grant/fill/finalize/reservoir update below).
@@ -3016,14 +3008,8 @@ impl StreamEncoder {
             let r22_s2 = s2_out.r22_s2;
 
             // --- S4: scalefactor estimation for this element's channels ---
-            let s4_out = self.element_s4_stage(
-                &live,
-                desc,
-                max_common,
-                &pe_f,
-                &s2_f,
-                capture_primary,
-            );
+            let s4_out =
+                self.element_s4_stage(&live, desc, max_common, &pe_f, &s2_f, capture_primary);
             #[cfg(test)]
             let r22_s4 = s4_out.r22_s4;
             #[cfg(not(test))]
@@ -3074,14 +3060,7 @@ impl StreamEncoder {
         }
 
         let adts_len = match self.frame_write_stage(
-            &mut snap,
-            out,
-            live,
-            ms_states,
-            qc_out,
-            &seqs,
-            &groupings,
-            &budget,
+            &mut snap, out, live, ms_states, qc_out, &seqs, &groupings, &budget,
         ) {
             Some(n) => n,
             None => return (None, snap),
@@ -3128,8 +3107,7 @@ impl StreamEncoder {
                 reservoir_before,
                 self.fpe_cbr,
             );
-            let min_raw_bits =
-                (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
+            let min_raw_bits = (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
             (
                 max_raw_bits + self.header_bits(),
                 avg_frame_bits,
@@ -3365,14 +3343,8 @@ impl StreamEncoder {
             .any(|&ch| self.scratch.books[ch].iter().any(|&b| b != 0));
         if n == 2 {
             let c1 = chans[1];
-            snap.is_bands += self.scratch.books[c1]
-                .iter()
-                .filter(|&&b| b != 0)
-                .count() as u32;
-            snap.is_scale_nz += self.scratch.scales[c1]
-                .iter()
-                .filter(|&&s| s != 0)
-                .count() as u32;
+            snap.is_bands += self.scratch.books[c1].iter().filter(|&&b| b != 0).count() as u32;
+            snap.is_scale_nz += self.scratch.scales[c1].iter().filter(|&&s| s != 0).count() as u32;
             #[cfg(test)]
             if capture_primary {
                 snap.is_scale_values = self.scratch.scales[c1].clone();
@@ -3708,12 +3680,11 @@ impl StreamEncoder {
         let s2_inputs = [make_s2_input(0), make_s2_input(pe_second)];
         let ms_opt = if n == 2 { Some(ms_mask) } else { None };
         #[cfg(test)]
-        let r22_ats_pre_s2: Option<AtsElement> =
-            if self.r22_capture && capture_primary {
-                Some(self.ats[ei].clone())
-            } else {
-                None
-            };
+        let r22_ats_pre_s2: Option<AtsElement> = if self.r22_capture && capture_primary {
+            Some(self.ats[ei].clone())
+        } else {
+            None
+        };
         #[cfg(test)]
         super::threshold_vbr::ah_probe::clear();
         let mut s2_f: Option<AdaptResultF64> = None;
@@ -3958,13 +3929,9 @@ impl StreamEncoder {
                     energy_ld: c.e_ld.clone(),
                     threshold_ld: s2.threshold_ld[li].clone(),
                     ff: c.ff.clone(),
-                    energy_f: s2_f
-                        .as_ref()
-                        .map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
+                    energy_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
                     threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[li].clone()),
-                    ff_f: s2_f
-                        .as_ref()
-                        .map(|_| self.scratch.pe_lane.ff[ch].clone()),
+                    ff_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.ff[ch].clone()),
                     offsets: c.offsets.clone(),
                     cnt: c.cnt,
                     per: c.per,
@@ -4027,8 +3994,7 @@ impl StreamEncoder {
         // Per-element channel inputs; each element's slice borrows its own
         // vector, so build the channel vectors first and then the element
         // input list referencing them.
-        let mut per_el_channels: Vec<Vec<QcChannelInput<'_>>> =
-            Vec::with_capacity(elements.len());
+        let mut per_el_channels: Vec<Vec<QcChannelInput<'_>>> = Vec::with_capacity(elements.len());
         for (ei, desc) in elements.iter().enumerate() {
             let chans = desc.channels;
             let max_common = max_commons[ei];
@@ -4349,8 +4315,7 @@ impl StreamEncoder {
             self.scratch.recycle_live_batch(&mut live);
             return None;
         }
-        for ch in 0..self.channels {
-            let (n, gl) = groupings[ch];
+        for (ch, &(n, gl)) in groupings.iter().enumerate().take(self.channels) {
             self.scratch.gmasks[ch] = grouping_mask(n, &gl);
         }
         let write_res: Result<(), ()> = (|| {
@@ -11456,9 +11421,8 @@ mod multichannel_mc2_tests {
         let mut out = vec![[0i16; 1024]; channels];
         for i in 512..640 {
             let t = (i - 512) as f64;
-            out[wav_ch][i] = (24000.0
-                * (2.0 * std::f64::consts::PI * 2500.0 * t / 48000.0).sin())
-                as i16;
+            out[wav_ch][i] =
+                (24000.0 * (2.0 * std::f64::consts::PI * 2500.0 * t / 48000.0).sin()) as i16;
         }
         out
     }
@@ -11499,7 +11463,10 @@ mod multichannel_mc2_tests {
                     );
                     assert_eq!(snap.crash, -1, "{mode:?} {engine:?} f{f}: crash");
                     let bytes = bytes.unwrap_or_else(|| {
-                        panic!("{mode:?} {engine:?} f{f}: no frame bytes (notes {:?})", snap.notes)
+                        panic!(
+                            "{mode:?} {engine:?} f{f}: no frame bytes (notes {:?})",
+                            snap.notes
+                        )
                     });
                     assert!(!bytes.is_empty(), "{mode:?} {engine:?} f{f}: empty");
                 }
@@ -11530,7 +11497,11 @@ mod multichannel_mc2_tests {
                 }
                 coder_channels.extend_from_slice(desc.channels);
             }
-            assert_eq!(coder_channels, (0..channels).collect::<Vec<_>>(), "{mode:?}");
+            assert_eq!(
+                coder_channels,
+                (0..channels).collect::<Vec<_>>(),
+                "{mode:?}"
+            );
             // Every coder channel reads a distinct WAV input channel.
             let mut wavs: Vec<usize> = enc.wav_map.to_vec();
             wavs.sort_unstable();
@@ -11551,7 +11522,9 @@ mod multichannel_mc2_tests {
                 // Frame 0 has no overlap history yet (the ring starts zeroed),
                 // so the MDCT response is delayed; prime with frame 0 and
                 // inspect the steady-state frame 1.
-                let _prime = enc.frontend(0, &tone_frame(active_wav, channels, 0)).expect("frontend f0");
+                let _prime = enc
+                    .frontend(0, &tone_frame(active_wav, channels, 0))
+                    .expect("frontend f0");
                 let fresh = tone_frame(active_wav, channels, 1);
                 let fe = enc.frontend(1, &fresh).expect("frontend f1");
                 for coder in 0..channels {
@@ -11579,8 +11552,7 @@ mod multichannel_mc2_tests {
         let map = mode.map_cfg();
         let wav_cpe_l = map[cpe_l];
         let wav_lfe = map[lfe];
-        let mut enc =
-            StreamEncoder::with_config_for_mode(cfg_for(mode, PsyEngineKind::Q31), mode);
+        let mut enc = StreamEncoder::with_config_for_mode(cfg_for(mode, PsyEngineKind::Q31), mode);
         // Frame 0: silence. Frame 1: loud attack only in CPE-left and LFE.
         let silence = vec![[0i16; 1024]; 6];
         let fe0 = enc.frontend(0, &silence).expect("frontend f0");
@@ -11758,7 +11730,11 @@ mod multichannel_mc2_tests {
                 assert_eq!(ql.per(), fl.per(), "el{ei} ch{ch} per");
                 assert_eq!(ql.short(), fl.short(), "el{ei} ch{ch} short");
                 assert_eq!(ql.offsets(), fl.offsets(), "el{ei} ch{ch} offsets");
-                assert_eq!(ql.mdct_scale() > 0, fl.mdct_scale() > 0, "el{ei} ch{ch} scale sign");
+                assert_eq!(
+                    ql.mdct_scale() > 0,
+                    fl.mdct_scale() > 0,
+                    "el{ei} ch{ch} scale sign"
+                );
                 // Energy lanes agree in the energy domain on active bands.
                 let q_energies = ql.e_stored();
                 let q_ld = ql.e_ld();
@@ -11849,15 +11825,11 @@ mod multichannel_mc3_tests {
             assert_eq!(elements.len() as u32, info.elements(), "{mode:?}");
             for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
                 // VBR-5 plane
-                let cfg = EncoderConfig::new(
-                    48000,
-                    channels as u32,
-                    FRAME_LENGTH,
-                    TransportType::Raw,
-                )
-                .expect("cfg")
-                .with_vbr_mode(VbrMode::Vbr5)
-                .with_psy_engine(engine);
+                let cfg =
+                    EncoderConfig::new(48000, channels as u32, FRAME_LENGTH, TransportType::Raw)
+                        .expect("cfg")
+                        .with_vbr_mode(VbrMode::Vbr5)
+                        .with_psy_engine(engine);
                 let enc = StreamEncoder::with_config_for_mode(cfg, mode);
                 assert_eq!(enc.init.bit_res, 6144 * eff, "{mode:?} {engine:?}");
                 assert!(
@@ -11946,15 +11918,11 @@ mod multichannel_mc3_tests {
             let eff = info.effective_channels() as u32;
             for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
                 // VBR-5 end-to-end: frame-level QC accounting identities.
-                let vbr_cfg = EncoderConfig::new(
-                    48000,
-                    channels as u32,
-                    FRAME_LENGTH,
-                    TransportType::Raw,
-                )
-                .expect("cfg")
-                .with_vbr_mode(VbrMode::Vbr5)
-                .with_psy_engine(engine);
+                let vbr_cfg =
+                    EncoderConfig::new(48000, channels as u32, FRAME_LENGTH, TransportType::Raw)
+                        .expect("cfg")
+                        .with_vbr_mode(VbrMode::Vbr5)
+                        .with_psy_engine(engine);
                 let mut venc = StreamEncoder::with_config_for_mode(vbr_cfg, mode);
                 for f in 0..2u32 {
                     let fresh = mixed_frame(channels, f);
@@ -11965,9 +11933,8 @@ mod multichannel_mc3_tests {
                         snap.notes
                     );
                     assert_eq!(snap.crash, -1, "{mode:?} {engine:?} VBR f{f}");
-                    let bytes = bytes.unwrap_or_else(|| {
-                        panic!("{mode:?} {engine:?} VBR f{f}: no frame bytes")
-                    });
+                    let bytes = bytes
+                        .unwrap_or_else(|| panic!("{mode:?} {engine:?} VBR f{f}: no frame bytes"));
                     assert!(!bytes.is_empty(), "{mode:?} {engine:?} VBR f{f}");
                     assert_eq!(
                         snap.total,
@@ -12014,9 +11981,8 @@ mod multichannel_mc3_tests {
                         "{mode:?} {engine:?} CBR f{f}: notes {:?}",
                         snap.notes
                     );
-                    let bytes = bytes.unwrap_or_else(|| {
-                        panic!("{mode:?} {engine:?} CBR f{f}: no frame bytes")
-                    });
+                    let bytes = bytes
+                        .unwrap_or_else(|| panic!("{mode:?} {engine:?} CBR f{f}: no frame bytes"));
                     assert!(!bytes.is_empty(), "{mode:?} {engine:?} CBR f{f}");
                     assert_eq!(
                         snap.total,
@@ -12032,8 +11998,7 @@ mod multichannel_mc3_tests {
                     raw_bits += snap.total;
                 }
                 let avg_raw = raw_bits as f64 / frames as f64;
-                let target_raw =
-                    target as f64 * 1024.0 / 48000.0 - 56.0;
+                let target_raw = target as f64 * 1024.0 / 48000.0 - 56.0;
                 assert!(
                     avg_raw >= 0.5 * target_raw && avg_raw <= 1.5 * target_raw,
                     "{mode:?} {engine:?}: CBR avg raw {avg_raw:.1} vs target {target_raw:.1}"
@@ -12616,10 +12581,7 @@ mod multichannel_mc7_tests {
             let tags = element_instance_tags(elements);
             assert_eq!(&tags[..elements.len()], want, "{mode:?}: instance tags");
             for &tag in want {
-                assert!(
-                    (0..16).contains(&tag),
-                    "{mode:?}: tag {tag} exceeds 4 bits"
-                );
+                assert!((0..16).contains(&tag), "{mode:?}: tag {tag} exceeds 4 bits");
             }
         }
     }
