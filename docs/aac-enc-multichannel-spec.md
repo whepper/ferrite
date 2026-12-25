@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5 AUTHORIZATION REQUESTED — MC.6 REQUIRES SEPARATE OD**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5 AUTHORIZED — MC.6 REQUIRES SEPARATE OD**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -202,7 +202,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Mono/stereo regression suite passes byte-identical
 - ADTS and Raw transports both validated
 
-**Authorization:** OD-MC-5 requested ([request](aac-enc-mc5-od5-request.md)) — owner decision pending.
+**Authorization:** **OD-MC-5 GRANTED 2026-12-25 as written** ([request](aac-enc-mc5-od5-request.md)) — bounded to scope, test-only/evidence allowlist, regression gates, stop conditions, and the decoder/tooling approach (local CoreAudio + existing CI FFmpeg lanes; reference oracle deferred).
 
 ---
 
@@ -336,7 +336,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 via OD-MC-4, implementation complete and verified). Sub-milestones MC.5 and MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`). **MC.5 AUTHORIZED** via OD-MC-5 (2026-12-25, bounded by [request](aac-enc-mc5-od5-request.md)). Sub-milestone MC.6 requires its own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 

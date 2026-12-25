@@ -1,6 +1,6 @@
 # OD-MC-5 — Authorization Request: Validation and Testing
 
-**Status: DRAFT — OWNER DECISION REQUESTED — NOT AUTHORIZED**
+**Status: GRANTED 2026-12-25 — IMPLEMENTATION AUTHORIZED (bounded by this request)**
 
 **Date:** 2026-12-25
 **Request ID:** OD-MC-5
@@ -109,8 +109,4 @@ If authorized, implementation will be delegated to an agreed subagent model (`op
 
 ## 9. Decision
 
-**Owner decision requested:** Grant OD-MC-5 bounded to the scope, allowlist, regression gates, stop conditions, and the decoder/tooling approach above (CoreAudio local + existing CI FFmpeg lanes; reference oracle deferred)?
-
-- **Grant** → MC.5 validation begins immediately.
-- **Amend** → specify amendments (e.g. provision/fix FFmpeg or reference decoder first, include oracle capture).
-- **Withhold** → MC.5 remains unauthorized.
+**GRANTED 2026-12-25 as written** — owner selected "Grant OD-MC-5 as written" via digest decision on 2026-12-25, including the decoder/tooling approach (CoreAudio local validation + existing CI FFmpeg decoder lanes; reference oracle capture deferred). Bounded by the scope, allowlist, regression gates, and stop conditions in this request.

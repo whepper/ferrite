@@ -70,11 +70,11 @@ decisions were reached, not as current normative guidance.
   error/docs update, public multichannel tests, 8-channel alias
   resolution; allowlist, gates, stop conditions).
 - [OD-MC-5 authorization request](aac-enc-mc5-od5-request.md) —
-  DRAFT (owner decision requested): bounded MC.5 validation scope
-  (independent decode, channel-order and LFE verification, regression,
-  transport/ASC matrix, performance benchmark, evidence report), local
-  CoreAudio + CI FFmpeg decoder approach, test-only allowlist, gates,
-  stop conditions.
+  GRANTED 2026-12-25 as written (bounded MC.5 validation scope:
+  independent decode, channel-order and LFE verification, regression,
+  transport/ASC matrix, performance benchmark, evidence report; local
+  CoreAudio + CI FFmpeg decoder approach; test-only allowlist, gates,
+  stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative
