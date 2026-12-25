@@ -10,6 +10,51 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [2.1.0] - 2026-12-25
+
+- **Multichannel AAC-LC encoder library** (`ferrite-aac`; library only —
+  no change to existing mono/stereo output, public API compatibility, or the
+  `aac-convert` CLI/GUI, which remain mono/stereo). Adds multichannel AAC-LC
+  encoding for 1–8 interleaved channels at 44.1/48 kHz on both the FPE
+  (default) and Q31 engines: mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1 and 7.1,
+  selected by channel count (`ChannelMode::from_channel_count`); the two
+  additional 8-channel variants (7.1-rear configuration 12, 7.1-top-front
+  configuration 14) remain crate-internal and are not selectable through the
+  public API. Frames write multiple elements (SCE/CPE/LFE in upstream FDK
+  order before `ID_END`) with per-element psychoacoustics, bit-reservoir
+  redistribution and LFE structural early-outs; CBR targets are validated
+  per effective (non-LFE) channel and existing mono/stereo CBR semantics are
+  unchanged. Transports: ADTS (optional CRC) for channel configurations 1–7;
+  Raw access units (paired with `audio_specific_config()`) for every
+  reachable layout including 6.1 (configuration 11) — per owner decision D2,
+  ADTS `channel_configuration` is 3 bits, so 6.1 + ADTS is rejected by
+  `Encoder::new` with `EncodeError::UnsupportedConfiguration`. Input PCM is
+  interleaved in WAV channel order (owner decision D3); the fixed FDK
+  `mapCfg` WAV→coder channel mapping is applied internally and the encoder
+  does not resample, downmix or remap channels. Mono/stereo output is
+  byte-identical to 2.0.3 on both engines and both transports. Validation:
+  local macOS CoreAudio decode, channel-order and LFE checks for all layouts,
+  engines and transports (Raw 6.1 via its ASC included), FFmpeg and reference
+  `aac-dec` decoder tests wired into CI, ASC/transport/determinism/regression
+  coverage, and a report-only release benchmark — see
+  [docs/evidence/mc5-validation-2026-12-25.md](docs/evidence/mc5-validation-2026-12-25.md).
+  `aac-convert` and the desktop GUI remain mono/stereo; no production binary
+  distribution is advertised (source-only release preparation; no tag or
+  publish performed by this change).
+
+- **Docs and release preparation: multichannel encoder matrix and 2.1.0
+  notes** (`docs`; docs/release prep only, no behavior change).
+  `rust/docs/encoder-integration.md` now documents the 1–8 channel matrix
+  (layouts, ADTS configs 1–7, Raw all layouts including 6.1, D2 6.1+ADTS
+  rejection, D3 WAV order/`mapCfg`, crate-internal 8-channel aliases, CBR
+  per effective channel) and the 2.1.x release line; the root `README.md`
+  distinguishes library multichannel support from the mono/stereo-only
+  converter/GUI and updates current-release references to 2.1.0;
+  `rust/docs/encoder-pipeline.md`, `rust/docs/vbr-profiles.md` and the crate
+  docs describe multichannel consistently. Adds
+  `rust/docs/releases/v2.1.0.md`; version bumped 2.0.3 → 2.1.0 for
+  `ferrite-aac` and `aac-convert` (versioned together on the release train).
+
 ## [2.0.3] - 2026-12-23
 
 - **Metadata: round fractional BPM tags for `tmpo`** (`aac-convert`): fractional `bpm` values round to the nearest integer (half away from zero); non-numeric, negative, non-finite or out-of-range values still skip `tmpo` with a warning.

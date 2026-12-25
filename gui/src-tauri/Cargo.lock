@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aac-convert"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "ebur128",
  "ferrite-aac",
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-aac"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "itertools",
  "libm",

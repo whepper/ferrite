@@ -69,6 +69,12 @@ Request bounded owner authorization to implement **MC.6**: document the multicha
 - `rust/README.md` (only if scope wording needs updating)
 - `rust/Cargo.toml`, `rust/convert/Cargo.toml`, `rust/Cargo.lock` (version bump only)
 
+**Allowlist amendment 2026-12-25 (owner-approved):** add the following for release-consistency of the 2.1.0 bump:
+- `rust/convert/tests/resample.rs` — version-string-only re-record of the 4 M4A golden hashes (retain 2.0.3 hashes verbatim per precedent; ADTS goldens unchanged; test-only)
+- `gui/src-tauri/Cargo.lock` — sync `aac-convert`/`ferrite-aac` version entries to 2.1.0 (lockfile only)
+- `rust/docs/user-manual.md`, `rust/convert/README.md`, `rust/docs/default-engine.md` — update remaining current-version 2.0.3 references to 2.1.0
+- `rust/docs/releases/v2.1.0.md` — update verification paragraph after golden re-record
+
 Lead will update `docs/aac-enc-multichannel-spec.md` and `docs/README.md` milestone/status entries after verification. No other files may be modified.
 
 ## 4. Suggested Work Packages

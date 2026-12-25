@@ -1,6 +1,6 @@
 # How Ferrite's encoder pipeline works
 
-**Status:** explainer for Ferrite 2.0.0 (2026-12-18). It describes the code as it stands at that release; it is not a specification or a quality claim.
+**Status:** explainer for Ferrite 2.1.0 (2026-12-25; multichannel encoder library documented). It describes the code as it stands at that release; it is not a specification or a quality claim.
 
 Ferrite has two layers. The **encoder library**, `ferrite-aac` (`rust/src/aac_enc/`), turns 16-bit PCM into AAC-LC access units. The **converter**, `aac-convert` (`rust/convert/`), handles input decoding, optional resampling, bit-depth reduction, containers, tags, cover art and loudness. This page follows a sample through both layers and maps the settings to the stage they affect. API details are in the [encoder integration guide](encoder-integration.md); CLI use is in the [user manual](user-manual.md) and [converter reference](../convert/README.md).
 
@@ -9,7 +9,7 @@ input (FLAC / WAV / AIFF / ALAC-in-M4A)              [aac-convert only]
   │ decode; optional resample (auto default: >48 kHz → 48 kHz)
   │ wide → 16-bit reduction (TPDF dither by default)
   ▼
-16-bit PCM @ 44.1/48 kHz, mono/stereo                 [ferrite-aac]
+16-bit PCM @ 44.1/48 kHz, 1-8 channels (up to 7.1)    [ferrite-aac]
   │ block switch: 1024-sample frame, 8 × 128 analysis windows
   │ MDCT filterbank: 1 × 1024 lines, or 8 × 128 for short blocks
   │ spectral front end: TNS, M/S and intensity stereo
@@ -24,7 +24,7 @@ AAC-LC raw access unit
 
 ## Converter front end (not the encoder library)
 
-The encoder library accepts 44.1/48 kHz mono/stereo input and 16-bit-grid PCM (`i16`, or `f32` clamped to it); it does not resample, dither, tag or write M4A ([user manual](user-manual.md#2-what-files-can-be-converted) §2, [integration guide](encoder-integration.md)). The front end belongs to `aac-convert`:
+The encoder library accepts 44.1/48 kHz, 1–8 channel input (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1 and 7.1, selected by channel count, in WAV channel order with the FDK `mapCfg` WAV→coder mapping applied internally) and 16-bit-grid PCM (`i16`, or `f32` clamped to it); it does not resample, downmix, remap arbitrary layouts, dither, tag or write M4A ([user manual](user-manual.md#2-what-files-can-be-converted) §2, [integration guide](encoder-integration.md)). The converter front end remains mono/stereo and belongs to `aac-convert`:
 
 - **Resampling.** `--resample auto` is the default and engages only above 48 kHz, converting to 48 kHz with a windowed-sinc resampler (`rust/convert/src/resample.rs`); explicit `44100`/`48000` targets convert any rate and `off` rejects other rates.
 - **TPDF dither.** Wide-input reduction happens in the converter (`rust/convert/src/dither.rs`), before the encoder: 24-bit integer, 32-bit integer and 32-bit float are reduced to 16-bit with deterministic triangular-PDF noise by default (`--dither none` truncates). Exact-zero samples stay `0` while the generator still advances, so nonzero samples keep their dither sequence; 16-bit is untouched.
@@ -33,7 +33,7 @@ The encoder library accepts 44.1/48 kHz mono/stereo input and 16-bit-grid PCM (`
 
 ## Frame control and filterbank
 
-The encoder works on 1024-sample frames with a 1600-sample delay (`rust/src/aac_enc/pcm.rs`). `BlockSwitch` (`block_switch.rs`) splits each frame into eight 128-sample analysis windows, high-pass filters them, and declares an attack when a window energy exceeds about 10× the running average and clears a minimum-energy gate. The sequence moves between long, start, short and stop windows; long frames use KBD windows, transitions SINE. On the **FPE** lane the gate is `MIN_ATTACK_NRG / 100` (quiet attacks still switch to short blocks); **Q31** keeps the upstream FDK gate. `ChannelTransform` (`transform.rs`) computes one 1024-line MDCT for long/start/stop or eight 128-line MDCTs for short blocks. The spectral front end then applies TNS and stereo M/S/intensity decisions; PNS is effectively off and the afterburner is always on (`rust/src/aac_enc/config.rs`).
+The encoder works on 1024-sample frames with a 1600-sample delay (`rust/src/aac_enc/pcm.rs`). `BlockSwitch` (`block_switch.rs`) splits each frame into eight 128-sample analysis windows, high-pass filters them, and declares an attack when a window energy exceeds about 10× the running average and clears a minimum-energy gate. The sequence moves between long, start, short and stop windows; long frames use KBD windows, transitions SINE. On the **FPE** lane the gate is `MIN_ATTACK_NRG / 100` (quiet attacks still switch to short blocks); **Q31** keeps the upstream FDK gate. `ChannelTransform` (`transform.rs`) computes one 1024-line MDCT for long/start/stop or eight 128-line MDCTs for short blocks. The spectral front end then applies TNS and per-CPE M/S/intensity decisions (each SCE/CPE/LFE element is processed independently); PNS is effectively off and the afterburner is always on (`rust/src/aac_enc/config.rs`).
 
 ## Psychoacoustic model, thresholds and quantization
 
@@ -43,9 +43,11 @@ Per band, the threshold chain initializes thresholds from energy, spreads them a
 
 ## Rate control and transport
 
-VBR uses the profile's nominal bitrate to seed budgets and its bandwidth limit to set the low-pass line and active bands; the bit reservoir is pinned full and the frame cap bounds spending (12 288 bits/frame stereo; [VBR profiles](vbr-profiles.md)). CBR is a Ferrite constrained-bitrate plane built from the ported VBR pieces; its target includes the 56-bit ADTS header and delivered average bitrate tracks the target within a few percent. On the FPE engine CBR uses a 6 144-bit/effective-channel reservoir (12 288 bits stereo, starting half full) and caps each frame's raw envelope at `MIN_BUFSIZE_PER_EFF_CHAN * channels` (6 144 bits mono, 12 288 bits stereo); it allows 48 gain iterations and 100 outer passes, replaces crash-recovery band dropping with smooth bounded gain bumps, and spends spare budget on finer quantization down to the frame floor in at most 16 bounded steps before fill padding. The Q31 reference engine keeps the baseline CBR policy: 1 024-bit/effective-channel reservoir, 5 iterations / 25 outer passes, crash-recovery band drop and fill-only padding (`rate.rs`). CBR also picks a VBR psychoacoustic profile: on FPE, targets ≥160 kbit/s per effective channel (320 kbit/s stereo) resolve to VBR-7; lower targets use the nearest VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6). Q31 keeps the unchanged nearest-profile mapping over VBR-1..6 (`BitrateMode::psy_profile`). Q31 CBR and every VBR path remain byte-identical after the FPE CBR policy change.
+VBR uses the profile's nominal bitrate to seed budgets and its bandwidth limit to set the low-pass line and active bands; the bit reservoir is pinned full and the frame cap bounds spending (12 288 bits/frame stereo; [VBR profiles](vbr-profiles.md)). CBR is a Ferrite constrained-bitrate plane built from the ported VBR pieces; its target includes the 56-bit ADTS header and delivered average bitrate tracks the target within a few percent. On the FPE engine CBR uses a 6 144-bit/effective-channel reservoir (12 288 bits stereo, starting half full) and caps each frame's raw envelope at `MIN_BUFSIZE_PER_EFF_CHAN * effective_channels` (6 144 bits mono, 12 288 bits stereo; effective channels exclude LFE for multichannel layouts); it allows 48 gain iterations and 100 outer passes, replaces crash-recovery band dropping with smooth bounded gain bumps, and spends spare budget on finer quantization down to the frame floor in at most 16 bounded steps before fill padding. The Q31 reference engine keeps the baseline CBR policy: 1 024-bit/effective-channel reservoir, 5 iterations / 25 outer passes, crash-recovery band drop and fill-only padding (`rate.rs`). CBR also picks a VBR psychoacoustic profile: on FPE, targets ≥160 kbit/s per effective channel (320 kbit/s stereo) resolve to VBR-7; lower targets use the nearest VBR-1..6 profile (stereo 192/256 kbit/s resolve to VBR-6). Q31 keeps the unchanged nearest-profile mapping over VBR-1..6 (`BitrateMode::psy_profile`). Q31 CBR and every VBR path remain byte-identical after the FPE CBR policy change.
 
-The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optional CRC) or bare `Raw` access units with a two-byte AudioSpecificConfig. `aac-convert` writes ADTS directly or muxes M4A from the raw payloads. Rate-control decisions are transport-independent.
+Multichannel frames write multiple elements (SCE/CPE/LFE in FDK element order before `ID_END`); the psychoacoustic and quantization stages run per element, and the frame budget is distributed across elements using the FDK per-element relative bits. The effective (non-LFE) channel count drives the CBR reservoir and envelope bounds (`MIN_BUFSIZE_PER_EFF_CHAN * effective_channels`, LFE excluded), so the mono/stereo numbers above are unchanged and existing mono/stereo output stays byte-identical.
+
+The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optional CRC; channel configurations 1–7 only) or bare `Raw` access units with a two-byte AudioSpecificConfig (every reachable layout, including Raw-only 6.1, configuration 11; the two 8-channel aliases 7.1-rear/7.1-top-front are crate-internal). `aac-convert` writes ADTS directly or muxes M4A from the raw payloads and remains mono/stereo. Rate-control decisions are transport-independent.
 
 ## Settings and internal parameters → effect
 
@@ -56,7 +58,7 @@ The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optiona
 | Engine (`--engine fpe\|q31`) | CLI / library | FPE = default float arithmetic; Q31 = fixed-point reference. Also selects the attack gate and VBR-1..4 tuning. Both produce AAC-LC, with different bytes. |
 | Resample (`--resample auto\|44100\|48000\|off`) | Converter only | Sample-rate conversion before dither/encoding. Default `auto` engages only above 48 kHz → 48 kHz. |
 | Dither (`--dither tpdf\|none`) | Converter only | Deterministic TPDF noise on wide → 16-bit reduction (`tpdf`, default) or truncation (`none`). No effect on 16-bit input. |
-| Input sample rate / bit depth | Converter | Encoder accepts 44.1/48 kHz mono/stereo; wider rates need resampling and >16-bit depths are reduced to 16-bit. |
+| Input sample rate / bit depth | Converter | Encoder accepts 44.1/48 kHz, 1–8 channels (up to 7.1); wider rates need resampling and >16-bit depths are reduced to 16-bit. The converter remains mono/stereo. |
 | Output format (`--format m4a\|adts`) | Converter | Container only; M4A adds tags, cover art, loudness and gapless signalling. ADTS carries none of these. |
 
 Neither removed model has a knob in 2.0.0 ([OD-42](../../docs/fpe/assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md), [CHANGELOG](../../CHANGELOG.md)).

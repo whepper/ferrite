@@ -428,6 +428,21 @@ fn golden_m4a(input: &str) -> String {
 /// direction):** both models are deleted entirely, so the both-off stream
 /// above is now the only behaviour and these goldens are unchanged.
 ///
+/// **Re-recorded for 2.1.0 (2026-12-25, version bump only).** The only
+/// difference from the 2.0.3 recording is the crate version inside the
+/// `©too` atom (`Ferrite 2.1.0 (…)` instead of `Ferrite 2.0.3 (…)`): every
+/// M4A here has byte-identical length and exactly two differing bytes versus
+/// the 2.0.3 output (`0`→`1` and `3`→`0` in the version digits, i.e. the
+/// version string `2.0.3`→`2.1.0`); verified on all four M4A fixtures by
+/// encoding them and substituting `2.1.0` back to `2.0.3`, which reproduces
+/// each previous digest exactly, and by the unchanged ADTS hashes, since ADTS
+/// carries no version metadata. Pre-bump 2.0.3 M4A hashes retained verbatim:
+///
+/// - `stereo-48k-16.flac`: `d44f9c830ec6851d571eb78bd5df93b5d503c255697ccd0a53f5c7c15afa31f3`
+/// - `mono-441k-16.flac`: `77ae52e8b2b1ea1285aff9dfcb10121e6bf77eebb61b8c22df48267bef030aab`
+/// - `stereo-48k-24.flac`: `2f8cc585ae69ff8a493b278542d1675d008a1167b0a8e7f27c3cb79044b92e45`
+/// - `tagged-full-48k-16.flac`: `2ce1280274c312d36bd00f2253954ad23d91cee41583c030829b3f50c57ddd6b`
+///
 /// **Re-recorded for 2.0.3 (2026-12-23, version bump only).** The only
 /// difference from the 2.0.2 recording is the crate version inside the
 /// `©too` atom (`Ferrite 2.0.3 (…)` instead of `Ferrite 2.0.2 (…)`): every
@@ -571,25 +586,25 @@ const GOLDENS: [(&str, u32, &str, &str); 4] = [
         "stereo-48k-16.flac",
         48_000,
         "93c09cc3782272b2f9027c44743b0c38f7b8e1693f2dcf2c88a02dbe58df6162",
-        "d44f9c830ec6851d571eb78bd5df93b5d503c255697ccd0a53f5c7c15afa31f3",
+        "970fba5530d86b39ffbb7f684e8b3a8e4100cf91d4fff8f980004acbbb4beb73",
     ),
     (
         "mono-441k-16.flac",
         44_100,
         "ac2716d16e9f94613c03b62bec999714de0b4b0c4e3846867d6e2249564fb64b",
-        "77ae52e8b2b1ea1285aff9dfcb10121e6bf77eebb61b8c22df48267bef030aab",
+        "0a249a6bd4db329f05eb65fd79413b39db145ff89d12cd4ec72310b64b6212b3",
     ),
     (
         "stereo-48k-24.flac",
         48_000,
         "daebdd779982940f134376704047c7ebd186456850f37ab48f6d19fd27e18a36",
-        "2f8cc585ae69ff8a493b278542d1675d008a1167b0a8e7f27c3cb79044b92e45",
+        "b46f0e005c2a6639d09723c9be2176ac37ff79ab92c5c77b413da16af100e210",
     ),
     (
         "tagged-full-48k-16.flac",
         48_000,
         "93c09cc3782272b2f9027c44743b0c38f7b8e1693f2dcf2c88a02dbe58df6162",
-        "2ce1280274c312d36bd00f2253954ad23d91cee41583c030829b3f50c57ddd6b",
+        "83787604c987de30074e5c6c9259aa7d172f342ff228272048c41dca5e18df3e",
     ),
 ];
 

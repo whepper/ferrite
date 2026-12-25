@@ -6,7 +6,7 @@ Ferrite is an audio encoding project built around a native Rust implementation o
 
 The project is designed as a complete encoding pipeline: from PCM input and AAC-LC encoding through metadata, cover-art handling, loudness analysis, and safe single-file or parallel batch conversion.
 
-> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 2.0.3. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
+> **Current interface:** Ferrite is used through its command-line application, its Rust library, and the macOS-first desktop GUI in [`gui/`](gui/README.md), released with Ferrite 2.1.0. The GUI app bundle is not yet signed, and Windows/Linux packaging is untested.
 
 ## What Ferrite provides
 
@@ -15,8 +15,8 @@ The project is designed as a complete encoding pipeline: from PCM input and AAC-
 The `ferrite-aac` Rust library provides the AAC-LC encoding engine:
 
 - VBR-1 through VBR-7 encoding profiles, with VBR-6 as the default (VBR-7 is an opt-in top tier).
-- Mono and stereo encoding at 44.1 kHz and 48 kHz.
-- Streaming PCM input and ADTS access-unit output through a native Rust API.
+- Multichannel encoding: 1–8 interleaved channels — mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, and 7.1 — at 44.1 kHz and 48 kHz, with ADTS output for channel configurations 1–7 and Raw access units (paired with `audio_specific_config()`) for every layout including 6.1. Multichannel support is in the `ferrite-aac` library only: `aac-convert` and the desktop GUI remain mono/stereo.
+- Streaming PCM input and ADTS or Raw access-unit output through a native Rust API.
 - Caller-owned reusable output buffers (`Encoder::push_into`/`flush_into`, or the bundled `AdtsBuffer`) for allocation-sensitive streaming and muxing loops; byte-identical to `push`/`flush`, with no per-frame output allocation in steady state.
 - No FFI layer and no production dependency on the upstream C/C++ encoder.
 - Reusable as a library by other Rust applications.
@@ -51,13 +51,13 @@ See the [Ferrite user manual](rust/docs/user-manual.md) for installation and usa
 | Profiles | VBR-1 through VBR-7 (VBR-6 default; VBR-7 opt-in top tier), plus CBR target bitrate (`--bitrate`) |
 | Psychoacoustic engine | FPE (floating-point, default) and Q31 (fixed-point, selectable numerical reference) |
 | Sample rates | 44.1 kHz and 48 kHz (encoder); the converter additionally accepts Hi-Res input rates only with `--resample` |
-| Channels | Mono and stereo |
+| Channels | `ferrite-aac` library: 1–8 interleaved (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1; layout selected by channel count, WAV channel order). `aac-convert` CLI and GUI: mono and stereo only |
 | PCM input | 16-bit signed PCM |
 | Conversion input | FLAC, WAV, AIFF, or ALAC-in-M4A file or directory tree; 16-bit used as-is, 24-bit integer / 32-bit integer / 32-bit float reduced to 16-bit (deterministic TPDF dither by default; `--dither none` truncates) with a per-file warning |
-| Output transports | ADTS AAC (optionally CRC-protected via `EncoderConfig::with_adts_crc`) and audio-only M4A |
+| Output transports | Library: ADTS AAC for channel configurations 1–7 (optionally CRC-protected via `EncoderConfig::with_adts_crc`) and Raw access units for all layouts including Raw-only 6.1. Converter: ADTS AAC and audio-only M4A |
 | Resampling | None in the encoder; the converter offers `--resample off\|auto\|44100\|48000` (default `auto`, engaging only above 48 kHz so no previously succeeding conversion changes) |
 
-The encoder does not resample, downmix, or change channel layouts. The converter never downmixes either: it rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with `--resample off` — sample rates other than 44.1/48 kHz (the default `auto` resamples rates above 48 kHz instead). The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
+The encoder does not resample, downmix, or perform user-defined channel remapping: the `ferrite-aac` library accepts 1–8 channels at 44.1/48 kHz in WAV channel order (the fixed FDK `mapCfg` WAV→coder order is applied internally). The converter, GUI, and CLI remain mono/stereo only and never downmix: `aac-convert` rejects anything other than mono/stereo and bit depths other than 16/24/32, and — with `--resample off` — sample rates other than 44.1/48 kHz (the default `auto` resamples rates above 48 kHz instead). The encoder uses 1024-sample AAC frames and has an encoder delay of 1600 samples.
 
 VBR-1 through VBR-5 follow the upstream FDK profile parameter plane; VBR-6 and VBR-7 are additional Ferrite profiles (VBR-7: VBR-6 settings with quality factor 0.035, tuned to ~256 kbit/s music average). See the [profile documentation](rust/docs/vbr-profiles.md) for the authoritative settings and distinctions.
 
@@ -68,8 +68,8 @@ ATH-only at VBR-5 spent 51.5% fewer bits while scoring worse on
 effect). They had been off by default since OD-42, so removing the
 opt-in flags and library builders changes no default output; Q31 is
 unchanged. Every M4A file records the encoder in
-`Ferrite <version> (<engine>)` — for example `Ferrite 2.0.3 (FPE)` or
-`Ferrite 2.0.3 (Q31)` — in its `©too` atom; ADTS has no metadata
+`Ferrite <version> (<engine>)` — for example `Ferrite 2.1.0 (FPE)` or
+`Ferrite 2.1.0 (Q31)` — in its `©too` atom; ADTS has no metadata
 container. See [default engine](rust/docs/default-engine.md) for the
 promotion record, the authority, and the post-M6 listening
 confirmation deferred under the pre-registered OD-11 protocol.
@@ -107,7 +107,7 @@ Or use the encoder library directly in another Rust project:
 
 ```toml
 [dependencies]
-ferrite-aac = "2.0.3"
+ferrite-aac = "2.1.0"
 ```
 
 Building from a repository checkout gives the same result and is what CI
@@ -276,7 +276,7 @@ There is no official affiliation with or endorsement by Fraunhofer.
 The encoder and converter have a deliberately bounded initial scope:
 
 - AAC-LC only; no HE-AAC, HE-AAC v2, AAC-ELD, or other object types.
-- Mono/stereo at 44.1/48 kHz at the encoder; no downmixing. The converter resamples Hi-Res input to 44.1/48 kHz under the default `--resample auto` (or an explicit `44100`/`48000` target); `--resample off` rejects other rates.
+- 1–8 channels (mono through 7.1) at 44.1/48 kHz in the `ferrite-aac` library; `aac-convert` and the GUI remain mono/stereo. No downmixing in either. The converter resamples Hi-Res input to 44.1/48 kHz under the default `--resample auto` (or an explicit `44100`/`48000` target); `--resample off` rejects other rates.
 - 16-bit PCM at the encoder API; converter input wider than 16 bits (24-bit integer, 32-bit integer/float) is reduced to 16-bit, TPDF-dithered by default.
 - No metadata-only retagging mode.
 - ReplayGain peaks are true peaks (4×-oversampled inter-sample peaks at the
