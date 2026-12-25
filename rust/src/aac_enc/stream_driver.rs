@@ -1733,8 +1733,10 @@ impl StreamEncoder {
         Self::with_config(cfg)
     }
 
-    /// Build from a validated [`EncoderConfig`], threading the selected
-    /// profile through every init-time derivation:
+    /// Build from a validated [`EncoderConfig`] using its channel-count
+    /// derived layout (`cfg.channel_mode()`; all 1–8 channel layouts are
+    /// supported by the driver), threading the selected profile through
+    /// every init-time derivation:
     /// per-channel/total nominal bitrates, effective bandwidth (Nyquist
     /// clamped), VBR quality factor, `PsyTables::for_rate` (SFB/active bands,
     /// `allowIS`/`allowMS`, TNS), `derive_qc_init` (average/max/min bits,
@@ -1773,9 +1775,12 @@ impl StreamEncoder {
 
     /// Internal layout-explicit constructor: builds the driver with the
     /// element descriptors of `mode`, validating that its channel count
-    /// matches `cfg`. The public `Encoder::new` restriction stays mono/stereo
-    /// until MC.4; this crate-internal entry point lets tests construct all 10
-    /// layouts (including the 8-channel aliases that share a channel count).
+    /// matches `cfg`. The public API selects layouts by channel count and
+    /// always resolves through [`Self::with_config`] (`cfg.channel_mode()`);
+    /// this crate-internal entry point lets tests construct all 10 layouts,
+    /// including the 8-channel aliases (7.1-rear configuration 12 and
+    /// 7.1-top-front configuration 14) that share a channel count with
+    /// 7.1 and are not selectable through the public API.
     pub(crate) fn with_config_for_mode(cfg: EncoderConfig, mode: ChannelMode) -> Self {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels() as usize;
@@ -9657,7 +9662,10 @@ mod is_integration_tests {
             }
             pos += 8 + n + (n & 1);
         }
-        assert!(channels == 1 || channels == 2);
+        assert!(
+            (1..=MAX_TOTAL_CHANNELS).contains(&channels),
+            "unsupported WAV channel count {channels}"
+        );
         assert!(data_off > 0 && data_off + data_len <= b.len());
         let mut out = vec![Vec::new(); channels];
         for i in 0..data_len / 2 {
@@ -12012,5 +12020,43 @@ mod multichannel_mc3_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod multichannel_mc4_tests {
+    use super::*;
+    use crate::aac_enc::channel_map::ChannelMode;
+    use crate::aac_enc::config::{PsyEngineKind, TransportType, FRAME_LENGTH};
+
+    #[test]
+    fn mc4_with_config_uses_cfg_channel_mode_for_all_public_counts() {
+        for ch in 1..=8u32 {
+            let cfg = EncoderConfig::new(48000, ch, FRAME_LENGTH, TransportType::Raw).unwrap();
+            let mode = ChannelMode::from_channel_count(ch).unwrap();
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                let cfg = cfg.with_psy_engine(engine);
+                let enc = StreamEncoder::with_config(cfg);
+                assert_eq!(enc.mode, mode, "{ch}ch {engine:?}");
+                assert_eq!(enc.channels, ch as usize, "{ch}ch {engine:?}");
+                assert_eq!(enc.elements, mode.elements(), "{ch}ch {engine:?}");
+                assert_eq!(enc.wav_map, mode.map_cfg(), "{ch}ch {engine:?}");
+            }
+        }
+        // The 8-channel aliases remain crate-internal and distinct from the
+        // channel-count-derived 7.1 layout.
+        let base = EncoderConfig::new(48000, 8, FRAME_LENGTH, TransportType::Raw).unwrap();
+        assert_eq!(
+            StreamEncoder::with_config(base).mode,
+            ChannelMode::EightChannels71
+        );
+        assert_eq!(
+            StreamEncoder::with_config_for_mode(base, ChannelMode::EightChannels71Back).mode,
+            ChannelMode::EightChannels71Back
+        );
+        assert_eq!(
+            StreamEncoder::with_config_for_mode(base, ChannelMode::EightChannels71TopFront).mode,
+            ChannelMode::EightChannels71TopFront
+        );
     }
 }

@@ -12,11 +12,18 @@
 //! and every loud finding still fails loudly (as a typed `Err`, with the
 //! encoder poisoned — never a silent skip).
 //!
-//! Validated scope (M6.0 contract): mono/stereo x 44.1/48 kHz x ADTS or
-//! Raw, in VBR (profiles 1–6) or CBR target-bitrate mode. Anything else is rejected
-//! at construction. VBR-6 (Ferrite, 20 kHz) is the default; VBR-5 remains
-//! available explicitly as the upstream baseline. CBR mode is selected on
-//! [`EncoderConfig`] (`new_cbr` / `with_cbr_bitrate` /
+//! Validated scope: 1–8 channels × 44.1/48 kHz × ADTS or Raw, in VBR
+//! (profiles 1–6) or CBR target-bitrate mode. The public API selects the
+//! layout by channel count (`ChannelMode::from_channel_count`: mono, stereo,
+//! 3.0, 4.0, 5.0, 5.1, 6.1, and 7.1). ADTS supports channel configurations
+//! 1–7, so 6.1 (configuration 11) is Raw-only per D2 (ADTS has a 3-bit
+//! `channel_configuration` field and cannot signal 11/12/14 without a PCE);
+//! Raw supports every reachable layout. The two additional 8-channel aliases
+//! (7.1-rear configuration 12 and 7.1-top-front configuration 14) remain
+//! crate-internal via `StreamEncoder::with_config_for_mode`. Anything else is
+//! rejected at construction. VBR-6 (Ferrite, 20 kHz) is the default; VBR-5
+//! remains available explicitly as the upstream baseline. CBR mode is
+//! selected on [`EncoderConfig`] (`new_cbr` / `with_cbr_bitrate` /
 //! `with_bitrate_mode`) and honoured end to end by both engines; see
 //! [`BitrateMode`](super::config::BitrateMode) for its reservoir and
 //! delivered-rate semantics.
@@ -352,9 +359,11 @@ impl AdtsBuffer {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum EncodeError {
-    /// Configuration outside the validated matrix (mono/stereo x
-    /// 44.1/48 kHz x ADTS/Raw). Decided here so `ConfigError` keeps its
-    /// truthful meaning for constructor-level validation.
+    /// Configuration outside the validated matrix (1–8 channels ×
+    /// 44.1/48 kHz × ADTS/Raw: ADTS for channel configurations 1–7; Raw for
+    /// all reachable layouts, including Raw-only 6.1 / configuration 11).
+    /// Decided here so `ConfigError` keeps its truthful meaning for
+    /// constructor-level validation.
     UnsupportedConfiguration {
         /// Requested sample rate in Hz.
         sample_rate: u32,
@@ -442,7 +451,10 @@ impl std::fmt::Display for EncodeError {
                 channels,
                 transport,
             } => {
-                write!(f, "unsupported configuration: {sample_rate} Hz, {channels}ch, {transport:?} (validated: mono/stereo x 44.1/48 kHz x ADTS/Raw)")
+                write!(
+                    f,
+                    "unsupported configuration: {sample_rate} Hz, {channels}ch, {transport:?} (validated: 1-8 channels x 44.1/48 kHz; ADTS configs 1-7, Raw all configs)"
+                )
             }
             EncodeError::Config(e) => write!(f, "invalid encoder config: {e}"),
             EncodeError::UnalignedInput { len, channels } => {
@@ -617,17 +629,33 @@ fn rollback_sink(sink: &mut EmitSink<'_>, out_len: usize, frame_lengths_len: usi
 }
 
 impl Encoder {
-    /// Build an encoder for the validated matrix only (mono/stereo ×
+    /// Build an encoder for the validated matrix only: 1–8 channels ×
     /// 44.1/48 kHz × ADTS or Raw, any VBR-1 through VBR-6 profile or any valid
     /// CBR target; default VBR-6 when the config uses
-    /// [`EncoderConfig::new`] or [`EncoderConfig::stereo_48k_adts`]).
+    /// [`EncoderConfig::new`] or [`EncoderConfig::stereo_48k_adts`].
+    ///
+    /// Channel counts 1–8 select the layout via
+    /// [`EncoderConfig::channel_mode`] (`ChannelMode::from_channel_count`):
+    /// mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, and 7.1. ADTS accepts channel
+    /// configurations 1–7 (every reachable layout except 6.1); 6.1
+    /// (configuration 11) is Raw-only per D2 and is rejected under ADTS with
+    /// [`EncodeError::UnsupportedConfiguration`]. Raw accepts every reachable
+    /// layout (1–8 channels). The additional 8-channel aliases (7.1-rear
+    /// configuration 12 and 7.1-top-front configuration 14) remain
+    /// crate-internal and are not selectable through the channel-count-only
+    /// public API.
     ///
     /// Configuration snapshots are embedded at compile time, so construction
     /// has no runtime filesystem, installation, or source-tree dependency.
     pub fn new(config: EncoderConfig) -> Result<Self, EncodeError> {
         let (sr, ch, tp) = (config.sample_rate(), config.channels(), config.transport());
+        let mode = super::channel_map::ChannelMode::from_channel_count(ch);
+        let mode_supported = match mode {
+            Some(m) => !(tp == TransportType::Adts && m.channel_config() > 7),
+            None => false,
+        };
         if !((sr == 44100 || sr == 48000)
-            && (ch == 1 || ch == 2)
+            && mode_supported
             && matches!(tp, TransportType::Adts | TransportType::Raw))
         {
             return Err(EncodeError::UnsupportedConfiguration {
@@ -706,14 +734,16 @@ impl Encoder {
     /// sampling-frequency index, the channel configuration, and
     /// `GASpecificConfig = 0b000` (1024-sample frames, no core-coder or
     /// extension signalling) — exactly the configuration this encoder
-    /// implements, in either transport.
+    /// implements, in either transport. The 4-bit channel-configuration
+    /// field expresses every reachable layout, including Raw-only 6.1
+    /// (configuration 11).
     ///
     /// This is the out-of-band configuration a muxer pairs with
     /// [`TransportType::Raw`] access units (MP4/M4A `mp4a`/`esds`,
     /// HLS/fMP4, WebCodecs, RTP). It is also the bytes
     /// [`EncoderConfig::audio_specific_config`] returns for the same
     /// configuration; the result is infallible here because construction
-    /// already screened the sample rate and channel count.
+    /// already screened the sample rate and channel count/layout.
     ///
     /// # Examples
     ///
@@ -739,17 +769,19 @@ impl Encoder {
     /// ```
     pub fn audio_specific_config(&self) -> [u8; 2] {
         // `Encoder::new` screened the configuration to the validated
-        // matrix (44.1/48 kHz, mono/stereo), which the two-byte form
-        // always expresses, so the fallible config accessor cannot fail
-        // here — the same construction-validated invariant
-        // `EncoderConfig::channel_mode` relies on.
+        // matrix (44.1/48 kHz, 1–8 channels), whose channel configurations
+        // 1–7 and 11 the two-byte form always expresses, so the fallible
+        // config accessor cannot fail here — the same construction-validated
+        // invariant `EncoderConfig::channel_mode` relies on.
         self.config
             .audio_specific_config()
             .expect("validated at construction: ASC is always expressible")
     }
 
-    /// Feed interleaved i16 PCM (`[LRLR..]` stereo, `[M..]` mono).
-    /// Returns one [`AdtsFrame`] per completed 1024-sample block, in order.
+    /// Feed interleaved i16 PCM in WAV channel order (`[M..]` mono,
+    /// `[LRLR..]` stereo, or `channels` interleaved samples per frame for
+    /// multichannel layouts). Returns one [`AdtsFrame`] per completed
+    /// 1024-sample block, in order.
     /// Empty input is a successful no-op. Unaligned input is rejected before
     /// buffering (recoverable). Any encoding failure poisons the encoder.
     ///
@@ -884,9 +916,10 @@ impl Encoder {
         Ok(n)
     }
 
-    /// Feed interleaved normalized `f32` PCM (`[LRLR..]` stereo, `[M..]`
-    /// mono) — the `f32` twin of [`push`](Self::push). Returns one
-    /// [`AdtsFrame`] per completed 1024-sample block, in order. Empty
+    /// Feed interleaved normalized `f32` PCM in WAV channel order (`[M..]`
+    /// mono, `[LRLR..]` stereo, or `channels` interleaved samples per frame
+    /// for multichannel layouts) — the `f32` twin of [`push`](Self::push).
+    /// Returns one [`AdtsFrame`] per completed 1024-sample block, in order. Empty
     /// input is a successful no-op. Unaligned input is rejected before
     /// buffering (recoverable). Any encoding failure poisons the encoder.
     ///
@@ -1391,6 +1424,7 @@ fn classify_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aac_enc::channel_map::ChannelMode;
     use crate::aac_enc::config::{PsyEngineKind, TransportType};
 
     fn mono48() -> EncoderConfig {
@@ -1535,50 +1569,249 @@ mod tests {
         assert_eq!(got, want, "rejected push must leave no buffered state");
     }
 
-    // M6.0 config scope: validated matrix accepted, everything else refused.
+    // MC.4 config scope: validated matrix accepted, everything else refused.
     #[test]
     fn config_scope_gates() {
-        for (sr, ch) in [(44100, 1), (44100, 2), (48000, 1), (48000, 2)] {
-            assert!(
-                Encoder::new(EncoderConfig::new(sr, ch, 1024, TransportType::Adts).unwrap())
-                    .is_ok(),
-                "validated cell {sr}/{ch}"
-            );
+        for tp in [TransportType::Adts, TransportType::Raw] {
+            for (sr, ch) in [
+                (44100u32, 1u32),
+                (44100, 2),
+                (48000, 1),
+                (48000, 2),
+            ] {
+                assert!(
+                    Encoder::new(EncoderConfig::new(sr, ch, 1024, tp).unwrap()).is_ok(),
+                    "validated mono/stereo cell {sr}/{ch} {tp:?}"
+                );
+            }
         }
-        for (sr, ch) in [(32000, 1), (48000, 6), (8000, 2)] {
-            let cfg = EncoderConfig::new(sr, ch, 1024, TransportType::Adts);
-            let err = match cfg {
-                Ok(c) => match Encoder::new(c) {
-                    Ok(_) => panic!("out-of-scope cell {sr}/{ch} unexpectedly accepted"),
-                    Err(e) => e,
-                },
-                Err(e) => EncodeError::Config(e),
-            };
-            assert!(
-                matches!(
-                    err,
-                    EncodeError::UnsupportedConfiguration { .. } | EncodeError::Config(_)
-                ),
-                "out-of-scope cell {sr}/{ch} refused, got {err:?}"
-            );
+        for sr in [44100u32, 48000] {
+            for ch in 1..=8u32 {
+                let raw = EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap();
+                assert!(
+                    Encoder::new(raw).is_ok(),
+                    "raw validated cell {sr}/{ch}"
+                );
+                let adts = EncoderConfig::new(sr, ch, 1024, TransportType::Adts).unwrap();
+                if adts.channel_mode().channel_config() > 7 {
+                    assert!(
+                        matches!(
+                            Encoder::new(adts),
+                            Err(EncodeError::UnsupportedConfiguration { .. })
+                        ),
+                        "D2 Raw-only cell {sr}/{ch} ADTS"
+                    );
+                } else {
+                    assert!(
+                        Encoder::new(adts).is_ok(),
+                        "adts validated cell {sr}/{ch}"
+                    );
+                }
+            }
         }
-        // Raw transport is accepted across the same validated matrix
-        // (its payload-parity contract is pinned by the Raw tests below)
-        // and refused outside it, exactly like ADTS.
-        for (sr, ch) in [(44100, 1), (44100, 2), (48000, 1), (48000, 2)] {
-            assert!(
-                Encoder::new(EncoderConfig::new(sr, ch, 1024, TransportType::Raw).unwrap()).is_ok(),
-                "raw validated cell {sr}/{ch}"
-            );
+        // Out-of-scope rates are refused on both transports.
+        for tp in [TransportType::Adts, TransportType::Raw] {
+            for (sr, ch) in [(32000u32, 1u32), (96000, 1), (8000, 2)] {
+                let cfg = EncoderConfig::new(sr, ch, 1024, tp).unwrap();
+                assert!(
+                    matches!(
+                        Encoder::new(cfg),
+                        Err(EncodeError::UnsupportedConfiguration { .. })
+                    ),
+                    "out-of-scope cell {sr}/{ch} {tp:?} refused"
+                );
+            }
         }
-        let raw_oos = EncoderConfig::new(32000, 1, 1024, TransportType::Raw).unwrap();
-        assert!(matches!(
-            Encoder::new(raw_oos),
-            Err(EncodeError::UnsupportedConfiguration { .. })
-        ));
         // Bad frame length fails at the constructor level.
         let bad = EncoderConfig::new(48000, 2, 512, TransportType::Adts);
         assert!(matches!(bad, Err(ConfigError::UnsupportedFrameLength(512))));
+    }
+
+    // MC.4: public Encoder construction + encode + ASC for every reachable
+    // layout on both engines. Public layout selection is by channel count:
+    // ADTS covers channel configurations 1–7 (1–6 and 8 channels); 6.1
+    // (7 channels, configuration 11) is Raw-only per D2. Raw covers 1–8.
+    #[test]
+    fn mc4_public_api_encodes_all_reachable_layouts_both_engines() {
+        for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+            for ch in 1..=8u32 {
+                let mode = ChannelMode::from_channel_count(ch).unwrap();
+                let transports: &[TransportType] = if mode.channel_config() > 7 {
+                    &[TransportType::Raw]
+                } else {
+                    &[TransportType::Adts, TransportType::Raw]
+                };
+                for &tp in transports {
+                    let ctx = format!("{engine:?} 48000Hz {ch}ch {mode:?} {tp:?}");
+                    let cfg = EncoderConfig::new(48000, ch, 1024, tp)
+                        .unwrap()
+                        .with_psy_engine(engine);
+                    let pcm = pattern_pcm(1024, ch as usize);
+                    let mut enc = Encoder::new(cfg).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    assert_eq!(enc.transport(), tp, "{ctx}: transport");
+                    let want_asc = cfg.audio_specific_config().unwrap();
+                    assert_eq!(enc.audio_specific_config(), want_asc, "{ctx}: ASC");
+                    assert_eq!(
+                        (enc.audio_specific_config()[1] >> 3) & 0x0F,
+                        mode.channel_config() as u8,
+                        "{ctx}: ASC channel configuration"
+                    );
+                    let mut frames = enc.push(&pcm).unwrap_or_else(|e| panic!("{ctx}: push {e}"));
+                    frames.extend(enc.flush().unwrap_or_else(|e| panic!("{ctx}: flush {e}")));
+                    assert!(enc.is_finished(), "{ctx}: finished");
+                    assert!(
+                        frames.len() >= 3,
+                        "{ctx}: expected pushed frame plus delay frames, got {}",
+                        frames.len()
+                    );
+                    for (i, frame) in frames.iter().enumerate() {
+                        let ctx_i = format!("{ctx} frame {i}");
+                        assert_eq!(frame.frame_index(), i as u32, "{ctx_i}: index");
+                        assert!(!frame.bytes().is_empty(), "{ctx_i}: empty");
+                        if tp == TransportType::Adts {
+                            assert_adts(frame);
+                            let adts_cfg = ((frame.bytes[2] & 0x01) << 2)
+                                | ((frame.bytes[3] >> 6) & 0x03);
+                            assert_eq!(
+                                u32::from(adts_cfg),
+                                mode.channel_config(),
+                                "{ctx_i}: ADTS channel configuration"
+                            );
+                        } else {
+                            assert_eq!(
+                                frame.bytes(),
+                                frame.raw_payload().unwrap(),
+                                "{ctx_i}: raw payload"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MC.4: invalid channel counts still fail at EncoderConfig; D2 rejects
+    // 6.1 + ADTS at Encoder::new with the unchanged error variant shape;
+    // 6.1 + Raw and 8-channel + ADTS succeed; the Display text reflects the
+    // multichannel matrix.
+    #[test]
+    fn mc4_public_api_rejects_invalid_counts_and_enforces_d2_adts_61() {
+        for ch in [0u32, 9, 10, 16, u32::MAX] {
+            for tp in [TransportType::Adts, TransportType::Raw] {
+                assert_eq!(
+                    EncoderConfig::new(48000, ch, 1024, tp),
+                    Err(ConfigError::UnsupportedChannelCount(ch)),
+                    "{ch}ch {tp:?}"
+                );
+            }
+        }
+
+        for sr in [44100u32, 48000] {
+            let adts_cfg = EncoderConfig::new(sr, 7, 1024, TransportType::Adts).unwrap();
+            assert_eq!(adts_cfg.channel_mode(), ChannelMode::SevenChannels61);
+            assert_eq!(adts_cfg.channel_mode().channel_config(), 11);
+            match Encoder::new(adts_cfg) {
+                Err(EncodeError::UnsupportedConfiguration {
+                    sample_rate,
+                    channels,
+                    transport,
+                }) => {
+                    assert_eq!(sample_rate, sr);
+                    assert_eq!(channels, 7);
+                    assert_eq!(transport, TransportType::Adts);
+                }
+                Ok(_) => panic!("{sr}Hz 6.1 ADTS unexpectedly accepted"),
+                Err(other) => panic!("{sr}Hz 6.1 ADTS wrong error: {other}"),
+            }
+            // CRC-protected ADTS is still ADTS: D2 applies unchanged.
+            let crc_cfg = adts_cfg.with_adts_crc(true).unwrap();
+            assert!(matches!(
+                Encoder::new(crc_cfg),
+                Err(EncodeError::UnsupportedConfiguration { .. })
+            ));
+            // Raw 6.1 succeeds.
+            let raw_cfg = EncoderConfig::new(sr, 7, 1024, TransportType::Raw).unwrap();
+            let mut enc = Encoder::new(raw_cfg).unwrap_or_else(|e| panic!("{sr}Hz 6.1 Raw: {e}"));
+            assert_eq!(enc.transport(), TransportType::Raw);
+            let frames = enc.flush().unwrap();
+            assert!(!frames.is_empty());
+            assert!(enc.is_finished());
+        }
+
+        // 8-channel 7.1 (configuration 7) is ADTS-supported.
+        let cfg8 = EncoderConfig::new(48000, 8, 1024, TransportType::Adts).unwrap();
+        assert_eq!(cfg8.channel_mode(), ChannelMode::EightChannels71);
+        assert_eq!(cfg8.channel_mode().channel_config(), 7);
+        let mut enc8 = Encoder::new(cfg8).unwrap();
+        let frames8 = enc8.flush().unwrap();
+        assert!(!frames8.is_empty());
+        for frame in &frames8 {
+            assert_adts(frame);
+            let adts_cfg = ((frame.bytes[2] & 0x01) << 2) | ((frame.bytes[3] >> 6) & 0x03);
+            assert_eq!(u32::from(adts_cfg), 7, "8ch ADTS channel configuration");
+        }
+
+        let err = match Encoder::new(EncoderConfig::new(48000, 7, 1024, TransportType::Adts).unwrap()) {
+            Err(e) => e,
+            Ok(_) => panic!("6.1 ADTS unexpectedly accepted"),
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("1-8 channels")
+                && msg.contains("ADTS configs 1-7")
+                && msg.contains("Raw all configs"),
+            "unexpected UnsupportedConfiguration message: {msg}"
+        );
+    }
+
+    // MC.4: public Encoder::audio_specific_config() agrees with
+    // EncoderConfig::audio_specific_config() for every reachable layout and
+    // transport; 6.1 carries channel configuration 11.
+    #[test]
+    fn mc4_public_api_asc_matches_config_all_layouts_and_6_1_carries_config_11() {
+        for sr in [44100u32, 48000] {
+            let freq_idx = match sr {
+                44100 => 4u8,
+                48000 => 3u8,
+                _ => unreachable!(),
+            };
+            for ch in 1..=8u32 {
+                let mode = ChannelMode::from_channel_count(ch).unwrap();
+                for tp in [TransportType::Adts, TransportType::Raw] {
+                    if tp == TransportType::Adts && mode.channel_config() > 7 {
+                        continue;
+                    }
+                    let ctx = format!("{sr}Hz {ch}ch {mode:?} {tp:?}");
+                    let cfg = EncoderConfig::new(sr, ch, 1024, tp).unwrap();
+                    let enc = Encoder::new(cfg).unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    let asc = enc.audio_specific_config();
+                    assert_eq!(asc, cfg.audio_specific_config().unwrap(), "{ctx}: config ASC");
+                    assert_eq!(asc[0] >> 3, 2, "{ctx}: audioObjectType AAC-LC");
+                    assert_eq!(
+                        ((asc[0] & 0x07) << 1) | (asc[1] >> 7),
+                        freq_idx,
+                        "{ctx}: sampling-frequency index"
+                    );
+                    assert_eq!(
+                        (asc[1] >> 3) & 0x0F,
+                        mode.channel_config() as u8,
+                        "{ctx}: channel configuration"
+                    );
+                }
+            }
+        }
+        // Explicit 6.1 vectors (configuration 11): 48 kHz -> [0x11, 0xD8],
+        // 44.1 kHz -> [0x12, 0x58].
+        for (sr, want) in [(48000u32, [0x11u8, 0xD8]), (44100, [0x12, 0x58])] {
+            let cfg = EncoderConfig::new(sr, 7, 1024, TransportType::Raw).unwrap();
+            let enc = Encoder::new(cfg).unwrap();
+            assert_eq!(enc.audio_specific_config(), want, "{sr}Hz 6.1 ASC");
+            assert_eq!(
+                (enc.audio_specific_config()[1] >> 3) & 0x0F,
+                11,
+                "{sr}Hz 6.1 channel configuration"
+            );
+        }
     }
 
     /// Deterministic multi-tone + noise programme (same generator shape as
