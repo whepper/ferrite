@@ -56,7 +56,18 @@ decisions were reached, not as current normative guidance.
   test-only multichannel validation: local CoreAudio decode, channel-order
   and LFE verification for all reachable layouts/engines/transports, CI
   FFmpeg/reference decoder tests, ASC/transport/determinism coverage, and
-  report-only release benchmark (no production code changed).
+  report-only release benchmark (no production code changed); historical
+  local FFmpeg breakage caveat superseded by [MC.7 remediation
+  evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
+  (record preserved verbatim).
+- [MC.7 `element_instance_tag` remediation evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md) —
+  IMPLEMENTATION EVIDENCE (2026-12-25, baseline `cb265ed`; committed after
+  lead verification; no tag/publish): fixes encoder per-type instance tags that
+  made FFmpeg 9.1 reject 7.1 with `channel element 1.0 duplicate`;
+  before/after tag matrix and byte-hash evidence (mono/stereo/3.0
+  byte-identical, 4.0+ tag-only changes), local encoder and converter
+  FFmpeg 9.1 validation (9/0 each), CoreAudio validation, and full
+  regression-gate results.
 - [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
   source-only release preparation for the multichannel `ferrite-aac`
   library (1–8 channels up to 7.1; `aac-convert`/GUI remain mono/stereo);
@@ -75,7 +86,10 @@ decisions were reached, not as current normative guidance.
   verification, exact regression gate commands/results, local CoreAudio
   validation of actual converter M4A/ADTS outputs (all 8 layouts incl. 6.1,
   channel order and LFE), and recorded environment limits (local FFmpeg
-  broken, CI FFmpeg lane).
+  broken, CI FFmpeg lane); the local FFmpeg 9.1 pass after the encoder tag
+  fix is recorded in [MC.7 remediation
+  evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
+  (historical report preserved verbatim).
 - [`aac-convert` multichannel discovery report](evidence/aac-convert-multichannel-discovery-2026-12-25.md) —
   read-only discovery of converter mono/stereo assumptions, input decoders,
   loudness/resampling, M4A/ADTS signalling, tests/fixtures/CI and risks;
@@ -112,6 +126,13 @@ decisions were reached, not as current normative guidance.
   release-preparation scope: multichannel docs matrix, API docs,
   changelog + v2.1.0 release notes, minor version bump 2.0.3→2.1.0,
   no tag/publish; allowlist, gates, stop conditions).
+- [OD-MC-7 authorization request](aac-enc-mc7-od7-request.md) —
+  GRANTED 2026-12-25 as scoped via decision card `od-mc-7-71-tags`
+  (bounded MC.7 encoder `element_instance_tag` remediation in
+  `stream_driver.rs`, all-mode tag test, test-only frame-count
+  assertion fix if required, remediation evidence, index and converter
+  doc addendum; no converter source/manifests/GUI/tools/workflows,
+  no commit/tag/publish; gates and stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative

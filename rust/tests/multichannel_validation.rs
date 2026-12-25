@@ -18,7 +18,7 @@ mod mc5_common;
 
 use std::fs;
 
-use ferrite_aac::aac_enc::config::{PsyEngineKind, TransportType, VbrMode};
+use ferrite_aac::aac_enc::config::{PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
 
 use mc5_common::*;
 
@@ -259,7 +259,7 @@ fn ffmpeg_raw_m4a_decode_validation_channel_order_all_layouts_both_engines() {
             assert_eq!(raw_stream.len(), raw_total, "{tag}: raw frame tiling");
             assert_eq!(
                 frames.len(),
-                (FIXTURE_FRAMES + cfg.encoder_delay()).div_ceil(1024),
+                (FIXTURE_FRAMES * FRAME_LENGTH + cfg.encoder_delay()).div_ceil(FRAME_LENGTH),
                 "{tag}: raw frame count"
             );
             let m4a = build_m4a(&frames, 48_000, layout.channels as u16, asc);

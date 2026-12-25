@@ -99,8 +99,12 @@ rate/bit depth.
   channels` and the 2-byte AudioSpecificConfig in `esds` with the 4-bit channel
   configuration (for example 6.1 48 kHz `11 D8`, 6.1 44.1 kHz `12 58`, 7.1
   48 kHz `11 B8`). No `chan`/layout box is written; `mp4a.channelcount` plus
-  the ASC is validated locally with CoreAudio and in CI with FFmpeg (see
-  `docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md`).
+  the ASC is validated locally with CoreAudio and FFmpeg 9.1 (use
+  `-strict strict` for spec-strict config-7 WAV order) and in CI with FFmpeg
+  (see `docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md`
+  for the historical implementation evidence and
+  `docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md` for
+  the post-remediation local FFmpeg 9.1 validation).
 - **ADTS (configs 1–7 only).** ADTS carries a 3-bit `channel_configuration`
   (7.1 is configuration 7 with 8 channels). 6.1 is configuration 11 and cannot
   be written as ADTS without a Program Config Element (out of scope):
@@ -682,10 +686,12 @@ fast-start layout, `mp4a` sample entry (`channelcount = channels`), `esds`
 timeline, and `stco` offsets are written as above, but `iTunSMPB` and
 `edts`/`elst` are omitted and `mvhd`/`tkhd`/`mdhd` all describe the encoded
 media duration `N * 1024`. `moov.udta.meta.ilst` carries only `©too`. No
-`chan` box is written. CoreAudio (local) and FFmpeg (CI) decoders accept the
+`chan` box is written. CoreAudio (local) and FFmpeg 9.1 (local, with
+`-strict strict` for spec-strict config 7, and CI) decoders accept the
 actual converter outputs for all eight layouts including 6.1; decoder
 conventions and validation details are recorded in the implementation
-evidence report.
+evidence report and the MC.7 remediation evidence report
+(`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`).
 
 Decoders that honor the edit list (for streams of three or more frames) or
 `iTunSMPB` therefore present exactly the source audio: no leading encoder
@@ -1134,6 +1140,10 @@ independent-decoder tests for ADTS and M4A (including an ffprobe/ffmpeg tag,
 cover-art SHA-256, gapless decoded-sample counts for full-length and
 two-frame streams, and the edit-list `start_time=0` check) can be run when
 `ffmpeg` is available; CI runs them in the `independent-m4a-verify` job.
+The multichannel FFmpeg-gated converter tests also passed locally with
+FFmpeg 9.1 (all 8 layouts including 7.1, using `-strict strict`) after the
+encoder MC.7 `element_instance_tag` remediation; see
+`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`.
 Multichannel coverage (`tests/multichannel.rs`, plus unit tests in the
 converter modules) pins the 1–8 layout/transport matrix, 3.0 positive
 fixture, 9+ rejection, 6.1+ADTS preflight/planning/dry-run/CLI behavior, M4A
@@ -1145,7 +1155,9 @@ stdio, CBR range, CLI labels, and GUI settings parity. FFmpeg-gated
 `#[ignore]` tests in `tests/independent_decode.rs` validate actual converter
 ADTS (configs 1–7) and M4A (all 8 layouts incl. 6.1) outputs plus LFE
 isolation; a macOS CoreAudio-gated `#[ignore]` test validates the same actual
-converter outputs locally.
+converter outputs locally. The FFmpeg-gated converter tests passed locally
+with FFmpeg 9.1 after MC.7 (see
+`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`).
 The malformed-input fuzz regression suite (`tests/input_fuzz.rs`) runs in the
 normal converter suite and mirrors the libFuzzer target
 `rust/fuzz/fuzz_targets/convert_input.rs`: 96 deterministic mutations across

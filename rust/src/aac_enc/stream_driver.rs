@@ -1201,6 +1201,25 @@ pub(crate) const MAX_TOTAL_CHANNELS: usize = 8;
 /// [`MAX_ELEMENT_CHANNELS`], per-channel state uses [`MAX_TOTAL_CHANNELS`].
 #[allow(dead_code)]
 pub(crate) const MAX_CHANNELS: usize = MAX_TOTAL_CHANNELS;
+
+/// Per-element `element_instance_tag` values in frame write order.
+///
+/// Mirrors `FDKaacEnc_initElement` (`channel_map.cpp:186-211`): a separate
+/// 0-based counter per element type (SCE/CPE/LFE), reset for each frame.
+fn element_instance_tags(
+    elements: &[ElementDesc],
+) -> [i32; super::frame::MAX_ELEMENTS_PER_FRAME] {
+    debug_assert!(elements.len() <= super::frame::MAX_ELEMENTS_PER_FRAME);
+    let mut next = [0i32; 4];
+    let mut tags = [0i32; super::frame::MAX_ELEMENTS_PER_FRAME];
+    for (slot, desc) in tags.iter_mut().zip(elements.iter()) {
+        let counter = &mut next[desc.kind.id() as usize];
+        *slot = *counter;
+        *counter += 1;
+    }
+    tags
+}
+
 /// Lane segments per channel: energies, thresholds, spread, energy Ld,
 /// threshold Ld.
 pub(crate) const FLOAT_LANE_SEGS: usize = 5;
@@ -4311,6 +4330,7 @@ impl StreamEncoder {
         budget: &FrameQcBudget,
     ) -> Option<usize> {
         let elements = self.elements;
+        let instance_tags = element_instance_tags(elements);
         for ch in 0..self.channels {
             self.scratch.shapes[ch] = if seqs[ch] == WindowSequence::Short {
                 0
@@ -4381,7 +4401,7 @@ impl StreamEncoder {
                 let el_bits = {
                     let el_probe = ElementFrameInput {
                         el_type,
-                        instance_tag: 0,
+                        instance_tag: instance_tags[ei],
                         common_window: true,
                         ms_digest: write_digest,
                         ms_mask: ms_mask_ref,
@@ -4414,7 +4434,7 @@ impl StreamEncoder {
                 let ms_state = &ms_states[ei];
                 elements_input.push(ElementFrameInput {
                     el_type: desc.kind.id(),
-                    instance_tag: 0,
+                    instance_tag: instance_tags[ei],
                     common_window: true,
                     ms_digest: if wipeout { 0 } else { ms_state.digest },
                     ms_mask: if chans.len() == 2 {
@@ -12564,6 +12584,42 @@ mod multichannel_mc5_tests {
                 let first = run_once();
                 let second = run_once();
                 assert_eq!(first, second, "{ctx}: deterministic alias encode");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod multichannel_mc7_tests {
+    use super::*;
+    use crate::aac_enc::channel_map::ChannelMode;
+
+    #[test]
+    fn mc7_element_instance_tags_match_upstream_per_type_counters() {
+        // `FDKaacEnc_initElement` (`channel_map.cpp:186-211`) assigns
+        // `it_cnt[elType]++`: separate 0-based counters per element type.
+        let expected: [(ChannelMode, &[i32]); 10] = [
+            (ChannelMode::Mono, &[0]),
+            (ChannelMode::Stereo, &[0]),
+            (ChannelMode::ThreeChannels, &[0, 0]),
+            (ChannelMode::FourChannels, &[0, 0, 1]),
+            (ChannelMode::FiveChannels, &[0, 0, 1]),
+            (ChannelMode::SixChannels51, &[0, 0, 1, 0]),
+            (ChannelMode::SevenChannels61, &[0, 0, 1, 1, 0]),
+            (ChannelMode::EightChannels71, &[0, 0, 1, 2, 0]),
+            (ChannelMode::EightChannels71Back, &[0, 0, 1, 2, 0]),
+            (ChannelMode::EightChannels71TopFront, &[0, 0, 1, 0, 2]),
+        ];
+        for (mode, want) in expected {
+            let elements = mode.elements();
+            assert_eq!(elements.len(), want.len(), "{mode:?}: element count");
+            let tags = element_instance_tags(elements);
+            assert_eq!(&tags[..elements.len()], want, "{mode:?}: instance tags");
+            for &tag in want {
+                assert!(
+                    (0..16).contains(&tag),
+                    "{mode:?}: tag {tag} exceeds 4 bits"
+                );
             }
         }
     }
