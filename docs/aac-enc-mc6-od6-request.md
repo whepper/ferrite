@@ -1,6 +1,6 @@
 # OD-MC-6 — Authorization Request: Documentation and Release
 
-**Status: DRAFT — OWNER DECISION REQUESTED — NOT AUTHORIZED**
+**Status: GRANTED 2026-12-25 — IMPLEMENTATION AUTHORIZED (bounded by this request)**
 
 **Date:** 2026-12-25
 **Request ID:** OD-MC-6
@@ -107,8 +107,4 @@ If authorized, implementation will be delegated to an agreed subagent model (`op
 
 ## 8. Decision
 
-**Owner decision requested:** Grant OD-MC-6 bounded to the scope, allowlist, regression gates, and stop conditions above?
-
-- **Grant** → MC.6 documentation and release preparation begins immediately.
-- **Amend** → specify amendments (e.g. version number, release date, scope).
-- **Withhold** → MC.6 remains unauthorized.
+**GRANTED 2026-12-25 as written** — owner selected "Grant OD-MC-6 as written" via digest decision on 2026-12-25, including the minor version bump 2.0.3 → 2.1.0 and the no-tag/no-publish constraint. Bounded by the scope, allowlist, regression gates, and stop conditions in this request.

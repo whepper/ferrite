@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE — MC.6 AUTHORIZATION REQUESTED**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE — MC.6 AUTHORIZED**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -219,7 +219,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Changelog entry
 - Version bump (minor: new feature, backward compatible)
 
-**Authorization:** OD-MC-6 requested ([request](aac-enc-mc6-od6-request.md)) — owner decision pending.
+**Authorization:** **OD-MC-6 GRANTED 2026-12-25 as written** ([request](aac-enc-mc6-od6-request.md)) — bounded to scope, allowlist, regression gates, stop conditions, minor version bump 2.0.3 → 2.1.0, and no-tag/no-publish constraint.
 
 ## 4. Technical Design Decisions
 
@@ -338,7 +338,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`; MC.5 via OD-MC-5, test-only validation complete with [evidence](evidence/mc5-validation-2026-12-25.md)). Sub-milestone MC.6 requires its own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`; MC.5 `a312971`). **MC.6 AUTHORIZED** via OD-MC-6 (2026-12-25, bounded by [request](aac-enc-mc6-od6-request.md); documentation and release preparation, minor version bump 2.0.3 → 2.1.0, no tag/publish), following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 

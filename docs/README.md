@@ -47,7 +47,7 @@ decisions were reached, not as current normative guidance.
   OWNER ACCEPTED (2026-12-25), Rev 2 with decisions D1–D4: extends the
   encoder library to support multichannel AAC-LC up to 7.1 (8 channels),
   decomposed into sub-milestones MC.0–MC.6; MC.0–MC.5 complete,
-  MC.6 requires a separate owner decision.
+  MC.6 (docs + release prep) authorized.
 - [MC.0 discovery report](evidence/mc0-discovery-2026-12-25.md) —
   read-only discovery for the multichannel milestone: single-element
   assumptions mapped, element ordering and `mapCfg` tables derived from
@@ -80,8 +80,8 @@ decisions were reached, not as current normative guidance.
   CoreAudio + CI FFmpeg decoder approach; test-only allowlist, gates,
   stop conditions).
 - [OD-MC-6 authorization request](aac-enc-mc6-od6-request.md) —
-  DRAFT (owner decision requested): bounded MC.6 documentation and
-  release-preparation scope (multichannel docs matrix, API docs,
+  GRANTED 2026-12-25 as written (bounded MC.6 documentation and
+  release-preparation scope: multichannel docs matrix, API docs,
   changelog + v2.1.0 release notes, minor version bump 2.0.3→2.1.0,
   no tag/publish; allowlist, gates, stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
