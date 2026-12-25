@@ -67,7 +67,7 @@ use super::adts::{ADTS_HEADER_BITS, ADTS_HEADER_BITS_CRC};
 use super::bitcount::NO_NOISE_PNS;
 use super::bitenc::BitWriter;
 use super::block_switch::{BlockSwitch, WindowSequence, MIN_ATTACK_NRG_FPE};
-use super::channel_map::ChannelMode;
+use super::channel_map::{ChannelMode, ElementDesc};
 use super::config::{
     BitrateMode, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
 };
@@ -76,7 +76,6 @@ use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
     build_adts_frame_crc_into, build_adts_frame_into, build_raw_block_into, channel_element_write,
     check_static_agreement, ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput,
-    ID_CPE, ID_SCE,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
 use super::ld_float::q31_of_ld_f;
@@ -1189,17 +1188,15 @@ pub(crate) struct LiveChannel {
 /// would add allocations *per frame* and would need a recycle catch on every
 /// one of `encode_frame`'s early-return paths. Encoder-owned storage keeps a
 /// steady-state frame allocation-free (the P2.5a ceiling is +0.001 calls/frame).
-/// Per-element channel bound: one SCE/LFE channel or a two-channel CPE.
-///
-/// Existing per-element state arrays stay sized to this bound until the
-/// MC.2 state partition.
-pub(crate) const MAX_CHANNELS: usize = 2;
-/// Explicit alias for the per-element channel bound ([`MAX_CHANNELS`]).
-#[allow(dead_code)]
-pub(crate) const MAX_ELEMENT_CHANNELS: usize = MAX_CHANNELS;
+/// Maximum channels in one element: an SCE/LFE (1) or a CPE (2).
+pub(crate) const MAX_ELEMENT_CHANNELS: usize = 2;
 /// Maximum total channels across all elements (7.1 layouts = 8 channels).
-#[allow(dead_code)]
 pub(crate) const MAX_TOTAL_CHANNELS: usize = 8;
+/// Retained compatibility name for the total-channel bound. The former
+/// conflation with the per-element bound is removed: per-element state uses
+/// [`MAX_ELEMENT_CHANNELS`], per-channel state uses [`MAX_TOTAL_CHANNELS`].
+#[allow(dead_code)]
+pub(crate) const MAX_CHANNELS: usize = MAX_TOTAL_CHANNELS;
 /// Lane segments per channel: energies, thresholds, spread, energy Ld,
 /// threshold Ld.
 pub(crate) const FLOAT_LANE_SEGS: usize = 5;
@@ -1216,19 +1213,22 @@ pub(crate) struct FloatLanes {
     buf: Vec<f64>,
     cap: usize,
     channels: usize,
-    meta: [LaneMeta; MAX_CHANNELS],
+    meta: [LaneMeta; MAX_TOTAL_CHANNELS],
 }
 
 impl FloatLanes {
     /// `cap` covers the greater of the long active band count and the short
     /// grouped span (`groups · per`, bounded by the four-entry grouping table).
     fn new(channels: usize, cap: usize) -> Self {
-        let channels = channels.min(MAX_CHANNELS);
+        assert!(
+            channels <= MAX_TOTAL_CHANNELS,
+            "FloatLanes: {channels} channels exceeds MAX_TOTAL_CHANNELS"
+        );
         Self {
             buf: vec![0.0; channels * FLOAT_LANE_SEGS * cap],
             cap,
             channels,
-            meta: [LaneMeta::default(); MAX_CHANNELS],
+            meta: [LaneMeta::default(); MAX_TOTAL_CHANNELS],
         }
     }
 
@@ -1366,19 +1366,19 @@ impl LiveChannel {
 #[derive(Default)]
 struct PeLaneScratch {
     /// Post-IS spectrum lane feeding `form_factor_f64` (up to 1024 lines).
-    spec: [Vec<f64>; MAX_CHANNELS],
+    spec: [Vec<f64>; MAX_TOTAL_CHANNELS],
     /// Post-IS band lanes feeding S1 then S2.
-    e_ld: [Vec<f64>; MAX_CHANNELS],
-    t_ld: [Vec<f64>; MAX_CHANNELS],
-    e_lin: [Vec<f64>; MAX_CHANNELS],
-    spread: [Vec<f64>; MAX_CHANNELS],
+    e_ld: [Vec<f64>; MAX_TOTAL_CHANNELS],
+    t_ld: [Vec<f64>; MAX_TOTAL_CHANNELS],
+    e_lin: [Vec<f64>; MAX_TOTAL_CHANNELS],
+    spread: [Vec<f64>; MAX_TOTAL_CHANNELS],
     /// S2 minimum-SNR seed lane.
-    minsnr: [Vec<f64>; MAX_CHANNELS],
+    minsnr: [Vec<f64>; MAX_TOTAL_CHANNELS],
     /// Step 3a: pooled form-factor lane (`form_factor_f64` output, `cnt`
     /// entries per channel). Filled in place via `form_factor_f64_into`, so
     /// the per-frame `Vec<Vec<f64>>` + inner `Vec<f64>` allocations disappear.
     /// Values are frame-local (fully overwritten before every S1/S2 read).
-    ff: [Vec<f64>; MAX_CHANNELS],
+    ff: [Vec<f64>; MAX_TOTAL_CHANNELS],
     /// Q31 compatibility view of the float S1 result, refilled in place. Held
     /// here rather than rebuilt so the seam keeps the Phase 2 per-frame
     /// allocation ceiling; see [`refill_pe_mirror`].
@@ -1504,41 +1504,42 @@ fn refill_ld_rows(dst: &mut Vec<Vec<i32>>, src: &[Vec<f64>]) {
 ///
 /// Each buffer below is filled from frame-local inputs only — nothing is
 /// carried between frames — so reusing the allocation is output-neutral while
-/// removing the per-frame allocator traffic. `StreamEncoder` admits mono and
-/// stereo only (asserted in `with_config`), hence the `[_; 2]` slots.
+/// removing the per-frame allocator traffic. Per-channel slots are sized to
+/// [`MAX_TOTAL_CHANNELS`] (coder channel index); per-element scratch stays
+/// bounded by [`MAX_ELEMENT_CHANNELS`].
 #[derive(Default)]
 struct FrameScratch {
     /// Per-channel intensity-stereo book decisions (`0` = not an IS band).
-    books: [Vec<i32>; 2],
+    books: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// Per-channel intensity-stereo scalefactors.
-    scales: [Vec<i32>; 2],
-    /// Post-IS mask vector entering the MS decision.
+    scales: [Vec<i32>; MAX_TOTAL_CHANNELS],
+    /// Post-IS mask vector entering the MS decision (current element).
     is_mask: Vec<i32>,
-    /// MS mask handed to S1 as `msMask`.
+    /// MS mask handed to S1 as `msMask` (current element).
     ms_mask: Vec<i32>,
     /// Per-channel grouping lengths for S2.
-    group_lens: [Vec<i32>; 2],
+    group_lens: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// Per-channel S2 minimum-SNR seed.
-    minsnrs: [Vec<i32>; 2],
+    minsnrs: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// S5 `noise` vector (always `NO_NOISE_PNS` on this path).
     noise: Vec<i32>,
     /// Per-channel window shape for S8 (SINE / KBD).
-    shapes: [i32; 2],
+    shapes: [i32; MAX_TOTAL_CHANNELS],
     /// Per-channel grouping mask for S8.
-    gmasks: [i32; 2],
+    gmasks: [i32; MAX_TOTAL_CHANNELS],
     /// Post-crash `maxSfbPerGroup` per channel for S8.
-    final_max: [usize; 2],
+    final_max: [usize; MAX_TOTAL_CHANNELS],
     /// Per-channel S4 input spectrum: a copy of the Q31 lane whose inactive
     /// bands are zeroed in place before the search.
-    s4_spec: [Vec<i32>; 2],
+    s4_spec: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// Step 3b: pooled per-channel S4 outputs. `s4_ws`/`s4_ws_f64` compute
     /// channel `ch` into borrowed slots, which are then copied here (small
-    /// `copy_from_slice` refill, capacity reused) so both channels stay live
+    /// `copy_from_slice` refill, capacity reused) so all elements stay live
     /// through S6/S8. Same pattern as `live_pool`.
-    s4_scf: [Vec<i32>; MAX_CHANNELS],
-    s4_gain: [i32; MAX_CHANNELS],
-    s4_quant: [Vec<i16>; MAX_CHANNELS],
-    s4_mutated: [Vec<i32>; MAX_CHANNELS],
+    s4_scf: [Vec<i32>; MAX_TOTAL_CHANNELS],
+    s4_gain: [i32; MAX_TOTAL_CHANNELS],
+    s4_quant: [Vec<i16>; MAX_TOTAL_CHANNELS],
+    s4_mutated: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// P2.5a-4b native-`f64` S1/S2 lane storage (FPE arm only).
     pe_lane: PeLaneScratch,
     /// Step 3a: pooled `LiveChannel`s, one slot per channel. Taken in
@@ -1548,7 +1549,7 @@ struct FrameScratch {
     /// before any downstream read, so recycling cannot carry data across
     /// frames. `TnsChannel` is overwritten via `clone()` (fixed-size arrays,
     /// no heap).
-    live_pool: [Option<LiveChannel>; MAX_CHANNELS],
+    live_pool: [Option<LiveChannel>; MAX_TOTAL_CHANNELS],
     /// Step 3 (v0.8.0 Track 3): pooled outer `live` batch container
     /// (drained length-zero at the end of `step_frame_inner`, capacity
     /// retained). Taken in `frontend`, returned after every drain there.
@@ -1558,9 +1559,9 @@ struct FrameScratch {
     mask_pool: Vec<i32>,
     /// Step 3b: pooled grouped-MS vectors, one slot per channel. Filled in
     /// `frontend` via `take_grouped_ms_into`, moved into
-    /// `FrontendOut::ms_grouped_*`, recycled at the end of `step_frame`.
-    ms_grouped_e: [Vec<i32>; MAX_CHANNELS],
-    ms_grouped_ld: [Vec<i32>; MAX_CHANNELS],
+    /// `FrontendOut::ms_grouped_*`, recycled per element after IS/MS.
+    ms_grouped_e: [Vec<i32>; MAX_TOTAL_CHANNELS],
+    ms_grouped_ld: [Vec<i32>; MAX_TOTAL_CHANNELS],
     /// Step 3b: pooled intensity-stereo working buffers.
     is_ws: IntensityScratch,
     /// Step 3b: pooled bit writer (static-agreement probe + raw block) and
@@ -1595,6 +1596,16 @@ impl FrameScratch {
     fn recycle_live(&mut self, ch: usize, live: LiveChannel) {
         self.live_pool[ch] = Some(live);
     }
+
+    /// Return a frame's live channel batch to the pool (draining per-channel
+    /// entries in global channel order and swapping the outer container back
+    /// so its capacity is retained).
+    fn recycle_live_batch(&mut self, live: &mut Vec<LiveChannel>) {
+        for (ch, lc) in live.drain(..).enumerate() {
+            self.recycle_live(ch, lc);
+        }
+        std::mem::swap(&mut self.live_outer_pool, live);
+    }
 }
 
 /// Test-only streaming encoder: owns all cross-frame state.
@@ -1602,6 +1613,10 @@ pub(crate) struct StreamEncoder {
     sample_rate: u32,
     channels: usize,
     mode: ChannelMode,
+    /// Ordered frame elements for `mode` (MC.1 descriptor table).
+    elements: &'static [ElementDesc],
+    /// Coder-channel index -> input WAV channel index (`mode.map_cfg()`).
+    wav_map: &'static [usize],
     vbr_mode: VbrMode,
     /// Authoritative rate-control selection (VBR profile or CBR target);
     /// `vbr_mode` above is the explicit/mapped psychoacoustic profile.
@@ -1639,8 +1654,11 @@ pub(crate) struct StreamEncoder {
     /// FPE per-channel state; allocated only when FPE is selected
     /// (`docs/fpe/06` §3 allocate-selected-only). Empty for Q31.
     fpe_ch: Vec<FpeChannel>,
-    ats: AtsElement,
-    dist: DistributeState,
+    /// Per-element ATS state, indexed in element write order.
+    ats: Vec<AtsElement>,
+    /// Per-element distribute state (MC.2 plumbing; MC.3 replaces the
+    /// single-element QC orchestration that consumes it).
+    dist: Vec<DistributeState>,
     qc: QcState,
     s4_ws: ScfWorkspace,
     s4_ws_f64: ScfWorkspace<f64>,
@@ -1746,14 +1764,56 @@ impl StreamEncoder {
     /// per-frame raw envelope is capped at `MIN_BUFSIZE_PER_EFF_CHAN *
     /// channels`). The VBR branch below is untouched.
     pub(crate) fn with_config(cfg: EncoderConfig) -> Self {
+        let mode = cfg.channel_mode();
+        Self::with_config_for_mode(cfg, mode)
+    }
+
+    /// Internal layout-explicit constructor (MC.2): builds the driver with
+    /// the element descriptors of `mode`, validating that its channel count
+    /// matches `cfg`. The public `Encoder::new` restriction stays mono/stereo
+    /// until MC.4; this crate-internal entry point lets tests construct all 10
+    /// layouts (including the 8-channel aliases that share a channel count).
+    pub(crate) fn with_config_for_mode(cfg: EncoderConfig, mode: ChannelMode) -> Self {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels() as usize;
-        assert!(
-            channels == 1 || channels == 2,
-            "single-element mono/stereo only"
+        let info = mode.info().expect("valid channel mode");
+        assert_eq!(
+            info.channels() as usize, channels,
+            "channel mode channel count mismatch"
         );
+        assert!(
+            channels <= MAX_TOTAL_CHANNELS,
+            "channel count exceeds MAX_TOTAL_CHANNELS"
+        );
+        let elements = mode.elements();
+        assert_eq!(
+            elements.len() as u32,
+            info.elements(),
+            "element descriptor count mismatch"
+        );
+        let mut next_coder_ch = 0usize;
+        for desc in elements {
+            assert!(
+                !desc.channels.is_empty() && desc.channels.len() <= MAX_ELEMENT_CHANNELS,
+                "element channel count out of range"
+            );
+            assert_eq!(desc.is_lfe, desc.kind.is_lfe(), "LFE flag/kind mismatch");
+            for &coder_ch in desc.channels {
+                assert_eq!(coder_ch, next_coder_ch, "coder channel order");
+                next_coder_ch += 1;
+            }
+        }
+        assert_eq!(next_coder_ch, channels, "element channels cover stream");
+        let wav_map = mode.map_cfg();
+        assert_eq!(wav_map.len(), channels, "mapCfg length mismatch");
+        let mut seen_wav = [false; MAX_TOTAL_CHANNELS];
+        for &wav_ch in wav_map {
+            assert!(wav_ch < channels, "mapCfg index out of range");
+            assert!(!seen_wav[wav_ch], "mapCfg duplicate WAV channel");
+            seen_wav[wav_ch] = true;
+        }
         let profile = cfg.profile();
-        let is_mono = channels == 1;
+        let is_mono = mode.is_mono();
         let ch_br = profile.channel_bitrate(is_mono);
         let total_br = cfg.nominal_bitrate();
         // Engine-aware active bandwidth: the FPE engine at VBR-1..4 uses the
@@ -1848,7 +1908,13 @@ impl StreamEncoder {
             )
         };
         let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
-        let dist = distribute_state_init(init.mean_pe);
+        // Per-element distribute/ATS state in element write order. MC.2
+        // carries the per-element structures; MC.3 replaces the single-element
+        // QC orchestration that consumes them.
+        debug_assert!(elements.iter().all(|d| d.relative_bits_q31 <= MAXVAL_DBL));
+        let dist: Vec<DistributeState> = (0..elements.len())
+            .map(|_| distribute_state_init(init.mean_pe))
+            .collect();
         let qc = if bitrate_mode.is_cbr() {
             // Reservoir starts half full: the first transient may borrow
             // immediately, and the unspent-residue bound on short clips
@@ -1861,27 +1927,35 @@ impl StreamEncoder {
             QcState::new(init.max_bits)
         };
         let fpe_ws_seeded = FpeScratch::default();
-        let mut ats = AtsElement::for_vbr_mode(cfg.vbr_mode(), super::pe::vbr_pe_offset(ch_br));
-        // Engine-aware quality factor: `cfg.vbr_qual_q31()` resolves to the
-        // FPE tuned ladder at VBR-1..4 and to the upstream value everywhere
-        // else (Q31 any profile; FPE VBR-5/6), where it already equals the
-        // `for_vbr_mode` seed. This single assignment is the entire
-        // quality-curve half of the VBR 1–4 FPE tuning.
-        ats.vbr_qual_factor = cfg.vbr_qual_q31();
+        let pe_offset = super::pe::vbr_pe_offset(ch_br);
+        let vbr_qual_factor = cfg.vbr_qual_q31();
+        // Per-element ATS state: every element starts from the same
+        // AdjThrInit seed and quality factor (element-relative budgets are
+        // MC.3 scope). For mono/stereo (one element) this is bit-identical to
+        // the former single AtsElement.
+        let ats: Vec<AtsElement> = (0..elements.len())
+            .map(|_| {
+                let mut ats = AtsElement::for_vbr_mode(cfg.vbr_mode(), pe_offset);
+                // Engine-aware quality factor: `cfg.vbr_qual_q31()` resolves
+                // to the FPE tuned ladder at VBR-1..4 and to the upstream
+                // value everywhere else (Q31 any profile; FPE VBR-5/6),
+                // where it already equals the `for_vbr_mode` seed.
+                ats.vbr_qual_factor = vbr_qual_factor;
+                ats
+            })
+            .collect();
         Self {
             sample_rate,
             channels,
+            mode,
+            elements,
+            wav_map,
             vbr_mode: cfg.vbr_mode(),
             bitrate_mode,
             cbr_reservoir_bits,
             fpe_cbr,
             transport: cfg.transport(),
             adts_crc: cfg.adts_crc(),
-            mode: if channels == 1 {
-                ChannelMode::Mono
-            } else {
-                ChannelMode::Stereo
-            },
             tables,
             min_snr_long: lcfg.min_snr_ld,
             min_snr_short: scfg.min_snr_ld,
@@ -1919,8 +1993,8 @@ impl StreamEncoder {
             self.init.max_bits,
             self.b2m,
             self.b2e,
-            self.dist.pe_min,
-            self.dist.pe_max,
+            self.dist[0].pe_min,
+            self.dist[0].pe_max,
         )
     }
 
@@ -1938,8 +2012,8 @@ impl StreamEncoder {
     #[cfg(test)]
     pub(crate) fn r22_observable_state(&self) -> (AtsElement, DistributeState, i32, i32, i32) {
         (
-            self.ats.clone(),
-            self.dist,
+            self.ats[0].clone(),
+            self.dist[0],
             self.qc.bit_res_tot,
             self.qc.bit_res_tot_max,
             self.padding_rest,
@@ -1993,14 +2067,29 @@ pub(crate) struct GroupedMs {
     pub ld: Vec<i32>,
 }
 
-/// Owned frontend outputs for one frame (pre-MS working sets).
-pub(crate) struct FrontendOut {
-    // Step 3 (v0.8.0 Track 3): fixed-size stack arrays (channels ≤
-    // `MAX_CHANNELS`, asserted at construction); entries past the channel
-    // count are inert defaults never read.
-    pub seqs: [WindowSequence; MAX_CHANNELS],
-    pub groupings: [(u8, [u8; 4]); MAX_CHANNELS],
+/// Per-element frontend outputs (MS lane, canonical grouped MS, common max
+/// geometry). One entry per [`ElementDesc::channels`] group.
+pub(crate) struct ElementFrontend {
+    pub(crate) max_common: usize,
     /// Element-level M/S lane, still in the producing arm's representation.
+    pub(crate) ms: Option<MsLane>,
+    /// Canonical grouped MS vectors for the left channel (mid half).
+    pub(crate) ms_grouped_l: Option<GroupedMs>,
+    /// Canonical grouped MS vectors for the right channel (side half).
+    pub(crate) ms_grouped_r: Option<GroupedMs>,
+}
+
+/// Owned frontend outputs for one frame (pre-MS working sets).
+///
+/// The legacy scalar fields (`ms`, `max_common`, `ms_grouped_l/r`) describe
+/// element 0, preserving the mono/stereo contract (one element). Multi-element
+/// layouts put elements `1..` in [`FrontendOut::rest`].
+pub(crate) struct FrontendOut {
+    // Step 3 (v0.8.0 Track 3): fixed-size stack arrays sized for all total
+    // channels; entries past the channel count are inert defaults never read.
+    pub seqs: [WindowSequence; MAX_TOTAL_CHANNELS],
+    pub groupings: [(u8, [u8; 4]); MAX_TOTAL_CHANNELS],
+    /// Element 0's M/S lane, still in the producing arm's representation.
     pub ms: Option<MsLane>,
     pub live: Vec<LiveChannel>,
     pub max_common: usize,
@@ -2008,6 +2097,8 @@ pub(crate) struct FrontendOut {
     pub ms_grouped_l: Option<GroupedMs>,
     /// Canonical grouped MS vectors for the right channel (side half).
     pub ms_grouped_r: Option<GroupedMs>,
+    /// Frontend outputs for elements `1..` in element write order.
+    pub(crate) rest: Vec<ElementFrontend>,
 }
 
 /// Uniform read view over the two psyche arms' outputs (P2.1, issue #77).
@@ -2237,6 +2328,15 @@ impl PsyOut {
     }
 }
 
+/// Borrow two distinct elements of a mutable slice by index (`a < b`).
+/// Used to hand per-element channels to the pair APIs without relying on
+/// channel adjacency beyond the descriptor table's ascending order.
+fn split_two_mut<T>(slice: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
+    assert!(a < b && b < slice.len(), "split_two_mut indices {a}/{b}");
+    let (left, right) = slice.split_at_mut(b);
+    (&mut left[a], &mut right[0])
+}
+
 /// Which per-window psy lane is being read.
 #[derive(Clone, Copy)]
 enum Lane {
@@ -2256,9 +2356,40 @@ enum Lane {
 /// FPE arm, and the test-only R2.2 replay capture.
 struct S1StageOut {
     static_bits: i32,
+    pe: i32,
     pe_f: Option<PeResultF64>,
     #[cfg(test)]
     r22_s1: Option<R22S1Cap>,
+}
+
+/// Per-element MS decision state carried from IS/MS to S8.
+struct ElementMsState {
+    is_digest: i32,
+    digest: i32,
+    ms_ran: bool,
+    /// MS mask (CPE only; empty for SCE/LFE).
+    mask: Vec<i32>,
+    #[cfg(test)]
+    ms_cap: Option<MsDecisionCapture>,
+}
+
+/// Frame-level S5/S6 budget computed once in `step_frame_inner` and passed to
+/// each element's QC invocation. MC.2 invokes the existing single-element QC
+/// primitives per element with this shared frame budget; MC.3 replaces this
+/// temporary approximate per-element orchestration with the real
+/// multi-element budget derivation, redistribution and fill/finalize/reservoir
+/// hoisting.
+struct FrameQcBudget {
+    qc_max_bits: i32,
+    qc_avg_bits_arg: i32,
+    qc_max_bits_el: i32,
+    qc_bit_res_mode: BitResMode,
+    cbr_params: Option<CbrQcParams>,
+    raw_min_bits: i32,
+    raw_max_bits: i32,
+    /// `padding_rest` before this frame's `adjust_bitrate` call.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pad_pre: i32,
 }
 
 /// S2 outputs crossing from [`StreamEncoder::frame_s2_stage`]: the pooled
@@ -2281,8 +2412,6 @@ struct S4StageOut {
 /// write stage: the converged QC frame output and the raw-block bit bounds.
 struct QcStageOut {
     qc_out: QcFrameOutput,
-    raw_min_bits: i32,
-    raw_max_bits: i32,
 }
 
 /// Test-only S1/S2/S4 replay captures carried from their stage helpers into
@@ -2299,287 +2428,327 @@ struct R22EarlyCaptures {
 
 impl StreamEncoder {
     /// M2 frontend + sync, M3 transform + psy, and live Q31 working-set
-    /// construction (pre-MS). Returns `Err(note)` on structural mismatch
-    /// (never silent); the caller records the note and skips the frame.
+    /// construction (pre-MS), processed element by element in
+    /// [`ChannelMode::elements`] order. Returns `Err(note)` on structural
+    /// mismatch (never silent); the caller records the note and skips the
+    /// frame.
+    ///
+    /// Input `fresh1024` is in WAV channel order; each coder channel `c`
+    /// reads its WAV channel via [`ChannelMode::map_cfg`]`()[c]`.
     pub(crate) fn frontend(
         &mut self,
         _frame: u32,
         fresh1024: &[[i16; 1024]],
     ) -> Result<FrontendOut, String> {
-        // --- M2 frontend + sync ---
-        for (sw, fr) in self.switches.iter_mut().zip(fresh1024.iter()) {
-            sw.process(fr, false);
+        if fresh1024.len() != self.channels {
+            return Err(format!(
+                "frontend: input channel count {} != {}",
+                fresh1024.len(),
+                self.channels
+            ));
         }
-        if self.channels == 2 {
-            let (l, r) = self.switches.split_at_mut(1);
-            BlockSwitch::synchronize_pair(&mut l[0], &mut r[0]);
-        } else {
-            self.switches[0].synchronize_mono();
+        let wav_map = self.wav_map;
+
+        // --- M2 frontend + sync, per element ---
+        // SCE/LFE synchronize_mono; CPE synchronize_pair. LFE channels pass
+        // is_lfe so BlockSwitch forces Long/SINE and freezes its history.
+        for desc in self.elements {
+            for &ch in desc.channels {
+                let wav = wav_map[ch];
+                self.switches[ch].process(&fresh1024[wav], desc.is_lfe);
+            }
+            match desc.channels {
+                [c0] => self.switches[*c0].synchronize_mono(),
+                [c0, c1] => {
+                    let (left, right) = split_two_mut(&mut self.switches, *c0, *c1);
+                    BlockSwitch::synchronize_pair(left, right);
+                }
+                _ => unreachable!("validated element descriptor"),
+            }
         }
-        let mut seqs = [WindowSequence::Long; MAX_CHANNELS];
+        let mut seqs = [WindowSequence::Long; MAX_TOTAL_CHANNELS];
         for c in 0..self.channels {
             seqs[c] = self.seq_of(c);
         }
-        let mut groupings = [(1u8, [1u8, 0, 0, 0]); MAX_CHANNELS];
+        let mut groupings = [(1u8, [1u8, 0, 0, 0]); MAX_TOTAL_CHANNELS];
         for (i, s) in self.switches.iter().enumerate() {
             groupings[i] = s.grouping();
         }
 
-        // --- M3 transform + psy ---
-        // Step 3: stack array instead of a heap `Vec<[f64; 1024]>`
-        // (channels ≤ `MAX_CHANNELS`); `split_at_mut` below works on the
-        // array slice exactly as on the former `Vec`.
-        let mut specs = [[0.0f64; 1024]; MAX_CHANNELS];
-        for (ch, (tr, sw)) in self
-            .transforms
-            .iter_mut()
-            .zip(self.switches.iter())
-            .enumerate()
-        {
-            let out = tr
-                .process(&fresh1024[ch], sw.sequence(), sw.shape())
-                .expect("mdct process");
-            for (d, s) in specs[ch].iter_mut().zip(out.iter()) {
-                *d = *s as f64;
-            }
-        }
-        let (head, tail) = specs.split_at_mut(1);
-        let lin = ChannelInput {
-            spectrum: &mut head[0],
-            seq: seqs[0],
-            grouping: groupings[0],
-            is_lfe: false,
-        };
-        let (out_l, out_r, ms): (PsyOut, Option<PsyOut>, Option<MsLane>) = if self.channels == 2 {
-            let rin = ChannelInput {
-                spectrum: &mut tail[0],
-                seq: seqs[1],
-                grouping: groupings[1],
-                is_lfe: false,
-            };
-            // Single FPE dispatch point (ADR-0001, docs/fpe/06 §1): both
-            // arms return the identical output tuple; everything after
-            // (LiveChannel, IS/MS, PE, S2, S4, S6, S8) is untouched.
-            match self.psy_engine {
-                PsyEngineKind::Q31 => {
-                    let (pl, pr) = self.psy_ch.split_at_mut(1);
-                    // M5.20: encoder-owned psy scratch removes the per-frame
-                    // internal working-buffer allocations; semantics unchanged.
-                    let (ol, or_, m) = process_pair_reuse(
-                        &mut pl[0],
-                        Some(&mut pr[0]),
-                        lin,
-                        Some(rin),
-                        &self.tables,
-                        &mut self.psy_ws,
-                    );
-                    (PsyOut::Q31(ol), or_.map(PsyOut::Q31), m.map(MsLane::Q31))
-                }
-                PsyEngineKind::Fpe => {
-                    let (pl, pr) = self.fpe_ch.split_at_mut(1);
-                    // P2.1: consume the float-native boundary directly; the
-                    // stored seam is applied per value where a Q31 lane is
-                    // materialized, so no intermediate `ChannelOutput` exists.
-                    let (ol, or_, m) = fpe::process_pair_f64_reuse(
-                        &mut pl[0],
-                        Some(&mut pr[0]),
-                        lin,
-                        Some(rin),
-                        &self.tables,
-                        &mut self.fpe_ws,
-                    );
-                    (PsyOut::Fpe(ol), or_.map(PsyOut::Fpe), m.map(MsLane::Fpe))
-                }
-            }
-        } else {
-            match self.psy_engine {
-                PsyEngineKind::Q31 => {
-                    let (ol, _, _) = process_pair_reuse(
-                        &mut self.psy_ch[0],
-                        None,
-                        lin,
-                        None,
-                        &self.tables,
-                        &mut self.psy_ws,
-                    );
-                    (PsyOut::Q31(ol), None, None)
-                }
-                PsyEngineKind::Fpe => {
-                    let (ol, _, _) = fpe::process_pair_f64_reuse(
-                        &mut self.fpe_ch[0],
-                        None,
-                        lin,
-                        None,
-                        &self.tables,
-                        &mut self.fpe_ws,
-                    );
-                    (PsyOut::Fpe(ol), None, None)
-                }
-            }
-        };
-        let outs_slots = [&out_l, out_r.as_ref().unwrap_or(&out_l)];
-        let outs = &outs_slots[..self.channels];
-
-        // --- Live Q31 working sets (Step 3a pooled) ---
-        //
-        // Pooled `LiveChannel`s are taken from `FrameScratch::live_pool`,
-        // refilled in place (`clear` + `extend`, `resize`, `_into` seams), and
-        // pushed into `live`. Step 3 also pools the outer container
-        // (`live_outer_pool`, drained length-zero at the end of
-        // `step_frame_inner`); every field is fully overwritten before any
-        // downstream read, so recycling is output-neutral. `ff` starts
-        // empty here and is filled in S1 (`clear`+`extend` on FPE,
-        // `form_factor_into` on Q31).
+        // --- M3 transform + psy, per element ---
+        // One 1024-line spectrum slot per coder channel; each element
+        // transforms its own channels and calls the pair API once.
+        let mut specs = [[0.0f64; 1024]; MAX_TOTAL_CHANNELS];
         let mut live: Vec<LiveChannel> = std::mem::take(&mut self.scratch.live_outer_pool);
         live.clear();
-        for (ch, out) in outs.iter().enumerate() {
-            let short = seqs[ch] == WindowSequence::Short;
-            let (cnt, per) = if short {
-                (groupings[ch].0 as usize * self.short_sp, self.short_sp)
-            } else {
-                (self.long_ac, self.long_ac)
-            };
-            let mut lc = self.scratch.take_live(ch);
-            if short {
-                let grouped_spectrum = out.short_lanes_into(
-                    groupings[ch].0 as usize,
-                    per,
-                    &mut lc.offsets,
-                    &mut lc.e_stored,
-                    &mut lc.t_stored,
-                    &mut lc.spread,
-                );
-                // No `spec_f64` temp: map directly from the grouped spectrum.
-                energy::map_spectrum_to_q31_into(
-                    grouped_spectrum,
-                    out.mdct_scale(),
-                    &mut lc.spec_q31,
-                );
-            } else {
-                {
-                    let src = &self.tables.long_cfg.offsets()[..cnt + 1];
-                    lc.offsets.clear();
-                    lc.offsets.extend(src.iter().map(|&v| v as i32));
+        let mut element_fronts: Vec<ElementFrontend> =
+            Vec::with_capacity(self.elements.len());
+        for desc in self.elements {
+            let chans = desc.channels;
+            let is_cpe = chans.len() == 2;
+            if !is_cpe {
+                debug_assert_eq!(chans.len(), 1, "SCE/LFE element has one channel");
+            }
+            for &ch in chans {
+                let wav = wav_map[ch];
+                let out = self.transforms[ch]
+                    .process(
+                        &fresh1024[wav],
+                        self.switches[ch].sequence(),
+                        self.switches[ch].shape(),
+                    )
+                    .expect("mdct process");
+                for (d, s) in specs[ch].iter_mut().zip(out.iter()) {
+                    *d = *s as f64;
                 }
-                out.long_lane_into(Lane::Energy, cnt, &mut lc.e_stored);
-                out.long_lane_into(Lane::Threshold, cnt, &mut lc.t_stored);
-                out.long_lane_into(Lane::Spread, cnt, &mut lc.spread);
-                // No `spec_f64` temp: `specs[ch]` is already `[f64; 1024]`.
-                energy::map_spectrum_to_q31_into(&specs[ch], out.mdct_scale(), &mut lc.spec_q31);
             }
-            if lc.offsets.len() != cnt + 1 || lc.e_stored.len() != cnt {
-                return Err(format!(
-                    "ch{ch} geometry len mismatch off={} e={} cnt={cnt}",
-                    lc.offsets.len(),
-                    lc.e_stored.len()
-                ));
-            }
-            if lc.spec_q31.len() != 1024 {
-                return Err(format!("ch{ch} spec len {}", lc.spec_q31.len()));
-            }
-            // Energy Ld source differs by block type (C rescale mechanics):
-            // long frames carry the unshifted-accumulation Ld (float lane,
-            // Q31-converted); short frames take Ld of the grouped shifted
-            // sums (exact fLog2, mirrors `groupedELd`).
-            //
-            // Step 3a in-place: same per-element laws (`calc_ld_data`,
-            // `q31_of_ld`), no `Vec` return.
-            if short {
-                lc.e_ld.clear();
-                lc.e_ld.extend(lc.e_stored.iter().map(|&v| calc_ld_data(v)));
+            let (out_l, out_r, ms): (PsyOut, Option<PsyOut>, Option<MsLane>) = if is_cpe {
+                let c0 = chans[0];
+                let c1 = chans[1];
+                let (lspec, rspec) = split_two_mut(&mut specs, c0, c1);
+                let lin = ChannelInput {
+                    spectrum: lspec,
+                    seq: seqs[c0],
+                    grouping: groupings[c0],
+                    is_lfe: desc.is_lfe,
+                };
+                let rin = ChannelInput {
+                    spectrum: rspec,
+                    seq: seqs[c1],
+                    grouping: groupings[c1],
+                    is_lfe: desc.is_lfe,
+                };
+                // Single FPE dispatch point (ADR-0001, docs/fpe/06 §1):
+                // both arms return the identical output tuple.
+                match self.psy_engine {
+                    PsyEngineKind::Q31 => {
+                        let (pl, pr) = split_two_mut(&mut self.psy_ch, c0, c1);
+                        let (ol, or_, m) = process_pair_reuse(
+                            pl,
+                            Some(pr),
+                            lin,
+                            Some(rin),
+                            &self.tables,
+                            &mut self.psy_ws,
+                        );
+                        (PsyOut::Q31(ol), or_.map(PsyOut::Q31), m.map(MsLane::Q31))
+                    }
+                    PsyEngineKind::Fpe => {
+                        let (pl, pr) = split_two_mut(&mut self.fpe_ch, c0, c1);
+                        let (ol, or_, m) = fpe::process_pair_f64_reuse(
+                            pl,
+                            Some(pr),
+                            lin,
+                            Some(rin),
+                            &self.tables,
+                            &mut self.fpe_ws,
+                        );
+                        (PsyOut::Fpe(ol), or_.map(PsyOut::Fpe), m.map(MsLane::Fpe))
+                    }
+                }
             } else {
-                out.long_energy_ld_q31_into(ch, cnt, &mut lc.e_ld)?;
+                let c0 = chans[0];
+                let lin = ChannelInput {
+                    spectrum: &mut specs[c0],
+                    seq: seqs[c0],
+                    grouping: groupings[c0],
+                    is_lfe: desc.is_lfe,
+                };
+                match self.psy_engine {
+                    PsyEngineKind::Q31 => {
+                        let (ol, _, _) = process_pair_reuse(
+                            &mut self.psy_ch[c0],
+                            None,
+                            lin,
+                            None,
+                            &self.tables,
+                            &mut self.psy_ws,
+                        );
+                        (PsyOut::Q31(ol), None, None)
+                    }
+                    PsyEngineKind::Fpe => {
+                        let (ol, _, _) = fpe::process_pair_f64_reuse(
+                            &mut self.fpe_ch[c0],
+                            None,
+                            lin,
+                            None,
+                            &self.tables,
+                            &mut self.fpe_ws,
+                        );
+                        (PsyOut::Fpe(ol), None, None)
+                    }
+                }
+            };
+            let max_common = if is_cpe {
+                out_l
+                    .max_sfb_per_group()
+                    .max(out_r.as_ref().expect("cpe right").max_sfb_per_group())
+            } else {
+                out_l.max_sfb_per_group()
+            };
+
+            // --- Live Q31 working sets for this element's channels ---
+            // Pools are keyed by global coder channel; every field is fully
+            // overwritten before any downstream read.
+            for (li, &ch) in chans.iter().enumerate() {
+                let out = if li == 0 {
+                    &out_l
+                } else {
+                    out_r.as_ref().expect("cpe right output")
+                };
+                let short = seqs[ch] == WindowSequence::Short;
+                if short {
+                    assert!(
+                        !desc.is_lfe,
+                        "LFE channel must be forced Long before frontend"
+                    );
+                }
+                let (cnt, per) = if short {
+                    (groupings[ch].0 as usize * self.short_sp, self.short_sp)
+                } else if desc.is_lfe {
+                    // C LFE active bands/lowpass (`activeLFE`): the long
+                    // geometry uses the LFE-active band count and the same
+                    // SFB offset prefix; high lines were lowpassed by psy.
+                    let active = self.tables.long_cfg.sfb_active_lfe();
+                    (active, active)
+                } else {
+                    (self.long_ac, self.long_ac)
+                };
+                let mut lc = self.scratch.take_live(ch);
+                if short {
+                    let grouped_spectrum = out.short_lanes_into(
+                        groupings[ch].0 as usize,
+                        per,
+                        &mut lc.offsets,
+                        &mut lc.e_stored,
+                        &mut lc.t_stored,
+                        &mut lc.spread,
+                    );
+                    energy::map_spectrum_to_q31_into(
+                        grouped_spectrum,
+                        out.mdct_scale(),
+                        &mut lc.spec_q31,
+                    );
+                } else {
+                    {
+                        let src = &self.tables.long_cfg.offsets()[..cnt + 1];
+                        lc.offsets.clear();
+                        lc.offsets.extend(src.iter().map(|&v| v as i32));
+                    }
+                    out.long_lane_into(Lane::Energy, cnt, &mut lc.e_stored);
+                    out.long_lane_into(Lane::Threshold, cnt, &mut lc.t_stored);
+                    out.long_lane_into(Lane::Spread, cnt, &mut lc.spread);
+                    energy::map_spectrum_to_q31_into(
+                        &specs[ch],
+                        out.mdct_scale(),
+                        &mut lc.spec_q31,
+                    );
+                }
+                if lc.offsets.len() != cnt + 1 || lc.e_stored.len() != cnt {
+                    return Err(format!(
+                        "ch{ch} geometry len mismatch off={} e={} cnt={cnt}",
+                        lc.offsets.len(),
+                        lc.e_stored.len()
+                    ));
+                }
+                if lc.spec_q31.len() != 1024 {
+                    return Err(format!("ch{ch} spec len {}", lc.spec_q31.len()));
+                }
+                if short {
+                    lc.e_ld.clear();
+                    lc.e_ld.extend(lc.e_stored.iter().map(|&v| calc_ld_data(v)));
+                } else {
+                    out.long_energy_ld_q31_into(ch, cnt, &mut lc.e_ld)?;
+                }
+                {
+                    lc.t_ld.clear();
+                    lc.t_ld.extend(
+                        lc.t_stored
+                            .iter()
+                            .map(|&v| calc_ld_data(v).max(THRESHOLD_LD_FLOOR_Q31)),
+                    );
+                }
+                lc.ff.clear();
+                lc.cnt = cnt;
+                lc.per = per;
+                lc.short = short;
+                lc.mdct_scale = out.mdct_scale();
+                lc.tns = self.psy_tns_info(ch).clone();
+                out.float_lane_into(&mut self.fpe_lane, ch, cnt, short);
+                live.push(lc);
             }
-            // Threshold Ld carries the C floor (`psy_main.cpp:1071-1075`
-            // short, `:1124-1128` long): `fixMax(LdDataVector, -0.515625)`.
-            {
-                lc.t_ld.clear();
-                lc.t_ld.extend(
-                    lc.t_stored
-                        .iter()
-                        .map(|&v| calc_ld_data(v).max(THRESHOLD_LD_FLOOR_Q31)),
-                );
-            }
-            lc.ff.clear();
-            lc.cnt = cnt;
-            lc.per = per;
-            lc.short = short;
-            lc.mdct_scale = out.mdct_scale();
-            lc.tns = self.psy_tns_info(ch).clone();
-            // P2.5a-2: refill the continuous float lane in place. Nothing reads
-            // it yet, so this cannot move either engine's output; it exists to
-            // prove the plumbing and the zero-allocation discipline before
-            // P2.5a-3/P2.5a-4 convert the consuming stages.
-            out.float_lane_into(&mut self.fpe_lane, ch, cnt, short);
-            live.push(lc);
-        }
-        // Common maxSfbPerGroup from psy outputs (exact C rule,
-        // common-window max for stereo).
-        let max_common = if self.channels == 2 {
-            out_l
-                .max_sfb_per_group()
-                .max(out_r.as_ref().expect("stereo right").max_sfb_per_group())
-        } else {
-            out_l.max_sfb_per_group()
-        };
-        // --- Canonical grouped MS vectors, pooled (Step 3a) ---
-        // The pre-grouping `MsOutput` Ld lane is stale by C design on short
-        // frames; the fresh values are the model's `GroupedOutput` vectors.
-        // `take_grouped_ms_into` borrows the psy output and fills the pooled
-        // `ms_grouped_*` buffers (`clear` + `extend`, no alloc steady-state);
-        // the filled buffers are moved into `GroupedMs` (pool left empty until
-        // recycled at the end of `step_frame`). Long frames carry `None`.
-        // Bit-identical values (same seam / copy as `take_grouped_ms`).
-        let ms_grouped_l = match out_l.take_grouped_ms_into(
-            0,
-            live[0].cnt,
-            &mut self.scratch.ms_grouped_e[0],
-            &mut self.scratch.ms_grouped_ld[0],
-        )? {
-            Some(()) => Some(GroupedMs {
-                energies: std::mem::take(&mut self.scratch.ms_grouped_e[0]),
-                ld: std::mem::take(&mut self.scratch.ms_grouped_ld[0]),
-            }),
-            None => None,
-        };
-        let ms_grouped_r = match &out_r {
-            Some(o) => match o.take_grouped_ms_into(
-                1,
-                live[1].cnt,
-                &mut self.scratch.ms_grouped_e[1],
-                &mut self.scratch.ms_grouped_ld[1],
+
+            // --- Canonical grouped MS vectors for this element ---
+            let c0 = chans[0];
+            let ms_grouped_l = match out_l.take_grouped_ms_into(
+                c0,
+                live[c0].cnt,
+                &mut self.scratch.ms_grouped_e[c0],
+                &mut self.scratch.ms_grouped_ld[c0],
             )? {
                 Some(()) => Some(GroupedMs {
-                    energies: std::mem::take(&mut self.scratch.ms_grouped_e[1]),
-                    ld: std::mem::take(&mut self.scratch.ms_grouped_ld[1]),
+                    energies: std::mem::take(&mut self.scratch.ms_grouped_e[c0]),
+                    ld: std::mem::take(&mut self.scratch.ms_grouped_ld[c0]),
                 }),
                 None => None,
-            },
-            None => None,
-        };
-        // Step 3a/3: recycle pooled channel outputs now that `live`,
-        // `float_lane`, `max_common` and the grouped-MS copies above have
-        // all been derived from them. This returns the per-window lanes +
-        // grouped buffers to the engines' scratch pools for the next
-        // frame (FPE: `FpeScratch::out_pool`; Q31: `PsyScratch::out_pool`).
-        match out_l {
-            PsyOut::Fpe(o) => self.fpe_ws.recycle_out(0, o),
-            PsyOut::Q31(o) => self.psy_ws.recycle_out(0, o),
-        }
-        if let Some(o) = out_r {
-            match o {
-                PsyOut::Fpe(o) => self.fpe_ws.recycle_out(1, o),
-                PsyOut::Q31(o) => self.psy_ws.recycle_out(1, o),
+            };
+            let ms_grouped_r = if is_cpe {
+                let c1 = chans[1];
+                match &out_r {
+                    Some(o) => match o.take_grouped_ms_into(
+                        c1,
+                        live[c1].cnt,
+                        &mut self.scratch.ms_grouped_e[c1],
+                        &mut self.scratch.ms_grouped_ld[c1],
+                    )? {
+                        Some(()) => Some(GroupedMs {
+                            energies: std::mem::take(&mut self.scratch.ms_grouped_e[c1]),
+                            ld: std::mem::take(&mut self.scratch.ms_grouped_ld[c1]),
+                        }),
+                        None => None,
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            };
+            // Return the element's per-channel outputs to the engine scratch
+            // pools (slots 0/1 are per-element-local, not global channels).
+            match out_l {
+                PsyOut::Fpe(o) => self.fpe_ws.recycle_out(0, o),
+                PsyOut::Q31(o) => self.psy_ws.recycle_out(0, o),
             }
+            if let Some(o) = out_r {
+                match o {
+                    PsyOut::Fpe(o) => self.fpe_ws.recycle_out(1, o),
+                    PsyOut::Q31(o) => self.psy_ws.recycle_out(1, o),
+                }
+            }
+            element_fronts.push(ElementFrontend {
+                max_common,
+                ms,
+                ms_grouped_l,
+                ms_grouped_r,
+            });
         }
+        if live.len() != self.channels {
+            return Err(format!(
+                "frontend: live channel count {} != {}",
+                live.len(),
+                self.channels
+            ));
+        }
+        let mut fronts = element_fronts.into_iter();
+        let first = fronts.next().expect("at least one element");
         Ok(FrontendOut {
             seqs,
             groupings,
-            ms,
+            ms: first.ms,
             live,
-            max_common,
-            ms_grouped_l,
-            ms_grouped_r,
+            max_common: first.max_common,
+            ms_grouped_l: first.ms_grouped_l,
+            ms_grouped_r: first.ms_grouped_r,
+            rest: fronts.collect(),
         })
     }
 
@@ -2641,13 +2810,13 @@ impl StreamEncoder {
             ..FrameSnapshot::default()
         };
         assert_eq!(fresh.len(), self.channels);
-        let mut fresh1024 = [[0i16; 1024]; 2];
+        let mut fresh1024 = [[0i16; 1024]; MAX_TOTAL_CHANNELS];
         for (ch, v) in fresh.iter().enumerate() {
             fresh1024[ch].copy_from_slice(v);
         }
         let fresh1024 = &fresh1024[..self.channels];
 
-        // --- M2/M3 frontend (shared helper) ---
+        // --- M2/M3 frontend (shared helper, WAV order -> coder order) ---
         let fe = match self.frontend(frame, fresh1024) {
             Ok(fe) => fe,
             Err(note) => {
@@ -2656,6 +2825,9 @@ impl StreamEncoder {
             }
         };
         snap.seq = fe.seqs[0] as i32;
+        // `crash` is accumulated as the max element crash marker; -1 means
+        // no element crashed (same spelling as the single-element driver).
+        snap.crash = -1;
         let FrontendOut {
             seqs,
             groupings,
@@ -2664,133 +2836,187 @@ impl StreamEncoder {
             max_common,
             ms_grouped_l,
             ms_grouped_r,
+            rest,
         } = fe;
-
-        let (digest, mask_vec) = self.frame_is_ms_stage(
-            &mut snap,
-            &seqs,
-            &mut live,
+        let elements = self.elements;
+        let mut element_fronts: Vec<ElementFrontend> = Vec::with_capacity(elements.len());
+        element_fronts.push(ElementFrontend {
             max_common,
             ms,
-            &ms_grouped_l,
-            &ms_grouped_r,
-        );
+            ms_grouped_l,
+            ms_grouped_r,
+        });
+        element_fronts.extend(rest);
+        debug_assert_eq!(element_fronts.len(), elements.len());
 
-        let s1_out = self.frame_s1_stage(&mut snap, &mut live, digest, max_common, mask_vec);
-        let s1static = s1_out.static_bits;
-        let mut pe_f = s1_out.pe_f;
-        #[cfg(test)]
-        let r22_s1 = s1_out.r22_s1;
-
-        let s2_out = self.frame_s2_stage(&mut snap, &live, &seqs, &groupings, max_common, &pe_f);
-        let mut s2_f = s2_out.s2_f;
-        #[cfg(test)]
-        let r22_s2 = s2_out.r22_s2;
-
-        let s4_out = self.frame_s4_stage(&live, max_common, &pe_f, &s2_f);
-        #[cfg(test)]
-        let r22_s4 = s4_out.r22_s4;
-        #[cfg(not(test))]
-        let _ = s4_out;
-
-        // Step 3b: return pooled float S1/S2 results (last reads were the
-        // S4 estimates + test clones above; fully overwritten next frame).
-        if let Some(pf) = pe_f.take() {
-            self.scratch.pe_lane.pe_f_pool = Some(pf);
-        }
-        if let Some(sf) = s2_f.take() {
-            self.scratch.pe_lane.s2_f_pool = Some(sf);
+        // Per-channel intensity-stereo buffers, sized to each channel's
+        // band geometry (element-local counts may differ, e.g. LFE).
+        for ch in 0..self.channels {
+            let cnt = live[ch].cnt;
+            self.scratch.books[ch].clear();
+            self.scratch.books[ch].resize(cnt, 0);
+            self.scratch.scales[ch].clear();
+            self.scratch.scales[ch].resize(cnt, 0);
         }
 
-        #[cfg(test)]
-        let r22_early = R22EarlyCaptures {
-            s1: r22_s1,
-            s2: r22_s2,
-            s4: r22_s4,
-        };
-        #[cfg(not(test))]
-        let r22_early = R22EarlyCaptures {};
+        // S5 noise vector once per frame (all-`NO_NOISE_PNS`), spanning the
+        // widest element geometry.
+        let max_cnt = live.iter().map(|c| c.cnt).max().unwrap_or(0);
+        self.scratch.noise.clear();
+        self.scratch.noise.resize(max_cnt, NO_NOISE_PNS);
+        snap.noise_any_non_pns |= self
+            .scratch
+            .noise
+            .iter()
+            .any(|&n| n != NO_NOISE_PNS);
 
-        let QcStageOut {
-            qc_out,
-            raw_min_bits,
-            raw_max_bits,
-        } = match self.frame_qc_stage(
-            &mut snap, &live, &seqs, max_common, digest, s1static, r22_early,
-        ) {
-            Ok(out) => out,
-            Err(()) => return (None, snap),
-        };
+        // Frame-level S5/S6 budget (computed once; per-element QC invocations
+        // below share it as the documented MC.2 temporary approximation).
+        let budget = self.frame_qc_budget();
 
-        // Multi-pass outer gain loop: C's `do..while (!quantizationDone)`
-        // (`qc_main.cpp:903-1112`) is a bit-budget retry, not an error. Pass 1
-        // quantizes at the S4 gain; when the frame exceeds the budget the exit
-        // matrix clears the constraint flags and pass 2 bumps the gain, then
-        // re-quantizes. C emits the final pass, and the loop only exits after
-        // a pass is under budget (the direct exit requires
-        // `sumBits < totalAvailableBits`; the retry branch forces
-        // `quantizationDone = 0` when it is over). Ferrite implements the same
-        // loop and exports the final-pass gain/spectrum/sections, so
-        // `npass > 1` is a converged frame, not a skipped one. Rejecting it
-        // here dropped valid frames on real content (dogfooding, 2026-11-10).
-        // The final pass remains checked by `finalize_bit_consumption`
-        // (budget) and by the static/dyn agreement and frame-write paths
-        // below; nothing about the single-pass case changes.
-        if snap.crash != -1 {
-            // Crash recovery (FDK `qc_main.cpp:1141-1158` + `crashRecovery`):
-            // the gain loop reduced `maxSfbPerGroup` and re-quantized under
-            // it, and `qc_main_frame` returned converged output within
-            // budget. Like the C encoder, emit the frame with reduced
-            // bandwidth instead of failing: `final_max_sfb`,
-            // `final_sections`, `final_gains`, and `final_quants` below are
-            // already the post-crash values, and `qc_out.static_bits_used`
-            // is the post-crash recount (MS mask included; tools/TNS cleared
-            // only on full wipeout, `sfb == 0`).
-            // `snap.crash` records the event; no blocking note is pushed so
-            // the frame proceeds to S8.
+        let mut ms_states: Vec<ElementMsState> = Vec::with_capacity(elements.len());
+        let mut element_qc_outs: Vec<QcFrameOutput> = Vec::with_capacity(elements.len());
+        let mut static_bits_total = 0i32;
+        let mut frame_ms_bookkeeping_recorded = false;
+
+        for (ei, desc) in elements.iter().enumerate() {
+            let capture_primary = ei == 0;
+            // --- IS / MS decision for this element (CPE only; SCE/LFE skip) ---
+            // Mutated only under `cfg(test)` (extracting the R22 capture).
+            #[cfg_attr(not(test), allow(unused_mut))]
+            let mut ms_state =
+                self.element_is_ms_stage(&seqs, &mut live, &mut element_fronts[ei], desc);
+            snap.ms_ran |= ms_state.ms_ran;
+            snap.mask_ones += ms_state.mask.iter().map(|&v| v as u32).sum::<u32>();
+            if ms_state.ms_ran && !frame_ms_bookkeeping_recorded {
+                snap.digest = ms_state.digest;
+                snap.is_digest = ms_state.is_digest;
+                frame_ms_bookkeeping_recorded = true;
+            }
+            #[cfg(test)]
+            if snap.ms_cap.is_none() {
+                snap.ms_cap = ms_state.ms_cap.take();
+            }
+
+            // The element's MS mask feeds S1 PE/S2 and this element's S6.
+            self.scratch.ms_mask.clear();
+            self.scratch.ms_mask.extend_from_slice(&ms_state.mask);
+
+            // --- S1: form factor + PE + static bits for this element ---
+            let s1_out = self.element_s1_stage(
+                &mut snap,
+                &mut live,
+                desc,
+                element_fronts[ei].max_common,
+                &ms_state.mask,
+                ms_state.digest,
+                ei,
+                capture_primary,
+            );
+            let s1static = s1_out.static_bits;
+            static_bits_total += s1static;
+            snap.static_bits = static_bits_total;
+            snap.pe += s1_out.pe;
+            let mut pe_f = s1_out.pe_f;
+            #[cfg(test)]
+            let r22_s1 = s1_out.r22_s1;
+
+            // --- S2: VBR threshold adjustment for this element ---
+            let s2_out = self.element_s2_stage(
+                &mut snap,
+                &live,
+                &seqs,
+                &groupings,
+                desc,
+                element_fronts[ei].max_common,
+                &ms_state.mask,
+                &pe_f,
+                ei,
+                capture_primary,
+            );
+            let mut s2_f = s2_out.s2_f;
+            #[cfg(test)]
+            let r22_s2 = s2_out.r22_s2;
+
+            // --- S4: scalefactor estimation for this element's channels ---
+            let s4_out = self.element_s4_stage(
+                &live,
+                desc,
+                element_fronts[ei].max_common,
+                &pe_f,
+                &s2_f,
+                capture_primary,
+            );
+            #[cfg(test)]
+            let r22_s4 = s4_out.r22_s4;
+            #[cfg(not(test))]
+            let _ = s4_out;
+
+            // Step 3b: return pooled float S1/S2 results (fully overwritten
+            // before the next element/frame).
+            if let Some(pf) = pe_f.take() {
+                self.scratch.pe_lane.pe_f_pool = Some(pf);
+            }
+            if let Some(sf) = s2_f.take() {
+                self.scratch.pe_lane.s2_f_pool = Some(sf);
+            }
+
+            #[cfg(test)]
+            let r22_early = R22EarlyCaptures {
+                s1: r22_s1,
+                s2: r22_s2,
+                s4: r22_s4,
+            };
+            #[cfg(not(test))]
+            let r22_early = R22EarlyCaptures {};
+
+            // --- S6: per-element QC gain loop (temporary MC.2 invocation) ---
+            let qc_out = match self.element_qc_stage(
+                &mut snap,
+                &live,
+                &seqs,
+                desc,
+                element_fronts[ei].max_common,
+                ms_state.digest,
+                s1static,
+                &budget,
+                ei,
+                capture_primary,
+                r22_early,
+            ) {
+                Ok(out) => out.qc_out,
+                Err(()) => return (None, snap),
+            };
+            #[cfg(test)]
+            {
+                snap.section_books.extend(qc_out.final_sections.iter().map(|s| {
+                    s.sections
+                        .iter()
+                        .map(|sec| sec.code_book)
+                        .collect::<Vec<i32>>()
+                }));
+            }
+            element_qc_outs.push(qc_out);
+            ms_states.push(ms_state);
         }
-        // Final-pass QC results (M5.18): the gain loop's own last
-        // quantization is reused instead of re-deriving it. Equivalence
-        // with the former driver-side re-quantization (clone of the S4
-        // spectrum + `zero_inactive_bands` at `final_max` +
-        // `quantize_spectrum` at `final_gains` + `calc_max_value_in_sfb`):
-        // (a) `reduce_bit_consumption` sets `recalc[ch]` on every gain
-        //     adjustment (and for all channels on the crash path), so the
-        //     last constraints-checked pass always quantized at
-        //     `final_gains[ch]`; (b) crash recovery reduces `max_sfb`
-        //     before that re-quant, so it ran under `final_max_sfb[ch]`;
-        //     (c) for bands before `final_max` per group stride the
-        //     zeroing never applies and the spectrum, scalefactors, gain,
-        //     and traversal are identical, so the values are
-        //     bit-identical; (d) at/after `final_max` the loop's spectrum
-        //     buffer is the `vec![0i16; len]` initialization (quantize
-        //     never visits those bands), which equals the q == 0 result of
-        //     quantizing the zeroed spectrum. Multi-pass gain loops and
-        //     crash-recovery frames emit the loop's final pass (reduced
-        //     `maxSfbPerGroup` on crash) per FDK, and the argument above
-        //     covers them regardless.
-        self.scratch.final_max[..self.channels].copy_from_slice(&qc_out.final_max_sfb);
-        #[cfg(test)]
-        {
-            snap.section_books = qc_out
-                .final_sections
-                .iter()
-                .map(|s| s.sections.iter().map(|sec| sec.code_book).collect())
-                .collect();
+
+        // Final-pass QC results (M5.18): reuse the gain loop's own last
+        // quantization per element/channel (no driver re-quantization).
+        for (ei, qc_out) in element_qc_outs.iter().enumerate() {
+            for (li, &ch) in elements[ei].channels.iter().enumerate() {
+                self.scratch.final_max[ch] = qc_out.final_max_sfb[li];
+            }
         }
 
         let adts_len = match self.frame_write_stage(
             &mut snap,
             out,
             live,
-            ms_grouped_l,
-            ms_grouped_r,
+            ms_states,
+            element_qc_outs,
             &seqs,
             &groupings,
-            digest,
-            qc_out,
-            raw_min_bits,
-            raw_max_bits,
+            &budget,
         ) {
             Some(n) => n,
             None => return (None, snap),
@@ -2798,960 +3024,12 @@ impl StreamEncoder {
         (Some(adts_len), snap)
     }
 
-    /// Intensity-stereo decision and in-place MS mirror for one frame.
-    ///
-    /// Refills the pooled IS book/scale and mask vectors, runs
-    /// [`intensity_stereo_into`] on stereo, then applies the canonical MS
-    /// mirror ([`ms_stereo_mirror_into`]) with the grouped short-block vectors
-    /// or the long-block MS lane, updating `snap` and recycling the MS lane
-    /// scratch. Returns the final MS digest and per-band mask.
-    #[allow(clippy::too_many_arguments)]
-    fn frame_is_ms_stage(
-        &mut self,
-        snap: &mut FrameSnapshot,
-        seqs: &[WindowSequence; MAX_CHANNELS],
-        live: &mut [LiveChannel],
-        max_common: usize,
-        ms: Option<MsLane>,
-        ms_grouped_l: &Option<GroupedMs>,
-        ms_grouped_r: &Option<GroupedMs>,
-    ) -> (i32, Vec<i32>) {
-        let cnt = live[0].cnt;
-        for ch in 0..self.channels {
-            self.scratch.books[ch].clear();
-            self.scratch.books[ch].resize(cnt, 0);
-            self.scratch.scales[ch].clear();
-            self.scratch.scales[ch].resize(cnt, 0);
-        }
-        self.scratch.is_mask.clear();
-        self.scratch.is_mask.resize(cnt, 0);
-        let mut is_digest = 0i32;
-        if self.channels == 2 {
-            let allow_is = self.tables.long_cfg.allow_is();
-            let (l, r) = live.split_at_mut(1);
-            let (c0, c1) = (&mut l[0], &mut r[0]);
-            // Step 3b: pooled intensity lanes write directly into the
-            // `books[1]`/`scales[1]`/`is_mask` slots held by scratch (the
-            // former `IntensityResult` + copies are gone; same values).
-            is_digest = intensity_stereo_into(
-                &c0.e_stored,
-                &mut c1.e_stored,
-                &mut c0.spec_q31,
-                &mut c1.spec_q31,
-                &c0.t_stored,
-                &mut c1.t_stored,
-                &mut c1.t_ld,
-                &c0.spread,
-                &mut c1.spread,
-                &c0.e_ld,
-                &mut c1.e_ld,
-                &c1.offsets,
-                c1.cnt,
-                c1.per,
-                max_common,
-                allow_is,
-                &mut self.scratch.is_ws,
-                &mut self.scratch.books[1],
-                &mut self.scratch.scales[1],
-                &mut self.scratch.is_mask,
-            );
-        }
-        snap.is_digest = is_digest;
-
-        // --- MS mirror (stereo) ---
-        // Short blocks consume the canonical grouped mid/side stored sums and
-        // their exact `LdDataVector` refresh from `GroupedOutput`
-        // (`grp_data.cpp:211-224`, `psy_main.cpp:1078-1084`) — the same
-        // vectors the energy/threshold grouping produced, borrowed in place.
-        // Long blocks use the pre-grouping `MsOutput` lane, which is fresh
-        // there (`CalcBandNrgMSOpt` with `calcLd`); its Ld is float-domain and
-        // needs the documented Q31 conversion.
-        let (digest, mask_vec) = if self.channels == 2 {
-            let ms_out = ms.as_ref().expect("stereo ms");
-            let short = seqs[0] == WindowSequence::Short;
-            // Operand accessors rather than gathered vectors: the short path
-            // reads the canonical grouped sums, the long path reads the arm's
-            // MS lane through its own representation. Neither allocates.
-            let ops = if short {
-                let gl = ms_grouped_l
-                    .as_ref()
-                    .expect("short left grouped MS (mid half)");
-                let gr = ms_grouped_r
-                    .as_ref()
-                    .expect("short right grouped MS (side half)");
-                MsOperands::Grouped {
-                    mid: &gl.energies,
-                    side: &gr.energies,
-                    mid_ld: &gl.ld,
-                    side_ld: &gr.ld,
-                }
-            } else {
-                MsOperands::Lane(ms_out)
-            };
-            let (l, r) = live.split_at_mut(1);
-            let (c0, c1) = (&mut l[0], &mut r[0]);
-            assert_eq!(c0.cnt, c1.cnt, "stereo cnt agree");
-            // Test-only causality capture: clone every decision operand
-            // before the in-place mirror consumes them.
-            #[cfg(test)]
-            let mut cap = MsDecisionCapture {
-                e_l: c0.e_stored.clone(),
-                e_r: c1.e_stored.clone(),
-                t_l: c0.t_stored.clone(),
-                t_r: c1.t_stored.clone(),
-                eld_l: c0.e_ld.clone(),
-                eld_r: c1.e_ld.clone(),
-                tld_l: c0.t_ld.clone(),
-                tld_r: c1.t_ld.clone(),
-                spread_l: c0.spread.clone(),
-                spread_r: c1.spread.clone(),
-                em: (0..c0.cnt).map(|b| ops.mid(b)).collect(),
-                es: (0..c0.cnt).map(|b| ops.side(b)).collect(),
-                em_ld: (0..c0.cnt).map(|b| ops.mid_ld(b)).collect(),
-                es_ld: (0..c0.cnt).map(|b| ops.side_ld(b)).collect(),
-                offsets: c0.offsets.clone(),
-                cnt: c0.cnt,
-                per: c0.per,
-                max: max_common,
-                allow_ms: true,
-                is_book: self.scratch.books[1].clone(),
-                ..MsDecisionCapture::default()
-            };
-            let d = ms_stereo_mirror_into(
-                &mut c0.e_stored,
-                &mut c1.e_stored,
-                &mut c0.t_stored,
-                &mut c1.t_stored,
-                &mut c0.e_ld,
-                &mut c1.e_ld,
-                &mut c0.t_ld,
-                &mut c1.t_ld,
-                |b| ops.mid(b),
-                |b| ops.side(b),
-                |b| ops.mid_ld(b),
-                |b| ops.side_ld(b),
-                &mut c0.spread,
-                &mut c1.spread,
-                &mut c0.spec_q31,
-                &mut c1.spec_q31,
-                &c0.offsets,
-                c0.cnt,
-                c0.per,
-                max_common,
-                true,
-                &self.scratch.books[1],
-                &self.scratch.is_mask,
-                &mut self.scratch.mask_pool,
-            );
-            let m = std::mem::take(&mut self.scratch.mask_pool);
-            #[cfg(test)]
-            {
-                cap.digest = d;
-                cap.mask = m.clone();
-                snap.ms_cap = Some(cap);
-            }
-            (d, m)
-        } else {
-            (0, Vec::new())
-        };
-        snap.digest = digest;
-        snap.mask_ones = mask_vec.iter().map(|&v| v as u32).sum();
-        snap.ms_ran = self.channels == 2;
-        // The MS decision is done with the lane, so hand the storage back
-        // to the scratch for the next frame to refill in place. Returning
-        // it keeps the per-window lanes allocation-free in steady state
-        // on both arms.
-        match ms {
-            Some(MsLane::Fpe(o)) => self.fpe_ws.recycle_ms(o),
-            Some(MsLane::Q31(o)) => self.psy_ws.recycle_ms(o),
-            None => {}
-        }
-        (digest, mask_vec)
-    }
-
-    /// S1 for one frame: pooled IS diagnostics, form factor, PE calculation
-    /// (native f64 on the FPE arm, Q31 otherwise), test captures, and static
-    /// bit count. Returns the static bits, the pooled float PE result (FPE
-    /// arm only), and the test-only R2.2 replay snapshot.
-    fn frame_s1_stage(
-        &mut self,
-        snap: &mut FrameSnapshot,
-        live: &mut [LiveChannel],
-        digest: i32,
-        max_common: usize,
-        mask_vec: Vec<i32>,
-    ) -> S1StageOut {
-        // --- S1: form factor + PE + static bits ---
-        // The IS decision is carried on the right channel only; the left
-        // book/scale vectors remain zero, exactly as C does.
-        snap.is_book_any |= self.scratch.books.iter().flatten().any(|&b| b != 0);
-        if self.channels == 2 {
-            snap.is_bands = self.scratch.books[1].iter().filter(|&&b| b != 0).count() as u32;
-            snap.is_scale_nz = self.scratch.scales[1].iter().filter(|&&s| s != 0).count() as u32;
-            #[cfg(test)]
-            {
-                snap.is_scale_values = self.scratch.scales[1].clone();
-            }
-            #[cfg(test)]
-            {
-                snap.is_book_values = self.scratch.books[1].clone();
-                snap.is_mask_values = self.scratch.is_mask.clone();
-            }
-        }
-        // P2.5a-4b: on the FPE arm form factor, PE and S2 run natively in `f64`
-        // and feed each other directly, so the chain never round-trips through
-        // Q31 between stages. The Q31 arm keeps its own calls verbatim.
-        //
-        // Step 3a: pooled form-factor lane — `form_factor_f64_into` fills
-        // `pe_lane.ff[ch]` in place, so the per-frame `Vec<Vec<f64>>` outer
-        // plus per-channel `Vec<f64>` allocations disappear. Values are
-        // bit-identical (same loop, same order); `c.ff` is still refilled from
-        // the pooled lane for the Q31 compatibility view.
-        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
-        if fpe_s1s2 {
-            for (ch, c) in live.iter_mut().enumerate() {
-                {
-                    let spec = &mut self.scratch.pe_lane.spec[ch];
-                    spec.clear();
-                    spec.extend(c.spec_q31.iter().map(|&q| lane_of_q31(q)));
-                }
-                {
-                    let spec_slice = self.scratch.pe_lane.spec[ch].as_slice();
-                    let ff_buf = &mut self.scratch.pe_lane.ff[ch];
-                    form_factor_f64_into(spec_slice, &c.offsets, c.cnt, c.per, max_common, ff_buf);
-                }
-                {
-                    let ff_slice = self.scratch.pe_lane.ff[ch].as_slice();
-                    c.ff.clear();
-                    c.ff.extend(ff_slice.iter().map(|&v| q31_of_ld_f(v)));
-                }
-            }
-        } else {
-            // Step 3a: in-place Q31 form factor into the pooled `LiveChannel.ff`
-            // (`clear` + `resize` reuse; same loop, bit-identical).
-            for c in live.iter_mut() {
-                let cnt = c.cnt;
-                let per = c.per;
-                // Disjoint field borrows: inputs immutably, output mutably.
-                let (spec_q31, offsets) = (&c.spec_q31 as &[i32], &c.offsets as &[i32]);
-                form_factor_into(spec_q31, offsets, cnt, per, max_common, &mut c.ff);
-            }
-        }
-        self.scratch.ms_mask.clear();
-        if self.channels == 2 {
-            assert_eq!(mask_vec.len(), live[0].cnt, "mask spans channel bands");
-            self.scratch.ms_mask.extend_from_slice(&mask_vec);
-            // Return the pooled mask container for the next frame.
-            self.scratch.mask_pool = mask_vec;
-        }
-        // Step 3: the Q31 S1 input view is a stack array (channels ≤
-        // `MAX_CHANNELS`; second slot duplicates channel 0 on mono, never
-        // read past `..channels`). It is unused on the FPE arm (the float
-        // chain feeds itself) but building it costs no allocation there
-        // either, replacing the Step 3a `Vec::new()` skip.
-        let pe_second = if self.channels == 2 { 1 } else { 0 };
-        let make_pe_input = |ch: usize| {
-            let c = &live[ch];
-            PeChannelInput {
-                energy_ld: &c.e_ld,
-                threshold_ld: &c.t_ld,
-                energy_linear: &c.e_stored,
-                form_factor_ld: &c.ff,
-                offsets: &c.offsets,
-                sfb_cnt: c.cnt,
-                sfb_per_group: c.per,
-                max_sfb_per_group: max_common,
-                is_book: &self.scratch.books[ch],
-                is_scale: &self.scratch.scales[ch],
-                short_block: c.short,
-            }
-        };
-        let pe_inputs = [make_pe_input(0), make_pe_input(pe_second)];
-        // Test-only causality capture: pre-PE ATS state must be read
-        // before the mutating call below.
-        #[cfg(test)]
-        let s1_ats_pre = [
-            self.ats.chaos_measure_en_fac[0],
-            self.ats.chaos_measure_en_fac[1],
-            self.ats.last_enfac_patch[0],
-            self.ats.last_enfac_patch[1],
-        ];
-        // R2.2 Group A: frame-start ATS snapshot (test-only). Cloned here
-        // so the within-arm S1 replay starts from the exact production state.
-        #[cfg(test)]
-        let r22_ats_frame_pre: Option<AtsElement> = if self.r22_capture {
-            Some(self.ats.clone())
-        } else {
-            None
-        };
-        let mut pe_f: Option<PeResultF64> = None;
-        if fpe_s1s2 {
-            for (ch, c) in live.iter().enumerate() {
-                let s = &mut self.scratch.pe_lane;
-                s.e_ld[ch].clear();
-                s.e_ld[ch].extend(c.e_ld.iter().map(|&q| lane_of_q31(q)));
-                s.t_ld[ch].clear();
-                s.t_ld[ch].extend(c.t_ld.iter().map(|&q| lane_of_q31(q)));
-                s.e_lin[ch].clear();
-                s.e_lin[ch].extend(c.e_stored.iter().map(|&q| lane_of_q31(q)));
-            }
-            // Step 3a: form-factor lane lives in the pooled scratch
-            // (`pe_lane.ff`), not in a per-frame `Vec<Vec<f64>>`.
-            // Step 3: stack array (second slot duplicates channel 0 on
-            // mono, never read past `..channels`).
-            let make_finput = |ch: usize| {
-                let c = &live[ch];
-                PeChannelInputF64 {
-                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
-                    threshold_ld: &self.scratch.pe_lane.t_ld[ch],
-                    energy_linear: &self.scratch.pe_lane.e_lin[ch],
-                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
-                    offsets: &c.offsets,
-                    sfb_cnt: c.cnt,
-                    sfb_per_group: c.per,
-                    max_sfb_per_group: max_common,
-                    is_book: &self.scratch.books[ch],
-                    is_scale: &self.scratch.scales[ch],
-                    short_block: c.short,
-                }
-            };
-            let finputs = [make_finput(0), make_finput(pe_second)];
-            // Step 3b: pooled float S1 result (filled in place; contents
-            // fully overwritten before any read).
-            let mut pooled = self.scratch.pe_lane.pe_f_pool.take().unwrap_or_default();
-            pe_calculation_f64_into(
-                &finputs[..self.channels],
-                &self.scratch.ms_mask,
-                &mut self.ats,
-                &mut pooled,
-                &mut self.scratch.pe_lane.tmp_nlines_f,
-            );
-            let mut dst = self
-                .scratch
-                .pe_lane
-                .mirror_pe
-                .take()
-                .unwrap_or_else(empty_pe_result);
-            refill_pe_mirror(&mut dst, &pooled);
-            self.scratch.pe_lane.mirror_pe = Some(dst);
-            pe_f = Some(pooled);
-        } else {
-            // Step 3b: Q31 S1 fills the pooled mirror slot in place.
-            let mut dst = self
-                .scratch
-                .pe_lane
-                .mirror_pe
-                .take()
-                .unwrap_or_else(empty_pe_result);
-            pe_calculation_into(
-                &pe_inputs[..self.channels],
-                &self.scratch.ms_mask,
-                &mut self.ats,
-                &mut dst,
-                &mut self.scratch.pe_lane.tmp_nlines_q,
-            );
-            self.scratch.pe_lane.mirror_pe = Some(dst);
-        }
-        let pe = self
-            .scratch
-            .pe_lane
-            .mirror_pe
-            .as_ref()
-            .expect("PE result produced on every arm");
-        snap.pe = pe.data.pe;
-        // Test-only causality capture: PE inputs (rerunning PE on these
-        // with a forged ATS reproduces the recorded `pe` exactly).
-        #[cfg(test)]
-        {
-            snap.s1_cap = Some(S1Cap {
-                ch: live
-                    .iter()
-                    .map(|c| S1CapChannel {
-                        energy_ld: c.e_ld.clone(),
-                        threshold_ld: c.t_ld.clone(),
-                        energy_lin: c.e_stored.clone(),
-                        ff: c.ff.clone(),
-                        spec_q31: c.spec_q31.clone(),
-                        offsets: c.offsets.clone(),
-                        cnt: c.cnt,
-                        per: c.per,
-                        max: max_common,
-                        short: c.short,
-                    })
-                    .collect(),
-                ms_mask: self.scratch.ms_mask.clone(),
-                ats_pre: s1_ats_pre,
-            });
-        }
-        // R2.2 Group A: owned S1 replay snapshot (test-only pure clones;
-        // the production `pe` above is untouched).
-        #[cfg(test)]
-        let r22_s1: Option<R22S1Cap> = r22_ats_frame_pre.clone().map(|ats_pre| R22S1Cap {
-            ch: live
-                .iter()
-                .enumerate()
-                .map(|(ch, c)| R22S1Channel {
-                    energy_ld: c.e_ld.clone(),
-                    threshold_ld: c.t_ld.clone(),
-                    energy_lin: c.e_stored.clone(),
-                    ff: c.ff.clone(),
-                    offsets: c.offsets.clone(),
-                    cnt: c.cnt,
-                    per: c.per,
-                    max: max_common,
-                    short: c.short,
-                    is_book: self.scratch.books[ch].clone(),
-                    is_scale: self.scratch.scales[ch].clone(),
-                })
-                .collect(),
-            ms_mask: self.scratch.ms_mask.clone(),
-            ats_post: self.ats.clone(),
-            pe: pe.data.pe,
-            const_part: pe.data.const_part,
-            nact: pe.data.n_active_lines,
-            offset: pe.data.offset,
-            pe_ch: pe.data.channels.clone(),
-            weighted: pe.weighted_energy_ld.clone(),
-            thresholds: pe.threshold_ld.clone(),
-            enfac: pe.enfac_ld.clone(),
-            // Step 3a (test-only clone): pooled `pe_lane.ff` holds the same
-            // values the removed per-frame `ff_lane` carried.
-            ff_f: if fpe_s1s2 {
-                Some(
-                    (0..self.channels)
-                        .map(|ch| self.scratch.pe_lane.ff[ch].clone())
-                        .collect(),
-                )
-            } else {
-                None
-            },
-            ats_pre,
-        });
-        let s1static = if self.channels == 2 {
-            let ms = MsDigest::from_i32(digest).expect("ms digest range");
-            let bands = if ms == MsDigest::Some {
-                ms_mask_bits(live[0].cnt, live[0].per, max_common)
-            } else {
-                0
-            };
-            static_bits_cpe(
-                true,
-                live[0].short,
-                live[1].short,
-                ms,
-                bands,
-                &live[0].tns,
-                &live[1].tns,
-            )
-        } else {
-            static_bits_sce(live[0].short, &live[0].tns)
-        };
-        snap.static_bits = s1static;
-        #[cfg(test)]
-        let out = S1StageOut {
-            static_bits: s1static,
-            pe_f,
-            r22_s1,
-        };
-        #[cfg(not(test))]
-        let out = S1StageOut {
-            static_bits: s1static,
-            pe_f,
-        };
-        out
-    }
-
-    /// S2 for one frame: VBR threshold adjustment on the selected engine arm.
-    /// Updates the ATS state and `snap.s2_cap` (test), and returns the pooled
-    /// float S2 result (FPE arm only) with the test-only replay snapshot.
-    fn frame_s2_stage(
-        &mut self,
-        snap: &mut FrameSnapshot,
-        live: &[LiveChannel],
-        seqs: &[WindowSequence; MAX_CHANNELS],
-        groupings: &[(u8, [u8; 4]); MAX_CHANNELS],
-        max_common: usize,
-        pe_f: &Option<PeResultF64>,
-    ) -> S2StageOut {
-        #[cfg(not(test))]
-        let _ = snap;
-        let pe = self
-            .scratch
-            .pe_lane
-            .mirror_pe
-            .as_ref()
-            .expect("PE result produced on every arm");
-        let pe_second = if self.channels == 2 { 1 } else { 0 };
-        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
-        // --- S2: VBR threshold adjustment ---
-        for (ch, (_, gl)) in groupings[..self.channels].iter().enumerate() {
-            let out = &mut self.scratch.group_lens[ch];
-            out.clear();
-            out.extend(gl.iter().map(|&v| v as i32));
-        }
-        for (ch, c) in live.iter().enumerate() {
-            let out = &mut self.scratch.minsnrs[ch];
-            out.clear();
-            if c.short {
-                for _ in 0..groupings[0].0 as usize {
-                    out.extend_from_slice(&self.min_snr_short[..c.per]);
-                }
-            } else {
-                out.extend_from_slice(&self.min_snr_long[..c.cnt]);
-            }
-        }
-        // P2.5a-4b: fill the S2 input lanes on the FPE arm. Indexed writes keep
-        // the borrows sequential so the conversion can read the Q31 seed while
-        // writing the lane.
-        if fpe_s1s2 {
-            for ch in 0..self.channels {
-                let n = self.scratch.minsnrs[ch].len();
-                self.scratch.pe_lane.spread[ch].clear();
-                let spread_src = live[ch].spread.len();
-                for i in 0..spread_src {
-                    let v = live[ch].spread[i];
-                    self.scratch.pe_lane.spread[ch].push(lane_of_q31(v));
-                }
-                self.scratch.pe_lane.minsnr[ch].clear();
-                for i in 0..n {
-                    let v = self.scratch.minsnrs[ch][i];
-                    self.scratch.pe_lane.minsnr[ch].push(lane_of_q31(v));
-                }
-            }
-        }
-        // Step 3: the Q31 S2 input view is a stack array (channels ≤
-        // `MAX_CHANNELS`; second slot duplicates channel 0 on mono, never
-        // read past `..channels`). It is unused on the FPE production arm
-        // except for the test-only S2 causality snapshot below, which
-        // reads the same `..channels` slice.
-        let make_s2_input = |ch: usize| {
-            let c = &live[ch];
-            S2ChannelInput {
-                energy_lin: &c.e_stored,
-                energy_ld: &c.e_ld,
-                weighted_energy_ld: &pe.weighted_energy_ld[ch],
-                threshold_ld: &pe.threshold_ld[ch],
-                form_factor_ld: &c.ff,
-                enfac_ld: &pe.enfac_ld[ch],
-                min_snr_ld: &self.scratch.minsnrs[ch],
-                spread: &c.spread,
-                geo: SfbGeometry {
-                    offsets: &c.offsets,
-                    group_len: &self.scratch.group_lens[ch],
-                    sfb_cnt: c.cnt,
-                    sfb_per_group: c.per,
-                    max_sfb_per_group: max_common,
-                    seq: seqs[ch] as u8,
-                },
-            }
-        };
-        let s2_inputs = [make_s2_input(0), make_s2_input(pe_second)];
-        let ms_opt = if self.channels == 2 {
-            Some(self.scratch.ms_mask.as_slice())
-        } else {
-            None
-        };
-        // R2.2 Group A: post-S1 ATS snapshot (test-only): the exact S2
-        // replay start state (S1 is the only writer between frame start
-        // and this call).
-        #[cfg(test)]
-        let r22_ats_pre_s2: Option<AtsElement> = if self.r22_capture {
-            Some(self.ats.clone())
-        } else {
-            None
-        };
-        #[cfg(test)]
-        super::threshold_vbr::ah_probe::clear();
-        // P2.5b: on the FPE arm S4/SCF consumes the float S2 and S1 lanes
-        // directly, so the S2->S4 edge no longer round-trips through Q31.
-        //
-        // Step 3a: form-factor lane lives in the pooled scratch (see S1).
-        let mut s2_f: Option<AdaptResultF64> = None;
-        if let Some(pf) = pe_f.as_ref() {
-            // Step 3: stack array (second slot duplicates channel 0 on
-            // mono, never read past `..channels`).
-            let make_s2_finput = |ch: usize| {
-                let c = &live[ch];
-                S2ChannelInputF64 {
-                    energy_lin: &self.scratch.pe_lane.e_lin[ch],
-                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
-                    weighted_energy_ld: &pf.weighted_energy_ld[ch],
-                    threshold_ld: &pf.threshold_ld[ch],
-                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
-                    enfac_ld: &pf.enfac_ld[ch],
-                    min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
-                    spread: &self.scratch.pe_lane.spread[ch],
-                    geo: SfbGeometry {
-                        offsets: &c.offsets,
-                        group_len: &self.scratch.group_lens[ch],
-                        sfb_cnt: c.cnt,
-                        sfb_per_group: c.per,
-                        max_sfb_per_group: max_common,
-                        seq: seqs[ch] as u8,
-                    },
-                }
-            };
-            let finputs = [make_s2_finput(0), make_s2_finput(pe_second)];
-            // Step 3b: pooled float S2 result (filled in place).
-            let mut pooled = self.scratch.pe_lane.s2_f_pool.take().unwrap_or_default();
-            adapt_thresholds_vbr_f64_into(
-                &finputs[..self.channels],
-                ms_opt,
-                &mut self.ats,
-                &mut pooled,
-                &mut self.scratch.pe_lane.s2_scratch_f,
-            );
-            let mut dst = self
-                .scratch
-                .pe_lane
-                .mirror_s2
-                .take()
-                .unwrap_or_else(empty_adapt_result);
-            refill_s2_mirror(&mut dst, &pooled);
-            self.scratch.pe_lane.mirror_s2 = Some(dst);
-            s2_f = Some(pooled);
-        } else {
-            // Step 3b: Q31 S2 fills the pooled mirror slot in place.
-            let mut dst = self
-                .scratch
-                .pe_lane
-                .mirror_s2
-                .take()
-                .unwrap_or_else(empty_adapt_result);
-            adapt_thresholds_vbr_into(
-                &s2_inputs[..self.channels],
-                ms_opt,
-                &mut self.ats,
-                &mut dst,
-                &mut self.scratch.pe_lane.s2_scratch_q,
-            );
-            self.scratch.pe_lane.mirror_s2 = Some(dst);
-        }
-        #[cfg(test)]
-        let s2 = self
-            .scratch
-            .pe_lane
-            .mirror_s2
-            .as_ref()
-            .expect("S2 result produced on every arm");
-        #[cfg(test)]
-        let (s2_peak_valley, s2_ms_tweaks) = super::threshold_vbr::ah_probe::take();
-        #[cfg(test)]
-        {
-            snap.s2_cap = Some(S2Cap {
-                ch: s2_inputs[..self.channels]
-                    .iter()
-                    .enumerate()
-                    .map(|(ch, inp)| S2CapChannel {
-                        energy_lin: inp.energy_lin.to_vec(),
-                        energy_ld: inp.energy_ld.to_vec(),
-                        min_snr0: inp.min_snr_ld.to_vec(),
-                        spread0: inp.spread.to_vec(),
-                        min_snr1: s2.min_snr_ld[ch].clone(),
-                        thrv: s2.threshold_ld[ch].clone(),
-                        offsets: inp.geo.offsets.to_vec(),
-                        group_len: inp.geo.group_len.to_vec(),
-                        cnt: inp.geo.sfb_cnt,
-                        per: inp.geo.sfb_per_group,
-                        max: inp.geo.max_sfb_per_group,
-                        seq: inp.geo.seq,
-                    })
-                    .collect(),
-                ms_mask: self.scratch.ms_mask.clone(),
-            });
-        }
-        // R2.2 Group A: owned S2 replay snapshot (test-only pure clones).
-        #[cfg(test)]
-        let r22_s2: Option<R22S2Cap> = r22_ats_pre_s2.map(|ats_pre| R22S2Cap {
-            ch: live
-                .iter()
-                .enumerate()
-                .map(|(ch, c)| R22S2Channel {
-                    energy_lin: c.e_stored.clone(),
-                    energy_ld: c.e_ld.clone(),
-                    weighted: pe.weighted_energy_ld[ch].clone(),
-                    threshold: pe.threshold_ld[ch].clone(),
-                    ff: c.ff.clone(),
-                    enfac: pe.enfac_ld[ch].clone(),
-                    min_snr0: self.scratch.minsnrs[ch].clone(),
-                    spread0: c.spread.clone(),
-                    offsets: c.offsets.clone(),
-                    group_len: self.scratch.group_lens[ch].clone(),
-                    cnt: c.cnt,
-                    per: c.per,
-                    max: max_common,
-                    seq: seqs[ch] as u8,
-                })
-                .collect(),
-            ms_mask: ms_opt.map(|m| m.to_vec()),
-            weighted_f: pe_f.as_ref().map(|p| p.weighted_energy_ld.clone()),
-            threshold_f: pe_f.as_ref().map(|p| p.threshold_ld.clone()),
-            enfac_f: pe_f.as_ref().map(|p| p.enfac_ld.clone()),
-            // Step 3a (test-only): pooled ff carries the removed `ff_lane` values.
-            ff_f: pe_f.as_ref().map(|_| {
-                (0..self.channels)
-                    .map(|ch| self.scratch.pe_lane.ff[ch].clone())
-                    .collect()
-            }),
-            ats_post: self.ats.clone(),
-            threshold_ld: s2.threshold_ld.clone(),
-            threshold_pre_enfac: s2.threshold_pre_enfac.clone(),
-            thr_exp: s2.thr_exp.clone(),
-            min_snr_ld: s2.min_snr_ld.clone(),
-            spread: s2.spread.clone(),
-            ah_flag: s2.ah_flag.clone(),
-            red_val: s2.reduce.red_val.clone(),
-            chaos_measure: s2.reduce.chaos_measure,
-            peak_valley: s2_peak_valley,
-            ms_tweaks: s2_ms_tweaks,
-            ats_pre,
-        });
-        #[cfg(test)]
-        let out = S2StageOut { s2_f, r22_s2 };
-        #[cfg(not(test))]
-        let out = S2StageOut { s2_f };
-        out
-    }
-
-    /// S4 for one frame: per-channel scalefactor estimation on the S3-contract
-    /// spectrum (inactive bands zeroed), filling the pooled `s4_*` slots and
-    /// returning the test-only R2.2 replay snapshot.
-    fn frame_s4_stage(
-        &mut self,
-        live: &[LiveChannel],
-        max_common: usize,
-        pe_f: &Option<PeResultF64>,
-        s2_f: &Option<AdaptResultF64>,
-    ) -> S4StageOut {
-        let s2 = self
-            .scratch
-            .pe_lane
-            .mirror_s2
-            .as_ref()
-            .expect("S2 result produced on every arm");
-        // --- S4: scalefactor estimation (inv=2) on the S3-contract spectrum ---
-        // Step 3b: per-channel outputs live in pooled `s4_{scf,gain,quant,
-        // mutated}` slots (copied from the borrowed workspace lanes after
-        // each channel's estimate, so both channels stay live through S6/S8).
-        // Same values, same order; the workspace `out_*` slots reuse capacity.
-        // R2.2 Group A: per-channel S4 snapshots staged here (test-only).
-        #[cfg(test)]
-        let mut r22_s4ch: Vec<R22S4Channel> = Vec::new();
-        for (ch, c) in live.iter().enumerate() {
-            self.scratch.s4_spec[ch].clear();
-            self.scratch.s4_spec[ch].extend_from_slice(&c.spec_q31);
-            let spec = &mut self.scratch.s4_spec[ch];
-            // Per-group-stride inactive-band zeroing (S3 contract); a flat
-            // `max..cnt` range would erase later groups on short blocks.
-            // The active bound excludes short-block stride padding, whose
-            // grouped offsets are unset zeros (see `zero_inactive_bands`).
-            let active = if c.short {
-                self.tables.short_cfg.sfb_active()
-            } else {
-                c.cnt
-            };
-            zero_inactive_bands(
-                spec.as_mut_slice(),
-                &c.offsets,
-                c.cnt,
-                c.per,
-                max_common,
-                active,
-            );
-            // R2.2 Group A: owned S4 input spectrum (test-only). Cloned
-            // after zeroing: this is the exact `&mut` operand below.
-            #[cfg(test)]
-            let r22_spec_pre: Option<Vec<i32>> = if self.r22_capture {
-                Some(spec.to_vec())
-            } else {
-                None
-            };
-            let geo = ScfGeometry {
-                offsets: &c.offsets,
-                sfb_cnt: c.cnt,
-                sfb_per_group: c.per,
-                max_sfb_per_group: max_common,
-            };
-            // No `catch_unwind` here by design: the S4 search envelope is
-            // loud, and an envelope violation aborts the run with the
-            // frame recorded in the harness log. The encoder is then
-            // discarded, so no later frame can observe partially mutated
-            // state (`input.spec` is a per-frame clone in any case).
-            // M5.19: the encoder-owned `ScfWorkspace` removes the
-            // per-call scratch allocations; semantics are unchanged
-            // (every field re-initialized per call, outputs still fresh).
-            //
-            // Step 3a: pooled `pe_lane.ff` replaces the removed per-frame
-            // `ff_lane`; the Q31 arm is untouched.
-            match (pe_f.as_ref(), s2_f.as_ref()) {
-                (Some(_), Some(s2f)) => {
-                    let mut input = ScfChannelInput::<f64> {
-                        spectrum: spec.as_mut_slice(),
-                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
-                        threshold_ld: &s2f.threshold_ld[ch],
-                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
-                        geo,
-                    };
-                    let b = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws_f64);
-                    self.scratch.s4_scf[ch].clear();
-                    self.scratch.s4_scf[ch].extend_from_slice(b.scf);
-                    self.scratch.s4_gain[ch] = b.global_gain;
-                    self.scratch.s4_quant[ch].clear();
-                    self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
-                    self.scratch.s4_mutated[ch].clear();
-                    self.scratch.s4_mutated[ch].extend_from_slice(b.mutated_spectrum);
-                }
-                _ => {
-                    let mut input = ScfChannelInput {
-                        spectrum: spec.as_mut_slice(),
-                        energy_ld: &c.e_ld,
-                        threshold_ld: &s2.threshold_ld[ch],
-                        form_factor_ld: &c.ff,
-                        geo,
-                    };
-                    let b = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws);
-                    self.scratch.s4_scf[ch].clear();
-                    self.scratch.s4_scf[ch].extend_from_slice(b.scf);
-                    self.scratch.s4_gain[ch] = b.global_gain;
-                    self.scratch.s4_quant[ch].clear();
-                    self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
-                    self.scratch.s4_mutated[ch].clear();
-                    self.scratch.s4_mutated[ch].extend_from_slice(b.mutated_spectrum);
-                }
-            }
-            // Step 3b: pooled outputs live in `self.scratch.s4_*[ch]` (copied
-            // above); the test snapshot reads those slots.
-            // R2.2 Group A: owned S4 replay snapshot (test-only pure
-            // clones of the exact call operands and outputs).
-            #[cfg(test)]
-            if let Some(spectrum_pre) = r22_spec_pre {
-                r22_s4ch.push(R22S4Channel {
-                    spectrum_pre,
-                    energy_ld: c.e_ld.clone(),
-                    threshold_ld: s2.threshold_ld[ch].clone(),
-                    ff: c.ff.clone(),
-                    energy_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
-                    threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[ch].clone()),
-                    // Step 3a (test-only): pooled ff replaces `ff_lane`.
-                    ff_f: s2_f.as_ref().map(|_| self.scratch.pe_lane.ff[ch].clone()),
-                    offsets: c.offsets.clone(),
-                    cnt: c.cnt,
-                    per: c.per,
-                    max: max_common,
-                    scf: self.scratch.s4_scf[ch].clone(),
-                    gain: self.scratch.s4_gain[ch],
-                    quant_spec: self.scratch.s4_quant[ch].clone(),
-                    mutated: self.scratch.s4_mutated[ch].clone(),
-                });
-            }
-        }
-        // R2.2 Group A: assemble the owned S4 snapshot (test-only).
-        #[cfg(test)]
-        let r22_s4: Option<R22S4Cap> = if self.r22_capture {
-            Some(R22S4Cap { ch: r22_s4ch })
-        } else {
-            None
-        };
-        #[cfg(test)]
-        let out = S4StageOut { r22_s4 };
-        #[cfg(not(test))]
-        let out = S4StageOut {};
-        out
-    }
-
-    /// S5 noise vector + S6 QC gain loop and frame accounting for one frame.
-    ///
-    /// Adjusts the bitrate/padding carrier, builds the QC inputs and budget
-    /// (CBR or VBR), runs [`super::rate::qc_main_frame_slice`], records the
-    /// snapshot fields and test-only replay capture, and returns the QC output
-    /// with the raw-block bit bounds needed by S8. On a structured QC error it
-    /// records the note/typed step error in `snap` and returns `Err(())`.
-    #[allow(clippy::too_many_arguments)]
-    fn frame_qc_stage(
-        &mut self,
-        snap: &mut FrameSnapshot,
-        live: &[LiveChannel],
-        seqs: &[WindowSequence; MAX_CHANNELS],
-        max_common: usize,
-        digest: i32,
-        s1static: i32,
-        r22_early: R22EarlyCaptures,
-    ) -> Result<QcStageOut, ()> {
-        #[cfg(test)]
-        let R22EarlyCaptures {
-            s1: r22_s1,
-            s2: r22_s2,
-            s4: r22_s4,
-        } = r22_early;
-        #[cfg(not(test))]
-        let _ = r22_early;
-        // --- S5: QMAX + sectioning (R1a: dead stage removed) ---
-        // The per-channel `calc_max_value_in_sfb` + `dyn_bit_count_reuse`
-        // computations formerly performed here were never consumed:
-        // `qc_main_frame` recomputes QMAX and every section on pass 0
-        // (`rate.rs`) — even when R1b seeds the quantization itself — and
-        // its results are the ones written downstream, so this stage
-        // performed only dead work. The shared `noise` vector is retained:
-        // it feeds the QC inputs below, and the M5.g census (pure read, no
-        // behavior change) still observes it.
-        self.scratch.noise.clear();
-        self.scratch.noise.resize(live[0].cnt, NO_NOISE_PNS);
-        let noise = &self.scratch.noise;
-        // M5.g census (pure read, no behavior change): record any deviation
-        // from the all-`NO_NOISE_PNS` vector passed at every S5 noise site.
-        snap.noise_any_non_pns |= noise.iter().any(|&n| n != NO_NOISE_PNS);
-
-        // --- S6: QC gain loop ---
-        let ms_digest = MsDigest::from_i32(digest).expect("ms digest range");
-        // Step 3: stack array (channels ≤ `MAX_CHANNELS`) + slice entry
-        // point instead of a heap `Vec<QcChannelInput>` + owned
-        // `QcFrameInput`. On mono the second slot duplicates channel 0
-        // (never read: only `..channels` is passed).
-        let qc_second = if self.channels == 2 { 1 } else { 0 };
-        let make_qc_input = |ch: usize| {
-            let c = &live[ch];
-            QcChannelInput {
-                spectrum: &self.scratch.s4_mutated[ch],
-                scf: &self.scratch.s4_scf[ch],
-                global_gain: self.scratch.s4_gain[ch],
-                sfb_cnt: c.cnt,
-                max_sfb_per_group: max_common,
-                sfb_per_group: c.per,
-                sfb_offsets: &c.offsets,
-                block_type: seqs[ch] as i32,
-                noise_nrg: noise,
-                is_book: &self.scratch.books[ch],
-                is_scale: &self.scratch.scales[ch],
-                tns: &c.tns,
-                // R1b: seed QC pass 0 with S4's winning quantization.
-                // The pooled S4 slots outlive the QC call (same borrow as `spectrum`
-                // / `scf` above); QC copies the seed into its owned
-                // working buffer and never mutates the S4 output.
-                seed_quant: Some(&self.scratch.s4_quant[ch]),
-            }
-        };
-        let qc_inputs = [make_qc_input(0), make_qc_input(qc_second)];
-        // R2.2 Group A: pre-S6 carrier snapshots (test-only). `padding_rest`
-        // is read here because `adjust_bitrate` evolves it below; `dist`
-        // and the reservoir level are the exact `qc_main_frame` pre-state.
-        #[cfg(test)]
-        let r22_pad_pre: Option<i32> = if self.r22_capture {
-            Some(self.padding_rest)
-        } else {
-            None
-        };
-        #[cfg(test)]
-        let r22_dist_pre: Option<DistributeState> = if self.r22_capture {
-            Some(self.dist)
-        } else {
-            None
-        };
-        #[cfg(test)]
-        let r22_qc_pre: Option<(i32, i32)> = if self.r22_capture {
-            Some((self.qc.bit_res_tot, self.qc.bit_res_tot_max))
-        } else {
-            None
-        };
+    /// Frame-level S5/S6 budget computed once per frame. Mirrors the former
+    /// single-element budget block verbatim; for mono/stereo (one element)
+    /// the values are bit-identical. MC.3 replaces the temporary per-element
+    /// QC orchestration that consumes this shared budget.
+    fn frame_qc_budget(&mut self) -> FrameQcBudget {
+        let pad_pre = self.padding_rest;
         let (avg_frame_bits, rest) = adjust_bitrate(
             self.padding_rest,
             self.total_br as i32,
@@ -3759,13 +3037,6 @@ impl StreamEncoder {
             FRAME_LENGTH as i32,
         );
         self.padding_rest = rest;
-        // Per-frame QC budget. VBR keeps the init plane verbatim
-        // (`maxBitsPerFrame` as both the maximum and the average
-        // argument, reservoir pinned). CBR centres the frame on this
-        // frame's `adjust_bitrate` share of the target
-        // (transport-inclusive), widened by the reservoir level on entry
-        // and floored at the average minus the reservoir headroom; the
-        // reservoir level itself is settled inside the QC driver.
         let (
             qc_max_bits,
             qc_avg_bits_arg,
@@ -3777,14 +3048,10 @@ impl StreamEncoder {
         ) = if let BitrateMode::Cbr(_) = self.bitrate_mode {
             let reservoir_before = self.qc.bit_res_tot.clamp(0, self.cbr_reservoir_bits);
             let avg_raw_bits = avg_frame_bits - self.header_bits();
-            // FPE CBR respects the QC element buffer bound so the wider
-            // reservoir envelope can never ask the gain loop for a frame
-            // above `MIN_BUFSIZE_PER_EFF_CHAN * channels` raw bits (which
-            // would trip the element cap and fail with `QuantError`). Q31
-            // CBR keeps the baseline uncapped envelope and behavior.
             let max_raw_bits =
                 cbr_max_raw_bits(self.channels, avg_raw_bits, reservoir_before, self.fpe_cbr);
-            let min_raw_bits = (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
+            let min_raw_bits =
+                (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
             (
                 max_raw_bits + self.header_bits(),
                 avg_frame_bits,
@@ -3822,10 +3089,895 @@ impl StreamEncoder {
                 self.init.max_bits,
             )
         };
-        // No `catch_unwind` here by design: a gain-loop envelope violation
-        // aborts the run (frame in the harness log) and the encoder is
-        // discarded, so no later frame can observe the partially mutated
-        // `qc`/`dist` state. Expected `QcError`s stay structured skips.
+        FrameQcBudget {
+            qc_max_bits,
+            qc_avg_bits_arg,
+            qc_max_bits_el,
+            qc_bit_res_mode,
+            cbr_params,
+            raw_min_bits,
+            raw_max_bits,
+            pad_pre,
+        }
+    }
+
+    /// Intensity-stereo decision and in-place MS mirror for one element.
+    ///
+    /// CPE elements run [`intensity_stereo_into`] on the element's two channels
+    /// and the canonical MS mirror ([`ms_stereo_mirror_into`]) with this
+    /// element's grouped short-block vectors or MS lane. SCE/LFE elements skip
+    /// (state stays at the all-zero defaults). The element's MS lane and
+    /// grouped-MS pool storage are recycled after the decision.
+    fn element_is_ms_stage(
+        &mut self,
+        seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
+        live: &mut [LiveChannel],
+        element: &mut ElementFrontend,
+        desc: &ElementDesc,
+    ) -> ElementMsState {
+        let chans = desc.channels;
+        let mut state = ElementMsState {
+            is_digest: 0,
+            digest: 0,
+            ms_ran: false,
+            mask: Vec::new(),
+            #[cfg(test)]
+            ms_cap: None,
+        };
+        if chans.len() == 2 {
+            let c0_idx = chans[0];
+            let c1_idx = chans[1];
+            let cnt = live[c0_idx].cnt;
+            assert_eq!(live[c1_idx].cnt, cnt, "CPE channel band counts agree");
+            self.scratch.is_mask.clear();
+            self.scratch.is_mask.resize(cnt, 0);
+            let allow_is = self.tables.long_cfg.allow_is();
+            let max_common = element.max_common;
+            let is_digest = {
+                let (c0, c1) = split_two_mut(live, c0_idx, c1_idx);
+                intensity_stereo_into(
+                    &c0.e_stored,
+                    &mut c1.e_stored,
+                    &mut c0.spec_q31,
+                    &mut c1.spec_q31,
+                    &c0.t_stored,
+                    &mut c1.t_stored,
+                    &mut c1.t_ld,
+                    &c0.spread,
+                    &mut c1.spread,
+                    &c0.e_ld,
+                    &mut c1.e_ld,
+                    &c1.offsets,
+                    c1.cnt,
+                    c1.per,
+                    max_common,
+                    allow_is,
+                    &mut self.scratch.is_ws,
+                    &mut self.scratch.books[c1_idx],
+                    &mut self.scratch.scales[c1_idx],
+                    &mut self.scratch.is_mask,
+                )
+            };
+            let ms_out = element.ms.as_ref().expect("stereo ms");
+            let short = seqs[c0_idx] == WindowSequence::Short;
+            let (digest, mask_vec) = {
+                let ops = if short {
+                    let gl = element
+                        .ms_grouped_l
+                        .as_ref()
+                        .expect("short left grouped MS (mid half)");
+                    let gr = element
+                        .ms_grouped_r
+                        .as_ref()
+                        .expect("short right grouped MS (side half)");
+                    MsOperands::Grouped {
+                        mid: &gl.energies,
+                        side: &gr.energies,
+                        mid_ld: &gl.ld,
+                        side_ld: &gr.ld,
+                    }
+                } else {
+                    MsOperands::Lane(ms_out)
+                };
+                let (c0, c1) = split_two_mut(live, c0_idx, c1_idx);
+                assert_eq!(c0.cnt, c1.cnt, "stereo cnt agree");
+                #[cfg(test)]
+                let mut cap = MsDecisionCapture {
+                    e_l: c0.e_stored.clone(),
+                    e_r: c1.e_stored.clone(),
+                    t_l: c0.t_stored.clone(),
+                    t_r: c1.t_stored.clone(),
+                    eld_l: c0.e_ld.clone(),
+                    eld_r: c1.e_ld.clone(),
+                    tld_l: c0.t_ld.clone(),
+                    tld_r: c1.t_ld.clone(),
+                    spread_l: c0.spread.clone(),
+                    spread_r: c1.spread.clone(),
+                    em: (0..c0.cnt).map(|b| ops.mid(b)).collect(),
+                    es: (0..c0.cnt).map(|b| ops.side(b)).collect(),
+                    em_ld: (0..c0.cnt).map(|b| ops.mid_ld(b)).collect(),
+                    es_ld: (0..c0.cnt).map(|b| ops.side_ld(b)).collect(),
+                    offsets: c0.offsets.clone(),
+                    cnt: c0.cnt,
+                    per: c0.per,
+                    max: max_common,
+                    allow_ms: true,
+                    is_book: self.scratch.books[c1_idx].clone(),
+                    ..MsDecisionCapture::default()
+                };
+                let d = ms_stereo_mirror_into(
+                    &mut c0.e_stored,
+                    &mut c1.e_stored,
+                    &mut c0.t_stored,
+                    &mut c1.t_stored,
+                    &mut c0.e_ld,
+                    &mut c1.e_ld,
+                    &mut c0.t_ld,
+                    &mut c1.t_ld,
+                    |b| ops.mid(b),
+                    |b| ops.side(b),
+                    |b| ops.mid_ld(b),
+                    |b| ops.side_ld(b),
+                    &mut c0.spread,
+                    &mut c1.spread,
+                    &mut c0.spec_q31,
+                    &mut c1.spec_q31,
+                    &c0.offsets,
+                    c0.cnt,
+                    c0.per,
+                    max_common,
+                    true,
+                    &self.scratch.books[c1_idx],
+                    &self.scratch.is_mask,
+                    &mut self.scratch.mask_pool,
+                );
+                let m = std::mem::take(&mut self.scratch.mask_pool);
+                #[cfg(test)]
+                {
+                    cap.digest = d;
+                    cap.mask = m.clone();
+                    state.ms_cap = Some(cap);
+                }
+                (d, m)
+            };
+            state.is_digest = is_digest;
+            state.digest = digest;
+            state.ms_ran = true;
+            state.mask = mask_vec;
+        }
+        if let Some(ms) = element.ms.take() {
+            match ms {
+                MsLane::Fpe(o) => self.fpe_ws.recycle_ms(o),
+                MsLane::Q31(o) => self.psy_ws.recycle_ms(o),
+            }
+        }
+        if let Some(g) = element.ms_grouped_l.take() {
+            self.scratch.ms_grouped_e[chans[0]] = g.energies;
+            self.scratch.ms_grouped_ld[chans[0]] = g.ld;
+        }
+        if chans.len() == 2 {
+            if let Some(g) = element.ms_grouped_r.take() {
+                self.scratch.ms_grouped_e[chans[1]] = g.energies;
+                self.scratch.ms_grouped_ld[chans[1]] = g.ld;
+            }
+        }
+        state
+    }
+
+    /// S1 for one element: form factor, PE calculation (native f64 on the FPE
+    /// arm, Q31 otherwise), test captures and the element's static bit count.
+    #[allow(clippy::too_many_arguments)]
+    fn element_s1_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &mut [LiveChannel],
+        desc: &ElementDesc,
+        max_common: usize,
+        ms_mask: &[i32],
+        digest: i32,
+        ei: usize,
+        capture_primary: bool,
+    ) -> S1StageOut {
+        #[cfg(not(test))]
+        let _ = capture_primary;
+        let chans = desc.channels;
+        let n = chans.len();
+        snap.is_book_any |= chans
+            .iter()
+            .any(|&ch| self.scratch.books[ch].iter().any(|&b| b != 0));
+        if n == 2 {
+            let c1 = chans[1];
+            snap.is_bands += self.scratch.books[c1]
+                .iter()
+                .filter(|&&b| b != 0)
+                .count() as u32;
+            snap.is_scale_nz += self.scratch.scales[c1]
+                .iter()
+                .filter(|&&s| s != 0)
+                .count() as u32;
+            #[cfg(test)]
+            if capture_primary {
+                snap.is_scale_values = self.scratch.scales[c1].clone();
+                snap.is_book_values = self.scratch.books[c1].clone();
+                snap.is_mask_values = self.scratch.is_mask.clone();
+            }
+        }
+        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
+        if fpe_s1s2 {
+            for &ch in chans {
+                let c = &mut live[ch];
+                {
+                    let spec = &mut self.scratch.pe_lane.spec[ch];
+                    spec.clear();
+                    spec.extend(c.spec_q31.iter().map(|&q| lane_of_q31(q)));
+                }
+                {
+                    let spec_slice = self.scratch.pe_lane.spec[ch].as_slice();
+                    let ff_buf = &mut self.scratch.pe_lane.ff[ch];
+                    form_factor_f64_into(spec_slice, &c.offsets, c.cnt, c.per, max_common, ff_buf);
+                }
+                {
+                    let ff_slice = self.scratch.pe_lane.ff[ch].as_slice();
+                    c.ff.clear();
+                    c.ff.extend(ff_slice.iter().map(|&v| q31_of_ld_f(v)));
+                }
+            }
+        } else {
+            for &ch in chans {
+                let c = &mut live[ch];
+                let cnt = c.cnt;
+                let per = c.per;
+                let (spec_q31, offsets) = (&c.spec_q31 as &[i32], &c.offsets as &[i32]);
+                form_factor_into(spec_q31, offsets, cnt, per, max_common, &mut c.ff);
+            }
+        }
+        self.scratch.ms_mask.clear();
+        self.scratch.ms_mask.extend_from_slice(ms_mask);
+
+        let pe_second = if n == 2 { 1 } else { 0 };
+        let make_pe_input = |li: usize| {
+            let ch = chans[li];
+            let c = &live[ch];
+            PeChannelInput {
+                energy_ld: &c.e_ld,
+                threshold_ld: &c.t_ld,
+                energy_linear: &c.e_stored,
+                form_factor_ld: &c.ff,
+                offsets: &c.offsets,
+                sfb_cnt: c.cnt,
+                sfb_per_group: c.per,
+                max_sfb_per_group: max_common,
+                is_book: &self.scratch.books[ch],
+                is_scale: &self.scratch.scales[ch],
+                short_block: c.short,
+            }
+        };
+        let pe_inputs = [make_pe_input(0), make_pe_input(pe_second)];
+        #[cfg(test)]
+        let s1_ats_pre = [
+            self.ats[ei].chaos_measure_en_fac[0],
+            self.ats[ei].chaos_measure_en_fac[1],
+            self.ats[ei].last_enfac_patch[0],
+            self.ats[ei].last_enfac_patch[1],
+        ];
+        #[cfg(test)]
+        let r22_ats_frame_pre: Option<AtsElement> = if self.r22_capture && capture_primary {
+            Some(self.ats[ei].clone())
+        } else {
+            None
+        };
+        let mut pe_f: Option<PeResultF64> = None;
+        if fpe_s1s2 {
+            for &ch in chans {
+                let c = &live[ch];
+                let s = &mut self.scratch.pe_lane;
+                s.e_ld[ch].clear();
+                s.e_ld[ch].extend(c.e_ld.iter().map(|&q| lane_of_q31(q)));
+                s.t_ld[ch].clear();
+                s.t_ld[ch].extend(c.t_ld.iter().map(|&q| lane_of_q31(q)));
+                s.e_lin[ch].clear();
+                s.e_lin[ch].extend(c.e_stored.iter().map(|&q| lane_of_q31(q)));
+            }
+            let make_finput = |li: usize| {
+                let ch = chans[li];
+                let c = &live[ch];
+                PeChannelInputF64 {
+                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                    threshold_ld: &self.scratch.pe_lane.t_ld[ch],
+                    energy_linear: &self.scratch.pe_lane.e_lin[ch],
+                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
+                    offsets: &c.offsets,
+                    sfb_cnt: c.cnt,
+                    sfb_per_group: c.per,
+                    max_sfb_per_group: max_common,
+                    is_book: &self.scratch.books[ch],
+                    is_scale: &self.scratch.scales[ch],
+                    short_block: c.short,
+                }
+            };
+            let finputs = [make_finput(0), make_finput(pe_second)];
+            let mut pooled = self.scratch.pe_lane.pe_f_pool.take().unwrap_or_default();
+            pe_calculation_f64_into(
+                &finputs[..n],
+                &self.scratch.ms_mask,
+                &mut self.ats[ei],
+                &mut pooled,
+                &mut self.scratch.pe_lane.tmp_nlines_f,
+            );
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_pe
+                .take()
+                .unwrap_or_else(empty_pe_result);
+            refill_pe_mirror(&mut dst, &pooled);
+            self.scratch.pe_lane.mirror_pe = Some(dst);
+            pe_f = Some(pooled);
+        } else {
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_pe
+                .take()
+                .unwrap_or_else(empty_pe_result);
+            pe_calculation_into(
+                &pe_inputs[..n],
+                &self.scratch.ms_mask,
+                &mut self.ats[ei],
+                &mut dst,
+                &mut self.scratch.pe_lane.tmp_nlines_q,
+            );
+            self.scratch.pe_lane.mirror_pe = Some(dst);
+        }
+        let pe = self
+            .scratch
+            .pe_lane
+            .mirror_pe
+            .as_ref()
+            .expect("PE result produced on every arm");
+        let pe_value = pe.data.pe;
+        #[cfg(test)]
+        if capture_primary {
+            snap.s1_cap = Some(S1Cap {
+                ch: chans
+                    .iter()
+                    .map(|&ch| {
+                        let c = &live[ch];
+                        S1CapChannel {
+                            energy_ld: c.e_ld.clone(),
+                            threshold_ld: c.t_ld.clone(),
+                            energy_lin: c.e_stored.clone(),
+                            ff: c.ff.clone(),
+                            spec_q31: c.spec_q31.clone(),
+                            offsets: c.offsets.clone(),
+                            cnt: c.cnt,
+                            per: c.per,
+                            max: max_common,
+                            short: c.short,
+                        }
+                    })
+                    .collect(),
+                ms_mask: self.scratch.ms_mask.clone(),
+                ats_pre: s1_ats_pre,
+            });
+        }
+        #[cfg(test)]
+        let r22_s1: Option<R22S1Cap> = r22_ats_frame_pre.clone().map(|ats_pre| R22S1Cap {
+            ch: chans
+                .iter()
+                .map(|&ch| {
+                    let c = &live[ch];
+                    R22S1Channel {
+                        energy_ld: c.e_ld.clone(),
+                        threshold_ld: c.t_ld.clone(),
+                        energy_lin: c.e_stored.clone(),
+                        ff: c.ff.clone(),
+                        offsets: c.offsets.clone(),
+                        cnt: c.cnt,
+                        per: c.per,
+                        max: max_common,
+                        short: c.short,
+                        is_book: self.scratch.books[ch].clone(),
+                        is_scale: self.scratch.scales[ch].clone(),
+                    }
+                })
+                .collect(),
+            ms_mask: self.scratch.ms_mask.clone(),
+            ats_post: self.ats[ei].clone(),
+            pe: pe.data.pe,
+            const_part: pe.data.const_part,
+            nact: pe.data.n_active_lines,
+            offset: pe.data.offset,
+            pe_ch: pe.data.channels.clone(),
+            weighted: pe.weighted_energy_ld.clone(),
+            thresholds: pe.threshold_ld.clone(),
+            enfac: pe.enfac_ld.clone(),
+            ff_f: if fpe_s1s2 {
+                Some(
+                    chans
+                        .iter()
+                        .map(|&ch| self.scratch.pe_lane.ff[ch].clone())
+                        .collect(),
+                )
+            } else {
+                None
+            },
+            ats_pre,
+        });
+        let s1static = if n == 2 {
+            let c0 = chans[0];
+            let c1 = chans[1];
+            let ms = MsDigest::from_i32(digest).expect("ms digest range");
+            let bands = if ms == MsDigest::Some {
+                ms_mask_bits(live[c0].cnt, live[c0].per, max_common)
+            } else {
+                0
+            };
+            static_bits_cpe(
+                true,
+                live[c0].short,
+                live[c1].short,
+                ms,
+                bands,
+                &live[c0].tns,
+                &live[c1].tns,
+            )
+        } else {
+            let c0 = chans[0];
+            static_bits_sce(live[c0].short, &live[c0].tns)
+        };
+        #[cfg(test)]
+        let out = S1StageOut {
+            static_bits: s1static,
+            pe: pe_value,
+            pe_f,
+            r22_s1,
+        };
+        #[cfg(not(test))]
+        let out = S1StageOut {
+            static_bits: s1static,
+            pe: pe_value,
+            pe_f,
+        };
+        out
+    }
+
+    /// S2 for one element: VBR threshold adjustment on the selected engine
+    /// arm. Updates this element's ATS slice and the test-only capture.
+    #[allow(clippy::too_many_arguments)]
+    fn element_s2_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &[LiveChannel],
+        seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
+        groupings: &[(u8, [u8; 4]); MAX_TOTAL_CHANNELS],
+        desc: &ElementDesc,
+        max_common: usize,
+        ms_mask: &[i32],
+        pe_f: &Option<PeResultF64>,
+        ei: usize,
+        capture_primary: bool,
+    ) -> S2StageOut {
+        #[cfg(not(test))]
+        let _ = capture_primary;
+        #[cfg(not(test))]
+        let _ = snap;
+        let chans = desc.channels;
+        let n = chans.len();
+        let pe = self
+            .scratch
+            .pe_lane
+            .mirror_pe
+            .as_ref()
+            .expect("PE result produced on every arm");
+        let pe_second = if n == 2 { 1 } else { 0 };
+        let fpe_s1s2 = matches!(self.psy_engine, PsyEngineKind::Fpe);
+        for &ch in chans {
+            let out = &mut self.scratch.group_lens[ch];
+            out.clear();
+            out.extend(groupings[ch].1.iter().map(|&v| v as i32));
+        }
+        for &ch in chans {
+            let c = &live[ch];
+            let out = &mut self.scratch.minsnrs[ch];
+            out.clear();
+            if c.short {
+                for _ in 0..groupings[ch].0 as usize {
+                    out.extend_from_slice(&self.min_snr_short[..c.per]);
+                }
+            } else {
+                out.extend_from_slice(&self.min_snr_long[..c.cnt]);
+            }
+        }
+        if fpe_s1s2 {
+            for &ch in chans {
+                let nlen = self.scratch.minsnrs[ch].len();
+                self.scratch.pe_lane.spread[ch].clear();
+                let spread_src = live[ch].spread.len();
+                for i in 0..spread_src {
+                    let v = live[ch].spread[i];
+                    self.scratch.pe_lane.spread[ch].push(lane_of_q31(v));
+                }
+                self.scratch.pe_lane.minsnr[ch].clear();
+                for i in 0..nlen {
+                    let v = self.scratch.minsnrs[ch][i];
+                    self.scratch.pe_lane.minsnr[ch].push(lane_of_q31(v));
+                }
+            }
+        }
+        let make_s2_input = |li: usize| {
+            let ch = chans[li];
+            let c = &live[ch];
+            S2ChannelInput {
+                energy_lin: &c.e_stored,
+                energy_ld: &c.e_ld,
+                weighted_energy_ld: &pe.weighted_energy_ld[li],
+                threshold_ld: &pe.threshold_ld[li],
+                form_factor_ld: &c.ff,
+                enfac_ld: &pe.enfac_ld[li],
+                min_snr_ld: &self.scratch.minsnrs[ch],
+                spread: &c.spread,
+                geo: SfbGeometry {
+                    offsets: &c.offsets,
+                    group_len: &self.scratch.group_lens[ch],
+                    sfb_cnt: c.cnt,
+                    sfb_per_group: c.per,
+                    max_sfb_per_group: max_common,
+                    seq: seqs[ch] as u8,
+                },
+            }
+        };
+        let s2_inputs = [make_s2_input(0), make_s2_input(pe_second)];
+        let ms_opt = if n == 2 { Some(ms_mask) } else { None };
+        #[cfg(test)]
+        let r22_ats_pre_s2: Option<AtsElement> =
+            if self.r22_capture && capture_primary {
+                Some(self.ats[ei].clone())
+            } else {
+                None
+            };
+        #[cfg(test)]
+        super::threshold_vbr::ah_probe::clear();
+        let mut s2_f: Option<AdaptResultF64> = None;
+        if let Some(pf) = pe_f.as_ref() {
+            let make_s2_finput = |li: usize| {
+                let ch = chans[li];
+                let c = &live[ch];
+                S2ChannelInputF64 {
+                    energy_lin: &self.scratch.pe_lane.e_lin[ch],
+                    energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                    weighted_energy_ld: &pf.weighted_energy_ld[li],
+                    threshold_ld: &pf.threshold_ld[li],
+                    form_factor_ld: &self.scratch.pe_lane.ff[ch],
+                    enfac_ld: &pf.enfac_ld[li],
+                    min_snr_ld: &self.scratch.pe_lane.minsnr[ch],
+                    spread: &self.scratch.pe_lane.spread[ch],
+                    geo: SfbGeometry {
+                        offsets: &c.offsets,
+                        group_len: &self.scratch.group_lens[ch],
+                        sfb_cnt: c.cnt,
+                        sfb_per_group: c.per,
+                        max_sfb_per_group: max_common,
+                        seq: seqs[ch] as u8,
+                    },
+                }
+            };
+            let finputs = [make_s2_finput(0), make_s2_finput(pe_second)];
+            let mut pooled = self.scratch.pe_lane.s2_f_pool.take().unwrap_or_default();
+            adapt_thresholds_vbr_f64_into(
+                &finputs[..n],
+                ms_opt,
+                &mut self.ats[ei],
+                &mut pooled,
+                &mut self.scratch.pe_lane.s2_scratch_f,
+            );
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_s2
+                .take()
+                .unwrap_or_else(empty_adapt_result);
+            refill_s2_mirror(&mut dst, &pooled);
+            self.scratch.pe_lane.mirror_s2 = Some(dst);
+            s2_f = Some(pooled);
+        } else {
+            let mut dst = self
+                .scratch
+                .pe_lane
+                .mirror_s2
+                .take()
+                .unwrap_or_else(empty_adapt_result);
+            adapt_thresholds_vbr_into(
+                &s2_inputs[..n],
+                ms_opt,
+                &mut self.ats[ei],
+                &mut dst,
+                &mut self.scratch.pe_lane.s2_scratch_q,
+            );
+            self.scratch.pe_lane.mirror_s2 = Some(dst);
+        }
+        #[cfg(test)]
+        let s2 = self
+            .scratch
+            .pe_lane
+            .mirror_s2
+            .as_ref()
+            .expect("S2 result produced on every arm");
+        #[cfg(test)]
+        let (s2_peak_valley, s2_ms_tweaks) = super::threshold_vbr::ah_probe::take();
+        #[cfg(test)]
+        if capture_primary {
+            snap.s2_cap = Some(S2Cap {
+                ch: s2_inputs[..n]
+                    .iter()
+                    .enumerate()
+                    .map(|(li, inp)| S2CapChannel {
+                        energy_lin: inp.energy_lin.to_vec(),
+                        energy_ld: inp.energy_ld.to_vec(),
+                        min_snr0: inp.min_snr_ld.to_vec(),
+                        spread0: inp.spread.to_vec(),
+                        min_snr1: s2.min_snr_ld[li].clone(),
+                        thrv: s2.threshold_ld[li].clone(),
+                        offsets: inp.geo.offsets.to_vec(),
+                        group_len: inp.geo.group_len.to_vec(),
+                        cnt: inp.geo.sfb_cnt,
+                        per: inp.geo.sfb_per_group,
+                        max: inp.geo.max_sfb_per_group,
+                        seq: inp.geo.seq,
+                    })
+                    .collect(),
+                ms_mask: self.scratch.ms_mask.clone(),
+            });
+        }
+        #[cfg(test)]
+        let r22_s2: Option<R22S2Cap> = r22_ats_pre_s2.map(|ats_pre| R22S2Cap {
+            ch: chans
+                .iter()
+                .enumerate()
+                .map(|(li, &ch)| {
+                    let c = &live[ch];
+                    R22S2Channel {
+                        energy_lin: c.e_stored.clone(),
+                        energy_ld: c.e_ld.clone(),
+                        weighted: pe.weighted_energy_ld[li].clone(),
+                        threshold: pe.threshold_ld[li].clone(),
+                        ff: c.ff.clone(),
+                        enfac: pe.enfac_ld[li].clone(),
+                        min_snr0: self.scratch.minsnrs[ch].clone(),
+                        spread0: c.spread.clone(),
+                        offsets: c.offsets.clone(),
+                        group_len: self.scratch.group_lens[ch].clone(),
+                        cnt: c.cnt,
+                        per: c.per,
+                        max: max_common,
+                        seq: seqs[ch] as u8,
+                    }
+                })
+                .collect(),
+            ms_mask: ms_opt.map(|m| m.to_vec()),
+            weighted_f: pe_f.as_ref().map(|p| p.weighted_energy_ld.clone()),
+            threshold_f: pe_f.as_ref().map(|p| p.threshold_ld.clone()),
+            enfac_f: pe_f.as_ref().map(|p| p.enfac_ld.clone()),
+            ff_f: pe_f.as_ref().map(|_| {
+                chans
+                    .iter()
+                    .map(|&ch| self.scratch.pe_lane.ff[ch].clone())
+                    .collect()
+            }),
+            ats_post: self.ats[ei].clone(),
+            threshold_ld: s2.threshold_ld.clone(),
+            threshold_pre_enfac: s2.threshold_pre_enfac.clone(),
+            thr_exp: s2.thr_exp.clone(),
+            min_snr_ld: s2.min_snr_ld.clone(),
+            spread: s2.spread.clone(),
+            ah_flag: s2.ah_flag.clone(),
+            red_val: s2.reduce.red_val.clone(),
+            chaos_measure: s2.reduce.chaos_measure,
+            peak_valley: s2_peak_valley,
+            ms_tweaks: s2_ms_tweaks,
+            ats_pre,
+        });
+        #[cfg(test)]
+        let out = S2StageOut { s2_f, r22_s2 };
+        #[cfg(not(test))]
+        let out = S2StageOut { s2_f };
+        out
+    }
+
+    /// S4 for one element: per-channel scalefactor estimation on the
+    /// S3-contract spectrum (inactive bands zeroed), filling the pooled
+    /// `s4_*` slots indexed by global coder channel.
+    fn element_s4_stage(
+        &mut self,
+        live: &[LiveChannel],
+        desc: &ElementDesc,
+        max_common: usize,
+        pe_f: &Option<PeResultF64>,
+        s2_f: &Option<AdaptResultF64>,
+        capture_primary: bool,
+    ) -> S4StageOut {
+        #[cfg(not(test))]
+        let _ = capture_primary;
+        let s2 = self
+            .scratch
+            .pe_lane
+            .mirror_s2
+            .as_ref()
+            .expect("S2 result produced on every arm");
+        let chans = desc.channels;
+        #[cfg(test)]
+        let mut r22_s4ch: Vec<R22S4Channel> = Vec::new();
+        for (li, &ch) in chans.iter().enumerate() {
+            let c = &live[ch];
+            self.scratch.s4_spec[ch].clear();
+            self.scratch.s4_spec[ch].extend_from_slice(&c.spec_q31);
+            let spec = &mut self.scratch.s4_spec[ch];
+            let active = if c.short {
+                self.tables.short_cfg.sfb_active()
+            } else {
+                c.cnt
+            };
+            zero_inactive_bands(
+                spec.as_mut_slice(),
+                &c.offsets,
+                c.cnt,
+                c.per,
+                max_common,
+                active,
+            );
+            #[cfg(test)]
+            let r22_spec_pre: Option<Vec<i32>> = if self.r22_capture && capture_primary {
+                Some(spec.to_vec())
+            } else {
+                None
+            };
+            let geo = ScfGeometry {
+                offsets: &c.offsets,
+                sfb_cnt: c.cnt,
+                sfb_per_group: c.per,
+                max_sfb_per_group: max_common,
+            };
+            match (pe_f.as_ref(), s2_f.as_ref()) {
+                (Some(_), Some(s2f)) => {
+                    let mut input = ScfChannelInput::<f64> {
+                        spectrum: spec.as_mut_slice(),
+                        energy_ld: &self.scratch.pe_lane.e_ld[ch],
+                        threshold_ld: &s2f.threshold_ld[li],
+                        form_factor_ld: &self.scratch.pe_lane.ff[ch],
+                        geo,
+                    };
+                    let b = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws_f64);
+                    self.scratch.s4_scf[ch].clear();
+                    self.scratch.s4_scf[ch].extend_from_slice(b.scf);
+                    self.scratch.s4_gain[ch] = b.global_gain;
+                    self.scratch.s4_quant[ch].clear();
+                    self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
+                    self.scratch.s4_mutated[ch].clear();
+                    self.scratch.s4_mutated[ch].extend_from_slice(b.mutated_spectrum);
+                }
+                _ => {
+                    let mut input = ScfChannelInput {
+                        spectrum: spec.as_mut_slice(),
+                        energy_ld: &c.e_ld,
+                        threshold_ld: &s2.threshold_ld[li],
+                        form_factor_ld: &c.ff,
+                        geo,
+                    };
+                    let b = estimate_scale_factors_channel_reuse(&mut input, &mut self.s4_ws);
+                    self.scratch.s4_scf[ch].clear();
+                    self.scratch.s4_scf[ch].extend_from_slice(b.scf);
+                    self.scratch.s4_gain[ch] = b.global_gain;
+                    self.scratch.s4_quant[ch].clear();
+                    self.scratch.s4_quant[ch].extend_from_slice(b.quant_spec);
+                    self.scratch.s4_mutated[ch].clear();
+                    self.scratch.s4_mutated[ch].extend_from_slice(b.mutated_spectrum);
+                }
+            }
+            #[cfg(test)]
+            if let Some(spectrum_pre) = r22_spec_pre {
+                r22_s4ch.push(R22S4Channel {
+                    spectrum_pre,
+                    energy_ld: c.e_ld.clone(),
+                    threshold_ld: s2.threshold_ld[li].clone(),
+                    ff: c.ff.clone(),
+                    energy_f: s2_f
+                        .as_ref()
+                        .map(|_| self.scratch.pe_lane.e_ld[ch].clone()),
+                    threshold_f: s2_f.as_ref().map(|s| s.threshold_ld[li].clone()),
+                    ff_f: s2_f
+                        .as_ref()
+                        .map(|_| self.scratch.pe_lane.ff[ch].clone()),
+                    offsets: c.offsets.clone(),
+                    cnt: c.cnt,
+                    per: c.per,
+                    max: max_common,
+                    scf: self.scratch.s4_scf[ch].clone(),
+                    gain: self.scratch.s4_gain[ch],
+                    quant_spec: self.scratch.s4_quant[ch].clone(),
+                    mutated: self.scratch.s4_mutated[ch].clone(),
+                });
+            }
+        }
+        #[cfg(test)]
+        let r22_s4: Option<R22S4Cap> = if self.r22_capture && capture_primary {
+            Some(R22S4Cap { ch: r22_s4ch })
+        } else {
+            None
+        };
+        #[cfg(test)]
+        let out = S4StageOut { r22_s4 };
+        #[cfg(not(test))]
+        let out = S4StageOut {};
+        out
+    }
+
+    /// S6 QC gain loop for one element. Uses the existing single-element QC
+    /// primitive (`qc_main_frame_slice`) once per element with the frame
+    /// budget computed above; this per-element invocation is explicitly
+    /// temporary/approximate and MC.3 replaces it with the correct
+    /// multi-element orchestration.
+    #[allow(clippy::too_many_arguments)]
+    fn element_qc_stage(
+        &mut self,
+        snap: &mut FrameSnapshot,
+        live: &[LiveChannel],
+        seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
+        desc: &ElementDesc,
+        max_common: usize,
+        digest: i32,
+        s1static: i32,
+        budget: &FrameQcBudget,
+        ei: usize,
+        capture_primary: bool,
+        r22_early: R22EarlyCaptures,
+    ) -> Result<QcStageOut, ()> {
+        #[cfg(not(test))]
+        let _ = capture_primary;
+        #[cfg(test)]
+        let R22EarlyCaptures {
+            s1: r22_s1,
+            s2: r22_s2,
+            s4: r22_s4,
+        } = r22_early;
+        #[cfg(not(test))]
+        let _ = r22_early;
+        let chans = desc.channels;
+        let n = chans.len();
+        let noise = &self.scratch.noise;
+        let ms_digest = MsDigest::from_i32(digest).expect("ms digest range");
+        let qc_second = if n == 2 { 1 } else { 0 };
+        let make_qc_input = |li: usize| {
+            let ch = chans[li];
+            let c = &live[ch];
+            QcChannelInput {
+                spectrum: &self.scratch.s4_mutated[ch],
+                scf: &self.scratch.s4_scf[ch],
+                global_gain: self.scratch.s4_gain[ch],
+                sfb_cnt: c.cnt,
+                max_sfb_per_group: max_common,
+                sfb_per_group: c.per,
+                sfb_offsets: &c.offsets,
+                block_type: seqs[ch] as i32,
+                noise_nrg: noise,
+                is_book: &self.scratch.books[ch],
+                is_scale: &self.scratch.scales[ch],
+                tns: &c.tns,
+                seed_quant: Some(&self.scratch.s4_quant[ch]),
+            }
+        };
+        let qc_inputs = [make_qc_input(0), make_qc_input(qc_second)];
+        #[cfg(test)]
+        let r22_dist_pre: Option<DistributeState> = if self.r22_capture && capture_primary {
+            Some(self.dist[ei])
+        } else {
+            None
+        };
+        #[cfg(test)]
+        let r22_qc_pre: Option<(i32, i32)> = if self.r22_capture && capture_primary {
+            Some((self.qc.bit_res_tot, self.qc.bit_res_tot_max))
+        } else {
+            None
+        };
         let hdr_bits = self.header_bits();
         let pe = self
             .scratch
@@ -3835,19 +3987,19 @@ impl StreamEncoder {
             .expect("PE result produced on every arm");
         let qc_out = match super::rate::qc_main_frame_slice(
             &mut self.qc,
-            &mut self.dist,
-            &qc_inputs[..self.channels],
+            &mut self.dist[ei],
+            &qc_inputs[..n],
             pe.data.pe,
             s1static,
             ms_digest,
             hdr_bits,
-            qc_max_bits,
-            qc_avg_bits_arg,
-            qc_max_bits_el,
-            MAXVAL_DBL,
+            budget.qc_max_bits,
+            budget.qc_avg_bits_arg,
+            budget.qc_max_bits_el,
+            desc.relative_bits_q31,
             self.init.max_bit_fac,
-            qc_bit_res_mode,
-            cbr_params,
+            budget.qc_bit_res_mode,
+            budget.cbr_params,
             if self.fpe_cbr {
                 FPE_CBR_MAX_ITERS
             } else {
@@ -3862,70 +4014,76 @@ impl StreamEncoder {
             }
         };
         self.qc.bit_res_tot = qc_out.bit_res_tot;
-        snap.side_bits = qc_out.final_sections.iter().map(|s| s.side_info_bits).sum();
-        snap.huff_bits = qc_out.final_sections.iter().map(|s| s.huffman_bits).sum();
-        snap.scf_bits = qc_out.final_sections.iter().map(|s| s.scalefac_bits).sum();
-        snap.used_dyn = qc_out.used_dyn_bits;
+        let side_bits: i32 = qc_out.final_sections.iter().map(|s| s.side_info_bits).sum();
+        let huff_bits: i32 = qc_out.final_sections.iter().map(|s| s.huffman_bits).sum();
+        let scf_bits: i32 = qc_out
+            .final_sections
+            .iter()
+            .map(|s| s.scalefac_bits)
+            .sum();
+        snap.side_bits += side_bits;
+        snap.huff_bits += huff_bits;
+        snap.scf_bits += scf_bits;
+        snap.used_dyn += qc_out.used_dyn_bits;
         snap.tot_fill = qc_out.tot_fill_bits;
         snap.align = qc_out.align_bits;
         snap.total = qc_out.total_bits;
-        snap.npass = qc_out.passes.len();
-        snap.crash = qc_out.passes.iter().map(|p| p.crash).max().unwrap_or(-1);
+        snap.npass = snap.npass.max(qc_out.passes.len());
+        let el_crash = qc_out
+            .passes
+            .iter()
+            .map(|p| p.crash)
+            .max()
+            .unwrap_or(-1);
+        snap.crash = snap.crash.max(el_crash);
         #[cfg(test)]
         {
-            snap.gains = qc_out.final_gains.clone();
+            snap.gains.extend_from_slice(&qc_out.final_gains);
         }
-        // M5.i margins (pure reads of final QC state; no decision impact).
-        // `last_iterations` is the inner gain-adjust count of the final pass,
-        // distinct from the outer pass count `npass`.
-        snap.last_iterations = qc_out
-            .passes
-            .last()
-            .expect("qc output has at least one pass")
-            .iterations;
-        snap.sum_bits = total_consumed_bits(
+        snap.last_iterations = snap
+            .last_iterations
+            .max(qc_out.passes.last().expect("qc output has at least one pass").iterations);
+        snap.sum_bits += total_consumed_bits(
             qc_out.used_dyn_bits,
             qc_out.static_bits_used,
             0,
             GLOBAL_EXT_BITS,
             self.header_bits(),
         );
-        snap.el_granted = qc_out.el_granted;
-        snap.max_dyn = qc_out.max_dyn_bits;
+        snap.el_granted += qc_out.el_granted;
+        snap.max_dyn += qc_out.max_dyn_bits;
         snap.total_avail = qc_out.total_avail;
-        snap.static_used = qc_out.static_bits_used;
-        // R2.2 Group A: owned S6 + accounting + frame-state snapshots
-        // (test-only pure clones of the exact call operands, outputs, and
-        // pre/post carrier state; the production `qc_out` above is only
-        // cloned, never consumed).
+        snap.static_used += qc_out.static_bits_used;
         #[cfg(test)]
         {
-            if self.r22_capture {
+            if self.r22_capture && capture_primary {
                 let dist_pre = r22_dist_pre.expect("r22 dist pre");
                 let (qc_pre, qc_max) = r22_qc_pre.expect("r22 qc pre");
-                let pad_pre = r22_pad_pre.expect("r22 pad pre");
+                let pad_pre = budget.pad_pre;
                 let s1 = r22_s1.expect("r22 s1");
                 let s2 = r22_s2.expect("r22 s2");
                 let s4 = r22_s4.expect("r22 s4");
                 let ats_frame_pre = s1.ats_pre.clone();
                 let ats_frame_post = s2.ats_post.clone();
                 let s6 = R22S6Cap {
-                    ch: live
+                    ch: chans
                         .iter()
-                        .enumerate()
-                        .map(|(ch, c)| R22S6Channel {
-                            spectrum: self.scratch.s4_mutated[ch].clone(),
-                            scf: self.scratch.s4_scf[ch].clone(),
-                            gain: self.scratch.s4_gain[ch],
-                            cnt: c.cnt,
-                            max: max_common,
-                            per: c.per,
-                            offsets: c.offsets.clone(),
-                            block_type: seqs[ch] as i32,
-                            is_book: self.scratch.books[ch].clone(),
-                            is_scale: self.scratch.scales[ch].clone(),
-                            tns: c.tns.clone(),
-                            seed_quant: Some(self.scratch.s4_quant[ch].clone()),
+                        .map(|&ch| {
+                            let c = &live[ch];
+                            R22S6Channel {
+                                spectrum: self.scratch.s4_mutated[ch].clone(),
+                                scf: self.scratch.s4_scf[ch].clone(),
+                                gain: self.scratch.s4_gain[ch],
+                                cnt: c.cnt,
+                                max: max_common,
+                                per: c.per,
+                                offsets: c.offsets.clone(),
+                                block_type: seqs[ch] as i32,
+                                is_book: self.scratch.books[ch].clone(),
+                                is_scale: self.scratch.scales[ch].clone(),
+                                tns: c.tns.clone(),
+                                seed_quant: Some(self.scratch.s4_quant[ch].clone()),
+                            }
                         })
                         .collect(),
                     noise: noise.clone(),
@@ -3933,15 +4091,15 @@ impl StreamEncoder {
                     static_bits: s1static,
                     ms_digest: digest,
                     glob_hdr: self.header_bits(),
-                    max_bits_frame: qc_max_bits,
-                    max_bits_el: qc_max_bits_el,
-                    relative: MAXVAL_DBL,
+                    max_bits_frame: budget.qc_max_bits,
+                    max_bits_el: budget.qc_max_bits_el,
+                    relative: desc.relative_bits_q31,
                     max_bit_fac: self.init.max_bit_fac,
-                    bit_res_mode: qc_bit_res_mode,
+                    bit_res_mode: budget.qc_bit_res_mode,
                     dist_pre,
                     qc_pre,
                     qc_max,
-                    dist_post: self.dist,
+                    dist_post: self.dist[ei],
                     qc_post: qc_out.bit_res_tot,
                     output: qc_out.clone(),
                 };
@@ -3971,7 +4129,7 @@ impl StreamEncoder {
                     ats_pre: ats_frame_pre,
                     ats_post: ats_frame_post,
                     dist_pre,
-                    dist_post: self.dist,
+                    dist_post: self.dist[ei],
                     qc_pre,
                     qc_max,
                     qc_post: qc_out.bit_res_tot,
@@ -3989,38 +4147,49 @@ impl StreamEncoder {
                 });
             }
         }
-        Ok(QcStageOut {
-            qc_out,
-            raw_min_bits,
-            raw_max_bits,
-        })
+        Ok(QcStageOut { qc_out })
+    }
+
+    /// Recycle per-element QC outputs into the shared QC pools. For the
+    /// single-element (mono/stereo) path this is bit-identical to the former
+    /// per-channel recycle loop.
+    fn recycle_qc_outputs(&mut self, qc_outs: Vec<QcFrameOutput>) {
+        for mut qc_out in qc_outs {
+            let n_sections = qc_out.final_sections.len();
+            for ch in 0..n_sections {
+                if ch < self.qc.bc_scratch.sections_pool.len() {
+                    let taken = std::mem::take(&mut qc_out.final_sections[ch].sections);
+                    self.qc.bc_scratch.sections_pool[ch] = taken;
+                }
+            }
+            self.qc.quants_pool = qc_out.final_quants;
+            self.qc.maxes_pool = qc_out.final_qmaxs;
+            self.qc.sections_outer_pool = std::mem::take(&mut qc_out.final_sections);
+            self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
+            self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
+            self.qc.passes_pool = std::mem::take(&mut qc_out.passes);
+        }
     }
 
     /// S8 element/raw-block write, transport append, and frame pool recycling
-    /// for one frame. Returns the appended byte count, or `None` for an
-    /// error/skip (with the note and typed step error recorded in `snap`).
+    /// for one frame. One [`ElementFrameInput`] is built per descriptor in
+    /// element write order and passed together to `write_raw_block`.
     #[allow(clippy::too_many_arguments)]
     fn frame_write_stage(
         &mut self,
         snap: &mut FrameSnapshot,
         out: &mut Vec<u8>,
         mut live: Vec<LiveChannel>,
-        mut ms_grouped_l: Option<GroupedMs>,
-        mut ms_grouped_r: Option<GroupedMs>,
-        seqs: &[WindowSequence; MAX_CHANNELS],
-        groupings: &[(u8, [u8; 4]); MAX_CHANNELS],
-        digest: i32,
-        mut qc_out: QcFrameOutput,
-        raw_min_bits: i32,
-        raw_max_bits: i32,
+        ms_states: Vec<ElementMsState>,
+        qc_outs: Vec<QcFrameOutput>,
+        seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
+        groupings: &[(u8, [u8; 4]); MAX_TOTAL_CHANNELS],
+        budget: &FrameQcBudget,
     ) -> Option<usize> {
-        let final_quants: Vec<Vec<i16>> = qc_out.final_quants;
-        let final_qmaxs: Vec<Vec<u32>> = qc_out.final_qmaxs;
-        let noise = &self.scratch.noise;
-        // --- S8 + transport ---
+        let elements = self.elements;
         for ch in 0..self.channels {
             self.scratch.shapes[ch] = if seqs[ch] == WindowSequence::Short {
-                0 // SINE forced on short (`psy_main.cpp` build-output)
+                0
             } else {
                 match self.switches[ch].shape() {
                     WindowShape::Sine => 0,
@@ -4033,138 +4202,160 @@ impl StreamEncoder {
             };
         }
         if !snap.notes.is_empty() {
+            self.scratch.recycle_live_batch(&mut live);
             return None;
         }
-        for (ch, (n, gl)) in groupings[..self.channels].iter().enumerate() {
-            self.scratch.gmasks[ch] = grouping_mask(*n, gl);
+        for ch in 0..self.channels {
+            let (n, gl) = groupings[ch];
+            self.scratch.gmasks[ch] = grouping_mask(n, &gl);
         }
-        let el_type = if self.channels == 2 { ID_CPE } else { ID_SCE };
-        // Static agreement first (explicit element build, like the S8 test).
-        let ms_mask_ref: &[i32] = if self.channels == 2 {
-            &self.scratch.ms_mask
-        } else {
-            &[]
-        };
-        // Static agreement first (explicit element build, like the S8 test).
-        // Step 3: one stack array (channels ≤ `MAX_CHANNELS`) serves both
-        // the probe and the owned block — the former built the identical
-        // `Vec` twice. On mono the second slot duplicates channel 0
-        // (never read: only `..channels` is passed).
-        let ch_second = if self.channels == 2 { 1 } else { 0 };
-        // Full wipeout (crash recovery surviving at maxSfbPerGroup 0): the
-        // S6 static recount clears TNS/MS exactly then (`rate.rs`
-        // crash_recovery recount closure, mirroring C `crashRecovery`
-        // `:1470-1473`), so the writer must use the same cleared inputs or
-        // the static agreement below fails on live TNS payload. Predicate
-        // is the final-pass crash outcome tied to the emitted geometry:
-        // `snap.crash` (max over passes) alone would miss a decreasing
-        // crash sequence ending in wipeout, and `final_max_sfb` alone
-        // would not distinguish crash wipeout from a zero-geometry frame.
-        let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
-            && qc_out.passes.last().is_some_and(|p| p.crash == 0);
-        let tns_cleared = [TnsChannel::default(), TnsChannel::default()];
-        let write_digest = if wipeout { 0 } else { digest };
-        let make_channel_input = |ch: usize| ChannelFrameInput {
-            block_type: seqs[ch] as i32,
-            window_shape: self.scratch.shapes[ch],
-            grouping_mask: self.scratch.gmasks[ch],
-            max_sfb_per_group: self.scratch.final_max[ch] as i32,
-            section_data: &qc_out.final_sections[ch],
-            scf: &self.scratch.s4_scf[ch],
-            global_gain: qc_out.final_gains[ch],
-            quant_spec: &final_quants[ch],
-            max_value_in_sfb: &final_qmaxs[ch],
-            sfb_offsets: &live[ch].offsets,
-            noise_nrg: noise,
-            is_scale: &self.scratch.scales[ch],
-            tns: if wipeout {
-                &tns_cleared[ch]
-            } else {
-                &live[ch].tns
-            },
-            mdct_scale: live[ch].mdct_scale,
-        };
-        let channels_arr = [make_channel_input(0), make_channel_input(ch_second)];
-        let el_bits = {
-            let el_probe = ElementFrameInput {
-                el_type,
-                instance_tag: 0,
-                common_window: true,
-                ms_digest: write_digest,
-                ms_mask: ms_mask_ref,
-                channels: &channels_arr[..self.channels],
-            };
-            // Step 3b: pooled probe writer (reset; identical 8192-byte cap).
-            self.scratch.bit_writer.reset(8192);
-            match channel_element_write(&el_probe, 2, 0, -1, &mut self.scratch.bit_writer) {
-                Ok(b) => b,
-                Err(e) => {
-                    snap.notes.push(format!("element write: {e:?}"));
+        let write_res: Result<(), ()> = (|| {
+            let tns_cleared: Vec<[TnsChannel; 2]> = elements
+                .iter()
+                .map(|_| [TnsChannel::default(), TnsChannel::default()])
+                .collect();
+            let mut per_el_ch_inputs: Vec<Vec<ChannelFrameInput>> =
+                Vec::with_capacity(elements.len());
+            for (ei, desc) in elements.iter().enumerate() {
+                let qc_out = &qc_outs[ei];
+                let chans = desc.channels;
+                let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
+                    && qc_out.passes.last().is_some_and(|p| p.crash == 0);
+                let mut ch_inputs = Vec::with_capacity(chans.len());
+                for (li, &ch) in chans.iter().enumerate() {
+                    ch_inputs.push(ChannelFrameInput {
+                        block_type: seqs[ch] as i32,
+                        window_shape: self.scratch.shapes[ch],
+                        grouping_mask: self.scratch.gmasks[ch],
+                        max_sfb_per_group: self.scratch.final_max[ch] as i32,
+                        section_data: &qc_out.final_sections[li],
+                        scf: &self.scratch.s4_scf[ch],
+                        global_gain: qc_out.final_gains[li],
+                        quant_spec: &qc_out.final_quants[li],
+                        max_value_in_sfb: &qc_out.final_qmaxs[li],
+                        sfb_offsets: &live[ch].offsets,
+                        noise_nrg: &self.scratch.noise,
+                        is_scale: &self.scratch.scales[ch],
+                        tns: if wipeout {
+                            &tns_cleared[ei][li]
+                        } else {
+                            &live[ch].tns
+                        },
+                        mdct_scale: live[ch].mdct_scale,
+                    });
+                }
+                per_el_ch_inputs.push(ch_inputs);
+                let el_type = desc.kind.id();
+                let ms_state = &ms_states[ei];
+                let write_digest = if wipeout { 0 } else { ms_state.digest };
+                let ms_mask_ref: &[i32] = if chans.len() == 2 {
+                    &ms_state.mask
+                } else {
+                    &[]
+                };
+                let el_bits = {
+                    let el_probe = ElementFrameInput {
+                        el_type,
+                        instance_tag: 0,
+                        common_window: true,
+                        ms_digest: write_digest,
+                        ms_mask: ms_mask_ref,
+                        channels: per_el_ch_inputs[ei].as_slice(),
+                    };
+                    self.scratch.bit_writer.reset(8192);
+                    match channel_element_write(&el_probe, 2, 0, -1, &mut self.scratch.bit_writer) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            snap.notes.push(format!("element write: {e:?}"));
+                            snap.step_error = Some(StepError::Frame(e));
+                            return Err(());
+                        }
+                    }
+                };
+                if let Err(e) =
+                    check_static_agreement(el_bits, qc_out.static_bits_used, qc_out.used_dyn_bits)
+                {
+                    snap.notes.push(format!("static agreement: {e:?}"));
                     snap.step_error = Some(StepError::Frame(e));
-                    return None;
+                    return Err(());
                 }
             }
-        };
-        // Post-crash static is the QC-updated value: crash recovery recounts
-        // static under the surviving `maxSfbPerGroup` (MS mask included),
-        // like C `crashRecovery :1484-1498`. Without crash this equals
-        // `s1static` (the recount is the only static mutator), so corpus
-        // behavior is unchanged.
-        let static_expected = qc_out.static_bits_used;
-        if let Err(e) = check_static_agreement(el_bits, static_expected, qc_out.used_dyn_bits) {
-            snap.notes.push(format!("static agreement: {e:?}"));
-            snap.step_error = Some(StepError::Frame(e));
+            let mut elements_input: Vec<ElementFrameInput> = Vec::with_capacity(elements.len());
+            for (ei, desc) in elements.iter().enumerate() {
+                let qc_out = &qc_outs[ei];
+                let chans = desc.channels;
+                let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
+                    && qc_out.passes.last().is_some_and(|p| p.crash == 0);
+                let ms_state = &ms_states[ei];
+                elements_input.push(ElementFrameInput {
+                    el_type: desc.kind.id(),
+                    instance_tag: 0,
+                    common_window: true,
+                    ms_digest: if wipeout { 0 } else { ms_state.digest },
+                    ms_mask: if chans.len() == 2 {
+                        &ms_state.mask
+                    } else {
+                        &[]
+                    },
+                    channels: per_el_ch_inputs[ei].as_slice(),
+                });
+            }
+            let single = elements.len() == 1;
+            let (raw_tot_fill, raw_align, raw_total, raw_max, raw_min) = if single {
+                let q = &qc_outs[0];
+                (
+                    q.tot_fill_bits,
+                    q.align_bits,
+                    q.total_bits,
+                    budget.raw_max_bits,
+                    budget.raw_min_bits,
+                )
+            } else {
+                // Temporary MC.2 multi-element frame assembly: zero global
+                // fill + byte alignment from the summed element static/dyn
+                // bits. MC.3 replaces this with frame-level fill/finalize and
+                // the real multi-element budget gate.
+                let sum_static: i32 = qc_outs.iter().map(|q| q.static_bits_used).sum();
+                let sum_dyn: i32 = qc_outs.iter().map(|q| q.used_dyn_bits).sum();
+                let fill = 0i32;
+                let align = (8 - ((sum_static + sum_dyn + GLOBAL_EXT_BITS) % 8)) % 8;
+                let total = sum_static + sum_dyn + GLOBAL_EXT_BITS + align;
+                let max = budget.raw_max_bits.max(total);
+                (fill, align, total, max, 0)
+            };
+            if !single {
+                snap.tot_fill = raw_tot_fill;
+                snap.align = raw_align;
+                snap.total = raw_total;
+                snap.static_used = qc_outs.iter().map(|q| q.static_bits_used).sum();
+                snap.used_dyn = qc_outs.iter().map(|q| q.used_dyn_bits).sum();
+            }
+            let raw_input = RawBlockInput {
+                elements: &elements_input,
+                tot_fill_bits: raw_tot_fill,
+                align_bits: raw_align,
+                total_bits: raw_total,
+                max_bits_per_frame: raw_max,
+                min_bits_per_frame: raw_min,
+            };
+            match build_raw_block_into(
+                &raw_input,
+                &mut self.scratch.bit_writer,
+                &mut self.scratch.raw_bytes,
+            ) {
+                Ok(()) => {}
+                Err(e) => {
+                    snap.notes.push(format!("raw block: {e:?}"));
+                    snap.step_error = Some(StepError::Frame(e));
+                    return Err(());
+                }
+            }
+            Ok(())
+        })();
+        if write_res.is_err() {
+            self.scratch.recycle_live_batch(&mut live);
             return None;
         }
-        let el_owned = ElementFrameInput {
-            el_type,
-            instance_tag: 0,
-            common_window: true,
-            ms_digest: write_digest,
-            ms_mask: ms_mask_ref,
-            channels: &channels_arr[..self.channels],
-        };
-        let raw_input = RawBlockInput {
-            elements: std::slice::from_ref(&el_owned),
-            tot_fill_bits: qc_out.tot_fill_bits,
-            align_bits: qc_out.align_bits,
-            total_bits: qc_out.total_bits,
-            max_bits_per_frame: raw_max_bits,
-            min_bits_per_frame: raw_min_bits,
-        };
-        // Step 3b: pooled writer + raw bytes (identical bytes; the ADTS
-        // product below appends header+raw into the destination buffer).
-        match build_raw_block_into(
-            &raw_input,
-            &mut self.scratch.bit_writer,
-            &mut self.scratch.raw_bytes,
-        ) {
-            Ok(()) => {}
-            Err(e) => {
-                snap.notes.push(format!("raw block: {e:?}"));
-                snap.step_error = Some(StepError::Frame(e));
-                // Step 3a: return pooled LiveChannels + grouped-MS vectors even
-                // on the error path, so the pools are not drained.
-                for (ch, lc) in live.drain(..).enumerate() {
-                    self.scratch.recycle_live(ch, lc);
-                }
-                self.scratch.live_outer_pool = live;
-                if let Some(g) = ms_grouped_l.take() {
-                    self.scratch.ms_grouped_e[0] = g.energies;
-                    self.scratch.ms_grouped_ld[0] = g.ld;
-                }
-                if let Some(g) = ms_grouped_r.take() {
-                    self.scratch.ms_grouped_e[1] = g.energies;
-                    self.scratch.ms_grouped_ld[1] = g.ld;
-                }
-                return None;
-            }
-        };
-        // Transport write: ADTS prepends its 7-byte header to the raw
-        // block; Raw appends the raw block alone. The raw bytes (and every
-        // rate-control decision above) are identical in both modes, so a
-        // Raw frame equals `adts_frame[ADTS_HEADER_BYTES..]` byte-for-byte.
-        // The empty-raw rejection mirrors `build_adts_frame_into` exactly.
         let frame_result = match self.transport {
             TransportType::Adts => {
                 if self.adts_crc {
@@ -4193,57 +4384,13 @@ impl StreamEncoder {
             Err(e) => {
                 snap.notes.push(format!("adts: {e:?}"));
                 snap.step_error = Some(StepError::Frame(e));
-                // Step 3a: same recycle on the error path.
-                for (ch, lc) in live.drain(..).enumerate() {
-                    self.scratch.recycle_live(ch, lc);
-                }
-                self.scratch.live_outer_pool = live;
-                if let Some(g) = ms_grouped_l.take() {
-                    self.scratch.ms_grouped_e[0] = g.energies;
-                    self.scratch.ms_grouped_ld[0] = g.ld;
-                }
-                if let Some(g) = ms_grouped_r.take() {
-                    self.scratch.ms_grouped_e[1] = g.energies;
-                    self.scratch.ms_grouped_ld[1] = g.ld;
-                }
+                self.scratch.recycle_live_batch(&mut live);
                 return None;
             }
         };
         snap.adts_len = adts_len;
-        // Step 3a: recycle pooled LiveChannels + grouped-MS vectors; all fields
-        // are fully overwritten in `frontend` before any downstream read.
-        for (ch, lc) in live.drain(..).enumerate() {
-            self.scratch.recycle_live(ch, lc);
-        }
-        self.scratch.live_outer_pool = live;
-        if let Some(g) = ms_grouped_l.take() {
-            self.scratch.ms_grouped_e[0] = g.energies;
-            self.scratch.ms_grouped_ld[0] = g.ld;
-        }
-        if let Some(g) = ms_grouped_r.take() {
-            self.scratch.ms_grouped_e[1] = g.energies;
-            self.scratch.ms_grouped_ld[1] = g.ld;
-        }
-        // Step 3b: recycle S6 section buffers for the next frame's recount.
-        // (Error paths above skip this — the encoder is poisoned on failure,
-        // so the pools simply regrow next time; no data is carried over.)
-        for ch in 0..self.channels {
-            if ch < qc_out.final_sections.len() {
-                let taken = std::mem::take(&mut qc_out.final_sections[ch].sections);
-                self.qc.bc_scratch.sections_pool[ch] = taken;
-            }
-        }
-        // Step 3b: recycle S6 output lanes (quants/maxes locals + gains/
-        // max_sfb/passes still in `qc_out`) for the next frame. Contents are
-        // fully overwritten (clear + resize) on the next take.
-        self.qc.quants_pool = final_quants;
-        self.qc.maxes_pool = final_qmaxs;
-        // Step 3: recycle the outer sections container too (its inner
-        // section lists were taken into the bit-count pool above).
-        self.qc.sections_outer_pool = std::mem::take(&mut qc_out.final_sections);
-        self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
-        self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
-        self.qc.passes_pool = std::mem::take(&mut qc_out.passes);
+        self.scratch.recycle_live_batch(&mut live);
+        self.recycle_qc_outputs(qc_outs);
         Some(adts_len)
     }
 }
@@ -4978,20 +5125,20 @@ mod phase1_tests {
                 if inject && f == 26 {
                     let c25 = testdata::load_s1(name, 25);
                     let c25_s2 = testdata::load_s2(name, 25);
-                    enc.ats.chaos_measure_en_fac = [c25.ats_post[0], c25.ats_post[1]];
-                    enc.ats.last_enfac_patch = [c25.ats_post[2], c25.ats_post[3]];
-                    enc.ats.chaos_measure_old = c25_s2.chaos_post;
+                    enc.ats[0].chaos_measure_en_fac = [c25.ats_post[0], c25.ats_post[1]];
+                    enc.ats[0].last_enfac_patch = [c25.ats_post[2], c25.ats_post[3]];
+                    enc.ats[0].chaos_measure_old = c25_s2.chaos_post;
                 }
                 let (b, snap) = enc.step_frame(f as u32, frames[f].channels());
                 assert!(snap.notes.is_empty(), "f{f}: {}", snap.notes.join("; "));
                 let pre = snap.s1_cap.as_ref().expect("s1 cap").ats_pre;
                 let post = [
-                    enc.ats.chaos_measure_en_fac[0],
-                    enc.ats.chaos_measure_en_fac[1],
-                    enc.ats.last_enfac_patch[0],
-                    enc.ats.last_enfac_patch[1],
+                    enc.ats[0].chaos_measure_en_fac[0],
+                    enc.ats[0].chaos_measure_en_fac[1],
+                    enc.ats[0].last_enfac_patch[0],
+                    enc.ats[0].last_enfac_patch[1],
                 ];
-                states.push((pre, post, enc.ats.chaos_measure_old));
+                states.push((pre, post, enc.ats[0].chaos_measure_old));
                 let mut pv = Vec::new();
                 for ch in 0..nch {
                     let (m, calc) = enc.psy_ch[ch].preecho_state();
@@ -8057,20 +8204,20 @@ mod vbr_parity_tests {
             let enc = StreamEncoder::with_mode(sr, ch as usize, mode);
             let tag = format!("VBR-{mode_n} {sr}Hz ch={ch}");
             // ATS (AdjThrInit): peOffset, quality factor, shared params.
-            assert_eq!(enc.ats.pe_offset, pe_off, "{tag} peOffset");
-            assert_eq!(enc.ats.vbr_qual_factor, vbr_q, "{tag} vbrQ");
-            assert_eq!(enc.ats.ah_modify_min_snr, 1, "{tag} ahMod");
-            assert_eq!(enc.ats.ah_start_sfb_l, 15, "{tag} ahL");
-            assert_eq!(enc.ats.ah_start_sfb_s, 3, "{tag} ahS");
-            assert_eq!(enc.ats.chaos_measure_old, 0x26666680, "{tag} chaosOld");
+            assert_eq!(enc.ats[0].pe_offset, pe_off, "{tag} peOffset");
+            assert_eq!(enc.ats[0].vbr_qual_factor, vbr_q, "{tag} vbrQ");
+            assert_eq!(enc.ats[0].ah_modify_min_snr, 1, "{tag} ahMod");
+            assert_eq!(enc.ats[0].ah_start_sfb_l, 15, "{tag} ahL");
+            assert_eq!(enc.ats[0].ah_start_sfb_s, 3, "{tag} ahS");
+            assert_eq!(enc.ats[0].chaos_measure_old, 0x26666680, "{tag} chaosOld");
             // QC init (derive_qc_init + DistributeBits init).
             assert_eq!(enc.init.mean_pe, mean_pe, "{tag} meanPe");
             assert_eq!(enc.init.average_bits, avg, "{tag} avgBits");
             assert_eq!(enc.init.max_bits, max_b, "{tag} maxBits");
             assert_eq!(enc.init.min_bits, min_b, "{tag} minBits");
             assert_eq!(enc.init.bit_res, bit_res, "{tag} bitRes");
-            assert_eq!(enc.dist.pe_min, pe_min, "{tag} peMin");
-            assert_eq!(enc.dist.pe_max, pe_max, "{tag} peMax");
+            assert_eq!(enc.dist[0].pe_min, pe_min, "{tag} peMin");
+            assert_eq!(enc.dist[0].pe_max, pe_max, "{tag} peMax");
             // SFB geometry (InitPsyConfiguration).
             assert_eq!(enc.tables.long_cfg.sfb_active(), lact, "{tag} Lact");
             assert_eq!(enc.tables.long_cfg.lowpass_line(), llp, "{tag} Llp");
@@ -11126,5 +11273,411 @@ mod fpe_seam_tests {
         }
         assert!(long_frames > 0, "no long frames exercised");
         assert!(short_frames > 0, "no short frames exercised");
+    }
+}
+
+#[cfg(test)]
+mod multichannel_mc2_tests {
+    use super::*;
+    use crate::aac_enc::channel_map::{ChannelMode, ElementKind};
+    use crate::aac_enc::config::{PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH};
+    use crate::aac_enc::sfb::LFE_LOWPASS_LINE;
+
+    const ALL_MODES: [ChannelMode; 10] = [
+        ChannelMode::Mono,
+        ChannelMode::Stereo,
+        ChannelMode::ThreeChannels,
+        ChannelMode::FourChannels,
+        ChannelMode::FiveChannels,
+        ChannelMode::SixChannels51,
+        ChannelMode::SevenChannels61,
+        ChannelMode::EightChannels71,
+        ChannelMode::EightChannels71Back,
+        ChannelMode::EightChannels71TopFront,
+    ];
+
+    fn cfg_for(mode: ChannelMode, engine: PsyEngineKind) -> EncoderConfig {
+        let ch = mode.info().expect("valid mode").channels();
+        EncoderConfig::new(48000, ch, FRAME_LENGTH, TransportType::Raw)
+            .expect("cfg")
+            .with_vbr_mode(VbrMode::Vbr5)
+            .with_psy_engine(engine)
+    }
+
+    fn tone_frame(wav_ch: usize, channels: usize, frame: u32) -> Vec<[i16; 1024]> {
+        // WAV-order frame with one active low-frequency tone.
+        let mut out = vec![[0i16; 1024]; channels];
+        for (i, v) in out[wav_ch].iter_mut().enumerate() {
+            let t = (frame as usize * 1024 + i) as f64;
+            *v = (9000.0 * (2.0 * std::f64::consts::PI * 173.0 * t / 48000.0).sin()) as i16;
+        }
+        out
+    }
+
+    fn mixed_frame(channels: usize, frame: u32) -> Vec<[i16; 1024]> {
+        let mut out = vec![[0i16; 1024]; channels];
+        for (w, ch) in out.iter_mut().enumerate() {
+            let f = 180.0 + 97.0 * w as f64;
+            for (i, v) in ch.iter_mut().enumerate() {
+                let t = (frame as usize * 1024 + i) as f64;
+                *v = (7000.0 * (2.0 * std::f64::consts::PI * f * t / 48000.0).sin()) as i16;
+            }
+        }
+        out
+    }
+
+    fn loud_burst_frame(wav_ch: usize, channels: usize) -> Vec<[i16; 1024]> {
+        let mut out = vec![[0i16; 1024]; channels];
+        for i in 512..640 {
+            let t = (i - 512) as f64;
+            out[wav_ch][i] = (24000.0
+                * (2.0 * std::f64::consts::PI * 2500.0 * t / 48000.0).sin())
+                as i16;
+        }
+        out
+    }
+
+    #[test]
+    fn mc2_internal_constructs_and_encodes_all_ten_layouts() {
+        for mode in ALL_MODES {
+            let channels = mode.info().unwrap().channels() as usize;
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                let cfg = cfg_for(mode, engine);
+                let mut enc = StreamEncoder::with_config_for_mode(cfg, mode);
+                assert_eq!(enc.mode, mode, "{mode:?}");
+                assert_eq!(enc.channels, channels, "{mode:?}");
+                assert_eq!(enc.elements, mode.elements(), "{mode:?} elements");
+                assert_eq!(enc.wav_map, mode.map_cfg(), "{mode:?} map");
+                assert_eq!(enc.ats.len(), mode.elements().len(), "{mode:?} ats");
+                assert_eq!(enc.dist.len(), mode.elements().len(), "{mode:?} dist");
+                assert_eq!(enc.switches.len(), channels, "{mode:?} switches");
+                assert_eq!(enc.transforms.len(), channels, "{mode:?} transforms");
+                match engine {
+                    PsyEngineKind::Q31 => {
+                        assert_eq!(enc.psy_ch.len(), channels, "{mode:?} Q31 state");
+                        assert!(enc.fpe_ch.is_empty(), "{mode:?} Q31 only");
+                    }
+                    PsyEngineKind::Fpe => {
+                        assert_eq!(enc.fpe_ch.len(), channels, "{mode:?} FPE state");
+                        assert!(enc.psy_ch.is_empty(), "{mode:?} FPE only");
+                    }
+                }
+                assert_eq!(enc.fpe_lane.channels(), channels, "{mode:?} lanes");
+                for f in 0..2u32 {
+                    let fresh = mixed_frame(channels, f);
+                    let (bytes, snap) = enc.step_frame(f, &fresh);
+                    assert!(
+                        snap.notes.is_empty(),
+                        "{mode:?} {engine:?} f{f}: notes {:?}",
+                        snap.notes
+                    );
+                    assert_eq!(snap.crash, -1, "{mode:?} {engine:?} f{f}: crash");
+                    let bytes = bytes.unwrap_or_else(|| {
+                        panic!("{mode:?} {engine:?} f{f}: no frame bytes (notes {:?})", snap.notes)
+                    });
+                    assert!(!bytes.is_empty(), "{mode:?} {engine:?} f{f}: empty");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mc2_element_state_partition_matches_mode_tables() {
+        for mode in ALL_MODES {
+            let info = mode.info().unwrap();
+            let channels = info.channels() as usize;
+            let cfg = cfg_for(mode, PsyEngineKind::Q31);
+            let enc = StreamEncoder::with_config_for_mode(cfg, mode);
+            assert_eq!(enc.elements.len() as u32, info.elements(), "{mode:?}");
+            assert_eq!(enc.ats.len(), enc.elements.len(), "{mode:?}");
+            assert_eq!(enc.dist.len(), enc.elements.len(), "{mode:?}");
+            assert_eq!(enc.wav_map.len(), channels, "{mode:?}");
+            let mut coder_channels = Vec::new();
+            for (ei, desc) in enc.elements.iter().enumerate() {
+                assert!(!desc.channels.is_empty());
+                assert!(desc.channels.len() <= MAX_ELEMENT_CHANNELS);
+                assert_eq!(desc.is_lfe, desc.kind.is_lfe(), "{mode:?} el {ei}");
+                match desc.kind {
+                    ElementKind::Sce => assert_eq!(desc.channels.len(), 1),
+                    ElementKind::Cpe => assert_eq!(desc.channels.len(), 2),
+                    ElementKind::Lfe => assert_eq!(desc.channels.len(), 1),
+                }
+                coder_channels.extend_from_slice(desc.channels);
+            }
+            assert_eq!(coder_channels, (0..channels).collect::<Vec<_>>(), "{mode:?}");
+            // Every coder channel reads a distinct WAV input channel.
+            let mut wavs: Vec<usize> = enc.wav_map.to_vec();
+            wavs.sort_unstable();
+            assert_eq!(wavs, (0..channels).collect::<Vec<_>>(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn mc2_frontend_maps_wav_inputs_to_coder_slots_all_layouts() {
+        // One active WAV channel per fresh encoder: only its mapped coder
+        // channel may carry energy.
+        for mode in ALL_MODES {
+            let channels = mode.info().unwrap().channels() as usize;
+            let map = mode.map_cfg();
+            for active_wav in 0..channels {
+                let mut enc =
+                    StreamEncoder::with_config_for_mode(cfg_for(mode, PsyEngineKind::Q31), mode);
+                // Frame 0 has no overlap history yet (the ring starts zeroed),
+                // so the MDCT response is delayed; prime with frame 0 and
+                // inspect the steady-state frame 1.
+                let _prime = enc.frontend(0, &tone_frame(active_wav, channels, 0)).expect("frontend f0");
+                let fresh = tone_frame(active_wav, channels, 1);
+                let fe = enc.frontend(1, &fresh).expect("frontend f1");
+                for coder in 0..channels {
+                    let has_energy = fe.live[coder].e_stored().iter().any(|&v| v != 0);
+                    let expect = map[coder] == active_wav;
+                    assert_eq!(
+                        has_energy, expect,
+                        "{mode:?} wav{active_wav} -> coder{coder}: energy={has_energy} expect={expect}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mc2_per_element_block_switch_sync_cpe_vs_sce_lfe() {
+        // 5.1: SCE (coder 0), CPE (1,2), CPE (3,4), LFE (5).
+        let mode = ChannelMode::SixChannels51;
+        let elements = mode.elements();
+        let sce = elements[0].channels[0];
+        let cpe_l = elements[1].channels[0];
+        let cpe_r = elements[1].channels[1];
+        let lfe = elements[3].channels[0];
+        // WAV index of the CPE-left channel and the LFE channel.
+        let map = mode.map_cfg();
+        let wav_cpe_l = map[cpe_l];
+        let wav_lfe = map[lfe];
+        let mut enc =
+            StreamEncoder::with_config_for_mode(cfg_for(mode, PsyEngineKind::Q31), mode);
+        // Frame 0: silence. Frame 1: loud attack only in CPE-left and LFE.
+        let silence = vec![[0i16; 1024]; 6];
+        let fe0 = enc.frontend(0, &silence).expect("frontend f0");
+        assert_eq!(fe0.seqs[cpe_l], WindowSequence::Long);
+        assert_eq!(fe0.seqs[cpe_r], WindowSequence::Long);
+        assert_eq!(fe0.groupings[sce], (1, [1, 0, 0, 0]));
+        assert_eq!(fe0.seqs[lfe], WindowSequence::Long);
+
+        let mut burst_left = loud_burst_frame(wav_cpe_l, 6);
+        let lfe_burst = loud_burst_frame(wav_lfe, 6);
+        burst_left[wav_lfe] = lfe_burst[wav_lfe];
+        let fe1 = enc.frontend(1, &burst_left).expect("frontend f1");
+        // The CPE attack on the left channel forces the pair to the same
+        // merged sequence (the silent right would otherwise remain Long).
+        assert_eq!(fe1.seqs[cpe_l], WindowSequence::Start);
+        assert_eq!(fe1.seqs[cpe_r], WindowSequence::Start);
+        assert_eq!(fe1.groupings[cpe_l], fe1.groupings[cpe_r]);
+        // SCE mono sync: non-short grouping collapses to one group.
+        assert_ne!(fe1.seqs[sce], WindowSequence::Short);
+        assert_eq!(fe1.groupings[sce], (1, [1, 0, 0, 0]));
+        // LFE: forced Long/SINE/single-group despite the loud burst, and its
+        // block-switch history stays frozen.
+        assert_eq!(fe1.seqs[lfe], WindowSequence::Long);
+        assert_eq!(enc.switches[lfe].shape(), WindowShape::Sine);
+        assert_eq!(fe1.groupings[lfe], (1, [1, 0, 0, 0]));
+        assert_eq!(enc.switches[lfe].grouping(), (1, [1, 0, 0, 0]));
+    }
+
+    #[test]
+    fn mc2_lfe_end_to_end_q31_and_fpe_structural_early_outs() {
+        let mode = ChannelMode::SixChannels51;
+        let elements = mode.elements();
+        let lfe = elements[3].channels[0];
+        let wav_lfe = mode.map_cfg()[lfe];
+        assert_eq!(elements[3].kind, ElementKind::Lfe);
+        assert!(elements[3].is_lfe);
+        for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+            // --- Frontend inspection of LFE structural early-outs ---
+            let mut enc = StreamEncoder::with_config_for_mode(cfg_for(mode, engine), mode);
+            let pre_state = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].preecho_state(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].preecho_state(),
+            };
+            let pre_prev = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].preecho_prev().to_vec(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].preecho_prev(),
+            };
+            // Low-frequency LFE content plus high-frequency content that the
+            // LFE lowpass must zero; other channels carry normal tones.
+            let mut fresh = mixed_frame(6, 0);
+            for (i, v) in fresh[wav_lfe].iter_mut().enumerate() {
+                let t = i as f64;
+                *v = ((14000.0 * (2.0 * std::f64::consts::PI * 90.0 * t / 48000.0).sin())
+                    + (9000.0 * (2.0 * std::f64::consts::PI * 9000.0 * t / 48000.0).cos()))
+                    as i16;
+            }
+            let fe = enc.frontend(0, &fresh).expect("frontend");
+            assert_eq!(fe.seqs[lfe], WindowSequence::Long, "{engine:?} LFE Long");
+            assert_eq!(
+                enc.switches[lfe].shape(),
+                WindowShape::Sine,
+                "{engine:?} LFE SINE"
+            );
+            assert_eq!(
+                fe.groupings[lfe],
+                (1, [1, 0, 0, 0]),
+                "{engine:?} LFE grouping"
+            );
+            let live = &fe.live[lfe];
+            let active_lfe = enc.tables.long_cfg.sfb_active_lfe();
+            assert_eq!(live.cnt(), active_lfe, "{engine:?} LFE active bands");
+            assert_eq!(live.per(), active_lfe, "{engine:?} LFE per group");
+            assert_eq!(
+                live.offsets().len(),
+                active_lfe + 1,
+                "{engine:?} LFE offsets"
+            );
+            assert_eq!(
+                *live.offsets().last().unwrap() as usize,
+                LFE_LOWPASS_LINE,
+                "{engine:?} LFE lowpass band edge"
+            );
+            assert_eq!(live.e_stored().len(), active_lfe, "{engine:?}");
+            assert_eq!(live.t_stored().len(), active_lfe, "{engine:?}");
+            assert_eq!(live.spread().len(), active_lfe, "{engine:?}");
+            assert_eq!(live.e_ld().len(), active_lfe, "{engine:?}");
+            assert_eq!(live.t_ld().len(), active_lfe, "{engine:?}");
+            // Lowpass: all Q31 spectrum lines at/after the LFE lowpass line
+            // are zero; active low bands carry energy.
+            assert!(
+                live.spec_q31()[LFE_LOWPASS_LINE..].iter().all(|&v| v == 0),
+                "{engine:?} LFE lowpass zeroed high lines"
+            );
+            assert!(
+                live.e_stored().iter().any(|&v| v != 0),
+                "{engine:?} LFE low bands nonzero"
+            );
+            // TNS skipped structurally.
+            assert!(
+                live.tns().num_filters.iter().all(|&n| n == 0),
+                "{engine:?} LFE TNS info zero"
+            );
+            let tns_state = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].tns_state(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].tns_state(),
+            };
+            assert!(
+                tns_state.active.iter().all(|w| w == &[false, false]),
+                "{engine:?} LFE TNS inactive"
+            );
+            // Pre-echo skipped structurally: state identical to initializer.
+            let post_state = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].preecho_state(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].preecho_state(),
+            };
+            let post_prev = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].preecho_prev().to_vec(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].preecho_prev(),
+            };
+            assert_eq!(post_state, pre_state, "{engine:?} LFE pre-echo state");
+            assert_eq!(post_prev, pre_prev, "{engine:?} LFE pre-echo history");
+
+            // --- End-to-end internal step_frame path ---
+            let mut enc = StreamEncoder::with_config_for_mode(cfg_for(mode, engine), mode);
+            let (bytes, snap) = enc.step_frame(0, &fresh);
+            assert!(
+                snap.notes.is_empty(),
+                "{engine:?} LFE step notes {:?}",
+                snap.notes
+            );
+            assert_eq!(snap.crash, -1, "{engine:?} LFE step crash");
+            let bytes = bytes.unwrap_or_else(|| panic!("{engine:?} LFE step no bytes"));
+            assert!(!bytes.is_empty(), "{engine:?} LFE step empty frame");
+            let post_state = match engine {
+                PsyEngineKind::Q31 => enc.psy_ch[lfe].preecho_state(),
+                PsyEngineKind::Fpe => enc.fpe_ch[lfe].preecho_state(),
+            };
+            assert_eq!(post_state, pre_state, "{engine:?} LFE step pre-echo");
+        }
+    }
+
+    fn ld_to_energy(ld: i32) -> f64 {
+        if ld == i32::MIN {
+            0.0
+        } else {
+            2f64.powf(ld as f64 / 2_147_483_648.0 * 64.0 + 31.0)
+        }
+    }
+
+    #[test]
+    fn mc2_q31_fpe_differential_per_element_type() {
+        // 5.1 covers SCE (coder 0), CPE (1,2), CPE (3,4), LFE (5).
+        let mode = ChannelMode::SixChannels51;
+        let elements = mode.elements();
+        let cfg_q = cfg_for(mode, PsyEngineKind::Q31);
+        let cfg_f = cfg_for(mode, PsyEngineKind::Fpe);
+        let mut q = StreamEncoder::with_config_for_mode(cfg_q, mode);
+        let mut f = StreamEncoder::with_config_for_mode(cfg_f, mode);
+        // Prime frame 0: the transform ring starts zeroed, so frame 0 is
+        // dominated by the startup transient. Compare the steady-state frame 1.
+        let prime = mixed_frame(6, 0);
+        let _ = q.frontend(0, &prime).expect("Q31 frontend f0");
+        let _ = f.frontend(0, &prime).expect("FPE frontend f0");
+        let fresh = mixed_frame(6, 1);
+        let fq = q.frontend(1, &fresh).expect("Q31 frontend f1");
+        let ff = f.frontend(1, &fresh).expect("FPE frontend f1");
+        assert_eq!(fq.seqs, ff.seqs, "differential sequences");
+        assert_eq!(fq.groupings, ff.groupings, "differential groupings");
+        for (ei, desc) in elements.iter().enumerate() {
+            assert!(!desc.channels.is_empty());
+            for &ch in desc.channels {
+                let ql = &fq.live[ch];
+                let fl = &ff.live[ch];
+                assert_eq!(ql.cnt(), fl.cnt(), "el{ei} ch{ch} cnt");
+                assert_eq!(ql.per(), fl.per(), "el{ei} ch{ch} per");
+                assert_eq!(ql.short(), fl.short(), "el{ei} ch{ch} short");
+                assert_eq!(ql.offsets(), fl.offsets(), "el{ei} ch{ch} offsets");
+                assert_eq!(ql.mdct_scale() > 0, fl.mdct_scale() > 0, "el{ei} ch{ch} scale sign");
+                // Energy lanes agree in the energy domain on active bands.
+                let q_energies = ql.e_stored();
+                let q_ld = ql.e_ld();
+                let f_ld = fl.e_ld();
+                assert_eq!(
+                    q_energies.len(),
+                    q_ld.len(),
+                    "el{ei} ch{ch} Q31 lane lengths"
+                );
+                assert_eq!(q_ld.len(), f_ld.len(), "el{ei} ch{ch} FPE lane lengths");
+                let mut compared = 0usize;
+                for i in 0..q_energies.len() {
+                    if q_energies[i] > 1 << 12 {
+                        let qe = ld_to_energy(q_ld[i]);
+                        let fe = ld_to_energy(f_ld[i]);
+                        if qe > 1.0 {
+                            let rel = (qe - fe).abs() / qe;
+                            assert!(
+                                rel < 0.02,
+                                "el{ei} ch{ch} band{i}: Q31 E={qe:.3e} FPE E={fe:.3e} rel={rel:.4}"
+                            );
+                            compared += 1;
+                        }
+                    }
+                }
+                assert!(compared > 0, "el{ei} ch{ch}: no nonzero energies compared");
+                match desc.kind {
+                    ElementKind::Lfe => {
+                        assert_eq!(ql.cnt(), q.tables.long_cfg.sfb_active_lfe());
+                        assert_eq!(fl.cnt(), f.tables.long_cfg.sfb_active_lfe());
+                        assert!(ql.tns().num_filters.iter().all(|&n| n == 0));
+                        assert!(fl.tns().num_filters.iter().all(|&n| n == 0));
+                    }
+                    ElementKind::Sce | ElementKind::Cpe => {}
+                }
+            }
+        }
+        // Also keep the full internal encode path exercised for the layout.
+        for f_idx in 0..2u32 {
+            let fresh = mixed_frame(6, f_idx);
+            let (qb, qs) = q.step_frame(f_idx, &fresh);
+            let (fb, fs) = f.step_frame(f_idx, &fresh);
+            assert!(qs.notes.is_empty() && fs.notes.is_empty());
+            assert!(qb.is_some(), "Q31 frame {f_idx}");
+            assert!(fb.is_some(), "FPE frame {f_idx}");
+        }
     }
 }

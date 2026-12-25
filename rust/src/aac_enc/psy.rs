@@ -113,9 +113,10 @@ amm-info@iis.fraunhofer.de
 //! from the measured MDCT exponent convention (12 for 1024-line, 9 for
 //! short transforms, verified constant over 1000+ oracle frames).
 //!
-//! Multichannel elements beyond mono/stereo pairs are deferred to M4/M6;
-//! LFE channels follow the C early-outs structurally (TNS and pre-echo
-//! skipped) with unit coverage only.
+//! Each element (SCE, CPE, or LFE) is driven per element by the stream
+//! driver (MC.2); LFE channels follow the C early-outs structurally (forced
+//! Long, TNS and pre-echo skipped), wired end-to-end on both the Q31 and
+//! FPE engines.
 
 use super::block_switch::WindowSequence;
 use super::energy;
@@ -376,7 +377,8 @@ pub struct ChannelInput<'a> {
     /// Short-block grouping from block switching: `(no_of_groups, lens)`.
     /// Only read for short sequences.
     pub grouping: (u8, [u8; 4]),
-    /// LFE channel flag (structural early-outs only in M3).
+    /// LFE channel flag enabling the structural early-outs (forced Long,
+    /// TNS skip, pre-echo skip, LFE active bands/lowpass).
     pub is_lfe: bool,
 }
 
