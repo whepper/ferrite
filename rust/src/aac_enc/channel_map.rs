@@ -145,6 +145,130 @@ pub struct ChannelModeInfo {
     elements: u32,
 }
 
+/// AAC bitstream element kind (`MP4_ELEMENT_ID`, `FDK_audio.h:423-431`).
+///
+/// The discriminants equal the raw element IDs written to the bitstream
+/// (`ID_SCE = 0`, `ID_CPE = 1`, `ID_LFE = 3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ElementKind {
+    /// Single-channel element (`ID_SCE`).
+    Sce = 0,
+    /// Channel-pair element (`ID_CPE`).
+    Cpe = 1,
+    /// Low-frequency effects element (`ID_LFE`; shares SCE syntax).
+    Lfe = 3,
+}
+
+impl ElementKind {
+    /// Raw 3-bit element ID (`ID_SCE`/`ID_CPE`/`ID_LFE`).
+    pub fn id(self) -> u32 {
+        self as u32
+    }
+
+    /// `true` for [`ElementKind::Lfe`].
+    pub fn is_lfe(self) -> bool {
+        matches!(self, ElementKind::Lfe)
+    }
+}
+
+/// One bitstream element in frame write order.
+///
+/// `channels` holds the global coder-channel indices belonging to this
+/// element (numbered `0..nChannels` in element write order, matching the
+/// `counter` in `FDKaacEnc_initElement`, `channel_map.cpp:186-221`). The
+/// input WAV channel for each coder channel `c` is given by
+/// [`ChannelMode::map_cfg`]`()[c]`.
+///
+/// `relative_bits_q31` is the upstream FDK Q31 fraction
+/// (`ELEMENT_INFO.relativeBits`), used by `InitElementBits` (see spec §4.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementDesc {
+    /// Element kind / ID.
+    pub kind: ElementKind,
+    /// Global coder-channel indices in element order.
+    pub channels: &'static [usize],
+    /// `true` for the LFE element (always matches `kind == Lfe`).
+    pub is_lfe: bool,
+    /// Per-element relative bit budget, Q31 (`MAXVAL_DBL` = 1.0).
+    pub relative_bits_q31: i32,
+}
+
+// Exact `FL2FXCONST_DBL(<float literal>f)` values from upstream
+// `channel_map.cpp:260-350` (computed with the C macro's float-to-Q31
+// rounding). `MAXVAL_DBL` is `0x7FFFFFFF`.
+const REL_ONE: i32 = 0x7FFF_FFFF; // MAXVAL_DBL / FL2FXCONST_DBL(1.0f)
+const REL_0_40: i32 = 0x3333_3340; // FL2FXCONST_DBL(0.4f)
+const REL_0_60: i32 = 0x4CCC_CD00; // FL2FXCONST_DBL(0.6f)
+const REL_0_30: i32 = 0x2666_6680; // FL2FXCONST_DBL(0.3f)
+const REL_0_26: i32 = 0x2147_AE00; // FL2FXCONST_DBL(0.26f)
+const REL_0_37: i32 = 0x2F5C_2900; // FL2FXCONST_DBL(0.37f)
+const REL_0_24: i32 = 0x1EB8_51E0; // FL2FXCONST_DBL(0.24f)
+const REL_0_35: i32 = 0x2CCC_CCC0; // FL2FXCONST_DBL(0.35f)
+const REL_0_06: i32 = 0x07AE_1478; // FL2FXCONST_DBL(0.06f)
+const REL_0_20: i32 = 0x1999_99A0; // FL2FXCONST_DBL(0.2f)
+const REL_0_275: i32 = 0x2333_3340; // FL2FXCONST_DBL(0.275f)
+const REL_0_05: i32 = 0x0666_6668; // FL2FXCONST_DBL(0.05f)
+const REL_0_18: i32 = 0x170A_3D80; // FL2FXCONST_DBL(0.18f)
+const REL_0_04: i32 = 0x051E_B850; // FL2FXCONST_DBL(0.04f)
+
+const fn el(kind: ElementKind, channels: &'static [usize], relative_bits_q31: i32) -> ElementDesc {
+    let is_lfe = match kind {
+        ElementKind::Lfe => true,
+        _ => false,
+    };
+    ElementDesc {
+        kind,
+        channels,
+        is_lfe,
+        relative_bits_q31,
+    }
+}
+
+const ELEMENTS_MONO: [ElementDesc; 1] = [el(ElementKind::Sce, &[0], REL_ONE)];
+const ELEMENTS_STEREO: [ElementDesc; 1] = [el(ElementKind::Cpe, &[0, 1], REL_ONE)];
+const ELEMENTS_THREE: [ElementDesc; 2] = [
+    el(ElementKind::Sce, &[0], REL_0_40),
+    el(ElementKind::Cpe, &[1, 2], REL_0_60),
+];
+const ELEMENTS_FOUR: [ElementDesc; 3] = [
+    el(ElementKind::Sce, &[0], REL_0_30),
+    el(ElementKind::Cpe, &[1, 2], REL_0_40),
+    el(ElementKind::Sce, &[3], REL_0_30),
+];
+const ELEMENTS_FIVE: [ElementDesc; 3] = [
+    el(ElementKind::Sce, &[0], REL_0_26),
+    el(ElementKind::Cpe, &[1, 2], REL_0_37),
+    el(ElementKind::Cpe, &[3, 4], REL_0_37),
+];
+const ELEMENTS_51: [ElementDesc; 4] = [
+    el(ElementKind::Sce, &[0], REL_0_24),
+    el(ElementKind::Cpe, &[1, 2], REL_0_35),
+    el(ElementKind::Cpe, &[3, 4], REL_0_35),
+    el(ElementKind::Lfe, &[5], REL_0_06),
+];
+const ELEMENTS_61: [ElementDesc; 5] = [
+    el(ElementKind::Sce, &[0], REL_0_20),
+    el(ElementKind::Cpe, &[1, 2], REL_0_275),
+    el(ElementKind::Cpe, &[3, 4], REL_0_275),
+    el(ElementKind::Sce, &[5], REL_0_20),
+    el(ElementKind::Lfe, &[6], REL_0_05),
+];
+const ELEMENTS_71: [ElementDesc; 5] = [
+    el(ElementKind::Sce, &[0], REL_0_18),
+    el(ElementKind::Cpe, &[1, 2], REL_0_26),
+    el(ElementKind::Cpe, &[3, 4], REL_0_26),
+    el(ElementKind::Cpe, &[5, 6], REL_0_26),
+    el(ElementKind::Lfe, &[7], REL_0_04),
+];
+const ELEMENTS_71_TOP: [ElementDesc; 5] = [
+    el(ElementKind::Sce, &[0], REL_0_18),
+    el(ElementKind::Cpe, &[1, 2], REL_0_26),
+    el(ElementKind::Cpe, &[3, 4], REL_0_26),
+    el(ElementKind::Lfe, &[5], REL_0_04),
+    el(ElementKind::Cpe, &[6, 7], REL_0_26),
+];
+
 impl ChannelModeInfo {
     /// Channel mode of this row.
     pub fn mode(self) -> ChannelMode {
@@ -279,6 +403,65 @@ impl ChannelMode {
             ChannelMode::Invalid | ChannelMode::Unknown => 0,
         }
     }
+
+    /// Ordered frame elements for this mode, matching
+    /// `FDKaacEnc_InitChannelMapping` (`channel_map.cpp:260-350`); see spec
+    /// §4.1. Element order is also the bitstream write order before the
+    /// global fill element and `ID_END`.
+    ///
+    /// Coder-channel indices in [`ElementDesc::channels`] run `0..channels`
+    /// across the flattened list; use [`ChannelMode::map_cfg`] to map a coder
+    /// channel to its input WAV channel.
+    pub fn elements(self) -> &'static [ElementDesc] {
+        match self {
+            ChannelMode::Mono => &ELEMENTS_MONO,
+            ChannelMode::Stereo => &ELEMENTS_STEREO,
+            ChannelMode::ThreeChannels => &ELEMENTS_THREE,
+            ChannelMode::FourChannels => &ELEMENTS_FOUR,
+            ChannelMode::FiveChannels => &ELEMENTS_FIVE,
+            ChannelMode::SixChannels51 => &ELEMENTS_51,
+            ChannelMode::SevenChannels61 => &ELEMENTS_61,
+            ChannelMode::EightChannels71 | ChannelMode::EightChannels71Back => &ELEMENTS_71,
+            ChannelMode::EightChannels71TopFront => &ELEMENTS_71_TOP,
+            ChannelMode::Invalid | ChannelMode::Unknown => &[],
+        }
+    }
+
+    /// Input WAV-order channel map for this mode, ported from the default
+    /// `mapCfg*` tables in `syslib_channelMapDescr.cpp:119-156`
+    /// (`CHANNEL_MAP_INFO` indices matching [`ChannelMode::channel_config`],
+    /// i.e. FDK `AACENC_CHANNELORDER = CH_ORDER_WAV`).
+    ///
+    /// Entry `[c]` is the **input WAV channel index** read for **coder
+    /// channel `c`**, where coder channels run in element write order
+    /// ([`ChannelMode::elements`]). Example 5.1 (`mapCfg6 = {2,0,1,4,5,3}`):
+    /// coder ch 0 (SCE) = WAV 2 (C), coder ch 1/2 (CPE) = WAV 0/1 (L/R),
+    /// coder ch 3/4 (CPE) = WAV 4/5 (LS/RS), coder ch 5 (LFE) = WAV 3.
+    ///
+    /// Slices are truncated to the channel count actually consumed by the
+    /// mode (upstream `mapCfg1`/`mapCfg2` are `{0,1}`; mono consumes only
+    /// entry 0).
+    pub fn map_cfg(self) -> &'static [usize] {
+        match self {
+            ChannelMode::Mono => &[0],
+            ChannelMode::Stereo => &[0, 1],
+            ChannelMode::ThreeChannels => &[2, 0, 1],
+            ChannelMode::FourChannels => &[2, 0, 1, 3],
+            ChannelMode::FiveChannels => &[2, 0, 1, 3, 4],
+            ChannelMode::SixChannels51 => &[2, 0, 1, 4, 5, 3],
+            ChannelMode::SevenChannels61 => &[2, 0, 1, 4, 5, 6, 3],
+            ChannelMode::EightChannels71 => &[2, 6, 7, 0, 1, 4, 5, 3],
+            ChannelMode::EightChannels71Back => &[2, 0, 1, 6, 7, 4, 5, 3],
+            ChannelMode::EightChannels71TopFront => &[2, 0, 1, 4, 5, 3, 6, 7],
+            ChannelMode::Invalid | ChannelMode::Unknown => &[],
+        }
+    }
+
+    /// Alias for [`ChannelMode::map_cfg`]: the WAV-input routing table whose
+    /// index is the coder channel and value is the WAV input channel.
+    pub fn wav_to_coder_map(self) -> &'static [usize] {
+        self.map_cfg()
+    }
 }
 
 #[cfg(test)]
@@ -395,5 +578,180 @@ mod tests {
         assert_eq!(ChannelMode::SevenChannels61 as i32, 11);
         assert_eq!(ChannelMode::EightChannels71Back as i32, 12);
         assert_eq!(ChannelMode::EightChannels71TopFront as i32, 14);
+    }
+
+    #[test]
+    fn element_kind_ids_match_fdk_element_ids() {
+        assert_eq!(ElementKind::Sce.id(), 0); // ID_SCE
+        assert_eq!(ElementKind::Cpe.id(), 1); // ID_CPE
+        assert_eq!(ElementKind::Lfe.id(), 3); // ID_LFE
+        assert!(!ElementKind::Sce.is_lfe());
+        assert!(!ElementKind::Cpe.is_lfe());
+        assert!(ElementKind::Lfe.is_lfe());
+    }
+
+    #[test]
+    fn elements_match_upstream_init_channel_mapping() {
+        // `FDKaacEnc_InitChannelMapping` (`channel_map.cpp:260-350`,
+        // commit 99356b5). Q31 values are exact `FL2FXCONST_DBL` results.
+        let expected: [(ChannelMode, &[(ElementKind, &[usize], bool, i32)]); 10] = [
+            (
+                ChannelMode::Mono,
+                &[(ElementKind::Sce, &[0], false, 0x7FFF_FFFF)],
+            ),
+            (
+                ChannelMode::Stereo,
+                &[(ElementKind::Cpe, &[0, 1], false, 0x7FFF_FFFF)],
+            ),
+            (
+                ChannelMode::ThreeChannels,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x3333_3340),
+                    (ElementKind::Cpe, &[1, 2], false, 0x4CCC_CD00),
+                ],
+            ),
+            (
+                ChannelMode::FourChannels,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x2666_6680),
+                    (ElementKind::Cpe, &[1, 2], false, 0x3333_3340),
+                    (ElementKind::Sce, &[3], false, 0x2666_6680),
+                ],
+            ),
+            (
+                ChannelMode::FiveChannels,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2F5C_2900),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2F5C_2900),
+                ],
+            ),
+            (
+                ChannelMode::SixChannels51,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x1EB8_51E0),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2CCC_CCC0),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2CCC_CCC0),
+                    (ElementKind::Lfe, &[5], true, 0x07AE_1478),
+                ],
+            ),
+            (
+                ChannelMode::SevenChannels61,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x1999_99A0),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2333_3340),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2333_3340),
+                    (ElementKind::Sce, &[5], false, 0x1999_99A0),
+                    (ElementKind::Lfe, &[6], true, 0x0666_6668),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x170A_3D80),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[5, 6], false, 0x2147_AE00),
+                    (ElementKind::Lfe, &[7], true, 0x051E_B850),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71Back,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x170A_3D80),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[5, 6], false, 0x2147_AE00),
+                    (ElementKind::Lfe, &[7], true, 0x051E_B850),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71TopFront,
+                &[
+                    (ElementKind::Sce, &[0], false, 0x170A_3D80),
+                    (ElementKind::Cpe, &[1, 2], false, 0x2147_AE00),
+                    (ElementKind::Cpe, &[3, 4], false, 0x2147_AE00),
+                    (ElementKind::Lfe, &[5], true, 0x051E_B850),
+                    (ElementKind::Cpe, &[6, 7], false, 0x2147_AE00),
+                ],
+            ),
+        ];
+        assert_eq!(expected.len(), 10);
+        for (mode, els) in expected {
+            let got = mode.elements();
+            assert_eq!(got.len(), els.len(), "{mode:?} element count");
+            let mut next = 0usize;
+            let mut total = 0usize;
+            for (desc, &(kind, channels, is_lfe, relative_bits_q31)) in got.iter().zip(els) {
+                assert_eq!(desc.kind, kind, "{mode:?} kind");
+                assert_eq!(desc.channels, channels, "{mode:?} channels");
+                assert_eq!(desc.is_lfe, is_lfe, "{mode:?} is_lfe");
+                assert_eq!(desc.relative_bits_q31, relative_bits_q31, "{mode:?} rel");
+                assert_eq!(desc.is_lfe, desc.kind.is_lfe(), "{mode:?} flag/kind");
+                for &c in desc.channels {
+                    assert_eq!(c, next, "{mode:?} coder index");
+                    next += 1;
+                }
+                total += desc.channels.len();
+            }
+            let info = mode.info().expect("valid mode");
+            assert_eq!(total as u32, info.channels(), "{mode:?} channel total");
+            assert_eq!(got.len() as u32, info.elements(), "{mode:?} element total");
+        }
+        assert!(ChannelMode::Invalid.elements().is_empty());
+        assert!(ChannelMode::Unknown.elements().is_empty());
+    }
+
+    #[test]
+    fn map_cfg_matches_upstream_syslib_tables() {
+        // `syslib_channelMapDescr.cpp:105-152` (commit 99356b5), indexed by
+        // `channel_config()`; slices truncated to consumed channels.
+        let expected: [(ChannelMode, &[usize]); 10] = [
+            (ChannelMode::Mono, &[0]),
+            (ChannelMode::Stereo, &[0, 1]),
+            (ChannelMode::ThreeChannels, &[2, 0, 1]),
+            (ChannelMode::FourChannels, &[2, 0, 1, 3]),
+            (ChannelMode::FiveChannels, &[2, 0, 1, 3, 4]),
+            (ChannelMode::SixChannels51, &[2, 0, 1, 4, 5, 3]),
+            (ChannelMode::SevenChannels61, &[2, 0, 1, 4, 5, 6, 3]),
+            (ChannelMode::EightChannels71, &[2, 6, 7, 0, 1, 4, 5, 3]),
+            (ChannelMode::EightChannels71Back, &[2, 0, 1, 6, 7, 4, 5, 3]),
+            (
+                ChannelMode::EightChannels71TopFront,
+                &[2, 0, 1, 4, 5, 3, 6, 7],
+            ),
+        ];
+        assert_eq!(expected.len(), 10);
+        for (mode, map) in expected {
+            assert_eq!(mode.map_cfg(), map, "{mode:?} mapCfg");
+            assert_eq!(mode.wav_to_coder_map(), map, "{mode:?} alias");
+            let n = mode.info().expect("valid mode").channels() as usize;
+            assert_eq!(map.len(), n, "{mode:?} map length");
+            // Every consumed mapCfg is a permutation of the input channels.
+            let mut seen = vec![false; n];
+            for &wav in map {
+                assert!(wav < n, "{mode:?} WAV index {wav}");
+                assert!(!seen[wav], "{mode:?} duplicate WAV index {wav}");
+                seen[wav] = true;
+            }
+        }
+        assert!(ChannelMode::Invalid.map_cfg().is_empty());
+        assert!(ChannelMode::Unknown.map_cfg().is_empty());
+    }
+
+    #[test]
+    fn map_cfg_5_1_routes_documented_wav_channels() {
+        // mapCfg6 = {2,0,1,4,5,3}: SCE=C(2), CPE=L/R(0,1), CPE=LS/RS(4,5),
+        // LFE=3. Verify through the element table.
+        let mode = ChannelMode::SixChannels51;
+        let map = mode.map_cfg();
+        let els = mode.elements();
+        assert_eq!(els.len(), 4);
+        assert_eq!(map[els[0].channels[0]], 2);
+        assert_eq!(map[els[1].channels[0]], 0);
+        assert_eq!(map[els[1].channels[1]], 1);
+        assert_eq!(map[els[2].channels[0]], 4);
+        assert_eq!(map[els[2].channels[1]], 5);
+        assert_eq!(map[els[3].channels[0]], 3);
     }
 }

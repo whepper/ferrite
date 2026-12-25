@@ -1189,7 +1189,17 @@ pub(crate) struct LiveChannel {
 /// would add allocations *per frame* and would need a recycle catch on every
 /// one of `encode_frame`'s early-return paths. Encoder-owned storage keeps a
 /// steady-state frame allocation-free (the P2.5a ceiling is +0.001 calls/frame).
+/// Per-element channel bound: one SCE/LFE channel or a two-channel CPE.
+///
+/// Existing per-element state arrays stay sized to this bound until the
+/// MC.2 state partition.
 pub(crate) const MAX_CHANNELS: usize = 2;
+/// Explicit alias for the per-element channel bound ([`MAX_CHANNELS`]).
+#[allow(dead_code)]
+pub(crate) const MAX_ELEMENT_CHANNELS: usize = MAX_CHANNELS;
+/// Maximum total channels across all elements (7.1 layouts = 8 channels).
+#[allow(dead_code)]
+pub(crate) const MAX_TOTAL_CHANNELS: usize = 8;
 /// Lane segments per channel: energies, thresholds, spread, energy Ld,
 /// threshold Ld.
 pub(crate) const FLOAT_LANE_SEGS: usize = 5;
