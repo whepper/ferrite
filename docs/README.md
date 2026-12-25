@@ -59,7 +59,10 @@ decisions were reached, not as current normative guidance.
   report-only release benchmark (no production code changed); historical
   local FFmpeg breakage caveat superseded by [MC.7 remediation
   evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
-  (record preserved verbatim).
+  (record preserved verbatim). Post-release-prep CI remediation (zero-alloc
+  `push_into` restoration and FDK reference 7.1 default-downmix test
+  adaptation) is recorded in [MC.8 remediation
+  evidence](evidence/mc8-release-validation-remediation-2026-12-25.md).
 - [MC.7 `element_instance_tag` remediation evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md) —
   IMPLEMENTATION EVIDENCE (2026-12-25, baseline `cb265ed`; committed after
   lead verification; no tag/publish): fixes encoder per-type instance tags that
@@ -68,6 +71,14 @@ decisions were reached, not as current normative guidance.
   byte-identical, 4.0+ tag-only changes), local encoder and converter
   FFmpeg 9.1 validation (9/0 each), CoreAudio validation, and full
   regression-gate results.
+- [MC.8 post-release-prep CI remediation evidence](evidence/mc8-release-validation-remediation-2026-12-25.md) —
+  POST-RELEASE-PREP CI REMEDIATION EVIDENCE (2026-12-25, PR #195 baseline
+  `1630554`; no tag/publish): restores steady-state zero-allocation
+  `push_into` after MC.2 (0.000/frame on Q31 and FPE; byte-identical outputs
+  across all 30 layout/engine/transport pairs) and adapts the pinned FDK
+  reference `aac-dec` 7.1 test to its documented default 6-channel PCM
+  downmix while configs 1–6 keep identity/LFE coverage and full 8-channel 7.1
+  layout/LFE remains covered by FFmpeg 9.1 + CoreAudio.
 - [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
   source-only release preparation for the multichannel `ferrite-aac`
   library and `aac-convert` converter library/CLI (1–8 channels up to 7.1;
@@ -91,7 +102,10 @@ decisions were reached, not as current normative guidance.
   broken, CI FFmpeg lane); the local FFmpeg 9.1 pass after the encoder tag
   fix is recorded in [MC.7 remediation
   evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
-  (historical report preserved verbatim).
+  (historical report preserved verbatim). Post-release-prep CI remediation
+  (zero-alloc `push_into`, baseline byte-identity matrix, and FDK reference
+  7.1 default-downmix expectation) is recorded in [MC.8 remediation
+  evidence](evidence/mc8-release-validation-remediation-2026-12-25.md).
 - [`aac-convert` multichannel discovery report](evidence/aac-convert-multichannel-discovery-2026-12-25.md) —
   read-only discovery of converter mono/stereo assumptions, input decoders,
   loudness/resampling, M4A/ADTS signalling, tests/fixtures/CI and risks;

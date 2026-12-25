@@ -4,6 +4,8 @@
 
 **Post-completion status (2026-12-25):** OD-MC-7 repaired per-element-type `element_instance_tag` assignment and local FFmpeg 9.1 validation passed; see [`aac-enc-mc7-od7-request.md`](aac-enc-mc7-od7-request.md) and [`evidence/mc7-element-instance-tag-remediation-2026-12-25.md`](evidence/mc7-element-instance-tag-remediation-2026-12-25.md). Separate OD-AAC-CONVERT-MC-1 extended the `aac-convert` library/CLI to 1–8 channels with >2-channel audio-only output; the desktop GUI remains mono/stereo (see [`aac-convert-multichannel-spec.md`](aac-convert-multichannel-spec.md)). The MC.6 record below is preserved as recorded.
 
+**Post-release-prep CI remediation (PR #195, 2026-12-25):** MC.2's element-aware driver had reintroduced per-frame heap allocations on `push_into`; restored zero-allocation steady state on Q31 and FPE with byte-identical outputs, and corrected the pinned FDK reference `aac-dec` 7.1 test for its default 6-channel PCM downmix while retaining full 8-channel 7.1 layout/LFE coverage via FFmpeg 9.1 + CoreAudio. See [`evidence/mc8-release-validation-remediation-2026-12-25.md`](evidence/mc8-release-validation-remediation-2026-12-25.md).
+
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
 **Baseline:** `main @ da6b227` (Ferrite 2.0.3)

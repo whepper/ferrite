@@ -237,7 +237,7 @@ amm-info@iis.fraunhofer.de
 
 use super::bitcount::{
     count_values, dyn_bit_count_reuse_into, BitCountInput, BitCountScratch, SectionData,
-    CODE_BOOK_PNS_NO,
+    SectionInfo, CODE_BOOK_PNS_NO,
 };
 use super::channel_map::ChannelMode;
 use super::q31::{
@@ -2585,6 +2585,65 @@ impl QcMultiFrameOutput {
     }
 }
 
+/// Reusable per-stream containers for [`qc_main_frame_multi`]. Kept outside
+/// [`QcState`] so the existing state layout stays unchanged while the
+/// multi-element outer containers are reused across frames (zero steady-state
+/// heap allocations; contents fully overwritten on every call).
+#[derive(Default)]
+pub(crate) struct QcMultiScratch {
+    states_pool: Vec<QcLoopElementState>,
+    pub(crate) element_outputs_pool: Vec<QcElementOutput>,
+    gains_pool: [Vec<i32>; MAX_QC_ELEMENTS],
+    quants_pool: [Vec<Vec<i16>>; MAX_QC_ELEMENTS],
+    maxes_pool: [Vec<Vec<u32>>; MAX_QC_ELEMENTS],
+    max_sfb_pool: [Vec<usize>; MAX_QC_ELEMENTS],
+    sections_outer_pool: [Vec<SectionData>; MAX_QC_ELEMENTS],
+    sections_pool: [[Vec<SectionInfo>; 2]; MAX_QC_ELEMENTS],
+    dyns_pool: [Vec<i32>; MAX_QC_ELEMENTS],
+    ch_ok_pool: [Vec<bool>; MAX_QC_ELEMENTS],
+    recalc_pool: [Vec<bool>; MAX_QC_ELEMENTS],
+    passes_pool: [Vec<PassTrace>; MAX_QC_ELEMENTS],
+}
+
+impl QcMultiScratch {
+    /// Return per-element QC outputs and inner buffers to their pools.
+    pub(crate) fn recycle_outputs(&mut self, qc: &mut QcState, qc_out: QcMultiFrameOutput) {
+        let mut elements = qc_out.elements;
+        for (ei, mut el_out) in elements.drain(..).enumerate() {
+            if ei >= MAX_QC_ELEMENTS {
+                break;
+            }
+            if ei == 0 {
+                for (ch, section_data) in el_out.final_sections.iter_mut().enumerate() {
+                    if ch < qc.bc_scratch.sections_pool.len() {
+                        qc.bc_scratch.sections_pool[ch] =
+                            std::mem::take(&mut section_data.sections);
+                    }
+                }
+                qc.quants_pool = el_out.final_quants;
+                qc.maxes_pool = el_out.final_qmaxs;
+                qc.sections_outer_pool = std::mem::take(&mut el_out.final_sections);
+                qc.gains_pool = std::mem::take(&mut el_out.final_gains);
+                qc.max_sfb_pool = std::mem::take(&mut el_out.final_max_sfb);
+                qc.passes_pool = std::mem::take(&mut el_out.passes);
+            } else {
+                for (ch, section_data) in el_out.final_sections.iter_mut().enumerate() {
+                    if ch < 2 {
+                        self.sections_pool[ei][ch] = std::mem::take(&mut section_data.sections);
+                    }
+                }
+                self.quants_pool[ei] = el_out.final_quants;
+                self.maxes_pool[ei] = el_out.final_qmaxs;
+                self.sections_outer_pool[ei] = std::mem::take(&mut el_out.final_sections);
+                self.gains_pool[ei] = std::mem::take(&mut el_out.final_gains);
+                self.max_sfb_pool[ei] = std::mem::take(&mut el_out.final_max_sfb);
+                self.passes_pool[ei] = std::mem::take(&mut el_out.passes);
+            }
+        }
+        self.element_outputs_pool = elements;
+    }
+}
+
 /// Persistent per-stream QC kernel state (`QC_STATE` VBR-5 slice:
 /// bit-reservoir totals only; padding is owned by `StreamEncoder`).
 ///
@@ -2708,6 +2767,7 @@ struct QcLoopElementState {
 #[allow(clippy::too_many_arguments)]
 pub fn qc_main_frame_multi<'a>(
     qc: &mut QcState,
+    scratch: &mut QcMultiScratch,
     dist: &mut [DistributeState],
     elements: &[QcElementInput<'a>],
     glob_hdr_bits: i32,
@@ -2739,17 +2799,21 @@ pub fn qc_main_frame_multi<'a>(
     let cbr_reservoir_before = qc.bit_res_tot;
     // 1. Frame-level bit-reservoir redistribution across all elements
     // (`FDKaacEnc_BitResRedistribution`, C element-order loops).
-    let relative_bits: Vec<i32> = elements.iter().map(|e| e.relative_bits_el).collect();
-    let mut bit_res_level_els = vec![0i32; n_elements];
-    let mut max_bit_res_bits_els = vec![0i32; n_elements];
+    let mut relative_bits_arr = [0i32; MAX_QC_ELEMENTS];
+    for (slot, el) in relative_bits_arr.iter_mut().zip(elements.iter()) {
+        *slot = el.relative_bits_el;
+    }
+    let relative_bits = &relative_bits_arr[..n_elements];
+    let mut bit_res_level_els = [0i32; MAX_QC_ELEMENTS];
+    let mut max_bit_res_bits_els = [0i32; MAX_QC_ELEMENTS];
     bit_res_redistribution_multi(
         qc.bit_res_tot,
         qc.bit_res_tot_max,
         max_bits_per_frame,
         avg_bits_per_frame_arg,
-        &relative_bits,
-        &mut bit_res_level_els,
-        &mut max_bit_res_bits_els,
+        relative_bits,
+        &mut bit_res_level_els[..n_elements],
+        &mut max_bit_res_bits_els[..n_elements],
     )?;
     // 2. Frame-level grants over the summed element static bits
     // (`FDKaacEnc_prepareBitDistribution` grant formula).
@@ -2763,16 +2827,16 @@ pub fn qc_main_frame_multi<'a>(
         0,
         qc.bit_res_tot,
     )?;
-    let mut el_granted_init = vec![0i32; n_elements];
-    distribute_element_dyn_bits_multi(&relative_bits, granted, &mut el_granted_init);
-    let total_bitreservoir_avail: i32 = bit_res_level_els.iter().sum();
+    let mut el_granted_init = [0i32; MAX_QC_ELEMENTS];
+    distribute_element_dyn_bits_multi(relative_bits, granted, &mut el_granted_init[..n_elements]);
+    let total_bitreservoir_avail: i32 = bit_res_level_els[..n_elements].iter().sum();
     let total_avail = fix_min(
         max_bits_per_frame,
         avg_bits_per_frame_arg + total_bitreservoir_avail,
     );
     // 3. Per-element `DistributeBits` (mutates each element's grant state).
-    let mut granted_pe_els = vec![0i32; n_elements];
-    let mut granted_pe_corr_els = vec![0i32; n_elements];
+    let mut granted_pe_els = [0i32; MAX_QC_ELEMENTS];
+    let mut granted_pe_corr_els = [0i32; MAX_QC_ELEMENTS];
     for ei in 0..n_elements {
         let el = &elements[ei];
         let n_channels = el.channels.len();
@@ -2794,41 +2858,67 @@ pub fn qc_main_frame_multi<'a>(
 
     // 4. Per-element gain-loop working state (each element owns its gains,
     // quantized spectra, band maxima, sections and pass trace).
-    let mut states: Vec<QcLoopElementState> = Vec::with_capacity(n_elements);
-    let mut seeds: Vec<[Option<&'a [i16]>; 2]> = Vec::with_capacity(n_elements);
+    let mut states = std::mem::take(&mut scratch.states_pool);
+    states.clear();
+    let mut seeds = [[None::<&[i16]>; 2]; MAX_QC_ELEMENTS];
     for ei in 0..n_elements {
         let el = &elements[ei];
         let n_channels = el.channels.len();
-        let mut gains = std::mem::take(&mut qc.gains_pool);
+        let mut gains = if ei == 0 {
+            std::mem::take(&mut qc.gains_pool)
+        } else {
+            std::mem::take(&mut scratch.gains_pool[ei])
+        };
         gains.clear();
         gains.extend(el.channels.iter().map(|c| c.global_gain));
-        let mut quants = std::mem::take(&mut qc.quants_pool);
+        let mut quants = if ei == 0 {
+            std::mem::take(&mut qc.quants_pool)
+        } else {
+            std::mem::take(&mut scratch.quants_pool[ei])
+        };
         quants.resize_with(n_channels, Vec::new);
         quants.truncate(n_channels);
         for (i, c) in el.channels.iter().enumerate() {
             quants[i].clear();
             quants[i].resize(c.spectrum.len(), 0i16);
         }
-        let mut maxes = std::mem::take(&mut qc.maxes_pool);
+        let mut maxes = if ei == 0 {
+            std::mem::take(&mut qc.maxes_pool)
+        } else {
+            std::mem::take(&mut scratch.maxes_pool[ei])
+        };
         maxes.resize_with(n_channels, Vec::new);
         maxes.truncate(n_channels);
         for (i, c) in el.channels.iter().enumerate() {
             maxes[i].clear();
             maxes[i].resize(c.sfb_cnt, 0u32);
         }
-        let mut max_sfb = std::mem::take(&mut qc.max_sfb_pool);
+        let mut max_sfb = if ei == 0 {
+            std::mem::take(&mut qc.max_sfb_pool)
+        } else {
+            std::mem::take(&mut scratch.max_sfb_pool[ei])
+        };
         max_sfb.clear();
         max_sfb.extend(el.channels.iter().map(|c| c.max_sfb_per_group));
-        let mut sections = std::mem::take(&mut qc.sections_outer_pool);
+        let mut sections = if ei == 0 {
+            std::mem::take(&mut qc.sections_outer_pool)
+        } else {
+            std::mem::take(&mut scratch.sections_outer_pool[ei])
+        };
         sections.clear();
         for (i, c) in el.channels.iter().enumerate() {
+            let channel_sections = if ei == 0 {
+                std::mem::take(&mut qc.bc_scratch.sections_pool[i])
+            } else {
+                std::mem::take(&mut scratch.sections_pool[ei][i])
+            };
             sections.push(SectionData {
                 block_type: c.block_type,
                 no_of_groups: 0,
                 sfb_cnt: c.sfb_cnt as i32,
                 max_sfb_per_group: c.max_sfb_per_group as i32,
                 sfb_per_group: c.sfb_per_group as i32,
-                sections: std::mem::take(&mut qc.bc_scratch.sections_pool[i]),
+                sections: channel_sections,
                 side_info_bits: 0,
                 huffman_bits: 0,
                 scalefac_bits: 0,
@@ -2836,22 +2926,38 @@ pub fn qc_main_frame_multi<'a>(
                 first_scf: 0,
             });
         }
-        let mut dyns = std::mem::take(&mut qc.dyns_pool);
+        let mut dyns = if ei == 0 {
+            std::mem::take(&mut qc.dyns_pool)
+        } else {
+            std::mem::take(&mut scratch.dyns_pool[ei])
+        };
         dyns.clear();
         dyns.resize(n_channels, 0);
-        let mut ch_ok = std::mem::take(&mut qc.ch_ok_pool);
+        let mut ch_ok = if ei == 0 {
+            std::mem::take(&mut qc.ch_ok_pool)
+        } else {
+            std::mem::take(&mut scratch.ch_ok_pool[ei])
+        };
         ch_ok.clear();
         ch_ok.resize(n_channels, true);
-        let mut recalc = std::mem::take(&mut qc.recalc_pool);
+        let mut recalc = if ei == 0 {
+            std::mem::take(&mut qc.recalc_pool)
+        } else {
+            std::mem::take(&mut scratch.recalc_pool[ei])
+        };
         recalc.clear();
         recalc.resize(n_channels, true);
-        let mut passes = std::mem::take(&mut qc.passes_pool);
+        let mut passes = if ei == 0 {
+            std::mem::take(&mut qc.passes_pool)
+        } else {
+            std::mem::take(&mut scratch.passes_pool[ei])
+        };
         passes.clear();
         let mut seed_arr: [Option<&[i16]>; 2] = [None, None];
         for (i, c) in el.channels.iter().enumerate() {
             seed_arr[i] = c.seed_quant;
         }
-        seeds.push(seed_arr);
+        seeds[ei] = seed_arr;
         states.push(QcLoopElementState {
             iterations: 0,
             max_iterations,
@@ -2878,11 +2984,11 @@ pub fn qc_main_frame_multi<'a>(
     let mut frame_max_dyn = max_dyn;
     #[cfg(test)]
     let probe_frame_entry = (
-        bit_res_level_els.iter().sum::<i32>(),
-        max_bit_res_bits_els.iter().sum::<i32>(),
+        bit_res_level_els[..n_elements].iter().sum::<i32>(),
+        max_bit_res_bits_els[..n_elements].iter().sum::<i32>(),
         granted,
         max_dyn,
-        el_granted_init.iter().sum::<i32>(),
+        el_granted_init[..n_elements].iter().sum::<i32>(),
         total_avail,
     );
     let mut outer_guard = 0i32;
@@ -3398,11 +3504,9 @@ pub fn qc_main_frame_multi<'a>(
         });
     }
     // Build per-element outputs and return loop-internal buffers to pools.
-    let mut element_outputs: Vec<QcElementOutput> = Vec::with_capacity(n_elements);
-    let mut dyns_ret = Vec::new();
-    let mut ch_ok_ret = Vec::new();
-    let mut recalc_ret = Vec::new();
-    for (ei, st) in states.into_iter().enumerate() {
+    let mut element_outputs = std::mem::take(&mut scratch.element_outputs_pool);
+    element_outputs.clear();
+    for (ei, st) in states.drain(..).enumerate() {
         let QcLoopElementState {
             ch_ok,
             recalc,
@@ -3433,13 +3537,17 @@ pub fn qc_main_frame_multi<'a>(
             static_bits_used: el_static,
             used_dyn_bits: el_dyn,
         });
-        dyns_ret = dyns;
-        ch_ok_ret = ch_ok;
-        recalc_ret = recalc;
+        if ei == 0 {
+            qc.dyns_pool = dyns;
+            qc.ch_ok_pool = ch_ok;
+            qc.recalc_pool = recalc;
+        } else {
+            scratch.dyns_pool[ei] = dyns;
+            scratch.ch_ok_pool[ei] = ch_ok;
+            scratch.recalc_pool[ei] = recalc;
+        }
     }
-    qc.dyns_pool = dyns_ret;
-    qc.ch_ok_pool = ch_ok_ret;
-    qc.recalc_pool = recalc_ret;
+    scratch.states_pool = states;
     Ok(QcMultiFrameOutput {
         granted_dyn_bits: granted,
         max_dyn_bits: max_dyn,
@@ -3522,8 +3630,10 @@ pub(crate) fn qc_main_frame_slice(
         max_bits_el,
         relative_bits_el,
     };
+    let mut scratch = QcMultiScratch::default();
     let multi = qc_main_frame_multi(
         qc,
+        &mut scratch,
         std::slice::from_mut(dist),
         std::slice::from_ref(&element),
         glob_hdr_bits,

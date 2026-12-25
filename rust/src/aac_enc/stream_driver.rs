@@ -76,6 +76,7 @@ use super::fpe::{self, FpeChannel, FpeScratch};
 use super::frame::{
     build_adts_frame_crc_into, build_adts_frame_into, build_raw_block_into, channel_element_write,
     check_static_agreement, ChannelFrameInput, ElementFrameInput, FrameError, RawBlockInput,
+    MAX_ELEMENTS_PER_FRAME,
 };
 use super::intensity::{intensity_stereo_into, IntensityScratch};
 use super::ld_float::q31_of_ld_f;
@@ -101,7 +102,8 @@ use super::rate::{
     derive_qc_init_for_mode, distribute_state_init_for_element, element_bitrate_in_element,
     element_ch_bitrate, init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams,
     DistributeState, QcChannelInput, QcElementInput, QcError, QcInitParams, QcMultiFrameOutput,
-    QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAX_ITERATIONS, MAX_OUTER_PASSES,
+    QcMultiScratch, QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAX_ITERATIONS,
+    MAX_OUTER_PASSES,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -1574,9 +1576,11 @@ struct FrameScratch {
     /// (drained length-zero at the end of `step_frame_inner`, capacity
     /// retained). Taken in `frontend`, returned after every drain there.
     live_outer_pool: Vec<LiveChannel>,
-    /// Pooled MS-mask container for the in-place `ms_stereo_mirror_into`
-    /// (capacity retained; refilled from the IS mask every frame).
-    mask_pool: Vec<i32>,
+    /// Per-element recycled mask buffers for the MS-mirror stage
+    /// (one slot per element in write order; refilled in place every frame).
+    ms_mask_pool: [Vec<i32>; MAX_ELEMENTS_PER_FRAME],
+    /// Reusable outer containers for the multi-element QC driver.
+    qc_multi: QcMultiScratch,
     /// Step 3b: pooled grouped-MS vectors, one slot per channel. Filled in
     /// `frontend` via `take_grouped_ms_into`, moved into
     /// `FrontendOut::ms_grouped_*`, recycled per element after IS/MS.
@@ -2165,8 +2169,9 @@ pub(crate) struct FrontendOut {
     pub ms_grouped_l: Option<GroupedMs>,
     /// Canonical grouped MS vectors for the right channel (side half).
     pub ms_grouped_r: Option<GroupedMs>,
-    /// Frontend outputs for elements `1..` in element write order.
-    pub(crate) rest: Vec<ElementFrontend>,
+    /// Frontend outputs for elements `1..` in element write order (fixed
+    /// array so multi-element synthesis allocates nothing per frame).
+    pub(crate) rest: [Option<ElementFrontend>; MAX_ELEMENTS_PER_FRAME],
 }
 
 /// Uniform read view over the two psyche arms' outputs (P2.1, issue #77).
@@ -2490,6 +2495,19 @@ struct R22EarlyCaptures {
     s4: Option<R22S4Cap>,
 }
 
+impl ElementMsState {
+    fn empty() -> Self {
+        Self {
+            is_digest: 0,
+            digest: 0,
+            ms_ran: false,
+            mask: Vec::new(),
+            #[cfg(test)]
+            ms_cap: None,
+        }
+    }
+}
+
 impl StreamEncoder {
     /// M2 frontend + sync, M3 transform + psy, and live Q31 working-set
     /// construction (pre-MS), processed element by element in
@@ -2545,8 +2563,13 @@ impl StreamEncoder {
         let mut specs = [[0.0f64; 1024]; MAX_TOTAL_CHANNELS];
         let mut live: Vec<LiveChannel> = std::mem::take(&mut self.scratch.live_outer_pool);
         live.clear();
-        let mut element_fronts: Vec<ElementFrontend> = Vec::with_capacity(self.elements.len());
-        for desc in self.elements {
+        assert!(
+            self.elements.len() <= MAX_ELEMENTS_PER_FRAME,
+            "frontend: element count exceeds frame bound"
+        );
+        let mut element_fronts: [Option<ElementFrontend>; MAX_ELEMENTS_PER_FRAME] =
+            std::array::from_fn(|_| None);
+        for (ei, desc) in self.elements.iter().enumerate() {
             let chans = desc.channels;
             let is_cpe = chans.len() == 2;
             if !is_cpe {
@@ -2787,7 +2810,7 @@ impl StreamEncoder {
                     PsyOut::Q31(o) => self.psy_ws.recycle_out(1, o),
                 }
             }
-            element_fronts.push(ElementFrontend {
+            element_fronts[ei] = Some(ElementFrontend {
                 max_common,
                 ms,
                 ms_grouped_l,
@@ -2801,8 +2824,7 @@ impl StreamEncoder {
                 self.channels
             ));
         }
-        let mut fronts = element_fronts.into_iter();
-        let first = fronts.next().expect("at least one element");
+        let first = element_fronts[0].take().expect("at least one element");
         Ok(FrontendOut {
             seqs,
             groupings,
@@ -2811,7 +2833,7 @@ impl StreamEncoder {
             max_common: first.max_common,
             ms_grouped_l: first.ms_grouped_l,
             ms_grouped_r: first.ms_grouped_r,
-            rest: fronts.collect(),
+            rest: element_fronts,
         })
     }
 
@@ -2902,15 +2924,21 @@ impl StreamEncoder {
             rest,
         } = fe;
         let elements = self.elements;
-        let mut element_fronts: Vec<ElementFrontend> = Vec::with_capacity(elements.len());
-        element_fronts.push(ElementFrontend {
+        assert!(
+            elements.len() <= MAX_ELEMENTS_PER_FRAME,
+            "step_frame: element count exceeds frame bound"
+        );
+        let mut element_fronts = rest;
+        element_fronts[0] = Some(ElementFrontend {
             max_common,
             ms,
             ms_grouped_l,
             ms_grouped_r,
         });
-        element_fronts.extend(rest);
-        debug_assert_eq!(element_fronts.len(), elements.len());
+        debug_assert_eq!(
+            element_fronts.iter().filter(|e| e.is_some()).count(),
+            elements.len()
+        );
 
         // Per-channel intensity-stereo buffers, sized to each channel's
         // band geometry (element-local counts may differ, e.g. LFE).
@@ -2933,10 +2961,11 @@ impl StreamEncoder {
         // one redistribution/grant/fill/finalize/reservoir update below).
         let budget = self.frame_qc_budget();
 
-        let mut ms_states: Vec<ElementMsState> = Vec::with_capacity(elements.len());
-        let mut static_bits_each: Vec<i32> = Vec::with_capacity(elements.len());
-        let mut pe_each: Vec<i32> = Vec::with_capacity(elements.len());
-        let mut max_commons: Vec<usize> = Vec::with_capacity(elements.len());
+        let mut ms_states: [ElementMsState; MAX_ELEMENTS_PER_FRAME] =
+            std::array::from_fn(|_| ElementMsState::empty());
+        let mut static_bits_each = [0i32; MAX_ELEMENTS_PER_FRAME];
+        let mut pe_each = [0i32; MAX_ELEMENTS_PER_FRAME];
+        let mut max_commons = [0usize; MAX_ELEMENTS_PER_FRAME];
         #[cfg_attr(not(test), allow(unused_mut))]
         let mut r22_primary_early = R22EarlyCaptures::default();
         let mut static_bits_total = 0i32;
@@ -2949,8 +2978,15 @@ impl StreamEncoder {
             // --- IS / MS decision for this element (CPE only; SCE/LFE skip) ---
             // Mutated only under `cfg(test)` (extracting the R22 capture).
             #[cfg_attr(not(test), allow(unused_mut))]
-            let mut ms_state =
-                self.element_is_ms_stage(&seqs, &mut live, &mut element_fronts[ei], desc);
+            let mut ms_state = self.element_is_ms_stage(
+                &seqs,
+                &mut live,
+                element_fronts[ei]
+                    .as_mut()
+                    .expect("frontend element output"),
+                desc,
+                ei,
+            );
             snap.ms_ran |= ms_state.ms_ran;
             snap.mask_ones += ms_state.mask.iter().map(|&v| v as u32).sum::<u32>();
             if ms_state.ms_ran && !frame_ms_bookkeeping_recorded {
@@ -2968,7 +3004,10 @@ impl StreamEncoder {
             self.scratch.ms_mask.extend_from_slice(&ms_state.mask);
 
             // --- S1: form factor + PE + static bits for this element ---
-            let max_common = element_fronts[ei].max_common;
+            let max_common = element_fronts[ei]
+                .as_ref()
+                .expect("frontend element output")
+                .max_common;
             let s1_out = self.element_s1_stage(
                 &mut snap,
                 &mut live,
@@ -2983,9 +3022,9 @@ impl StreamEncoder {
             static_bits_total += s1static;
             snap.static_bits = static_bits_total;
             snap.pe += s1_out.pe;
-            static_bits_each.push(s1static);
-            pe_each.push(s1_out.pe);
-            max_commons.push(max_common);
+            static_bits_each[ei] = s1static;
+            pe_each[ei] = s1_out.pe;
+            max_commons[ei] = max_common;
             let mut pe_f = s1_out.pe_f;
             #[cfg(test)]
             let r22_s1 = s1_out.r22_s1;
@@ -3032,23 +3071,27 @@ impl StreamEncoder {
                     s4: r22_s4,
                 };
             }
-            ms_states.push(ms_state);
+            ms_states[ei] = ms_state;
         }
+        let n_elements = elements.len();
 
         // --- S6: one frame-level QC orchestration across all elements ---
         let qc_out = match self.frame_qc_stage(
             &mut snap,
             &live,
             &seqs,
-            &ms_states,
-            &static_bits_each,
-            &pe_each,
-            &max_commons,
+            &ms_states[..n_elements],
+            &static_bits_each[..n_elements],
+            &pe_each[..n_elements],
+            &max_commons[..n_elements],
             &budget,
             r22_primary_early,
         ) {
             Ok(out) => out,
-            Err(()) => return (None, snap),
+            Err(()) => {
+                self.recycle_ms_masks(&mut ms_states, n_elements);
+                return (None, snap);
+            }
         };
 
         // Final-pass QC results (M5.18): reuse the gain loop's own last
@@ -3059,13 +3102,33 @@ impl StreamEncoder {
             }
         }
 
-        let adts_len = match self.frame_write_stage(
-            &mut snap, out, live, ms_states, qc_out, &seqs, &groupings, &budget,
-        ) {
-            Some(n) => n,
-            None => return (None, snap),
-        };
-        (Some(adts_len), snap)
+        let adts_len = self.frame_write_stage(
+            &mut snap,
+            out,
+            &mut live,
+            &ms_states[..n_elements],
+            qc_out,
+            &seqs,
+            &groupings,
+            &budget,
+        );
+        self.recycle_ms_masks(&mut ms_states, n_elements);
+        match adts_len {
+            Some(n) => (Some(n), snap),
+            None => (None, snap),
+        }
+    }
+
+    /// Return per-element MS mask buffers to their scratch pool.
+    fn recycle_ms_masks(
+        &mut self,
+        ms_states: &mut [ElementMsState; MAX_ELEMENTS_PER_FRAME],
+        n_elements: usize,
+    ) {
+        for (ei, state) in ms_states.iter_mut().take(n_elements).enumerate() {
+            let mask = std::mem::take(&mut state.mask);
+            self.scratch.ms_mask_pool[ei] = mask;
+        }
     }
 
     /// Effective channel count for rate-control math (LFE excluded,
@@ -3170,16 +3233,10 @@ impl StreamEncoder {
         live: &mut [LiveChannel],
         element: &mut ElementFrontend,
         desc: &ElementDesc,
+        ei: usize,
     ) -> ElementMsState {
         let chans = desc.channels;
-        let mut state = ElementMsState {
-            is_digest: 0,
-            digest: 0,
-            ms_ran: false,
-            mask: Vec::new(),
-            #[cfg(test)]
-            ms_cap: None,
-        };
+        let mut state = ElementMsState::empty();
         if chans.len() == 2 {
             let c0_idx = chans[0];
             let c1_idx = chans[1];
@@ -3216,7 +3273,8 @@ impl StreamEncoder {
             };
             let ms_out = element.ms.as_ref().expect("stereo ms");
             let short = seqs[c0_idx] == WindowSequence::Short;
-            let (digest, mask_vec) = {
+            let mut mask_vec = std::mem::take(&mut self.scratch.ms_mask_pool[ei]);
+            let digest = {
                 let ops = if short {
                     let gl = element
                         .ms_grouped_l
@@ -3285,16 +3343,15 @@ impl StreamEncoder {
                     true,
                     &self.scratch.books[c1_idx],
                     &self.scratch.is_mask,
-                    &mut self.scratch.mask_pool,
+                    &mut mask_vec,
                 );
-                let m = std::mem::take(&mut self.scratch.mask_pool);
                 #[cfg(test)]
                 {
                     cap.digest = d;
-                    cap.mask = m.clone();
+                    cap.mask = mask_vec.clone();
                     state.ms_cap = Some(cap);
                 }
-                (d, m)
+                d
             };
             state.is_digest = is_digest;
             state.digest = digest;
@@ -3991,59 +4048,61 @@ impl StreamEncoder {
         assert_eq!(elements.len(), pe_each.len());
         assert_eq!(elements.len(), max_commons.len());
 
-        // Per-element channel inputs; each element's slice borrows its own
-        // vector, so build the channel vectors first and then the element
-        // input list referencing them.
-        let mut per_el_channels: Vec<Vec<QcChannelInput<'_>>> = Vec::with_capacity(elements.len());
-        for (ei, desc) in elements.iter().enumerate() {
-            let chans = desc.channels;
-            let max_common = max_commons[ei];
-            let mut ch_inputs = Vec::with_capacity(chans.len());
-            for &ch in chans {
-                let c = &live[ch];
-                ch_inputs.push(QcChannelInput {
-                    spectrum: &self.scratch.s4_mutated[ch],
-                    scf: &self.scratch.s4_scf[ch],
-                    global_gain: self.scratch.s4_gain[ch],
-                    sfb_cnt: c.cnt,
-                    max_sfb_per_group: max_common,
-                    sfb_per_group: c.per,
-                    sfb_offsets: &c.offsets,
-                    block_type: seqs[ch] as i32,
-                    noise_nrg: noise,
-                    is_book: &self.scratch.books[ch],
-                    is_scale: &self.scratch.scales[ch],
-                    tns: &c.tns,
-                    seed_quant: Some(&self.scratch.s4_quant[ch]),
-                });
-            }
-            per_el_channels.push(ch_inputs);
-        }
-        let single_element = elements.len() == 1;
-        let mut element_inputs: Vec<QcElementInput<'_>> = Vec::with_capacity(elements.len());
-        for (ei, desc) in elements.iter().enumerate() {
-            // Single-element mono/stereo keeps the legacy cap override path
-            // (`init.max_bits_el` test hooks; CBR frame envelope); multi-
-            // element frames use each element's `InitElementBits.maxBitsEl`.
-            let max_bits_el = if single_element {
-                budget.qc_max_bits_el
-            } else {
-                self.init.element_bits[ei].max_bits_el
-            };
-            let relative_bits_el = if single_element {
-                desc.relative_bits_q31
-            } else {
-                self.init.element_bits[ei].relative_bits_el
-            };
-            element_inputs.push(QcElementInput {
-                channels: per_el_channels[ei].as_slice(),
-                no_red_pe: pe_each[ei],
-                static_bits: static_bits_each[ei],
-                ms_digest: MsDigest::from_i32(ms_states[ei].digest).expect("ms digest range"),
-                max_bits_el,
-                relative_bits_el,
+        // Per-element channel inputs in fixed stack storage: each element's
+        // slice borrows its own row; unused rows duplicate row 0 and are never
+        // passed to the QC driver (zero per-frame heap allocation).
+        let per_el_channels: [[QcChannelInput<'_>; 2]; MAX_ELEMENTS_PER_FRAME] =
+            std::array::from_fn(|ei| {
+                let idx = ei.min(elements.len() - 1);
+                let chans = elements[idx].channels;
+                let max_common = max_commons[idx];
+                std::array::from_fn(|ci| {
+                    let ch = chans[ci.min(chans.len() - 1)];
+                    let c = &live[ch];
+                    QcChannelInput {
+                        spectrum: &self.scratch.s4_mutated[ch],
+                        scf: &self.scratch.s4_scf[ch],
+                        global_gain: self.scratch.s4_gain[ch],
+                        sfb_cnt: c.cnt,
+                        max_sfb_per_group: max_common,
+                        sfb_per_group: c.per,
+                        sfb_offsets: &c.offsets,
+                        block_type: seqs[ch] as i32,
+                        noise_nrg: noise,
+                        is_book: &self.scratch.books[ch],
+                        is_scale: &self.scratch.scales[ch],
+                        tns: &c.tns,
+                        seed_quant: Some(&self.scratch.s4_quant[ch]),
+                    }
+                })
             });
-        }
+        let single_element = elements.len() == 1;
+        let element_inputs: [QcElementInput<'_>; MAX_ELEMENTS_PER_FRAME] =
+            std::array::from_fn(|ei| {
+                let idx = ei.min(elements.len() - 1);
+                let desc = &elements[idx];
+                // Single-element mono/stereo keeps the legacy cap override path
+                // (`init.max_bits_el` test hooks; CBR frame envelope); multi-
+                // element frames use each element's `InitElementBits.maxBitsEl`.
+                let max_bits_el = if single_element {
+                    budget.qc_max_bits_el
+                } else {
+                    self.init.element_bits[idx].max_bits_el
+                };
+                let relative_bits_el = if single_element {
+                    desc.relative_bits_q31
+                } else {
+                    self.init.element_bits[idx].relative_bits_el
+                };
+                QcElementInput {
+                    channels: &per_el_channels[idx][..desc.channels.len()],
+                    no_red_pe: pe_each[idx],
+                    static_bits: static_bits_each[idx],
+                    ms_digest: MsDigest::from_i32(ms_states[idx].digest).expect("ms digest range"),
+                    max_bits_el,
+                    relative_bits_el,
+                }
+            });
         #[cfg(test)]
         let r22_dist_pre: Option<DistributeState> = if self.r22_capture {
             Some(self.dist[0])
@@ -4065,8 +4124,9 @@ impl StreamEncoder {
         };
         let qc_out = match super::rate::qc_main_frame_multi(
             &mut self.qc,
+            &mut self.scratch.qc_multi,
             &mut self.dist,
-            &element_inputs,
+            &element_inputs[..elements.len()],
             hdr_bits,
             budget.qc_max_bits,
             budget.qc_avg_bits_arg,
@@ -4257,27 +4317,9 @@ impl StreamEncoder {
         Ok(qc_out)
     }
 
-    /// Recycle per-element QC outputs into the shared QC pools. For the
-    /// single-element (mono/stereo) path this is bit-identical to the former
-    /// per-channel recycle loop; multi-element frames retain the last
-    /// element's buffers in the single-element pools (correctness does not
-    /// depend on pool reuse).
+    /// Recycle per-element QC outputs into the shared QC pools.
     fn recycle_qc_outputs(&mut self, qc_out: QcMultiFrameOutput) {
-        for mut el_out in qc_out.elements {
-            let n_sections = el_out.final_sections.len();
-            for ch in 0..n_sections {
-                if ch < self.qc.bc_scratch.sections_pool.len() {
-                    let taken = std::mem::take(&mut el_out.final_sections[ch].sections);
-                    self.qc.bc_scratch.sections_pool[ch] = taken;
-                }
-            }
-            self.qc.quants_pool = el_out.final_quants;
-            self.qc.maxes_pool = el_out.final_qmaxs;
-            self.qc.sections_outer_pool = std::mem::take(&mut el_out.final_sections);
-            self.qc.gains_pool = std::mem::take(&mut el_out.final_gains);
-            self.qc.max_sfb_pool = std::mem::take(&mut el_out.final_max_sfb);
-            self.qc.passes_pool = std::mem::take(&mut el_out.passes);
-        }
+        self.scratch.qc_multi.recycle_outputs(&mut self.qc, qc_out);
     }
 
     /// S8 element/raw-block write, transport append, and frame pool recycling
@@ -4288,8 +4330,8 @@ impl StreamEncoder {
         &mut self,
         snap: &mut FrameSnapshot,
         out: &mut Vec<u8>,
-        mut live: Vec<LiveChannel>,
-        ms_states: Vec<ElementMsState>,
+        live: &mut Vec<LiveChannel>,
+        ms_states: &[ElementMsState],
         qc_out: QcMultiFrameOutput,
         seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
         groupings: &[(u8, [u8; 4]); MAX_TOTAL_CHANNELS],
@@ -4312,7 +4354,8 @@ impl StreamEncoder {
             };
         }
         if !snap.notes.is_empty() {
-            self.scratch.recycle_live_batch(&mut live);
+            self.scratch.recycle_live_batch(live);
+            self.recycle_qc_outputs(qc_out);
             return None;
         }
         for (ch, &(n, gl)) in groupings.iter().enumerate().take(self.channels) {
@@ -4320,41 +4363,46 @@ impl StreamEncoder {
         }
         let write_res: Result<(), ()> = (|| {
             let qc_outs = &qc_out.elements;
-            let tns_cleared: Vec<[TnsChannel; 2]> = elements
-                .iter()
-                .map(|_| [TnsChannel::default(), TnsChannel::default()])
-                .collect();
-            let mut per_el_ch_inputs: Vec<Vec<ChannelFrameInput>> =
-                Vec::with_capacity(elements.len());
+            let tns_cleared: [[TnsChannel; 2]; MAX_ELEMENTS_PER_FRAME] =
+                std::array::from_fn(|_| [TnsChannel::default(), TnsChannel::default()]);
+            let per_el_ch_inputs: [[ChannelFrameInput<'_>; 2]; MAX_ELEMENTS_PER_FRAME] =
+                std::array::from_fn(|ei| {
+                    let idx = ei.min(elements.len() - 1);
+                    let desc = &elements[idx];
+                    let qc_el = &qc_outs[idx];
+                    let chans = desc.channels;
+                    let wipeout = qc_el.final_max_sfb.iter().all(|&m| m == 0)
+                        && qc_el.passes.last().is_some_and(|p| p.crash == 0);
+                    std::array::from_fn(|li| {
+                        let l = li.min(chans.len() - 1);
+                        let ch = chans[l];
+                        ChannelFrameInput {
+                            block_type: seqs[ch] as i32,
+                            window_shape: self.scratch.shapes[ch],
+                            grouping_mask: self.scratch.gmasks[ch],
+                            max_sfb_per_group: self.scratch.final_max[ch] as i32,
+                            section_data: &qc_el.final_sections[l],
+                            scf: &self.scratch.s4_scf[ch],
+                            global_gain: qc_el.final_gains[l],
+                            quant_spec: &qc_el.final_quants[l],
+                            max_value_in_sfb: &qc_el.final_qmaxs[l],
+                            sfb_offsets: &live[ch].offsets,
+                            noise_nrg: &self.scratch.noise,
+                            is_scale: &self.scratch.scales[ch],
+                            tns: if wipeout {
+                                &tns_cleared[idx][l]
+                            } else {
+                                &live[ch].tns
+                            },
+                            mdct_scale: live[ch].mdct_scale,
+                        }
+                    })
+                });
             for (ei, desc) in elements.iter().enumerate() {
                 let qc_out = &qc_outs[ei];
                 let chans = desc.channels;
                 let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
                     && qc_out.passes.last().is_some_and(|p| p.crash == 0);
-                let mut ch_inputs = Vec::with_capacity(chans.len());
-                for (li, &ch) in chans.iter().enumerate() {
-                    ch_inputs.push(ChannelFrameInput {
-                        block_type: seqs[ch] as i32,
-                        window_shape: self.scratch.shapes[ch],
-                        grouping_mask: self.scratch.gmasks[ch],
-                        max_sfb_per_group: self.scratch.final_max[ch] as i32,
-                        section_data: &qc_out.final_sections[li],
-                        scf: &self.scratch.s4_scf[ch],
-                        global_gain: qc_out.final_gains[li],
-                        quant_spec: &qc_out.final_quants[li],
-                        max_value_in_sfb: &qc_out.final_qmaxs[li],
-                        sfb_offsets: &live[ch].offsets,
-                        noise_nrg: &self.scratch.noise,
-                        is_scale: &self.scratch.scales[ch],
-                        tns: if wipeout {
-                            &tns_cleared[ei][li]
-                        } else {
-                            &live[ch].tns
-                        },
-                        mdct_scale: live[ch].mdct_scale,
-                    });
-                }
-                per_el_ch_inputs.push(ch_inputs);
                 let el_type = desc.kind.id();
                 let ms_state = &ms_states[ei];
                 let write_digest = if wipeout { 0 } else { ms_state.digest };
@@ -4370,7 +4418,7 @@ impl StreamEncoder {
                         common_window: true,
                         ms_digest: write_digest,
                         ms_mask: ms_mask_ref,
-                        channels: per_el_ch_inputs[ei].as_slice(),
+                        channels: &per_el_ch_inputs[ei][..chans.len()],
                     };
                     self.scratch.bit_writer.reset(8192);
                     match channel_element_write(&el_probe, 2, 0, -1, &mut self.scratch.bit_writer) {
@@ -4390,26 +4438,28 @@ impl StreamEncoder {
                     return Err(());
                 }
             }
-            let mut elements_input: Vec<ElementFrameInput> = Vec::with_capacity(elements.len());
-            for (ei, desc) in elements.iter().enumerate() {
-                let qc_out = &qc_outs[ei];
-                let chans = desc.channels;
-                let wipeout = qc_out.final_max_sfb.iter().all(|&m| m == 0)
-                    && qc_out.passes.last().is_some_and(|p| p.crash == 0);
-                let ms_state = &ms_states[ei];
-                elements_input.push(ElementFrameInput {
-                    el_type: desc.kind.id(),
-                    instance_tag: instance_tags[ei],
-                    common_window: true,
-                    ms_digest: if wipeout { 0 } else { ms_state.digest },
-                    ms_mask: if chans.len() == 2 {
-                        &ms_state.mask
-                    } else {
-                        &[]
-                    },
-                    channels: per_el_ch_inputs[ei].as_slice(),
+            let elements_input: [ElementFrameInput<'_>; MAX_ELEMENTS_PER_FRAME] =
+                std::array::from_fn(|ei| {
+                    let idx = ei.min(elements.len() - 1);
+                    let desc = &elements[idx];
+                    let chans = desc.channels;
+                    let qc_el = &qc_outs[idx];
+                    let wipeout = qc_el.final_max_sfb.iter().all(|&m| m == 0)
+                        && qc_el.passes.last().is_some_and(|p| p.crash == 0);
+                    let ms_state = &ms_states[idx];
+                    ElementFrameInput {
+                        el_type: desc.kind.id(),
+                        instance_tag: instance_tags[idx],
+                        common_window: true,
+                        ms_digest: if wipeout { 0 } else { ms_state.digest },
+                        ms_mask: if chans.len() == 2 {
+                            &ms_state.mask
+                        } else {
+                            &[]
+                        },
+                        channels: &per_el_ch_inputs[idx][..chans.len()],
+                    }
                 });
-            }
             // Frame-level fill/finalize/bounds from the frame-level QC
             // output (all element counts use the same real multi-element
             // budget gate).
@@ -4419,7 +4469,7 @@ impl StreamEncoder {
             let raw_max = budget.raw_max_bits;
             let raw_min = budget.raw_min_bits;
             let raw_input = RawBlockInput {
-                elements: &elements_input,
+                elements: &elements_input[..elements.len()],
                 tot_fill_bits: raw_tot_fill,
                 align_bits: raw_align,
                 total_bits: raw_total,
@@ -4441,7 +4491,8 @@ impl StreamEncoder {
             Ok(())
         })();
         if write_res.is_err() {
-            self.scratch.recycle_live_batch(&mut live);
+            self.scratch.recycle_live_batch(live);
+            self.recycle_qc_outputs(qc_out);
             return None;
         }
         let frame_result = match self.transport {
@@ -4472,12 +4523,13 @@ impl StreamEncoder {
             Err(e) => {
                 snap.notes.push(format!("adts: {e:?}"));
                 snap.step_error = Some(StepError::Frame(e));
-                self.scratch.recycle_live_batch(&mut live);
+                self.scratch.recycle_live_batch(live);
+                self.recycle_qc_outputs(qc_out);
                 return None;
             }
         };
         snap.adts_len = adts_len;
-        self.scratch.recycle_live_batch(&mut live);
+        self.scratch.recycle_live_batch(live);
         self.recycle_qc_outputs(qc_out);
         Some(adts_len)
     }

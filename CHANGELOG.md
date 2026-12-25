@@ -34,9 +34,11 @@ every release, including 1.1.0, live there too).
   remap channels. Mono/stereo output is byte-identical to 2.0.3 on both
   engines and both transports. Validation: local macOS CoreAudio decode,
   channel-order and LFE checks for all layouts, engines and transports (Raw
-  6.1 via its ASC included), FFmpeg and reference `aac-dec` decoder tests
-  wired into CI, ASC/transport/determinism/regression coverage, and a
-  report-only release benchmark — see
+  6.1 via its ASC included), FFmpeg decoder tests wired into CI, reference
+  `aac-dec` tests wired into CI for ADTS configs 1–6 channel-order identity
+  and 5.1 LFE isolation plus config 7 successful decode under the pinned FDK
+  decoder's default 6-channel PCM downmix, ASC/transport/determinism/regression
+  coverage, and a report-only release benchmark — see
   [docs/evidence/mc5-validation-2026-12-25.md](docs/evidence/mc5-validation-2026-12-25.md).
   Local FFmpeg 9.1 encoder validation passed (9/0) after the MC.7 remediation
   below; the historical local-FFmpeg-broken limitation applied only while
@@ -102,6 +104,27 @@ every release, including 1.1.0, live there too).
   mono/stereo/3.0 hashes and full regression gates. See
   [OD-MC-7](docs/aac-enc-mc7-od7-request.md) and
   [remediation evidence](docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md).
+
+- **Post-release-prep CI remediation: zero-alloc `push_into` and reference
+  `aac-dec` 7.1 expectation** (`ferrite-aac` + tests; PR #195,
+  behavior-preserving). Restores steady-state zero-allocation
+  `Encoder::push_into` after MC.2's element-aware driver by replacing
+  per-frame element/QC/write-stage `Vec` containers with fixed stack arrays
+  and reusable per-stream scratch pools (`FrameScratch`/`QcMultiScratch`) on
+  both Q31 and FPE; `alloc_budget` now measures `push_into` **0.000**
+  allocations/frame vs `push` **3.000** on both engines (was `push_into`
+  23.000 vs `push` 26.000 from MC.2). Outputs are byte-identical: mono/stereo
+  goldens/baseline/CBR/resample gates pass and a baseline-vs-current converter
+  SHA-256 comparison matched all 30 layout/engine/transport pairs (all 8
+  layouts M4A, ADTS configs 1–7, both engines). Corrects
+  `multichannel_reference_decode`: the pinned FDK `aac-dec` decoder defaults
+  PCM output to 6 channels (`pcmDmx_Reset` `numOutChannelsMax = 6`, with no
+  `AAC_PCM_MAX_OUTPUT_CHANNELS` override), so ADTS config 7 (7.1) now asserts
+  successful decode, 48 kHz, 6 output channels, decoded-length tolerance and
+  non-silence (not 8-channel identity/LFE); configs 1–6 keep all
+  channel-order/LFE assertions, and full 8-channel 7.1 order/LFE remains
+  validated by FFmpeg 9.1 + CoreAudio. See
+  [MC.8 remediation evidence](docs/evidence/mc8-release-validation-remediation-2026-12-25.md).
 
 - **Docs and release preparation: multichannel encoder + converter matrix
   and 2.1.0 notes** (`docs`; docs/release prep only, no behavior change).
