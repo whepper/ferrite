@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1 & MC.2 COMPLETE — MC.3+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1 & MC.2 COMPLETE — MC.3 AUTHORIZED — MC.4+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -134,6 +134,8 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ### MC.3 — Multichannel Rate Control
 
+**Authorization:** **OD-MC-3 GRANTED 2026-12-25** ([request](aac-enc-mc3-od3-request.md)) — bounded to scope, allowlist, work packages, VBR FDK-parity / Ferrite CBR policy clarification, regression gates, and stop conditions in request document.
+
 **Goal:** Adapt rate control for multichannel bit budgets with per-element grants.
 
 **Scope:**
@@ -153,8 +155,6 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Bit reservoir redistribution matches C iteration order
 - Mono/stereo output remains byte-identical
 - VBR profiles produce reasonable bitrates for each configuration
-
-**Authorization required:** OD-MC-3
 
 ---
 
@@ -332,7 +332,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1 & MC.2 COMPLETE** (MC.1 `00cc827`; MC.2 via OD-MC-2, implementation complete and verified). Sub-milestones MC.3 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1 & MC.2 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`). **MC.3 AUTHORIZED** via OD-MC-3 (2026-12-25, bounded by [request](aac-enc-mc3-od3-request.md)). Sub-milestones MC.4 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 

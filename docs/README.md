@@ -60,6 +60,10 @@ decisions were reached, not as current normative guidance.
   GRANTED 2026-12-25 (bounded MC.2 stream driver and psychoacoustic
   element-aware refactor scope, allowlist, work packages, regression
   gates, stop conditions).
+- [OD-MC-3 authorization request](aac-enc-mc3-od3-request.md) —
+  GRANTED 2026-12-25 (bounded MC.3 multichannel rate control scope:
+  per-element budgets, redistribution, frame-level QC; VBR FDK-parity vs
+  Ferrite CBR policy clarification, allowlist, gates, stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative
