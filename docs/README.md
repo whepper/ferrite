@@ -61,6 +61,21 @@ decisions were reached, not as current normative guidance.
   source-only release preparation for the multichannel `ferrite-aac`
   library (1–8 channels up to 7.1; `aac-convert`/GUI remain mono/stereo);
   no tag or publish performed.
+- [`aac-convert` multichannel tooling specification](aac-convert-multichannel-spec.md) —
+  DRAFT FOR OWNER REVIEW, Rev 2 (2026-12-25), not authorized: extends the
+  converter library + CLI (not GUI/tools) to 1–8 channel inputs targeting
+  HandBrake/video pipelines, with multichannel audio-only behavior (>2 ch
+  skips loudness/ReplayGain, user tags, cover art, gapless signalling),
+  M4A all layouts incl. 6.1, ADTS configs 1–7, WAV-order contract, and a
+  documentation work package.
+- [`aac-convert` multichannel discovery report](evidence/aac-convert-multichannel-discovery-2026-12-25.md) —
+  read-only discovery of converter mono/stereo assumptions, input decoders,
+  loudness/resampling, M4A/ADTS signalling, tests/fixtures/CI and risks;
+  includes dated owner clarification/disposition (2026-12-25).
+- [OD-AAC-CONVERT-MC-1 authorization request](aac-convert-multichannel-od1-request.md) —
+  DRAFT (owner decision requested): bounded converter library + CLI
+  multichannel implementation scope, decision set D1–D7, allowlist,
+  regression gates, stop conditions; no implementation authorized.
 - [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
   GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
   stop conditions).
