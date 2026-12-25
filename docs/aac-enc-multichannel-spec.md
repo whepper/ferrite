@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5 AUTHORIZED — MC.6 REQUIRES SEPARATE OD**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE — MC.6 REQUIRES SEPARATE OD**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -184,7 +184,9 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ---
 
-### MC.5 — Validation and Testing
+### MC.5 — Validation and Testing ✅ COMPLETE
+
+**Status:** IMPLEMENTATION COMPLETE (2026-12-25) — test-only validation infrastructure + evidence delivered ([report](evidence/mc5-validation-2026-12-25.md)): local CoreAudio decode/channel-order/LFE validation for all layouts/engines/transports, FFmpeg + reference `aac-dec` tests wired into CI decoder lanes, ASC/transport/determinism coverage, report-only release benchmark; 802/0 self-contained lib tests, production_api 7/0, production_baseline 3/3, CBR 8/0; no production code changed; no defect found.
 
 **Goal:** Comprehensive validation of multichannel encoding.
 
@@ -336,7 +338,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`). **MC.5 AUTHORIZED** via OD-MC-5 (2026-12-25, bounded by [request](aac-enc-mc5-od5-request.md)). Sub-milestone MC.6 requires its own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`; MC.5 via OD-MC-5, test-only validation complete with [evidence](evidence/mc5-validation-2026-12-25.md)). Sub-milestone MC.6 requires its own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 

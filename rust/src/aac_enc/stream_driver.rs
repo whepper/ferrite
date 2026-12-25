@@ -12060,3 +12060,511 @@ mod multichannel_mc4_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod multichannel_mc5_tests {
+    use super::*;
+    use crate::aac_enc::adts::{encode_header, AdtsError};
+    use crate::aac_enc::channel_map::{ChannelMode, ElementKind};
+    use crate::aac_enc::config::{
+        BitrateMode, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
+    };
+    use crate::aac_enc::encoder::{EncodeError, Encoder};
+    use crate::aac_enc::sfb::LFE_LOWPASS_LINE;
+
+    const LFE_MODES: [ChannelMode; 5] = [
+        ChannelMode::SixChannels51,
+        ChannelMode::SevenChannels61,
+        ChannelMode::EightChannels71,
+        ChannelMode::EightChannels71Back,
+        ChannelMode::EightChannels71TopFront,
+    ];
+
+    fn expected_asc(sample_rate: u32, channel_config: u32) -> [u8; 2] {
+        assert!(channel_config <= 15, "4-bit channel configuration");
+        match sample_rate {
+            48_000 => [0x11, 0x80 | ((channel_config as u8) << 3)],
+            44_100 => [0x12, (channel_config as u8) << 3],
+            other => panic!("unexpected test sample rate {other}"),
+        }
+    }
+
+    fn expected_public_config(channels: u32) -> u32 {
+        match channels {
+            1..=6 => channels,
+            7 => 11,
+            8 => 7,
+            other => panic!("unexpected test channel count {other}"),
+        }
+    }
+
+    fn cfg_vbr_raw(mode: ChannelMode, engine: PsyEngineKind) -> EncoderConfig {
+        let ch = mode.info().expect("valid mode").channels();
+        EncoderConfig::new(48_000, ch, FRAME_LENGTH, TransportType::Raw)
+            .expect("cfg")
+            .with_vbr_mode(VbrMode::Vbr5)
+            .with_psy_engine(engine)
+    }
+
+    fn deterministic_pcm(sample_rate: u32, channels: usize, frames: usize) -> Vec<i16> {
+        let mut pcm = vec![0i16; frames * channels];
+        for n in 0..frames {
+            let t = n as f64 / sample_rate as f64;
+            for c in 0..channels {
+                let freq = 180.0 + 115.0 * c as f64;
+                let env = 0.8 + 0.2 * (t * 3.1 + c as f64 * 0.17).sin();
+                let s = (std::f64::consts::TAU * freq * t).sin() * 8_000.0 * env
+                    + (std::f64::consts::TAU * (freq * 2.37) * t).sin() * 2_500.0;
+                pcm[n * channels + c] = s.clamp(-32_000.0, 32_000.0) as i16;
+            }
+        }
+        pcm
+    }
+
+    fn encode_public_frames(
+        config: EncoderConfig,
+        pcm: &[i16],
+        chunk_samples_per_channel: usize,
+    ) -> Vec<Vec<u8>> {
+        let channels = config.channels() as usize;
+        let mut enc = Encoder::new(config).expect("encoder");
+        let mut frames = Vec::new();
+        for chunk in pcm.chunks(chunk_samples_per_channel * channels) {
+            for f in enc.push(chunk).expect("push") {
+                frames.push(f.bytes().to_vec());
+            }
+        }
+        for f in enc.flush().expect("flush") {
+            frames.push(f.bytes().to_vec());
+        }
+        assert!(enc.is_finished());
+        frames
+    }
+
+    #[test]
+    fn mc5_transport_matrix_and_asc_vectors_all_public_layouts_and_aliases() {
+        for sr in [44_100u32, 48_000] {
+            for ch in 1..=8u32 {
+                let mode = ChannelMode::from_channel_count(ch).unwrap();
+                let want_cfg = expected_public_config(ch);
+                assert_eq!(mode.channel_config(), want_cfg, "{sr}Hz {ch}ch config");
+                for tp in [TransportType::Adts, TransportType::Raw] {
+                    let ctx = format!("{sr}Hz {ch}ch {mode:?} {tp:?}");
+                    let cfg = EncoderConfig::new(sr, ch, FRAME_LENGTH, tp)
+                        .unwrap_or_else(|e| panic!("{ctx}: {e}"));
+                    let asc = expected_asc(sr, want_cfg);
+                    assert_eq!(cfg.audio_specific_config(), Ok(asc), "{ctx}: config ASC");
+                    assert_eq!(asc[0] >> 3, 2, "{ctx}: AAC-LC AOT");
+                    let freq_idx = ((asc[0] & 0x07) << 1) | (asc[1] >> 7);
+                    assert_eq!(
+                        freq_idx,
+                        if sr == 48_000 { 3 } else { 4 },
+                        "{ctx}: sampling-frequency index"
+                    );
+                    assert_eq!(
+                        (asc[1] >> 3) & 0x0F,
+                        want_cfg as u8,
+                        "{ctx}: ASC channel configuration"
+                    );
+
+                    let adts_allowed = want_cfg <= 7;
+                    match Encoder::new(cfg) {
+                        Ok(mut enc) => {
+                            assert!(adts_allowed || tp == TransportType::Raw, "{ctx}");
+                            assert_eq!(enc.transport(), tp, "{ctx}: transport");
+                            assert_eq!(enc.audio_specific_config(), asc, "{ctx}: encoder ASC");
+                            let frames = enc.flush().expect("flush");
+                            assert!(!frames.is_empty(), "{ctx}: flush emitted no frames");
+                            for frame in &frames {
+                                if tp == TransportType::Adts {
+                                    let bytes = frame.bytes();
+                                    assert_eq!(bytes[0], 0xFF, "{ctx}: sync high");
+                                    assert_eq!(bytes[1] & 0xF0, 0xF0, "{ctx}: sync low");
+                                    let header_cfg = (u32::from(bytes[2] & 0x01) << 2)
+                                        | (u32::from(bytes[3] >> 6) & 0x03);
+                                    assert_eq!(
+                                        header_cfg, want_cfg,
+                                        "{ctx}: ADTS header channel_configuration"
+                                    );
+                                    let len = ((usize::from(bytes[3] & 0x03)) << 11)
+                                        | (usize::from(bytes[4]) << 3)
+                                        | (usize::from(bytes[5]) >> 5);
+                                    assert_eq!(len, bytes.len(), "{ctx}: ADTS frame length");
+                                } else {
+                                    assert_eq!(
+                                        frame.bytes(),
+                                        frame.raw_payload().unwrap(),
+                                        "{ctx}: Raw payload == bytes"
+                                    );
+                                }
+                            }
+                        }
+                        Err(EncodeError::UnsupportedConfiguration {
+                            sample_rate,
+                            channels,
+                            transport,
+                        }) => {
+                            assert_eq!(sample_rate, sr, "{ctx}");
+                            assert_eq!(channels, ch, "{ctx}");
+                            assert_eq!(transport, tp, "{ctx}");
+                            assert_eq!(tp, TransportType::Adts, "{ctx}: only D2 ADTS rejected");
+                            assert!(!adts_allowed, "{ctx}: D2 cfg {want_cfg} > 7");
+                        }
+                        Err(other) => panic!("{ctx}: unexpected error {other}"),
+                    }
+                }
+            }
+        }
+
+        // ADTS header helper: configs 1-7 accepted with matching field;
+        // configs 11/12/14 rejected (D2, 3-bit field).
+        for ch in 1..=8u32 {
+            let mode = ChannelMode::from_channel_count(ch).unwrap();
+            let want_cfg = expected_public_config(ch);
+            if want_cfg <= 7 {
+                for sr in [44_100u32, 48_000] {
+                    let hdr = encode_header(mode, sr, 32).expect("ADTS header");
+                    let got_cfg = (u32::from(hdr[2] & 0x01) << 2) | (u32::from(hdr[3] >> 6) & 0x03);
+                    assert_eq!(got_cfg, want_cfg, "{mode:?} {sr}Hz header config");
+                }
+            }
+        }
+        for (mode, want_cfg) in [
+            (ChannelMode::SevenChannels61, 11u32),
+            (ChannelMode::EightChannels71Back, 12),
+            (ChannelMode::EightChannels71TopFront, 14),
+        ] {
+            assert_eq!(mode.channel_config(), want_cfg, "{mode:?} config");
+            for sr in [44_100u32, 48_000] {
+                // The two-byte ASC is 4-bit channelConfiguration and can
+                // express 11/12/14; record the exact expected vectors at the
+                // channel-map/config level (aliases are not selectable via
+                // EncoderConfig::channel_mode).
+                let asc = expected_asc(sr, want_cfg);
+                assert_eq!((asc[1] >> 3) & 0x0F, want_cfg as u8);
+                assert!(
+                    matches!(
+                        encode_header(mode, sr, 32),
+                        Err(AdtsError::InvalidChannelConfig(m)) if m == mode
+                    ),
+                    "{mode:?} {sr}Hz must be Raw-only per D2"
+                );
+            }
+        }
+        // Exact alias ASC vectors (48 kHz / 44.1 kHz): config 12 -> 0xE0/0x60,
+        // config 14 -> 0xF0/0x70.
+        assert_eq!(expected_asc(48_000, 12), [0x11, 0xE0]);
+        assert_eq!(expected_asc(44_100, 12), [0x12, 0x60]);
+        assert_eq!(expected_asc(48_000, 14), [0x11, 0xF0]);
+        assert_eq!(expected_asc(44_100, 14), [0x12, 0x70]);
+    }
+
+    #[test]
+    fn mc5_multichannel_determinism_raw_adts_parity_and_chunking() {
+        for engine in [PsyEngineKind::Fpe, PsyEngineKind::Q31] {
+            for sr in [44_100u32, 48_000] {
+                for ch in 1..=8u32 {
+                    let mode = ChannelMode::from_channel_count(ch).unwrap();
+                    let info = mode.info().unwrap();
+                    let effective = info.effective_channels();
+                    let transports: Vec<TransportType> = if mode.channel_config() > 7 {
+                        vec![TransportType::Raw]
+                    } else {
+                        vec![TransportType::Adts, TransportType::Raw]
+                    };
+                    let pcm = deterministic_pcm(sr, ch as usize, 1_500);
+                    let expected_frames = (1_500
+                        + EncoderConfig::new(sr, ch, FRAME_LENGTH, TransportType::Raw)
+                            .unwrap()
+                            .encoder_delay())
+                    .div_ceil(FRAME_LENGTH);
+                    for tp in &transports {
+                        for cbr in [false, true] {
+                            if cbr && sr == 44_100 && ch != 6 {
+                                // CBR determinism at both rates is covered for
+                                // 5.1; VBR covers every layout at both rates.
+                                continue;
+                            }
+                            let ctx = format!("{engine:?} {sr}Hz {ch}ch {mode:?} {tp:?} cbr={cbr}");
+                            let make_cfg = || {
+                                let base = EncoderConfig::new(sr, ch, FRAME_LENGTH, *tp)
+                                    .unwrap()
+                                    .with_psy_engine(engine);
+                                if cbr {
+                                    base.with_bitrate_mode(BitrateMode::Cbr(64_000 * effective))
+                                        .unwrap()
+                                } else {
+                                    base.with_vbr_mode(VbrMode::Vbr6)
+                                }
+                            };
+                            let first = encode_public_frames(make_cfg(), &pcm, 4096);
+                            let second = encode_public_frames(make_cfg(), &pcm, 4096);
+                            assert_eq!(first.len(), expected_frames, "{ctx}: frame count");
+                            assert_eq!(first, second, "{ctx}: repeated encode byte identity");
+                            if *tp == TransportType::Adts {
+                                for (i, frame) in first.iter().enumerate() {
+                                    assert_eq!(frame[0], 0xFF, "{ctx} frame {i}: sync");
+                                    let cfg_bits = (u32::from(frame[2] & 0x01) << 2)
+                                        | (u32::from(frame[3] >> 6) & 0x03);
+                                    assert_eq!(
+                                        cfg_bits,
+                                        mode.channel_config(),
+                                        "{ctx} frame {i}: ADTS config"
+                                    );
+                                }
+                                // Chunk boundaries must not change bytes.
+                                let chunked = encode_public_frames(make_cfg(), &pcm, 333);
+                                assert_eq!(
+                                    chunked, first,
+                                    "{ctx}: chunked push must be byte-identical"
+                                );
+                            } else if mode.channel_config() <= 7 {
+                                // Raw frames are byte-identical to ADTS payloads
+                                // for every ADTS-supported layout.
+                                let adts_cfg = make_cfg().with_transport(TransportType::Adts);
+                                let adts = encode_public_frames(adts_cfg, &pcm, 4096);
+                                assert_eq!(adts.len(), first.len(), "{ctx}: frame count parity");
+                                for (i, (raw, adts_frame)) in
+                                    first.iter().zip(adts.iter()).enumerate()
+                                {
+                                    assert_eq!(
+                                        raw.as_slice(),
+                                        &adts_frame[7..],
+                                        "{ctx} frame {i}: raw == adts[7..]"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn lfe_tone_frame(lfe_wav: usize, channels: usize, frame: u32) -> Vec<[i16; 1024]> {
+        let mut out = vec![[0i16; 1024]; channels];
+        for (i, v) in out[lfe_wav].iter_mut().enumerate() {
+            let t = (frame as usize * 1024 + i) as f64 / 48_000.0;
+            let low = (14_000.0 * (std::f64::consts::TAU * 90.0 * t).sin()) as i32;
+            let high = (9_000.0 * (std::f64::consts::TAU * 9_000.0 * t).cos()) as i32;
+            *v = (low + high).clamp(-32_767, 32_767) as i16;
+        }
+        out
+    }
+
+    fn all_channel_lfe_frame(lfe_wav: usize, channels: usize, frame: u32) -> Vec<[i16; 1024]> {
+        let mut out = vec![[0i16; 1024]; channels];
+        for (w, ch) in out.iter_mut().enumerate() {
+            let freq = if w == lfe_wav {
+                85.0
+            } else {
+                900.0 + 220.0 * w as f64
+            };
+            for (i, v) in ch.iter_mut().enumerate() {
+                let t = (frame as usize * 1024 + i) as f64 / 48_000.0;
+                *v = (8_000.0 * (std::f64::consts::TAU * freq * t).sin()) as i16;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn mc5_lfe_structural_early_outs_all_lfe_layouts_and_aliases_both_engines() {
+        for mode in LFE_MODES {
+            let info = mode.info().expect("valid mode");
+            let channels = info.channels() as usize;
+            let elements = mode.elements();
+            let lfe_element_index = elements
+                .iter()
+                .position(|desc| desc.is_lfe)
+                .expect("LFE element");
+            let lfe_coder = elements[lfe_element_index].channels[0];
+            let lfe_wav = mode.map_cfg()[lfe_coder];
+            assert_eq!(elements[lfe_element_index].kind, ElementKind::Lfe);
+            if mode == ChannelMode::EightChannels71TopFront {
+                assert_eq!(lfe_element_index, 3, "7.1-top-front LFE before final CPE");
+                assert_eq!(elements[4].kind, ElementKind::Cpe);
+            } else {
+                assert_eq!(
+                    lfe_element_index,
+                    elements.len() - 1,
+                    "{mode:?}: LFE element is last"
+                );
+            }
+
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                let ctx = format!("{mode:?} {engine:?}");
+                let mut enc = StreamEncoder::with_config_for_mode(cfg_vbr_raw(mode, engine), mode);
+                let pre_state = match engine {
+                    PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].preecho_state(),
+                    PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].preecho_state(),
+                };
+                let pre_prev = match engine {
+                    PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].preecho_prev().to_vec(),
+                    PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].preecho_prev(),
+                };
+
+                // Frame with only the LFE input active (low + rejected high
+                // content): only the LFE coder lane may carry energy.
+                let fresh = lfe_tone_frame(lfe_wav, channels, 0);
+                let fe = enc.frontend(0, &fresh).expect("frontend");
+                for coder in 0..channels {
+                    let has_energy = fe.live[coder].e_stored().iter().any(|&v| v != 0);
+                    assert_eq!(
+                        has_energy,
+                        coder == lfe_coder,
+                        "{ctx}: only LFE coder lane carries LFE energy (coder {coder})"
+                    );
+                }
+                assert_eq!(fe.seqs[lfe_coder], WindowSequence::Long, "{ctx}: LFE Long");
+                assert_eq!(
+                    enc.switches[lfe_coder].shape(),
+                    WindowShape::Sine,
+                    "{ctx}: LFE SINE"
+                );
+                assert_eq!(
+                    fe.groupings[lfe_coder],
+                    (1, [1, 0, 0, 0]),
+                    "{ctx}: LFE single group"
+                );
+                let live = &fe.live[lfe_coder];
+                let active_lfe = enc.tables.long_cfg.sfb_active_lfe();
+                assert_eq!(live.cnt(), active_lfe, "{ctx}: LFE active bands");
+                assert_eq!(live.per(), active_lfe, "{ctx}: LFE per group");
+                assert_eq!(
+                    *live.offsets().last().unwrap() as usize,
+                    LFE_LOWPASS_LINE,
+                    "{ctx}: LFE lowpass edge"
+                );
+                assert!(
+                    live.spec_q31()[LFE_LOWPASS_LINE..].iter().all(|&v| v == 0),
+                    "{ctx}: LFE lowpass zeroed high lines"
+                );
+                assert!(
+                    live.e_stored().iter().any(|&v| v != 0),
+                    "{ctx}: LFE low bands nonzero"
+                );
+                assert!(
+                    live.tns().num_filters.iter().all(|&n| n == 0),
+                    "{ctx}: LFE TNS skipped"
+                );
+                let tns_state = match engine {
+                    PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].tns_state(),
+                    PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].tns_state(),
+                };
+                assert!(
+                    tns_state.active.iter().all(|w| w == &[false, false]),
+                    "{ctx}: LFE TNS inactive"
+                );
+                let post_state = match engine {
+                    PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].preecho_state(),
+                    PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].preecho_state(),
+                };
+                let post_prev = match engine {
+                    PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].preecho_prev().to_vec(),
+                    PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].preecho_prev(),
+                };
+                assert_eq!(post_state, pre_state, "{ctx}: LFE pre-echo state unchanged");
+                assert_eq!(post_prev, pre_prev, "{ctx}: LFE pre-echo history unchanged");
+
+                // End-to-end internal encode: deterministic across two runs,
+                // no notes/crash, LFE pre-echo state still untouched.
+                let frames: Vec<_> = (0..3)
+                    .map(|f| all_channel_lfe_frame(lfe_wav, channels, f))
+                    .collect();
+                let mut run_once = || {
+                    let mut enc =
+                        StreamEncoder::with_config_for_mode(cfg_vbr_raw(mode, engine), mode);
+                    let mut bytes = Vec::new();
+                    for (f, fresh) in frames.iter().enumerate() {
+                        let (frame_bytes, snap) = enc.step_frame(f as u32, fresh);
+                        assert!(snap.notes.is_empty(), "{ctx} f{f}: notes {:?}", snap.notes);
+                        assert_eq!(snap.crash, -1, "{ctx} f{f}: crash");
+                        let frame_bytes =
+                            frame_bytes.unwrap_or_else(|| panic!("{ctx} f{f}: no frame bytes"));
+                        assert!(!frame_bytes.is_empty(), "{ctx} f{f}: empty frame");
+                        bytes.extend_from_slice(&frame_bytes);
+                    }
+                    let final_state = match engine {
+                        PsyEngineKind::Q31 => enc.psy_ch[lfe_coder].preecho_state(),
+                        PsyEngineKind::Fpe => enc.fpe_ch[lfe_coder].preecho_state(),
+                    };
+                    assert_eq!(
+                        final_state, pre_state,
+                        "{ctx}: LFE pre-echo state unchanged end-to-end"
+                    );
+                    bytes
+                };
+                let first = run_once();
+                let second = run_once();
+                assert_eq!(first, second, "{ctx}: deterministic multichannel encode");
+            }
+        }
+    }
+
+    #[test]
+    fn mc5_internal_aliases_elements_routing_and_determinism_both_engines() {
+        for (mode, expected_kinds, lfe_coder) in [
+            (
+                ChannelMode::EightChannels71Back,
+                [
+                    ElementKind::Sce,
+                    ElementKind::Cpe,
+                    ElementKind::Cpe,
+                    ElementKind::Cpe,
+                    ElementKind::Lfe,
+                ],
+                7usize,
+            ),
+            (
+                ChannelMode::EightChannels71TopFront,
+                [
+                    ElementKind::Sce,
+                    ElementKind::Cpe,
+                    ElementKind::Cpe,
+                    ElementKind::Lfe,
+                    ElementKind::Cpe,
+                ],
+                5usize,
+            ),
+        ] {
+            assert_eq!(mode.info().unwrap().channels(), 8);
+            assert_eq!(mode.info().unwrap().effective_channels(), 7);
+            assert_eq!(mode.elements().len(), expected_kinds.len());
+            for (desc, want_kind) in mode.elements().iter().zip(expected_kinds) {
+                assert_eq!(desc.kind, want_kind, "{mode:?}: element kind order");
+            }
+            let lfe_index = mode.elements().iter().position(|desc| desc.is_lfe).unwrap();
+            assert_eq!(mode.elements()[lfe_index].channels, &[lfe_coder]);
+            let lfe_wav = mode.map_cfg()[lfe_coder];
+            assert!(mode.map_cfg().contains(&lfe_wav));
+
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                let ctx = format!("{mode:?} {engine:?}");
+                let frames: Vec<_> = (0..3)
+                    .map(|f| all_channel_lfe_frame(lfe_wav, 8, f))
+                    .collect();
+                let run_once = || {
+                    let mut enc =
+                        StreamEncoder::with_config_for_mode(cfg_vbr_raw(mode, engine), mode);
+                    assert_eq!(enc.mode, mode, "{ctx}");
+                    assert_eq!(enc.elements, mode.elements(), "{ctx}");
+                    assert_eq!(enc.wav_map, mode.map_cfg(), "{ctx}");
+                    let mut out = Vec::new();
+                    for (f, fresh) in frames.iter().enumerate() {
+                        let (bytes, snap) = enc.step_frame(f as u32, fresh);
+                        assert!(snap.notes.is_empty(), "{ctx} f{f}: notes {:?}", snap.notes);
+                        assert_eq!(snap.crash, -1, "{ctx} f{f}: crash");
+                        let bytes = bytes.unwrap_or_else(|| panic!("{ctx} f{f}: no frame bytes"));
+                        assert!(!bytes.is_empty(), "{ctx} f{f}: empty");
+                        out.extend_from_slice(&bytes);
+                    }
+                    out
+                };
+                let first = run_once();
+                let second = run_once();
+                assert_eq!(first, second, "{ctx}: deterministic alias encode");
+            }
+        }
+    }
+}
