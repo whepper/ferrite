@@ -66,6 +66,8 @@ Production code changes allowed only in:
 
 Test-only changes allowed in the same files' `#[cfg(test)]` modules.
 
+**Allowlist amendment 2026-12-25 (owner-approved):** `rust/tests/production_api.rs` may receive a test-only update to replace the stale 6-channel ADTS rejection with the MC.4 matrix (6-channel ADTS accepted; 7-channel ADTS rejected per D2). No production code changes.
+
 **No other files may be modified.** If a required change outside this allowlist is discovered, stop and report.
 
 ## 4. Suggested Work Packages

@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2 & MC.3 COMPLETE — MC.4 AUTHORIZED — MC.5+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -160,7 +160,9 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ---
 
-### MC.4 — Encoder API Extension
+### MC.4 — Encoder API Extension ✅ COMPLETE
+
+**Status:** IMPLEMENTATION COMPLETE (2026-12-25) — `Encoder::new` accepts 1–8 channels (44.1/48 kHz, ADTS configs 1–7 / Raw all), D2 Raw-only enforced for 6.1; 798/0 self-contained lib tests (incl. 4 new MC.4 tests), production_api 7/0, production_baseline 3/3, CBR integration 8/0, licensing OK. 8-channel aliases remain crate-internal per granted resolution.
 
 **Goal:** Remove the channel count restriction and expose multichannel via the public API.
 
@@ -178,7 +180,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Invalid channel counts (0, 9+) still rejected
 - Existing mono/stereo API unchanged (semver-compatible)
 
-**Authorization:** **OD-MC-4 GRANTED 2026-12-25 as written** ([request](aac-enc-mc4-od4-request.md)) — bounded to scope, allowlist, regression gates, stop conditions, and the 8-channel alias resolution (aliases remain crate-internal; public API exposes the 8 channel-count layouts 1–8 ch).
+**Authorization:** **OD-MC-4 GRANTED 2026-12-25 as written** ([request](aac-enc-mc4-od4-request.md)) — bounded to scope, allowlist, regression gates, stop conditions, and the 8-channel alias resolution (aliases remain crate-internal; public API exposes the 8 channel-count layouts 1–8 ch). Allowlist amended 2026-12-25 (owner-approved) to permit the test-only update of `rust/tests/production_api.rs`.
 
 ---
 
@@ -334,7 +336,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2 & MC.3 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 via OD-MC-3, implementation complete and verified). Sub-milestones MC.4 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 via OD-MC-4, implementation complete and verified). Sub-milestones MC.5 and MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 
