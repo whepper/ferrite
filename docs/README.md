@@ -56,6 +56,10 @@ decisions were reached, not as current normative guidance.
 - [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
   GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
   stop conditions).
+- [OD-MC-2 authorization request](aac-enc-mc2-od2-request.md) —
+  GRANTED 2026-12-25 (bounded MC.2 stream driver and psychoacoustic
+  element-aware refactor scope, allowlist, work packages, regression
+  gates, stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative

@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0 & MC.1 COMPLETE — MC.2+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0 & MC.1 COMPLETE — MC.2 AUTHORIZED — MC.3+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -126,7 +126,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Mono/stereo output remains byte-identical
 - Q31/FPE differential tests pass for each element type
 
-**Authorization required:** OD-MC-2
+**Authorization:** **OD-MC-2 GRANTED 2026-12-25** ([request](aac-enc-mc2-od2-request.md)) — bounded to scope, allowlist, work packages, regression gates, and stop conditions in request document.
 
 ---
 
@@ -330,7 +330,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0 & MC.1 COMPLETE** (MC.1 via OD-MC-1, implementation complete and verified, uncommitted in working tree). Sub-milestones MC.2 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0 & MC.1 COMPLETE** (MC.1 committed at `00cc827`). **MC.2 AUTHORIZED** via OD-MC-2 (2026-12-25, bounded by [request](aac-enc-mc2-od2-request.md)). Sub-milestones MC.3 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 
