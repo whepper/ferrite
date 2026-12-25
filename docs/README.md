@@ -79,6 +79,11 @@ decisions were reached, not as current normative guidance.
   transport/ASC matrix, performance benchmark, evidence report; local
   CoreAudio + CI FFmpeg decoder approach; test-only allowlist, gates,
   stop conditions).
+- [OD-MC-6 authorization request](aac-enc-mc6-od6-request.md) —
+  DRAFT (owner decision requested): bounded MC.6 documentation and
+  release-preparation scope (multichannel docs matrix, API docs,
+  changelog + v2.1.0 release notes, minor version bump 2.0.3→2.1.0,
+  no tag/publish; allowlist, gates, stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative
