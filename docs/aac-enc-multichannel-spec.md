@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0 & MC.1 COMPLETE — MC.2 AUTHORIZED — MC.3+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1 & MC.2 COMPLETE — MC.3+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -104,7 +104,9 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ---
 
-### MC.2 — Stream Driver & Psychoacoustic Element-Aware Refactor
+### MC.2 — Stream Driver & Psychoacoustic Element-Aware Refactor ✅ COMPLETE
+
+**Status:** IMPLEMENTATION COMPLETE (2026-12-25) — `stream_driver.rs` element-aware pipeline + `psy.rs` doc update; 786/0 self-contained lib tests (incl. 6 new MC.2 tests), production_baseline 3/3, licensing OK.
 
 **Goal:** Refactor the stream driver and psychoacoustic engine to process multiple elements per frame. **This is the largest sub-milestone** — most of `stream_driver.rs`'s ~11k lines assume single-element frames. May be decomposed into work packages (WP1, WP2, ...) within its OD, following the M4.4 precedent.
 
@@ -330,7 +332,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0 & MC.1 COMPLETE** (MC.1 committed at `00cc827`). **MC.2 AUTHORIZED** via OD-MC-2 (2026-12-25, bounded by [request](aac-enc-mc2-od2-request.md)). Sub-milestones MC.3 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1 & MC.2 COMPLETE** (MC.1 `00cc827`; MC.2 via OD-MC-2, implementation complete and verified). Sub-milestones MC.3 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 
