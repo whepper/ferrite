@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3 & MC.4 COMPLETE — MC.5 AUTHORIZATION REQUESTED — MC.6 REQUIRES SEPARATE OD**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -202,7 +202,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Mono/stereo regression suite passes byte-identical
 - ADTS and Raw transports both validated
 
-**Authorization required:** OD-MC-5
+**Authorization:** OD-MC-5 requested ([request](aac-enc-mc5-od5-request.md)) — owner decision pending.
 
 ---
 
