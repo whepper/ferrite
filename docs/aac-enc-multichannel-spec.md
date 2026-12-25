@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2 & MC.3 COMPLETE — MC.4 AUTHORIZATION REQUESTED — MC.5+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2 & MC.3 COMPLETE — MC.4 AUTHORIZED — MC.5+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -178,7 +178,7 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 - Invalid channel counts (0, 9+) still rejected
 - Existing mono/stereo API unchanged (semver-compatible)
 
-**Authorization:** OD-MC-4 requested ([request](aac-enc-mc4-od4-request.md)) — owner decision pending.
+**Authorization:** **OD-MC-4 GRANTED 2026-12-25 as written** ([request](aac-enc-mc4-od4-request.md)) — bounded to scope, allowlist, regression gates, stop conditions, and the 8-channel alias resolution (aliases remain crate-internal; public API exposes the 8 channel-count layouts 1–8 ch).
 
 ---
 

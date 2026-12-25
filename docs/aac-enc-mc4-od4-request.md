@@ -1,6 +1,6 @@
 # OD-MC-4 — Authorization Request: Encoder API Extension
 
-**Status: DRAFT — OWNER DECISION REQUESTED — NOT AUTHORIZED**
+**Status: GRANTED 2026-12-25 — IMPLEMENTATION AUTHORIZED (bounded by this request)**
 
 **Date:** 2026-12-25
 **Request ID:** OD-MC-4
@@ -112,8 +112,4 @@ If authorized, implementation will be delegated to an agreed subagent model (`op
 
 ## 9. Decision
 
-**Owner decision requested:** Grant OD-MC-4 bounded to the scope, allowlist, regression gates, stop conditions, and proposed 8-channel alias resolution above?
-
-- **Grant** → MC.4 implementation begins immediately.
-- **Amend** → specify amendments (e.g. include a public layout selector).
-- **Withhold** → MC.4 remains unauthorized.
+**GRANTED 2026-12-25 as written** — owner selected "Grant OD-MC-4 as written" via digest decision on 2026-12-25, including the proposed 8-channel alias resolution (aliases remain crate-internal via `with_config_for_mode`; public API exposes the 8 channel-count layouts 1–8 ch). Bounded by the scope, allowlist, regression gates, and stop conditions in this request.
