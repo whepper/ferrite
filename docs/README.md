@@ -43,6 +43,19 @@ decisions were reached, not as current normative guidance.
   thesis (§5).
 - [M6 API contract](aac-enc-m6-api-contract.md) — production encoder API
   contract.
+- [Multichannel AAC specification](aac-enc-multichannel-spec.md) —
+  OWNER ACCEPTED (2026-12-25), Rev 2 with decisions D1–D4: extends the
+  encoder library to support multichannel AAC-LC up to 7.1 (8 channels),
+  decomposed into sub-milestones MC.0–MC.6; MC.0 (discovery) and MC.1
+  (element infrastructure + multi-element bitstream writer) complete,
+  MC.2+ require separate owner decisions.
+- [MC.0 discovery report](evidence/mc0-discovery-2026-12-25.md) —
+  read-only discovery for the multichannel milestone: single-element
+  assumptions mapped, element ordering and `mapCfg` tables derived from
+  upstream FDK source, bit-reservoir and LFE assessments, risks.
+- [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
+  GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
+  stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative
