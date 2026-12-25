@@ -7,10 +7,14 @@
 //! keeps only per-sample metadata, so the complete AAC payload is never held
 //! in memory.
 //!
-//! The stream carries `iTunSMPB` gapless signalling plus a standard ISO-BMFF
-//! `edts`/`elst` edit list (except for two-frame streams, which rely on
-//! `iTunSMPB` only) with the Apple-style `M4A` brand; see the README for the
-//! measured timing behavior and the compatibility evidence.
+//! Mono/stereo streams carry `iTunSMPB` gapless signalling plus a standard
+//! ISO-BMFF `edts`/`elst` edit list (except for two-frame streams, which rely
+//! on `iTunSMPB` only) with the Apple-style `M4A` brand; see the README for the
+//! measured timing behavior and the compatibility evidence. Multichannel
+//! (>2 channel) output follows the audio-only policy (D1): it omits
+//! `iTunSMPB`/`edts`/`elst`, presents the full encoded media timeline, and
+//! keeps only the encoder identity (`©too`) plus `mp4a.channelcount` and the
+//! 2-byte 4-bit AudioSpecificConfig (`esds`) with no `chan` box.
 //!
 //! Fast-start layout (`moov` before `mdat`) is produced in one payload write
 //! when the container reports the total source frame count and the exact final
@@ -33,12 +37,14 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use ferrite_aac::aac_enc::config::EncoderConfig;
-use shiguredo_mp4::boxes::{AudioSampleEntryFields, EsdsBox, MoovBox, Mp4aBox, SampleEntry};
+use shiguredo_mp4::boxes::{
+    AudioSampleEntryFields, EsdsBox, MoovBox, Mp4aBox, SampleEntry, UnknownBox,
+};
 use shiguredo_mp4::descriptors::{
     DecoderConfigDescriptor, DecoderSpecificInfo, EsDescriptor, SlConfigDescriptor,
 };
 use shiguredo_mp4::mux::{Mp4FileMuxer, Mp4FileMuxerOptions, MuxError, Sample};
-use shiguredo_mp4::{Decode, Either, Encode, FixedPointNumber, TrackKind, Uint};
+use shiguredo_mp4::{BoxSize, BoxType, Decode, Either, Encode, FixedPointNumber, TrackKind, Uint};
 
 use crate::gapless::GaplessAccounting;
 use crate::gapless::{DEFAULT_FTYP_BYTES, M4A_FTYP_BYTES};
@@ -74,6 +80,10 @@ pub(crate) struct M4aWriter {
     /// exact sizing succeeded before streaming. `None` selects the historical
     /// zero-reservation relocation fallback.
     reserved_moov_len: Option<u64>,
+    /// True for the multichannel (>2 channel) audio-only policy (D1):
+    /// omits `iTunSMPB` and `edts`/`elst` while retaining the media timeline,
+    /// encoder identity in `ilst`, and fast-start layout.
+    audio_only: bool,
 }
 
 impl M4aWriter {
@@ -83,13 +93,21 @@ impl M4aWriter {
         config: EncoderConfig,
         predicted_source_frames: Option<u64>,
         extra_ilst: &[Vec<u8>],
+        audio_only: bool,
     ) -> Result<Self, ConvertError> {
         let asc = config
             .audio_specific_config()
             .map_err(ConvertError::AudioSpecificConfig)?;
         let sample_entry = mp4a_sample_entry(properties, asc);
         let reserved = predicted_source_frames.and_then(|source_frames| {
-            plan_reserved_moov_len(properties, config, &sample_entry, source_frames, extra_ilst)
+            plan_reserved_moov_len(
+                properties,
+                config,
+                &sample_entry,
+                source_frames,
+                extra_ilst,
+                audio_only,
+            )
         });
         let reserved_moov_len = reserved.map(|(moov_len, _)| moov_len);
         let reserved_moov_box_size = reserved.map_or(0, |(_, box_size)| box_size);
@@ -132,6 +150,7 @@ impl M4aWriter {
             sample_entry,
             sample_count: 0,
             reserved_moov_len,
+            audio_only,
         })
     }
 
@@ -253,7 +272,15 @@ impl M4aWriter {
                 "M4A movie and media timescales differ",
             ));
         }
-        let presentation_duration = accounting.source_frames();
+        let presentation_duration = if self.audio_only {
+            // No gapless signalling: present the full encoded media timeline
+            // (`N * frame_length`) and omit `iTunSMPB` and `edts`/`elst`.
+            self.sample_count
+                .checked_mul(u64::from(self.frame_length))
+                .ok_or(ConvertError::GaplessSignalling("media duration overflowed"))?
+        } else {
+            accounting.source_frames()
+        };
         moov.mvhd_box.duration = presentation_duration;
         let trak = &mut moov.trak_boxes[0];
         if trak.edts_box.is_some() {
@@ -262,14 +289,18 @@ impl M4aWriter {
             ));
         }
         trak.tkhd_box.duration = presentation_duration;
-        trak.edts_box = accounting
-            .edit_list()
-            .map_err(|err| ConvertError::GaplessSignalling(err.message()))?;
-        moov.unknown_boxes.push(
+        let udta = if self.audio_only {
+            trak.edts_box = None;
+            udta_box_without_gapless(extra_ilst)?
+        } else {
+            trak.edts_box = accounting
+                .edit_list()
+                .map_err(|err| ConvertError::GaplessSignalling(err.message()))?;
             accounting
                 .udta_box_with_tags(extra_ilst)
-                .map_err(|err| ConvertError::GaplessSignalling(err.message()))?,
-        );
+                .map_err(|err| ConvertError::GaplessSignalling(err.message()))?
+        };
+        moov.unknown_boxes.push(udta);
         let rewritten = moov
             .encode_to_vec()
             .map_err(MuxError::EncodeError)
@@ -370,6 +401,7 @@ fn plan_reserved_moov_len(
     sample_entry: &SampleEntry,
     predicted_source_frames: u64,
     extra_ilst: &[Vec<u8>],
+    audio_only: bool,
 ) -> Option<(u64, usize)> {
     let frame_length = u64::try_from(config.frame_length()).ok()?;
     if frame_length == 0 {
@@ -418,17 +450,30 @@ fn plan_reserved_moov_len(
     if movie_timescale != media_timescale {
         return None;
     }
-    moov.mvhd_box.duration = predicted_source_frames;
+    let presentation_duration = if audio_only {
+        encoded_frames.checked_mul(frame_length)?
+    } else {
+        predicted_source_frames
+    };
+    moov.mvhd_box.duration = presentation_duration;
     {
         let trak = &mut moov.trak_boxes[0];
         if trak.edts_box.is_some() {
             return None;
         }
-        trak.tkhd_box.duration = predicted_source_frames;
-        trak.edts_box = accounting.edit_list().ok()?;
+        trak.tkhd_box.duration = presentation_duration;
+        trak.edts_box = if audio_only {
+            None
+        } else {
+            accounting.edit_list().ok()?
+        };
     }
-    moov.unknown_boxes
-        .push(accounting.udta_box_with_tags(extra_ilst).ok()?);
+    let udta = if audio_only {
+        udta_box_without_gapless(extra_ilst).ok()?
+    } else {
+        accounting.udta_box_with_tags(extra_ilst).ok()?
+    };
+    moov.unknown_boxes.push(udta);
     let rewritten = moov.encode_to_vec().ok()?;
     let final_moov_len = u64::try_from(rewritten.len()).ok()?;
 
@@ -958,6 +1003,51 @@ fn relocate_moov_before_mdat(output: &mut TempOutput) -> Result<(), ConvertError
     Ok(())
 }
 
+/// Complete `udta` box (`udta > meta > ilst`) carrying only the supplied
+/// `ilst` children and no `iTunSMPB` item.
+///
+/// Used by the multichannel audio-only path (D1), which omits gapless
+/// signalling while retaining the encoder identification atom. The skeleton
+/// (`meta` version/flags, Apple `mdir` handler) matches
+/// `GaplessAccounting::udta_box_with_tags` byte-for-byte minus the freeform
+/// item.
+fn udta_box_without_gapless(extra_ilst_children: &[Vec<u8>]) -> Result<UnknownBox, ConvertError> {
+    const META_HDLR_PAYLOAD: [u8; 26] = [
+        0x00, 0x00, 0x00, 0x00, // version/flags
+        0x00, 0x00, 0x00, 0x00, // pre_defined
+        0x6d, 0x64, 0x69, 0x72, // handler_type 'mdir'
+        0x61, 0x70, 0x70, 0x6c, // Apple's fixed 'appl' word
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let too_large = || ConvertError::Metadata("M4A metadata too large");
+    let mut ilst_payload = Vec::new();
+    for child in extra_ilst_children {
+        let new_len = ilst_payload
+            .len()
+            .checked_add(child.len())
+            .ok_or_else(too_large)?;
+        if new_len > u32::MAX as usize - 8 {
+            return Err(too_large());
+        }
+        ilst_payload.extend_from_slice(child);
+    }
+    let ilst = crate::gapless::boxed(b"ilst", &ilst_payload).map_err(|_| too_large())?;
+    let mut meta_payload = Vec::new();
+    meta_payload.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]); // version/flags
+    meta_payload.extend_from_slice(
+        &crate::gapless::boxed(b"hdlr", &META_HDLR_PAYLOAD).map_err(|_| too_large())?,
+    );
+    meta_payload.extend_from_slice(&ilst);
+    let meta = crate::gapless::boxed(b"meta", &meta_payload).map_err(|_| too_large())?;
+    let size =
+        u32::try_from(meta.len().checked_add(8).ok_or_else(too_large)?).map_err(|_| too_large())?;
+    Ok(UnknownBox {
+        box_type: BoxType::Normal(*b"udta"),
+        box_size: BoxSize::U32(size),
+        payload: meta,
+    })
+}
+
 /// Build the `mp4a` sample entry and its `esds`/AudioSpecificConfig.
 fn mp4a_sample_entry(properties: AudioProperties, asc: [u8; 2]) -> SampleEntry {
     let dec_specific = DecoderSpecificInfo {
@@ -1173,7 +1263,7 @@ mod tests {
         let run = |name: &str, predicted: Option<u64>| -> Vec<u8> {
             let output = dir.join(name);
             let mut writer =
-                M4aWriter::create(&output, properties, config, predicted, &[]).unwrap();
+                M4aWriter::create(&output, properties, config, predicted, &[], false).unwrap();
             for payload in &payloads {
                 writer.write_payload(payload).unwrap();
             }

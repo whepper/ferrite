@@ -29,6 +29,9 @@ measurement.
 Stereo nominal bitrate is the total for two channels. The original FDK table
 (`aacenc.cpp:199-205`) specifies the stereo value per channel; the effective
 stereo total is twice that value. Mono values are totals (one channel).
+Multichannel layouts (1–8 channels, mono through 7.1) use the stereo
+per-channel entry times the effective (non-LFE) channel count — see
+[Nominal bitrate](#nominal-bitrate).
 
 Bandwidth is a maximum coding bandwidth, subject to the sample-rate Nyquist
 limit (`min(bandwidth, sample_rate/2)`). At 44.1/48 kHz the clamp is inactive
@@ -121,8 +124,11 @@ See `docs/aac-enc-vbr5-profile.md` §6 for the mechanism and measurements.
 
 For mono the total equals the per-channel entry; for stereo the total is
 twice the per-channel entry (e.g. VBR-5 stereo 2 × 96 000 = 192 000).
-Multichannel configurations use the stereo per-channel entry times the
-effective (non-LFE) channel count, matching `FDKaacEnc_GetVBRBitrate`.
+Multichannel configurations (1–8 channels, up to 7.1) use the stereo
+per-channel entry times the effective (non-LFE) channel count, matching
+`FDKaacEnc_GetVBRBitrate`: for example VBR-5/6/7 nominal totals are
+5.1 = 5 × 96 000 = 480 000, 6.1 = 6 × 96 000 = 576 000 and
+7.1 = 7 × 96 000 = 672 000 bit/s.
 
 ### Bandwidth limit
 
@@ -358,8 +364,9 @@ its per-frame average budget and resolves a VBR profile only for
 psychoacoustic parameters. On the FPE engine, CBR uses a
 6 144-bit/effective-channel reservoir (12 288 bits stereo, starting half
 full), caps each frame's raw envelope at the element-buffer bound
-(`MIN_BUFSIZE_PER_EFF_CHAN * channels`: 6 144 bits mono, 12 288 bits
-stereo), allows 48 gain iterations and 100 outer passes, replaces
+(`MIN_BUFSIZE_PER_EFF_CHAN * effective_channels`: 6 144 bits mono, 12 288
+bits stereo; effective channels exclude LFE for multichannel layouts),
+allows 48 gain iterations and 100 outer passes, replaces
 crash-recovery band dropping with smooth bounded gain bumps, and spends
 spare budget on finer quantization down to the frame floor in at most 16
 bounded steps before fill padding. The Q31 reference engine keeps the

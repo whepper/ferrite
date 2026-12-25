@@ -1,8 +1,9 @@
 # aac-convert — FLAC, WAV, AIFF, or ALAC to AAC (M4A or ADTS), single file or directory batch
 
 `aac-convert` is a separate application crate around the existing `ferrite-aac` encoder.
-It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or stereo;
-higher sample rates on request, see [Hi-Res resampling](#hi-res-resampling---resample)) to AAC-LC;
+It converts FLAC, WAV, AIFF, and ALAC-in-M4A files (44.1 kHz or 48 kHz, 1–8 channels:
+mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1; higher sample rates on request, see
+[Hi-Res resampling](#hi-res-resampling---resample)) to AAC-LC;
 16-bit input is used as-is, and 24-bit integer, 32-bit integer, and 32-bit float
 input is reduced to 16-bit PCM with deterministic TPDF dither under a per-file
 warning:
@@ -36,7 +37,12 @@ batch jobs, metadata, safe reruns, exit codes and troubleshooting, see the
   decoded.
 - 44.1 kHz or 48 kHz, or a higher rate (88.2, 96, 176.4, 192 kHz, ...) when
   `--resample` is set (see [Hi-Res resampling](#hi-res-resampling---resample)).
-- Mono or stereo.
+- 1–8 channels: mono (1), stereo (2), 3.0 (3), 4.0 (4), 5.0 (5), 5.1 (6),
+  6.1 (7), 7.1 (8). The layout is selected **by channel count only**; 0
+  channels and 9+ channels fail typed with `UnsupportedChannels`. Input
+  channels are interpreted in canonical WAV channel order and passed through
+  unchanged (no remapping or mask validation); see
+  [Multichannel](#multichannel-38-channels-audio-only).
 - 16-bit integer samples (used as-is), or 24-bit integer, 32-bit integer, or
   32-bit IEEE float samples (reduced to 16-bit PCM with a warning; see below).
 
@@ -69,6 +75,84 @@ FLAC permits an absent or zero MD5; such files are accepted after successful
 decoding, and the application does not claim that their audio checksum was
 verified. WAV and AIFF carry no equivalent whole-stream checksum, so no
 integrity verification is claimed for them.
+
+### Multichannel (3–8 channels; audio-only)
+
+Multichannel conversion targets **HandBrake/video-pipeline use cases**, not
+music-library conversion. There is no MKV/video muxing, HandBrake integration,
+upmix/downmix, arbitrary channel remapping, layout selector, or new sample
+rate/bit depth.
+
+| Layout | Channels | Channel config | ADTS output | M4A output |
+|---|---:|---:|---|---|
+| mono | 1 | 1 | supported | supported |
+| stereo | 2 | 2 | supported | supported |
+| 3.0 | 3 | 3 | supported | supported |
+| 4.0 | 4 | 4 | supported | supported |
+| 5.0 | 5 | 5 | supported | supported |
+| 5.1 | 6 | 6 | supported | supported |
+| 6.1 | 7 | 11 | **rejected** (`UnsupportedChannelsForFormat`) | supported (M4A-only) |
+| 7.1 | 8 | 7 | supported | supported |
+
+- **M4A transport (all layouts, including 6.1).** The encoder is configured
+  with Raw access units for every M4A output; M4A carries `mp4a.channelcount =
+  channels` and the 2-byte AudioSpecificConfig in `esds` with the 4-bit channel
+  configuration (for example 6.1 48 kHz `11 D8`, 6.1 44.1 kHz `12 58`, 7.1
+  48 kHz `11 B8`). No `chan`/layout box is written; `mp4a.channelcount` plus
+  the ASC is validated locally with CoreAudio and FFmpeg 9.1 (use
+  `-strict strict` for spec-strict config-7 WAV order) and in CI with FFmpeg
+  (see `docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md`
+  for the historical implementation evidence and
+  `docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md` for
+  the post-remediation local FFmpeg 9.1 validation).
+- **ADTS (configs 1–7 only).** ADTS carries a 3-bit `channel_configuration`
+  (7.1 is configuration 7 with 8 channels). 6.1 is configuration 11 and cannot
+  be written as ADTS without a Program Config Element (out of scope):
+  `--format adts` for a 7-channel input fails with
+  `ConvertError::UnsupportedChannelsForFormat(7, OutputFormat::Adts)` before any
+  temporary output or encoder is created, with the actionable message
+  `6.1 (7 channels, channel configuration 11) cannot be written as ADTS; use
+  M4A output (--format m4a)`. Batch runs report the stable category
+  `UnsupportedChannelsForFormat`; batch dry-run uses the additive
+  format-aware planner helper `probe_planned_input_for_format(path, format,
+  resample)` and reports the same planned failure (the existing
+  `probe_planned_input(path, resample)` and `PlannedInput` API for the GUI are
+  preserved unchanged).
+- **Channel-order contract.** Input channels are interpreted as the canonical
+  WAV channel order for the layout selected by channel count (for example 5.1
+  is FL, FR, FC, LFE, RL, RR; 6.1 is FL, FR, FC, LFE, RL, RR, RC; 7.1 is FL,
+  FR, FC, LFE, RL, RR, SL, SR) and passed through unchanged; the encoder applies
+  the fixed FDK `mapCfg` WAV→coder routing internally. The converter does not
+  validate or remap masks. Caveats: FLAC 4-channel files use the quad order
+  (FL, FR, RL, RR) rather than 4.0's WAV order; FLAC 7-channel (6.1) order
+  differs from the encoder's 6.1 WAV order; noncanonical WAV extensible
+  channel masks and AIFF layout metadata are interpreted by channel count
+  only. No layout warning is emitted in this milestone.
+- **Audio-only for more than two channels.** For >2-channel inputs the
+  converter deliberately skips music-library extras:
+  - no loudness analysis, no ReplayGain/`iTunNORM` atoms, no album loudness
+    prepass for multichannel members, and no generic "analysis failed"
+    warning;
+  - no source/user metadata tags are read or written (no source/user `ilst`
+    atoms);
+  - no cover art embedding and no external cover-art extraction or album
+    artwork preparation for multichannel members;
+  - no gapless signalling (`iTunSMPB` and `edts`/`elst` omitted); M4A keeps
+    fast-start layout, `mp4a.channelcount`, `esds` ASC, the 1024-sample frame
+    timeline, and `mvhd`/`tkhd`/`mdhd` on the encoded media duration
+    (`N * 1024`);
+  - M4A `ilst` retains only the technical encoder identity `©too` =
+    `Ferrite <version> (<engine>)`; ADTS carries no tags;
+  - every multichannel file emits one intentional warning:
+    `multichannel audio-only: loudness/ReplayGain, metadata tags, cover art,
+    and gapless signalling are omitted for multichannel inputs`.
+  Batch planning, dry-run, parallel workers, skip-existing, progress/verbose,
+  atomic publication and stdio still work for multichannel files; mixed
+  albums keep the full existing behavior for their mono/stereo members while
+  multichannel members are excluded from album aggregation/preparation.
+  Mono/stereo (1–2 channels) behavior, metadata, cover art, loudness, gapless
+  signalling, album handling, and output bytes are unchanged (SHA-256 GOLDENS
+  unchanged).
 
 ## Usage
 
@@ -112,11 +196,13 @@ cargo run -p aac-convert -- --resample=48000 input-44k.flac out-48k.m4a
 
 `--format` accepts `m4a` or `adts`. Without it, `.m4a` and `.mp4` select M4A;
 every other extension, including `.aac`, `.adts`, unknown extensions, and no
-extension, keeps the historical ADTS default. The success message names the
-selected format and VBR profile:
+extension, keeps the historical ADTS default. M4A accepts all eight layouts
+(including 6.1); ADTS accepts channel configurations 1–7 only and rejects
+6.1 with `UnsupportedChannelsForFormat` before output creation. The success
+message names the selected format and VBR profile:
 
 ```text
-converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, delivered 51429 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.0.3 (FPE))
+converted input.flac -> output.m4a (14 AAC frames, 1920 bytes, M4A, VBR-6, nominal 192000 bit/s, delivered 51429 bit/s, 20000 Hz bandwidth, encoder Ferrite 2.1.0 (FPE))
 ```
 
 The summary reports both the nominal profile/reference rate and the delivered
@@ -186,10 +272,12 @@ See the [VBR profiles reference](https://github.com/whepper/ferrite/blob/main/ru
 (`128`, `128k`, and `--bitrate=128` are all accepted; the success message
 then reports `CBR <bps> bit/s` instead of a VBR profile). It is mutually
 exclusive with `--vbr`: passing both is a usage error (exit 2). The
-generic CLI range is 16..=320 kbit/s, validated per file against the
-channel count (mono 16..=256 kbit/s, stereo 32..=320 kbit/s); an
-out-of-range per-file target fails that conversion with the encoder's
-descriptive range error and publishes no output. Delivered average
+generic CLI range is 16..=1120 kbit/s, validated per file by the encoder
+against the layout's effective channels: mono 16..=256 kbit/s; multichannel
+16..=160 kbit/s per effective channel (stereo 32..=320, 5.1 80..=800, 6.1
+96..=960, 7.1 112..=1120); an out-of-range per-file target fails that
+conversion with the encoder's descriptive range error and publishes no
+output. Delivered average
 bitrate tracks the target within a few percent: the target includes the
 56-bit ADTS header, so M4A audio payload runs the ~2.6 kbit/s header
 rate below it, and a bounded bit reservoir lets quiet frames save bits
@@ -262,6 +350,10 @@ accepted):
 
 Any other value (including `96000`) fails with exit 2; the encoder writes only
 44.1 or 48 kHz.
+
+Resampling supports 1–8 channels (planar per-channel rubato buffers; channel
+separation and exact length are tested for 3–8 channels). For >2 channels the
+resample notice is followed by the multichannel audio-only notice.
 
 The converter is a streaming windowed-sinc resampler (`rubato`, MIT: 256-tap
 Blackman-Harris window, 0.95 relative cutoff, linear interpolation between 256
@@ -588,6 +680,19 @@ output is a raw AAC stream with no container and no fast-start concept.)
   `ftyp` uses the Apple-style `M4A` brands that CoreAudio requires before it
   honors that metadata.
 
+For **multichannel (>2 channel) audio-only output**, the `ftyp`/`moov`/`mdat`
+fast-start layout, `mp4a` sample entry (`channelcount = channels`), `esds`
+2-byte ASC (4-bit configuration, including 11 for 6.1), 1024-sample frame
+timeline, and `stco` offsets are written as above, but `iTunSMPB` and
+`edts`/`elst` are omitted and `mvhd`/`tkhd`/`mdhd` all describe the encoded
+media duration `N * 1024`. `moov.udta.meta.ilst` carries only `©too`. No
+`chan` box is written. CoreAudio (local) and FFmpeg 9.1 (local, with
+`-strict strict` for spec-strict config 7, and CI) decoders accept the
+actual converter outputs for all eight layouts including 6.1; decoder
+conventions and validation details are recorded in the implementation
+evidence report and the MC.7 remediation evidence report
+(`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`).
+
 Decoders that honor the edit list (for streams of three or more frames) or
 `iTunSMPB` therefore present exactly the source audio: no leading encoder
 delay, no trailing padding. On the verified decode paths (FFmpeg 9.0.2, macOS
@@ -619,7 +724,11 @@ universal gapless playback.
 
 M4A output carries a standard `©too` (Tool) atom identifying the generating
 encoder, plus the source tags: the core Vorbis-comment text tags, a set of
-extended native atoms, and a freeform atom for every other text tag.
+extended native atoms, and a freeform atom for every other text tag. For
+multichannel (>2 channel) output, source/user metadata is not read or written
+and only `©too` is present in `ilst`; `TagDiagnostics` reports zero mapped,
+freeform and unmapped entries (plus the audio-only notice and any
+resample/precision/clipping notices).
 
 | Encoder metadata | M4A atom | Value |
 |---|---|---|
@@ -886,8 +995,11 @@ remains. Dry runs read no artwork and create no files.
 
 `--no-tags` omits embedding and external extraction entirely, and suppresses
 cover warnings. ADTS output never carries cover art and never writes external
-cover files, regardless of `--cover-art`. M4A audio payloads are byte-identical
-with or without cover art, and gapless signalling is unchanged.
+cover files, regardless of `--cover-art`. Multichannel (>2 channel) output
+skips cover-art selection, embedding, and external extraction entirely
+(including album artwork preparation for multichannel members); mixed albums
+keep cover behavior for their mono/stereo members. M4A audio payloads are
+byte-identical with or without cover art, and gapless signalling is unchanged.
 
 ## Loudness
 
@@ -920,12 +1032,15 @@ R128 implementation (HISTOGRAM mode) at a fixed **−18.0 LUFS** reference:
   with an album-level warning, never a subset result presented as complete.
 - Loudness atoms are appended after text tags and cover art; loudness
   warnings follow tag and cover warnings (after the resample notice and the
-  precision notice, if present). `--no-tags`, `--no-loudness`, ADTS, and
-  dry-run skip analysis entirely; analysis
-  failures warn and the audio conversion still succeeds. Measurement always
-  uses the undithered (truncating) reduction, so loudness atoms do not depend
-  on `--dither`; when resampling applies, measurement runs through the same
-  resampler as the encode path at the target rate.
+  precision notice, if present). `--no-tags`, `--no-loudness`, ADTS,
+  dry-run, and multichannel (>2 channel, audio-only) conversions skip
+  analysis entirely; analysis failures warn and the audio conversion still
+  succeeds. Measurement always uses the undithered (truncating) reduction, so
+  loudness atoms do not depend on `--dither`; when resampling applies,
+  measurement runs through the same resampler as the encode path at the
+  target rate. Multichannel members are excluded from the album loudness
+  prepass and emit no "analysis failed" warning; mixed albums aggregate only
+  their mono/stereo members.
 
 ## Edit lists
 
@@ -942,7 +1057,9 @@ Two-frame streams (source frames <= 448 for the 1600-sample encoder delay
 and 1024-sample AAC frames) omit the edit list because FFmpeg 9.0.2 decodes
 such two-frame edit lists to zero samples; they keep `iTunSMPB`-only
 signalling. The earlier experimental library switch removed in 1.0 is
-superseded by this default output.
+superseded by this default output. Multichannel (>2 channel) M4A output omits
+both the edit list and `iTunSMPB` entirely (audio-only D1) and presents the
+full encoded media timeline (`N * 1024`).
 
 ## Dependencies
 
@@ -1023,6 +1140,24 @@ independent-decoder tests for ADTS and M4A (including an ffprobe/ffmpeg tag,
 cover-art SHA-256, gapless decoded-sample counts for full-length and
 two-frame streams, and the edit-list `start_time=0` check) can be run when
 `ffmpeg` is available; CI runs them in the `independent-m4a-verify` job.
+The multichannel FFmpeg-gated converter tests also passed locally with
+FFmpeg 9.1 (all 8 layouts including 7.1, using `-strict strict`) after the
+encoder MC.7 `element_instance_tag` remediation; see
+`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`.
+Multichannel coverage (`tests/multichannel.rs`, plus unit tests in the
+converter modules) pins the 1–8 layout/transport matrix, 3.0 positive
+fixture, 9+ rejection, 6.1+ADTS preflight/planning/dry-run/CLI behavior, M4A
+`mp4a.channelcount`/ASC/faststart/timing, audio-only behavior (no loudness,
+tags, cover art, gapless or album preparation; `©too` only; deliberate
+notice; mixed and multichannel-only albums), noncanonical WAV-mask
+pass-through, width/dither/resampling/clipping, batch parallel/skip/progress,
+stdio, CBR range, CLI labels, and GUI settings parity. FFmpeg-gated
+`#[ignore]` tests in `tests/independent_decode.rs` validate actual converter
+ADTS (configs 1–7) and M4A (all 8 layouts incl. 6.1) outputs plus LFE
+isolation; a macOS CoreAudio-gated `#[ignore]` test validates the same actual
+converter outputs locally. The FFmpeg-gated converter tests passed locally
+with FFmpeg 9.1 after MC.7 (see
+`docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`).
 The malformed-input fuzz regression suite (`tests/input_fuzz.rs`) runs in the
 normal converter suite and mirrors the libFuzzer target
 `rust/fuzz/fuzz_targets/convert_input.rs`: 96 deterministic mutations across
@@ -1049,15 +1184,18 @@ cargo test -p aac-convert --test independent_decode -- --ignored --nocapture
   `iTunNORM`) is implemented and shipped for M4A (see Loudness). Still out
   of scope: preserving the original multi-entry Vorbis structure for native
   atoms, multi-image
-  galleries, downmixing, and intra-file or frame-level parallelism (only
-  independent files are processed concurrently). Sample-rate conversion is
-  limited to the opt-in `--resample` targets above; there is no rate change to
-  anything other than 44.1/48 kHz.
-- No universal gapless-playback claim. Default M4A carries `iTunSMPB` plus a
+  galleries, downmixing/upmixing, arbitrary channel remapping or layout
+  selectors, and intra-file or frame-level parallelism (only independent
+  files are processed concurrently). Multichannel (>2 channel) output is
+  audio-only and 6.1 is M4A-only. Sample-rate conversion is limited to the
+  opt-in `--resample` targets above; there is no rate change to anything
+  other than 44.1/48 kHz.
+- No universal gapless-playback claim. Mono/stereo M4A carries `iTunSMPB` plus a
   standard `edts`/`elst` edit list (omitted only for two-frame streams), with
   trimmed `mvhd`/`tkhd` presentation durations; exact on the verified FFmpeg
-  9.0.2 and CoreAudio decode paths. VLC and GUI players are unverified or
-  approximate (see above).
+  9.0.2 and CoreAudio decode paths. Multichannel (>2 channel) M4A deliberately
+  omits gapless signalling. VLC and GUI players are unverified or approximate
+  (see above).
 - ADTS remains the engineering/test format.
 
 ## Distribution

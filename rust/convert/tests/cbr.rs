@@ -182,7 +182,7 @@ fn cli_bitrate_help_and_mutual_exclusion() {
 #[test]
 fn cli_bitrate_values_are_validated() {
     let directory = TempDir::new("cbr-cli-values");
-    for (label, value) in [("zero", "0"), ("banana", "banana"), ("huge", "999")] {
+    for (label, value) in [("zero", "0"), ("banana", "banana"), ("huge", "1121")] {
         let output = directory.join(&format!("{label}.aac"));
         let result = Command::new(binary())
             .arg("--bitrate")

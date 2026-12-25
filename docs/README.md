@@ -43,6 +43,114 @@ decisions were reached, not as current normative guidance.
   thesis (§5).
 - [M6 API contract](aac-enc-m6-api-contract.md) — production encoder API
   contract.
+- [Multichannel AAC specification](aac-enc-multichannel-spec.md) —
+  OWNER ACCEPTED (2026-12-25), Rev 2 with decisions D1–D4: extends the
+  encoder library to support multichannel AAC-LC up to 7.1 (8 channels),
+  decomposed into sub-milestones MC.0–MC.6; all complete (MC.6:
+  docs + 2.1.0 release preparation; no tag/publish performed).
+- [MC.0 discovery report](evidence/mc0-discovery-2026-12-25.md) —
+  read-only discovery for the multichannel milestone: single-element
+  assumptions mapped, element ordering and `mapCfg` tables derived from
+  upstream FDK source, bit-reservoir and LFE assessments, risks.
+- [MC.5 validation evidence report](evidence/mc5-validation-2026-12-25.md) —
+  test-only multichannel validation: local CoreAudio decode, channel-order
+  and LFE verification for all reachable layouts/engines/transports, CI
+  FFmpeg/reference decoder tests, ASC/transport/determinism coverage, and
+  report-only release benchmark (no production code changed); historical
+  local FFmpeg breakage caveat superseded by [MC.7 remediation
+  evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
+  (record preserved verbatim). Post-release-prep CI remediation (zero-alloc
+  `push_into` restoration and FDK reference 7.1 default-downmix test
+  adaptation) is recorded in [MC.8 remediation
+  evidence](evidence/mc8-release-validation-remediation-2026-12-25.md).
+- [MC.7 `element_instance_tag` remediation evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md) —
+  IMPLEMENTATION EVIDENCE (2026-12-25, baseline `cb265ed`; committed after
+  lead verification; no tag/publish): fixes encoder per-type instance tags that
+  made FFmpeg 9.1 reject 7.1 with `channel element 1.0 duplicate`;
+  before/after tag matrix and byte-hash evidence (mono/stereo/3.0
+  byte-identical, 4.0+ tag-only changes), local encoder and converter
+  FFmpeg 9.1 validation (9/0 each), CoreAudio validation, and full
+  regression-gate results.
+- [MC.8 post-release-prep CI remediation evidence](evidence/mc8-release-validation-remediation-2026-12-25.md) —
+  POST-RELEASE-PREP CI REMEDIATION EVIDENCE (2026-12-25, PR #195 baseline
+  `1630554`; no tag/publish): restores steady-state zero-allocation
+  `push_into` after MC.2 (0.000/frame on Q31 and FPE; byte-identical outputs
+  across all 30 layout/engine/transport pairs) and adapts the pinned FDK
+  reference `aac-dec` 7.1 test to its documented default 6-channel PCM
+  downmix while configs 1–6 keep identity/LFE coverage and full 8-channel 7.1
+  layout/LFE remains covered by FFmpeg 9.1 + CoreAudio. Also records the
+  owner-approved follow-up CI policy change: the macOS reference-platform
+  job is skipped only for tag-push publish CI (still runs on PR/main).
+- [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
+  source-only release preparation for the multichannel `ferrite-aac`
+  library and `aac-convert` converter library/CLI (1–8 channels up to 7.1;
+  converter >2-channel output is audio-only and 6.1 is M4A-only), plus the
+  MC.7 instance-tag remediation; the desktop GUI remains mono/stereo; no
+  tag or publish performed.
+- [`aac-convert` multichannel tooling specification](aac-convert-multichannel-spec.md) —
+  OWNER ACCEPTED Rev 2 (2026-12-25), IMPLEMENTATION COMPLETE via
+  OD-AAC-CONVERT-MC-1 (see implementation evidence below): extends the
+  converter library + CLI (not GUI/tools) to 1–8 channel inputs targeting
+  HandBrake/video pipelines, with multichannel audio-only behavior (>2 ch
+  skips loudness/ReplayGain, user tags, cover art, gapless signalling), M4A
+  all layouts incl. 6.1, ADTS configs 1–7, WAV-order contract, and a
+  documentation work package.
+- [`aac-convert` multichannel implementation evidence](evidence/aac-convert-multichannel-implementation-2026-12-25.md) —
+  IMPLEMENTATION EVIDENCE (2026-12-25, baseline `main @ 35486a6`; committed;
+  no tag/publish): WP1–WP6 implementation, decisions D1–D7, documentation
+  verification, exact regression gate commands/results, local CoreAudio
+  validation of actual converter M4A/ADTS outputs (all 8 layouts incl. 6.1,
+  channel order and LFE), and recorded environment limits (local FFmpeg
+  broken, CI FFmpeg lane); the local FFmpeg 9.1 pass after the encoder tag
+  fix is recorded in [MC.7 remediation
+  evidence](evidence/mc7-element-instance-tag-remediation-2026-12-25.md)
+  (historical report preserved verbatim). Post-release-prep CI remediation
+  (zero-alloc `push_into`, baseline byte-identity matrix, and FDK reference
+  7.1 default-downmix expectation) is recorded in [MC.8 remediation
+  evidence](evidence/mc8-release-validation-remediation-2026-12-25.md).
+- [`aac-convert` multichannel discovery report](evidence/aac-convert-multichannel-discovery-2026-12-25.md) —
+  read-only discovery of converter mono/stereo assumptions, input decoders,
+  loudness/resampling, M4A/ADTS signalling, tests/fixtures/CI and risks;
+  includes dated owner clarification/disposition (2026-12-25).
+- [OD-AAC-CONVERT-MC-1 authorization request](aac-convert-multichannel-od1-request.md) —
+  GRANTED 2026-12-25 as written (bounded converter library + CLI
+  multichannel implementation scope, decision set D1–D7, allowlist,
+  regression gates, stop conditions); implemented per the
+  [implementation evidence](evidence/aac-convert-multichannel-implementation-2026-12-25.md).
+- [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
+  GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
+  stop conditions).
+- [OD-MC-2 authorization request](aac-enc-mc2-od2-request.md) —
+  GRANTED 2026-12-25 (bounded MC.2 stream driver and psychoacoustic
+  element-aware refactor scope, allowlist, work packages, regression
+  gates, stop conditions).
+- [OD-MC-3 authorization request](aac-enc-mc3-od3-request.md) —
+  GRANTED 2026-12-25 (bounded MC.3 multichannel rate control scope:
+  per-element budgets, redistribution, frame-level QC; VBR FDK-parity vs
+  Ferrite CBR policy clarification, allowlist, gates, stop conditions).
+- [OD-MC-4 authorization request](aac-enc-mc4-od4-request.md) —
+  GRANTED 2026-12-25 as written (bounded MC.4 public encoder API
+  extension scope: channel gate removal, D2 ADTS Raw-only enforcement,
+  error/docs update, public multichannel tests, 8-channel alias
+  resolution; allowlist, gates, stop conditions).
+- [OD-MC-5 authorization request](aac-enc-mc5-od5-request.md) —
+  GRANTED 2026-12-25 as written (bounded MC.5 validation scope:
+  independent decode, channel-order and LFE verification, regression,
+  transport/ASC matrix, performance benchmark, evidence report; local
+  CoreAudio + CI FFmpeg decoder approach; test-only allowlist, gates,
+  stop conditions).
+- [OD-MC-6 authorization request](aac-enc-mc6-od6-request.md) —
+  GRANTED 2026-12-25 as written (bounded MC.6 documentation and
+  release-preparation scope: multichannel docs matrix, API docs,
+  changelog + v2.1.0 release notes, minor version bump 2.0.3→2.1.0,
+  no tag/publish; allowlist, gates, stop conditions).
+- [OD-MC-7 authorization request](aac-enc-mc7-od7-request.md) —
+  GRANTED 2026-12-25 as scoped via decision card `od-mc-7-71-tags`
+  (bounded MC.7 encoder `element_instance_tag` remediation in
+  `stream_driver.rs`, all-mode tag test, test-only frame-count
+  assertion fix if required, remediation evidence, index and converter
+  doc addendum; no converter source/manifests/GUI/tools/workflows,
+  no commit/tag/publish; gates and stop conditions).
 - [VBR-5 profile](aac-enc-vbr5-profile.md) — VBR-5 reference audit
   (upstream-compatible baseline).
 - [VBR profiles (rust/docs)](../rust/docs/vbr-profiles.md) — authoritative

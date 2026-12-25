@@ -10,6 +10,142 @@ This file is introduced with 1.1.0. Releases before 1.1.0 had no
 per-release notes under `rust/docs/releases/` (detailed release notes for
 every release, including 1.1.0, live there too).
 
+## [2.1.0] - 2026-12-25
+
+- **Multichannel AAC-LC encoder library** (`ferrite-aac`; library scope; no
+  change to existing mono/stereo output or public API compatibility). Adds
+  multichannel AAC-LC encoding for 1–8 interleaved channels at 44.1/48 kHz on
+  both the FPE (default) and Q31 engines: mono, stereo, 3.0, 4.0, 5.0, 5.1,
+  6.1 and 7.1, selected by channel count (`ChannelMode::from_channel_count`);
+  the two additional 8-channel variants (7.1-rear configuration 12 and
+  7.1-top-front configuration 14) remain crate-internal and are not selectable
+  through the public API. Frames write multiple elements (SCE/CPE/LFE in
+  upstream FDK order before `ID_END`) with per-element psychoacoustics,
+  bit-reservoir redistribution and LFE structural early-outs; CBR targets are
+  validated per effective (non-LFE) channel and existing mono/stereo CBR
+  semantics are unchanged. Transports: ADTS (optional CRC) for channel
+  configurations 1–7; Raw access units (paired with
+  `audio_specific_config()`) for every reachable layout including 6.1
+  (configuration 11) — per owner decision D2, ADTS `channel_configuration` is
+  3 bits, so 6.1 + ADTS is rejected by `Encoder::new` with
+  `EncodeError::UnsupportedConfiguration`. Input PCM is interleaved in WAV
+  channel order (owner decision D3); the fixed FDK `mapCfg` WAV→coder channel
+  mapping is applied internally and the encoder does not resample, downmix or
+  remap channels. Mono/stereo output is byte-identical to 2.0.3 on both
+  engines and both transports. Validation: local macOS CoreAudio decode,
+  channel-order and LFE checks for all layouts, engines and transports (Raw
+  6.1 via its ASC included), FFmpeg decoder tests wired into CI, reference
+  `aac-dec` tests wired into CI for ADTS configs 1–6 channel-order identity
+  and 5.1 LFE isolation plus config 7 successful decode under the pinned FDK
+  decoder's default 6-channel PCM downmix, ASC/transport/determinism/regression
+  coverage, and a report-only release benchmark — see
+  [docs/evidence/mc5-validation-2026-12-25.md](docs/evidence/mc5-validation-2026-12-25.md).
+  Local FFmpeg 9.1 encoder validation passed (9/0) after the MC.7 remediation
+  below; the historical local-FFmpeg-broken limitation applied only while
+  MC.5 was prepared and the report is preserved verbatim. The reference
+  `aac-dec` decoder (`AAC_DEC_BIN`) remains CI-only/unavailable locally. The
+  desktop GUI remains mono/stereo; no production binary distribution is
+  advertised (source-only release preparation; no tag or publish performed by
+  this change).
+
+- **Multichannel `aac-convert` library + CLI** (`aac-convert`;
+  OD-AAC-CONVERT-MC-1). Extends the converter library and CLI to 1–8-channel
+  FLAC, WAV, AIFF and ALAC-in-M4A inputs for HandBrake/video-pipeline use
+  (not music-library conversion), selecting the layout by channel count in
+  canonical WAV order with channels passed through unchanged (no remapping or
+  mask validation; FLAC 4-channel quad and 7-channel 6.1 order and
+  noncanonical masks are count-interpreted, documented caveat). M4A supports
+  all eight layouts including 6.1 (Raw access units, `mp4a.channelcount =
+  channels`, 2-byte 4-bit AudioSpecificConfig including config 11, no `chan`
+  box, fast-start and encoded-media-duration timing); ADTS supports channel
+  configurations 1–7 only, and 6.1 + `--format adts` fails before temp output
+  or encoder creation with `UnsupportedChannelsForFormat` and actionable
+  `--format m4a` guidance, the batch category `UnsupportedChannelsForFormat`,
+  and format-aware dry-run planning via additive
+  `probe_planned_input_for_format` (existing `probe_planned_input`/
+  `PlannedInput` preserved). For >2-channel output the converter is
+  deliberately audio-only: no loudness/ReplayGain/`iTunNORM` analysis or album
+  prepass, no source/user metadata tags, no cover-art embedding/extraction or
+  album artwork preparation, no gapless signalling (`iTunSMPB`, `edts`/`elst`),
+  and M4A `ilst` keeps only the technical `©too` encoder identity; every
+  multichannel file emits the intentional notice
+  `multichannel audio-only: loudness/ReplayGain, metadata tags, cover art,
+  and gapless signalling are omitted for multichannel inputs`. Batch planning,
+  dry-run, parallel workers, skip-existing, progress, atomic publication and
+  stdio work for multichannel files; mixed albums retain mono/stereo behavior.
+  CLI `--bitrate` generic cap is 1120 kbit/s with per-effective-channel
+  guidance/encoder validation (mono 16–256; multichannel 16–160 per effective
+  channel: stereo 32–320, 5.1 80–800, 6.1 96–960, 7.1 112–1120); VBR nominal
+  reporting uses effective channels; verbose layout labels are `mono`,
+  `stereo`, `3.0`, `4.0`, `5.0`, `5.1`, `6.1`, `7.1`. Public
+  `ConvertOptions`/`BatchOptions` fields and existing signatures are
+  unchanged; mono/stereo converter behavior and output bytes are unchanged.
+  Local FFmpeg 9.1 (with `-strict strict` for config-7 WAV-order validation)
+  and CoreAudio decoded actual converter outputs for all eight layouts,
+  channels/LFE and metadata checks (FFmpeg-gated converter tests 9/0). See the
+  [`aac-convert` multichannel spec](docs/aac-convert-multichannel-spec.md) and
+  [implementation evidence](docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md).
+
+- **MC.7 encoder `element_instance_tag` remediation** (`ferrite-aac`;
+  OD-MC-7). Assigns per-element-type `element_instance_tag` values in element
+  order in `stream_driver.rs`, matching upstream FDK `it_cnt[elType]++` (SCE
+  type 0, CPE type 1, LFE type 3, counters starting at 0 per frame) instead of
+  writing tag 0 for every element. Fixes FFmpeg 9.1's fatal 7.1 rejection
+  (`channel element 1.0 duplicate` on the third CPE tag 0) and removes
+  duplicate-tag diagnostics for 4.0–6.1 while preserving element order, ASC,
+  ADTS headers and container wrapping. Mono, stereo and 3.0 outputs are
+  byte-identical; 4.0–7.1 and crate-internal aliases 12/14 change only 4-bit
+  tag values with unchanged frame/container lengths and unchanged rate-control
+  decisions. Added an all-10-mode tag unit test and corrected a pre-existing
+  test-only raw-M4A frame-count assertion so the local FFmpeg lane runs.
+  Local FFmpeg 9.1 validation passed for encoder validation (9/0, 4 CoreAudio
+  + 5 FFmpeg) and converter ignored decode tests (9/0, including 7.1 ADTS/M4A
+  channel order and LFE with `-strict strict`), alongside unchanged
+  mono/stereo/3.0 hashes and full regression gates. See
+  [OD-MC-7](docs/aac-enc-mc7-od7-request.md) and
+  [remediation evidence](docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md).
+
+- **Post-release-prep CI remediation: zero-alloc `push_into` and reference
+  `aac-dec` 7.1 expectation** (`ferrite-aac` + tests; PR #195,
+  behavior-preserving). Restores steady-state zero-allocation
+  `Encoder::push_into` after MC.2's element-aware driver by replacing
+  per-frame element/QC/write-stage `Vec` containers with fixed stack arrays
+  and reusable per-stream scratch pools (`FrameScratch`/`QcMultiScratch`) on
+  both Q31 and FPE; `alloc_budget` now measures `push_into` **0.000**
+  allocations/frame vs `push` **3.000** on both engines (was `push_into`
+  23.000 vs `push` 26.000 from MC.2). Outputs are byte-identical: mono/stereo
+  goldens/baseline/CBR/resample gates pass and a baseline-vs-current converter
+  SHA-256 comparison matched all 30 layout/engine/transport pairs (all 8
+  layouts M4A, ADTS configs 1–7, both engines). Corrects
+  `multichannel_reference_decode`: the pinned FDK `aac-dec` decoder defaults
+  PCM output to 6 channels (`pcmDmx_Reset` `numOutChannelsMax = 6`, with no
+  `AAC_PCM_MAX_OUTPUT_CHANNELS` override), so ADTS config 7 (7.1) now asserts
+  successful decode, 48 kHz, 6 output channels, decoded-length tolerance and
+  non-silence (not 8-channel identity/LFE); configs 1–6 keep all
+  channel-order/LFE assertions, and full 8-channel 7.1 order/LFE remains
+  validated by FFmpeg 9.1 + CoreAudio. See
+  [MC.8 remediation evidence](docs/evidence/mc8-release-validation-remediation-2026-12-25.md).
+
+- **Docs and release preparation: multichannel encoder + converter matrix
+  and 2.1.0 notes** (`docs`; docs/release prep only, no behavior change).
+  `rust/docs/encoder-integration.md` documents the encoder 1–8 channel matrix
+  (layouts, ADTS configs 1–7, Raw all layouts including 6.1, D2 6.1+ADTS
+  rejection, D3 WAV order/`mapCfg`, crate-internal 8-channel aliases, CBR per
+  effective channel) and the 2.1.x release line; the root `README.md`,
+  `rust/README.md`, `rust/docs/encoder-pipeline.md`, `rust/docs/vbr-profiles.md`,
+  `rust/docs/user-manual.md`, `rust/convert/README.md` and the crate docs
+  describe the `ferrite-aac` and `aac-convert` multichannel matrix (converter
+  audio-only above two channels) while keeping the desktop GUI mono/stereo.
+  Converter documentation work package covers `rust/convert/README.md`,
+  `rust/docs/user-manual.md`, `rust/docs/aac-convert-integration-contract.md`,
+  root `README.md`, `docs/README.md` entries and converter evidence. Adds
+  `docs/aac-enc-mc7-od7-request.md`,
+  `docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`, and
+  `rust/docs/releases/v2.1.0.md`; updates 2.1.0 release notes, current-state
+  docs and historical-evidence status pointers. Version bumped 2.0.3 → 2.1.0
+  for `ferrite-aac` and `aac-convert` (versioned together on the release
+  train; no tag or publish performed).
+
 ## [2.0.3] - 2026-12-23
 
 - **Metadata: round fractional BPM tags for `tmpo`** (`aac-convert`): fractional `bpm` values round to the nearest integer (half away from zero); non-numeric, negative, non-finite or out-of-range values still skip `tmpo` with a warning.

@@ -18,13 +18,19 @@ module) plus shared DSP/transport modules.
 
 ### `convert`
 
-This directory contains the `aac-convert` application, supporting
-single-file and directory-batch FLAC-to-M4A (or ADTS) conversion around
-the existing encoder. Batch progress is written live to stderr while
-machine-readable per-file results and the final summary stay on stdout;
-cover art can be embedded, extracted as `cover.jpg`/`cover.png`, or both.
-See `convert/README.md` for the detailed behavior reference and
-`docs/user-manual.md` for the end-user guide.
+This directory contains the `aac-convert` converter library and
+application, supporting single-file and directory-batch conversion of
+FLAC, WAV, AIFF, or ALAC-in-M4A input to audio-only M4A or ADTS around
+the existing encoder. It accepts 1–8 channels: M4A supports all layouts
+including 6.1 and ADTS supports channel configurations 1–7 only;
+>2-channel output is audio-only (no loudness/ReplayGain, metadata tags,
+cover art, gapless signalling or album preparation, with a per-file
+notice), while mono/stereo behavior and output bytes are unchanged. Batch
+progress is written live to stderr while machine-readable per-file results
+and the final summary stay on stdout; for mono/stereo output cover art can
+be embedded, extracted as `cover.jpg`/`cover.png`, or both. The desktop GUI
+remains mono/stereo. See `convert/README.md` for the detailed behavior
+reference and `docs/user-manual.md` for the end-user guide.
 
 ## Using the encoder
 

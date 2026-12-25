@@ -27,7 +27,8 @@
 //!   failures omit loudness atoms with warnings; conversion still succeeds.
 //!   An album with any unanalyzable member omits album-level atoms (never a
 //!   subset result presented as complete) with one album-level warning.
-//! - `--no-tags`, ADTS, and dry-run skip analysis entirely (callers enforce).
+//! - `--no-tags`, ADTS, dry-run, and multichannel (>2 channel, audio-only D1)
+//!   skip analysis entirely (callers enforce).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -206,8 +207,7 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
     match album {
         AlbumState::Absent => {
             if let Some(map) = map_channels(stream.channels) {
-                if let Ok(mut state) =
-                    EbuR128::new(stream.channels, stream.rate, analyzer_modes())
+                if let Ok(mut state) = EbuR128::new(stream.channels, stream.rate, analyzer_modes())
                 {
                     if state.set_channel_map(&map).is_ok() {
                         *album = AlbumState::Live(Box::new(state), spec);
@@ -342,7 +342,9 @@ fn measure_member(path: &Path, album: &mut AlbumState, resample: ResampleMode) -
     }
 }
 
-/// Supported channel layouts for analysis (matches the converter gate).
+/// Supported channel layouts for analysis: mono/stereo only. Multichannel
+/// (>2 channel) conversions deliberately skip loudness analysis entirely
+/// (audio-only policy, converter D1), so this is never called for them.
 fn map_channels(channels: u32) -> Option<Vec<Channel>> {
     match channels {
         1 => Some(vec![Channel::Left]),

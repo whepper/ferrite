@@ -238,11 +238,14 @@ fn unsupported_configurations_fail_with_explicit_errors() {
     ));
 
     // `EncoderConfig` describes the FDK parameter plane; the production
-    // `Encoder` deliberately supports only the four personal-music cells.
+    // `Encoder` accepts the MC.4 matrix: 1-8 channels at 44.1/48 kHz.
+    // ADTS supports channel configurations 1-7; Raw supports all reachable
+    // layouts; 6.1 (channel configuration 11) is Raw-only per decision D2.
     for (sample_rate, channels, transport) in [
         (32_000, 2, TransportType::Adts),
         (96_000, 1, TransportType::Adts),
-        (48_000, 6, TransportType::Adts),
+        // 6.1 maps to channel configuration 11, which is Raw-only per D2.
+        (48_000, 7, TransportType::Adts),
         // Raw is accepted inside the validated matrix (see the Raw
         // parity tests in the encoder unit tests); outside it, both
         // transports are refused identically.
@@ -283,9 +286,10 @@ fn raw_transport_emits_bare_access_units_with_audio_specific_config() {
 
         // Raw selected through the builder; the encoder reports the
         // transport and the exact two-byte AudioSpecificConfig.
-        let raw_config = EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Raw)
-            .unwrap()
-            .with_transport(TransportType::Raw);
+        let raw_config =
+            EncoderConfig::new(sample_rate, channels, FRAME_LENGTH, TransportType::Raw)
+                .unwrap()
+                .with_transport(TransportType::Raw);
         let mut encoder = Encoder::new(raw_config).unwrap();
         assert_eq!(encoder.transport(), TransportType::Raw, "{ctx}");
         assert_eq!(encoder.audio_specific_config(), asc, "{ctx} ASC");
@@ -294,16 +298,18 @@ fn raw_transport_emits_bare_access_units_with_audio_specific_config() {
         encoder.push_into_buffer(&pcm, &mut buf).unwrap();
         encoder.flush_into_buffer(&mut buf).unwrap();
         assert!(encoder.is_finished(), "{ctx}");
-        assert_eq!(buf.transport(), TransportType::Raw, "{ctx} buffer transport");
+        assert_eq!(
+            buf.transport(),
+            TransportType::Raw,
+            "{ctx} buffer transport"
+        );
         assert_eq!(buf.frame_count(), adts_frames.len(), "{ctx} frame count");
         assert_eq!(
             buf.frame_lengths().iter().sum::<usize>(),
             buf.bytes().len(),
             "{ctx} lengths tile the buffer"
         );
-        for (i, (raw_frame, adts_frame)) in
-            buf.frames().zip(&adts_frames).enumerate()
-        {
+        for (i, (raw_frame, adts_frame)) in buf.frames().zip(&adts_frames).enumerate() {
             assert_eq!(
                 raw_frame,
                 &adts_frame.bytes()[ADTS_HEADER_BYTES..],

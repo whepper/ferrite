@@ -3,10 +3,14 @@
 //! This crate is deliberately a thin application around the existing
 //! `ferrite_aac::aac_enc` encoder. It accepts one FLAC, WAV, AIFF, or ALAC file
 //! (16-bit, 24-bit, 32-bit integer, or 32-bit float, with wider depths reduced
-//! to 16-bit under a per-file warning) at 44.1 kHz or 48 kHz, mono or stereo,
-//! and writes either an ADTS stream or an audio-only M4A container. Metadata is
-//! mapped from FLAC Vorbis comments, WAV RIFF `INFO`, or AIFF native chunks
-//! into the same M4A atom set.
+//! to 16-bit under a per-file warning) at 44.1 kHz or 48 kHz with 1-8
+//! channels (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, or 7.1, selected by
+//! channel count), and writes either an ADTS stream or an audio-only M4A
+//! container. Mono and stereo keep the full metadata/loudness/cover-art/
+//! gapless behavior; more than two channels is deliberately audio-only (no
+//! loudness, metadata tags, cover art, or gapless signalling) and emits a
+//! per-file notice. Metadata is mapped from FLAC Vorbis comments, WAV RIFF
+//! `INFO`, or AIFF native chunks into the same M4A atom set.
 //!
 //! M4A is the intended user-facing output; ADTS remains available as an
 //! engineering/test format. M4A uses `shiguredo_mp4`'s streaming muxer with
@@ -123,6 +127,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ferrite_aac::aac_enc::channel_map::ChannelMode;
 use ferrite_aac::aac_enc::config::{
     ConfigError, EncoderConfig, PsyEngineKind, TransportType, VbrMode, FRAME_LENGTH,
 };
@@ -137,6 +142,11 @@ use shiguredo_mp4::mux::MuxError;
 /// may exceed this value; the whole file is never buffered.
 pub(crate) const CHUNK_FRAMES: usize = 8_000;
 
+/// Deliberate per-file notice emitted for >2-channel (multichannel) audio-only
+/// conversions (D1). Documented in the converter README, user manual, and
+/// integration contract; tests pin the wording.
+pub(crate) const MULTICHANNEL_AUDIO_ONLY_NOTICE: &str = "multichannel audio-only: loudness/ReplayGain, metadata tags, cover art, and gapless signalling are omitted for multichannel inputs";
+
 /// Upper bound on the ADTS frames one [`CHUNK_FRAMES`] push can complete:
 /// every `FRAME_LENGTH`-sample frame needs one drain slot, plus the partial
 /// tail.
@@ -145,6 +155,36 @@ const FRAMES_PER_CHUNK: usize = CHUNK_FRAMES / FRAME_LENGTH + 1;
 /// Byte capacity reserved once for the reusable ADTS frame buffer, sized for
 /// the widest frame the 13-bit ADTS length field can describe.
 const CHUNK_ADTS_BYTES: usize = FRAMES_PER_CHUNK * 8191;
+
+/// Canonical layout name for a supported channel count (1-8).
+pub(crate) fn layout_label(channels: u32) -> &'static str {
+    match channels {
+        1 => "mono",
+        2 => "stereo",
+        3 => "3.0",
+        4 => "4.0",
+        5 => "5.0",
+        6 => "5.1",
+        7 => "6.1",
+        8 => "7.1",
+        _ => "multi",
+    }
+}
+
+/// Reject output formats that cannot carry the layout selected by
+/// `channels` (ADR: 6.1 / configuration 11 is M4A-only because ADTS's
+/// `channel_configuration` is a 3-bit field and PCE is out of scope).
+pub(crate) fn validate_format_for_channels(
+    format: OutputFormat,
+    channels: u32,
+) -> Result<(), ConvertError> {
+    if matches!(format, OutputFormat::Adts)
+        && ChannelMode::from_channel_count(channels).is_some_and(|mode| mode.channel_config() > 7)
+    {
+        return Err(ConvertError::UnsupportedChannelsForFormat(channels, format));
+    }
+    Ok(())
+}
 
 /// Output container written by the converter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -428,6 +468,10 @@ pub enum ConvertError {
     UnsupportedSampleRate(u32),
     /// The channel count is outside this milestone's supported set.
     UnsupportedChannels(u32),
+    /// The input layout cannot be written in the requested output format
+    /// (6.1 / 7 channels / channel configuration 11 is M4A-only because ADTS
+    /// cannot signal configuration 11 without a Program Config Element).
+    UnsupportedChannelsForFormat(u32, OutputFormat),
     /// The bit depth is outside the supported set (16, 24, and 32 bits; 32-bit
     /// input may be integer or IEEE float).
     UnsupportedBitDepth(u32),
@@ -506,8 +550,21 @@ impl fmt::Display for ConvertError {
             ),
             Self::UnsupportedChannels(channels) => write!(
                 f,
-                "unsupported channel count {channels}; only mono and stereo are supported"
+                "unsupported channel count {channels}; supported layouts are 1-8 channels (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1)"
             ),
+            Self::UnsupportedChannelsForFormat(channels, format) => {
+                let config = ChannelMode::from_channel_count(*channels)
+                    .map(ChannelMode::channel_config)
+                    .unwrap_or(0);
+                write!(
+                    f,
+                    "{} ({} channels, channel configuration {}) cannot be written as {}; use M4A output (--format m4a)",
+                    layout_label(*channels),
+                    channels,
+                    config,
+                    format
+                )
+            }
             Self::UnsupportedBitDepth(bits) => write!(
                 f,
                 "unsupported bit depth {bits}; only 16-bit, 24-bit, and 32-bit (integer or \
@@ -608,7 +665,7 @@ impl AudioProperties {
         if !resample.admits(self.sample_rate) {
             return Err(ConvertError::UnsupportedSampleRate(self.sample_rate));
         }
-        if !matches!(self.channels, 1 | 2) {
+        if !(1..=8).contains(&self.channels) {
             return Err(ConvertError::UnsupportedChannels(self.channels));
         }
         // The public encoder interface is `i16`. Sources wider than 16 bits
@@ -632,10 +689,11 @@ impl AudioProperties {
 /// format, and `Auto` resampling leaves every 44.1/48 kHz conversion
 /// byte-identical to it.
 ///
-/// Per-file warnings (tag issues, the precision notice, cover-art outcomes)
-/// are not returned by this function; use [`convert_file_with_options`] to
-/// inspect them. Only the precision notice can arise here, as ADTS output
-/// never carries tags or cover art.
+/// Per-file warnings (tag issues, the precision notice, cover-art outcomes,
+/// and the multichannel audio-only notice) are not returned by this function;
+/// use [`convert_file_with_options`] to inspect them. Only the precision
+/// notice and the multichannel audio-only notice can arise here, as ADTS
+/// output never carries tags or cover art.
 ///
 /// The destination is written through a temporary file in its parent
 /// directory and published by an atomic hard link only after decoding, encoder
@@ -661,6 +719,14 @@ pub fn convert_file(input: &Path, output: &Path) -> Result<ConversionSummary, Co
     .map(|(summary, _, _)| summary)
 }
 
+/// True when the input's probed channel count is above two.
+fn is_multichannel_input(input: &Path, resample: ResampleMode) -> bool {
+    matches!(
+        audio::probe_input(input, resample),
+        Ok((properties, _)) if properties.channels > 2
+    )
+}
+
 /// Shared implementation of the cover-art-aware entry points behind
 /// [`convert_file_with_options`].
 #[allow(clippy::too_many_arguments)]
@@ -677,7 +743,12 @@ fn convert_file_with_artwork(
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics, Vec<CoverArtReport>), ConvertError> {
-    let interesting = matches!(format, OutputFormat::M4a) && write_tags;
+    // Multichannel (>2 channel) output is deliberately audio-only (D1):
+    // skip cover-art discovery/selection and the loudness analysis entirely.
+    // A header probe is enough to decide; any probe failure falls through to
+    // the conversion path, which reports the real error.
+    let audio_only = is_multichannel_input(input, resample);
+    let interesting = matches!(format, OutputFormat::M4a) && write_tags && !audio_only;
     let extract = interesting && cover_art.extracts();
     let embed = interesting && cover_art.embeds();
 
@@ -888,12 +959,12 @@ pub(crate) fn convert_file_with_format_tags_and_loudness(
     dither: DitherMode,
     resample: ResampleMode,
 ) -> Result<(ConversionSummary, TagDiagnostics), ConvertError> {
-    if matches!(format, OutputFormat::M4a) && write_tags && write_loudness {
-        debug_assert!(
-            loudness.is_some(),
-            "batch M4A conversions with tags always carry pre-pass loudness"
-        );
-    }
+    // Multichannel (>2 channel) members deliberately carry no loudness atoms
+    // (D1) and are excluded from the batch pre-pass; mono/stereo batch M4A
+    // conversions with tags still receive precomputed album loudness here.
+    // `write_loudness` is retained in this signature for the batch caller;
+    // the effective loudness data is the precomputed `loudness` map.
+    let _ = write_loudness;
     convert_inner(
         input,
         output,
@@ -943,32 +1014,45 @@ fn convert_inner(
         },
         None => source_properties,
     };
+    // 6.1 (7 channels, channel configuration 11) cannot be expressed in an
+    // ADTS header; reject it before any temporary output or encoder exists.
+    validate_format_for_channels(format, properties.channels)?;
+    let audio_only = properties.channels > 2;
+    let is_m4a = matches!(format, OutputFormat::M4a);
 
     // Rate-control selection: a CBR target (`target_bitrate_bps`) takes
     // precedence over the VBR profile; `None` keeps the historical VBR
     // construction byte-for-byte. An out-of-range CBR target fails here,
     // before any temporary output exists, as `EncoderConfig` — the
     // per-file channel count is only known at this point.
+    //
+    // M4A writes bare AAC access units (TransportType::Raw) for every layout,
+    // including 6.1 (configuration 11), which ADTS cannot carry; ADTS output
+    // keeps the framed transport.
+    let transport = if is_m4a {
+        TransportType::Raw
+    } else {
+        TransportType::Adts
+    };
     let config = match target_bitrate_bps {
         Some(bitrate_bps) => EncoderConfig::new_cbr(
             properties.sample_rate,
             properties.channels,
             FRAME_LENGTH,
-            TransportType::Adts,
+            transport,
             bitrate_bps,
         ),
         None => EncoderConfig::new_with_mode(
             properties.sample_rate,
             properties.channels,
             FRAME_LENGTH,
-            TransportType::Adts,
+            transport,
             vbr_mode,
         ),
     }
     .map_err(ConvertError::EncoderConfig)?
     .with_psy_engine(engine);
     let mut encoder = Encoder::new(config).map_err(ConvertError::Encoder)?;
-    let is_m4a = matches!(format, OutputFormat::M4a);
     // The fast-start M4A writer can reserve the exact final `moov` size before
     // streaming when the container reports the source frame count. Metadata is
     // built up front for that sizing; its error is deferred until after decode
@@ -994,6 +1078,7 @@ fn convert_inner(
         Some(build_m4a_tags(
             &paths.input,
             write_tags,
+            audio_only,
             embed_cover,
             resolved_cover,
             loudness,
@@ -1013,6 +1098,7 @@ fn convert_inner(
         config,
         planned_tags.and(predicted_source_frames),
         planned_tags.unwrap_or(&[]),
+        audio_only,
     )?;
 
     let mut pcm = Vec::new();
@@ -1127,6 +1213,9 @@ fn convert_inner(
     if let Some(target) = resample_target {
         notices.push(resample::notice(source_properties.sample_rate, target));
     }
+    if audio_only {
+        notices.push(MULTICHANNEL_AUDIO_ONLY_NOTICE.to_string());
+    }
     if properties.bits_per_sample > 16 {
         notices.push(dither::precision_notice(source.depth_label(), dither));
     }
@@ -1206,11 +1295,22 @@ pub(crate) fn publish_cover_file(destination: &Path, bytes: &[u8]) -> CoverArtAc
 fn build_m4a_tags(
     input: &Path,
     write_tags: bool,
+    audio_only: bool,
     embed_cover: bool,
     resolved_cover: Option<ResolvedCover>,
     loudness: Option<&loudness::FileLoudness>,
     engine: PsyEngineKind,
 ) -> Result<(Vec<Vec<u8>>, TagDiagnostics), ConvertError> {
+    if audio_only {
+        // Multichannel audio-only policy (D1): source/user metadata is not
+        // read or written, no cover art is selected, and no loudness atoms
+        // are attached. Only the technical encoder identity remains in the
+        // M4A `ilst` (independent of `write_tags`, like every M4A output).
+        return Ok((
+            vec![meta::encoder_identification_atom(engine)?],
+            TagDiagnostics::default(),
+        ));
+    }
     let (tag_ilst, mut diagnostics) = if write_tags {
         // Album artwork may already have been resolved once by the batch
         // preparation pass. In that case the file's own picture metadata
@@ -1328,6 +1428,7 @@ enum Sink {
 }
 
 impl Sink {
+    #[allow(clippy::too_many_arguments)]
     fn create(
         format: OutputFormat,
         output: &Path,
@@ -1335,6 +1436,7 @@ impl Sink {
         config: EncoderConfig,
         predicted_source_frames: Option<u64>,
         tag_ilst: &[Vec<u8>],
+        audio_only: bool,
     ) -> Result<Self, ConvertError> {
         match format {
             OutputFormat::Adts => Ok(Self::Adts {
@@ -1347,6 +1449,7 @@ impl Sink {
                 config,
                 predicted_source_frames,
                 tag_ilst,
+                audio_only,
             )?)),
         }
     }
@@ -1367,8 +1470,13 @@ impl Sink {
                 }
             }
             Self::M4a(writer) => {
-                for (frame, payload) in buffer.frames().zip(buffer.raw_payloads()) {
-                    adts::validate(frame, properties)?;
+                // M4A uses TransportType::Raw for every layout, so the
+                // buffered frames already are bare access units; validate
+                // only that each one is non-empty and write it unchanged.
+                for payload in buffer.raw_payloads() {
+                    if payload.is_empty() {
+                        return Err(ConvertError::AdtsInvalid("empty AAC payload"));
+                    }
                     writer.write_payload(payload)?;
                     *encoded_frames += 1;
                 }
@@ -1536,6 +1644,118 @@ mod tests {
         }
         assert_eq!(OutputFormat::Adts.to_string(), "ADTS");
         assert_eq!(OutputFormat::M4a.to_string(), "M4A");
+    }
+
+    #[test]
+    fn validate_accepts_one_through_eight_channels() {
+        for channels in 1u32..=8 {
+            AudioProperties {
+                sample_rate: 48_000,
+                channels,
+                bits_per_sample: 16,
+            }
+            .validate(ResampleMode::Off)
+            .unwrap_or_else(|err| panic!("channels={channels}: {err:?}"));
+        }
+        for channels in [0u32, 9, 12, u32::MAX] {
+            match (AudioProperties {
+                sample_rate: 48_000,
+                channels,
+                bits_per_sample: 16,
+            })
+            .validate(ResampleMode::Off)
+            {
+                Err(ConvertError::UnsupportedChannels(got)) => assert_eq!(got, channels),
+                other => panic!("channels={channels}: expected UnsupportedChannels, got {other:?}"),
+            }
+        }
+        let message = ConvertError::UnsupportedChannels(9).to_string();
+        assert!(message.contains("1-8 channels"), "{message}");
+    }
+
+    #[test]
+    fn format_validation_rejects_only_61_for_adts() {
+        for channels in 1u32..=8 {
+            crate::validate_format_for_channels(OutputFormat::M4a, channels).unwrap();
+            if channels == 7 {
+                let err =
+                    crate::validate_format_for_channels(OutputFormat::Adts, channels).unwrap_err();
+                assert!(matches!(
+                    err,
+                    ConvertError::UnsupportedChannelsForFormat(7, OutputFormat::Adts)
+                ));
+                assert_eq!(
+                    err.to_string(),
+                    "6.1 (7 channels, channel configuration 11) cannot be written as ADTS; use M4A output (--format m4a)"
+                );
+            } else {
+                crate::validate_format_for_channels(OutputFormat::Adts, channels).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn multichannel_chunking_preserves_encoder_output() {
+        for channels in [3u32, 6, 7, 8] {
+            let frame_count = 12_000usize;
+            let pcm: Vec<i16> = (0..frame_count)
+                .flat_map(|frame| {
+                    let base = (frame as i32 % 4096 - 2048) as i16;
+                    (0..channels)
+                        .map(move |channel| base.wrapping_add((channel as i16).wrapping_mul(37)))
+                })
+                .collect();
+            let transport = if channels == 7 {
+                TransportType::Raw
+            } else {
+                TransportType::Adts
+            };
+            let config = EncoderConfig::new(48_000, channels, FRAME_LENGTH, transport).unwrap();
+            let mut direct = Encoder::new(config).unwrap();
+            let mut direct_frames: Vec<Vec<u8>> = direct
+                .push(&pcm)
+                .unwrap()
+                .iter()
+                .map(|frame| frame.bytes().to_vec())
+                .collect();
+            direct_frames.extend(
+                direct
+                    .flush()
+                    .unwrap()
+                    .iter()
+                    .map(|frame| frame.bytes().to_vec()),
+            );
+
+            let mut chunked = Encoder::new(config).unwrap();
+            let mut buffer = AdtsBuffer::with_capacity(CHUNK_ADTS_BYTES, FRAMES_PER_CHUNK);
+            let mut chunked_frames = Vec::new();
+            for chunk in pcm.chunks(CHUNK_FRAMES * channels as usize) {
+                chunked.push_into_buffer(chunk, &mut buffer).unwrap();
+                chunked_frames.extend(buffer.raw_payloads().map(<[u8]>::to_vec));
+                buffer.clear();
+            }
+            chunked.flush_into_buffer(&mut buffer).unwrap();
+            chunked_frames.extend(buffer.raw_payloads().map(<[u8]>::to_vec));
+
+            if transport == TransportType::Adts {
+                let direct_raw: Vec<Vec<u8>> = direct_frames
+                    .iter()
+                    .map(|frame| frame[7..].to_vec())
+                    .collect();
+                assert_eq!(direct_raw, chunked_frames, "channels={channels}");
+                let properties = AudioProperties {
+                    sample_rate: 48_000,
+                    channels,
+                    bits_per_sample: 16,
+                };
+                for frame in &direct_frames {
+                    adts::validate(frame, properties).unwrap();
+                }
+            } else {
+                assert_eq!(direct_frames, chunked_frames, "channels={channels}");
+                assert!(chunked_frames.iter().all(|frame| !frame.is_empty()));
+            }
+        }
     }
 
     #[test]

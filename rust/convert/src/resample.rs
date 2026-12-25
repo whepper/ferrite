@@ -211,10 +211,10 @@ impl StreamResampler {
         if source_rate == 0
             || target_rate == 0
             || source_rate == target_rate
-            || !matches!(channels, 1 | 2)
+            || !(1..=8).contains(&channels)
         {
             return Err(ConvertError::ResampleFailed(
-                "invalid resampling request (needs two distinct rates and mono/stereo)",
+                "invalid resampling request (needs two distinct rates and 1-8 channels)",
             ));
         }
         let channels = channels as usize;
@@ -666,6 +666,110 @@ mod tests {
             whole, chunked,
             "chunk boundaries must not change the result"
         );
+    }
+
+    #[test]
+    fn multichannel_inputs_resample_with_exact_length_and_channel_separation() {
+        let source = 96_000u32;
+        let target = 48_000u32;
+        let frames = 9_600usize;
+        for channels in 3u32..=8 {
+            let frequencies: Vec<f64> = (0..channels)
+                .map(|channel| 500.0 + 300.0 * f64::from(channel))
+                .collect();
+            let mut interleaved = Vec::with_capacity(frames * channels as usize);
+            let tones: Vec<Vec<f64>> = frequencies
+                .iter()
+                .map(|&frequency| sine(source, frames, frequency, 0.4))
+                .collect();
+            for frame in 0..frames {
+                for tone in &tones {
+                    interleaved.push(tone[frame]);
+                }
+            }
+            let out = resample(source, target, channels, DitherMode::None, &interleaved);
+            let expected_frames =
+                (frames as u128 * u128::from(target) + u128::from(source) / 2) / u128::from(source);
+            assert_eq!(
+                out.len() as u128,
+                expected_frames * u128::from(channels),
+                "{channels} channels: exact resampled length"
+            );
+            for (channel, frequency) in frequencies.iter().enumerate() {
+                let samples: Vec<f64> = out
+                    .iter()
+                    .skip(channel)
+                    .step_by(channels as usize)
+                    .map(|sample| f64::from(*sample) / 32_768.0)
+                    .collect();
+                let cycles = rising_zero_crossings(&samples);
+                let expected_cycles = (frames as f64 * frequency / f64::from(source)).round();
+                assert!(
+                    (cycles as f64 - expected_cycles).abs() <= 2.0,
+                    "{channels} channels, channel {channel} ({frequency} Hz): {cycles} cycles, \
+                     expected ~{expected_cycles}"
+                );
+                let peak = samples
+                    .iter()
+                    .fold(0.0f64, |peak, sample| peak.max(sample.abs()));
+                assert!(
+                    (peak - 0.4).abs() < 0.05,
+                    "{channels} channels, channel {channel} peak {peak}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn multichannel_resampling_is_deterministic_and_chunking_independent() {
+        let source = 96_000u32;
+        let target = 48_000u32;
+        let channels = 6u32;
+        let frames = 12_000usize;
+        let tones: Vec<Vec<f64>> = (0..channels)
+            .map(|channel| sine(source, frames, 600.0 + 250.0 * f64::from(channel), 0.4))
+            .collect();
+        let mut interleaved = Vec::with_capacity(frames * channels as usize);
+        for frame in 0..frames {
+            for tone in &tones {
+                interleaved.push(tone[frame]);
+            }
+        }
+        let whole = resample(source, target, channels, DitherMode::Tpdf, &interleaved);
+        let again = resample(source, target, channels, DitherMode::Tpdf, &interleaved);
+        assert_eq!(
+            whole, again,
+            "repeat multichannel conversion must be byte-identical"
+        );
+        let mut stream = StreamResampler::new(source, target, channels, DitherMode::Tpdf).unwrap();
+        let mut chunked = Vec::new();
+        for chunk in interleaved.chunks(137 * channels as usize) {
+            stream.push(chunk, &mut chunked).unwrap();
+        }
+        stream.flush(&mut chunked).unwrap();
+        assert_eq!(
+            whole, chunked,
+            "chunk boundaries must not change multichannel output"
+        );
+    }
+
+    #[test]
+    fn channel_gate_rejects_zero_and_more_than_eight_channels() {
+        for channels in [0u32, 9, 16] {
+            let err = StreamResampler::new(96_000, 48_000, channels, DitherMode::None)
+                .err()
+                .unwrap_or_else(|| panic!("{channels} channels accepted by resampler"));
+            assert!(
+                matches!(err, ConvertError::ResampleFailed(message) if message.contains("1-8 channels")),
+                "{channels}: {err:?}"
+            );
+        }
+        for channels in 1u32..=8 {
+            assert!(
+                StreamResampler::new(96_000, 48_000, channels, DitherMode::None).is_ok(),
+                "{channels}"
+            );
+        }
     }
 
     #[test]

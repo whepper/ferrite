@@ -154,11 +154,12 @@ amm-info@iis.fraunhofer.de
 //! - `ChannelElementWrite` write mode (`:918-1178`): EL_ID (3) then the list
 //!   traversal above; section/scale/spectral go through the S7 writers with
 //!   the `WRITE_*_ERROR` comparisons against `SECTION_DATA` counts.
-//! - `WriteBitstream` (`:1182-1322`): single-element loop (SCE/CPE/LFE only;
-//!   any other `elType` is `AAC_ENC_INVALID_ELEMENTINFO_TYPE`), element
-//!   extensions (none on fixtures), one global `EXT_FILL_DATA` extension
-//!   sized by `writeExtensionData`, `ID_END` (3), byte alignment with
-//!   `alignBits`, and the `frameBits == totalBits + globHdrBits` check
+//! - `WriteBitstream` (`:1182-1322`): element loop over `nElements`
+//!   (SCE/CPE/LFE only; any other `elType` is
+//!   `AAC_ENC_INVALID_ELEMENTINFO_TYPE`), each written in slice order,
+//!   element extensions (none on fixtures), one global `EXT_FILL_DATA`
+//!   extension sized by `writeExtensionData`, `ID_END` (3), byte alignment
+//!   with `alignBits`, and the `frameBits == totalBits + globHdrBits` check
 //!   (`:1317-1319`).
 //! - Fill packing (`:621-713,809-902`): outer `ID_FIL` (3) + cnt (4, +8 esc)
 //!   loop (`MAX_FILL_DATA_BYTES = 269`, `qc_main.cpp` counting) with the
@@ -173,10 +174,13 @@ amm-info@iis.fraunhofer.de
 //! ## Supported configuration (anything else is an explicit error)
 //!
 //! - `AOT_AAC_LC` (2), `syntaxFlags == 0`, `epConfig == -1`, `minCnt == 0`.
-//! - Single element per frame: SCE (mono) or CPE (stereo, `common_window`
-//!   0/1); LFE counts/writes like SCE with `ID_LFE`. Multi-element,
-//!   CCE/DSE/PCE, ER/scalable/ELD, `useVCB11`/HCR and element extensions are
-//!   refused explicitly (never silent fallback).
+//! - 1–5 elements per frame, written in slice order: SCE/LFE (1 channel; LFE
+//!   writes `ID_LFE` and shares SCE syntax) or CPE (2 channels, `common_window`
+//!   0/1). LFE may appear at any position (7.1 top-front writes LFE before the
+//!   final CPE). One global fill element and `ID_END` follow all elements.
+//!   Element counts outside 1–5, CCE/DSE/PCE, ER/scalable/ELD,
+//!   `useVCB11`/HCR and element extensions are refused explicitly (never
+//!   silent fallback).
 //! - Block types LONG/START/SHORT/STOP (0..3); window shapes SINE/KBD/LOL
 //!   (LOL maps to KBD on write, like C); TNS orders `<= 12`.
 //!
@@ -273,7 +277,8 @@ pub enum FrameError {
         /// Actual channel count in the frame input.
         channels: usize,
     },
-    /// More than one element per frame (multi-element is out of scope).
+    /// Unsupported element count per frame (valid frames have 1–5 elements,
+    /// matching the 10 supported layouts' maximum `nElements`).
     MultiElementUnsupported(usize),
     /// Unsupported AOT / syntax flags / epConfig / minCnt.
     UnsupportedSyntax(&'static str),
@@ -369,7 +374,10 @@ impl fmt::Display for FrameError {
                 write!(f, "element {el} with {channels} channels")
             }
             FrameError::MultiElementUnsupported(n) => {
-                write!(f, "multi-element frames unsupported: {n}")
+                write!(
+                    f,
+                    "unsupported element count per frame: {n} (expected 1..=5)"
+                )
             }
             FrameError::UnsupportedSyntax(what) => write!(f, "unsupported syntax: {what}"),
             FrameError::BadInstanceTag(t) => write!(f, "instance tag out of range: {t}"),
@@ -482,7 +490,7 @@ pub struct ChannelFrameInput<'a> {
     pub mdct_scale: i32,
 }
 
-/// Single-element S8 inputs: the `ELEMENT_INFO` + `PSY_OUT_ELEMENT` slice
+/// Per-element S8 inputs: the `ELEMENT_INFO` + `PSY_OUT_ELEMENT` slice
 /// `ChannelElementWrite` reads in write mode.
 pub struct ElementFrameInput<'a> {
     /// `ID_SCE`/`ID_CPE`/`ID_LFE` (raw IDs; LFE writes `ID_LFE`).
@@ -499,9 +507,10 @@ pub struct ElementFrameInput<'a> {
     pub channels: &'a [ChannelFrameInput<'a>],
 }
 
-/// Stripped `WriteBitstream` inputs for the supported single-element frame.
+/// Stripped `WriteBitstream` inputs for a supported 1–5-element frame.
 pub struct RawBlockInput<'a> {
-    /// Exactly one element (multi-element is refused explicitly).
+    /// Ordered elements written in slice order (1–5 entries) before the
+    /// single global fill element and `ID_END`.
     pub elements: &'a [ElementFrameInput<'a>],
     /// S6 sized fill (`totFillBits` after `finalize_bit_consumption`).
     pub tot_fill_bits: i32,
@@ -1077,18 +1086,28 @@ fn write_fill_payload(ext_payload_bits: i32, w: &mut BitWriter) -> Result<u32, F
     Ok(total)
 }
 
-/// Stripped `FDKaacEnc_WriteBitstream` (`bitenc.cpp:1182-1322`) for one
-/// single-element frame: element + global fill + `ID_END` + alignment.
+/// Maximum elements per raw block. The 10 supported `ChannelMode` layouts
+/// use at most 5 elements (7.1/6.1); upstream FDK supports up to 8.
+pub const MAX_ELEMENTS_PER_FRAME: usize = 5;
+
+/// Stripped `FDKaacEnc_WriteBitstream` (`bitenc.cpp:1182-1322`) for a 1–5
+/// element frame: elements in slice order, then one global fill element,
+/// `ID_END`, and byte alignment.
 ///
 /// Returns the raw-data-block bits (== `total_bits` on success).
 pub fn write_raw_block(input: &RawBlockInput<'_>, w: &mut BitWriter) -> Result<u32, FrameError> {
     check_supported_syntax(AOT_AAC_LC, 0, -1, 0)?;
-    if input.elements.len() != 1 {
+    if input.elements.is_empty() || input.elements.len() > MAX_ELEMENTS_PER_FRAME {
         return Err(FrameError::MultiElementUnsupported(input.elements.len()));
     }
-    let el = &input.elements[0];
     let anchor = w.len_bits();
-    let el_bits = channel_element_write(el, AOT_AAC_LC, 0, -1, w)?;
+    let mut el_bits = 0u32;
+    for el in input.elements {
+        let bits = channel_element_write(el, AOT_AAC_LC, 0, -1, w)?;
+        el_bits = el_bits
+            .checked_add(bits)
+            .ok_or(FrameError::BadFrameLength("element bits overflow"))?;
+    }
     // Element extensions: none on the supported path (S6 `elementExtBits = 0`).
     // Any nonzero expectation is refused rather than silently dropped.
     // (The `RawBlockInput` carries no per-element extension payloads.)
@@ -1103,7 +1122,10 @@ pub fn write_raw_block(input: &RawBlockInput<'_>, w: &mut BitWriter) -> Result<u
     w.write_bits(ID_END, EL_ID_BITS)?;
     // Byte alignment (`:1303-1310`): the `& 7` check then zero padding.
     let raw_so_far = (w.len_bits() - anchor) as u32;
-    let expect_without_align = el_bits + fill_emitted + EL_ID_BITS as u32;
+    let expect_without_align = el_bits
+        .checked_add(fill_emitted)
+        .and_then(|v| v.checked_add(EL_ID_BITS as u32))
+        .ok_or(FrameError::BadFrameLength("element+fill+END tally"))?;
     if raw_so_far != expect_without_align {
         return Err(FrameError::BadFrameLength("element+fill+END tally"));
     }
@@ -1701,5 +1723,301 @@ mod tests {
                 "{tag} ADTS bits"
             );
         }
+    }
+
+    struct SynthChannel {
+        section: SectionData,
+        scf: [i32; 1],
+        quant_spec: [i16; 1],
+        max_value_in_sfb: [u32; 1],
+        sfb_offsets: [i32; 2],
+        noise_nrg: [i32; 1],
+        is_scale: [i32; 1],
+        tns: TnsChannel,
+    }
+
+    impl SynthChannel {
+        fn new() -> Self {
+            Self {
+                section: empty_section(BLOCK_LONG),
+                scf: [60],
+                quant_spec: [0],
+                max_value_in_sfb: [0],
+                sfb_offsets: [0, 1],
+                noise_nrg: [0],
+                is_scale: [0],
+                tns: blank_tns(),
+            }
+        }
+
+        fn input(&self) -> ChannelFrameInput<'_> {
+            ChannelFrameInput {
+                block_type: BLOCK_LONG,
+                window_shape: 0,
+                grouping_mask: 0,
+                max_sfb_per_group: 1,
+                section_data: &self.section,
+                scf: &self.scf,
+                global_gain: 100,
+                quant_spec: &self.quant_spec,
+                max_value_in_sfb: &self.max_value_in_sfb,
+                sfb_offsets: &self.sfb_offsets,
+                noise_nrg: &self.noise_nrg,
+                is_scale: &self.is_scale,
+                tns: &self.tns,
+                mdct_scale: 0,
+            }
+        }
+    }
+
+    fn synth_element<'a>(
+        el_type: u32,
+        channels: &'a [ChannelFrameInput<'a>],
+        common_window: bool,
+    ) -> ElementFrameInput<'a> {
+        ElementFrameInput {
+            el_type,
+            instance_tag: 0,
+            common_window,
+            ms_digest: 0,
+            ms_mask: &[],
+            channels,
+        }
+    }
+
+    fn read_bits_msb(bytes: &[u8], offset: usize, nbits: usize) -> u32 {
+        let mut v = 0u32;
+        for i in 0..nbits {
+            let pos = offset + i;
+            let bit = (bytes[pos / 8] >> (7 - (pos % 8))) & 1;
+            v = (v << 1) | u32::from(bit);
+        }
+        v
+    }
+
+    /// Build a raw block for `elements` with `tot_fill_bits` fill and verify:
+    /// - standalone element bit counts sum to the frame tally,
+    /// - the byte output matches writing each element in order + one global
+    ///   fill + `ID_END` + zero alignment,
+    /// - element IDs are at the expected bit offsets, the fill (when nonzero)
+    ///   follows all elements, and `ID_END` terminates the element sequence,
+    /// - the block is byte-aligned and the writer tally matches.
+    fn check_multi_element_block(
+        elements: &[ElementFrameInput<'_>],
+        tot_fill_bits: i32,
+    ) -> (u32, Vec<u8>) {
+        let mut el_bits = Vec::with_capacity(elements.len());
+        for el in elements {
+            let mut probe = BitWriter::new(256);
+            let bits = channel_element_write(el, AOT_AAC_LC, 0, -1, &mut probe).expect("probe");
+            assert_eq!(bits as usize, probe.len_bits());
+            el_bits.push(bits);
+        }
+        let el_sum: u32 = el_bits.iter().sum();
+        let fill_bits = crate::aac_enc::rate::fill_extension_bits(tot_fill_bits) as u32;
+        let unaligned = el_sum + fill_bits + EL_ID_BITS as u32;
+        let align_bits = (8 - unaligned % 8) % 8;
+        let total_bits = unaligned + align_bits;
+        assert!(align_bits <= 7);
+        let input = RawBlockInput {
+            elements,
+            tot_fill_bits,
+            align_bits: align_bits as i32,
+            total_bits: total_bits as i32,
+            max_bits_per_frame: total_bits as i32,
+            min_bits_per_frame: 0,
+        };
+        let raw = build_raw_block(&input).expect("build_raw_block");
+        assert_eq!(raw.len() * 8, total_bits as usize);
+        let mut w = BitWriter::new(raw.len() + 8);
+        assert_eq!(write_raw_block(&input, &mut w).expect("write"), total_bits);
+        assert_eq!(w.used_bytes(), &raw[..]);
+
+        // Expected bytes: each element in slice order, then global fill,
+        // then ID_END and zero alignment.
+        let mut expected = BitWriter::new(raw.len() + 8);
+        for (el, bits) in elements.iter().zip(&el_bits) {
+            let b = channel_element_write(el, AOT_AAC_LC, 0, -1, &mut expected).expect("el");
+            assert_eq!(b, *bits);
+        }
+        assert_eq!(
+            write_fill_extension(tot_fill_bits, &mut expected).expect("fill"),
+            fill_bits
+        );
+        expected.write_bits(ID_END, EL_ID_BITS).expect("END");
+        if align_bits > 0 {
+            expected.write_bits(0, align_bits as u8).expect("align");
+        }
+        assert_eq!(expected.len_bits(), total_bits as usize);
+        assert_eq!(expected.used_bytes(), &raw[..]);
+
+        // Element tag boundaries: each element's first 3 bits are its ID.
+        let mut offset = 0usize;
+        for (el, bits) in elements.iter().zip(&el_bits) {
+            assert_eq!(
+                read_bits_msb(&raw, offset, 3),
+                el.el_type,
+                "element tag at bit {offset}"
+            );
+            offset += *bits as usize;
+        }
+        if fill_bits > 0 {
+            assert_eq!(read_bits_msb(&raw, offset, 3), ID_FIL, "fill tag");
+            offset += fill_bits as usize;
+        }
+        assert_eq!(read_bits_msb(&raw, offset, 3), ID_END, "ID_END tag");
+        offset += 3;
+        assert_eq!(offset as u32, unaligned);
+        for bit in offset..total_bits as usize {
+            assert_eq!(read_bits_msb(&raw, bit, 1), 0, "align bit {bit}");
+        }
+        (total_bits, raw)
+    }
+
+    #[test]
+    fn write_raw_block_two_sce_elements() {
+        let synths: Vec<SynthChannel> = (0..2).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        let elements = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_SCE, &ch[1..2], true),
+        ];
+        // 2 * 29 element bits + 3 END = 61 -> 3 align = 64 bits (8 bytes).
+        let (bits, raw) = check_multi_element_block(&elements, 0);
+        assert_eq!(bits, 64);
+        assert_eq!(raw.len(), 8);
+        assert_eq!(read_bits_msb(&raw, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw, 29, 3), ID_SCE);
+    }
+
+    #[test]
+    fn write_raw_block_two_elements_sce_cpe() {
+        let synths: Vec<SynthChannel> = (0..3).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        let elements = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_CPE, &ch[1..3], true),
+        ];
+        // SCE 29 + CPE common-window 43 + END 3 = 75 -> 5 align = 80 bits.
+        let (bits, raw) = check_multi_element_block(&elements, 0);
+        assert_eq!(bits, 80);
+        assert_eq!(raw.len(), 10);
+        assert_eq!(read_bits_msb(&raw, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw, 29, 3), ID_CPE);
+    }
+
+    #[test]
+    fn write_raw_block_three_elements_and_common_window_variants() {
+        let synths: Vec<SynthChannel> = (0..5).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        let elements = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_CPE, &ch[1..3], false), // common_window = 0
+            synth_element(ID_CPE, &ch[3..5], true),  // common_window = 1
+        ];
+        // SCE 29 + CPE(cw0) 52 + CPE(cw1) 43 + END 3 = 127 -> 1 align = 128.
+        let (bits, raw) = check_multi_element_block(&elements, 0);
+        assert_eq!(bits, 128);
+        assert_eq!(raw.len(), 16);
+        assert_eq!(read_bits_msb(&raw, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw, 29, 3), ID_CPE);
+        assert_eq!(read_bits_msb(&raw, 29 + 52, 3), ID_CPE);
+    }
+
+    #[test]
+    fn write_raw_block_four_elements_5_1_with_global_fill() {
+        let synths: Vec<SynthChannel> = (0..6).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        let elements = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_CPE, &ch[1..3], true),
+            synth_element(ID_CPE, &ch[3..5], true),
+            synth_element(ID_LFE, &ch[5..6], true),
+        ];
+        // SCE 29 + 2*CPE 86 + LFE 29 = 144; fill 7; END 3 -> 154;
+        // 6 align = 160 bits (20 bytes). One global fill after all elements.
+        let (bits, raw) = check_multi_element_block(&elements, 7);
+        assert_eq!(bits, 160);
+        assert_eq!(raw.len(), 20);
+        assert_eq!(read_bits_msb(&raw, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw, 29 + 43 + 43, 3), ID_LFE);
+        // Fill starts at 144 and ID_END at 151.
+        assert_eq!(read_bits_msb(&raw, 144, 3), ID_FIL);
+        assert_eq!(read_bits_msb(&raw, 151, 3), ID_END);
+    }
+
+    #[test]
+    fn write_raw_block_five_elements_and_lfe_positions() {
+        let synths: Vec<SynthChannel> = (0..8).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        // 7.1: SCE, CPE, CPE, CPE, LFE (LFE last).
+        let elements_71 = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_CPE, &ch[1..3], true),
+            synth_element(ID_CPE, &ch[3..5], true),
+            synth_element(ID_CPE, &ch[5..7], true),
+            synth_element(ID_LFE, &ch[7..8], true),
+        ];
+        // 29 + 3*43 + 29 = 187 + END 3 = 190 -> 2 align = 192 bits.
+        let (bits, raw) = check_multi_element_block(&elements_71, 0);
+        assert_eq!(bits, 192);
+        assert_eq!(raw.len(), 24);
+        assert_eq!(read_bits_msb(&raw, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw, 29 + 43 + 43 + 43, 3), ID_LFE);
+        assert_eq!(read_bits_msb(&raw, 187, 3), ID_END);
+
+        // 7.1 top-front: SCE, CPE, CPE, LFE, CPE (LFE before final CPE).
+        let elements_top = [
+            synth_element(ID_SCE, &ch[0..1], true),
+            synth_element(ID_CPE, &ch[1..3], true),
+            synth_element(ID_CPE, &ch[3..5], true),
+            synth_element(ID_LFE, &ch[5..6], true),
+            synth_element(ID_CPE, &ch[6..8], true),
+        ];
+        let (bits_top, raw_top) = check_multi_element_block(&elements_top, 0);
+        assert_eq!(bits_top, 192);
+        assert_eq!(raw_top.len(), 24);
+        assert_eq!(read_bits_msb(&raw_top, 0, 3), ID_SCE);
+        assert_eq!(read_bits_msb(&raw_top, 29 + 43 + 43, 3), ID_LFE);
+        assert_eq!(read_bits_msb(&raw_top, 29 + 43 + 43 + 29, 3), ID_CPE);
+        assert_eq!(read_bits_msb(&raw_top, 187, 3), ID_END);
+    }
+
+    #[test]
+    fn write_raw_block_rejects_invalid_element_counts() {
+        let empty = RawBlockInput {
+            elements: &[],
+            tot_fill_bits: 0,
+            align_bits: 0,
+            total_bits: 0,
+            max_bits_per_frame: 0,
+            min_bits_per_frame: 0,
+        };
+        let mut w = BitWriter::new(64);
+        assert_eq!(
+            write_raw_block(&empty, &mut w),
+            Err(FrameError::MultiElementUnsupported(0))
+        );
+        assert_eq!(w.len_bits(), 0);
+
+        let synths: Vec<SynthChannel> = (0..6).map(|_| SynthChannel::new()).collect();
+        let ch: Vec<ChannelFrameInput> = synths.iter().map(|s| s.input()).collect();
+        let elems: Vec<ElementFrameInput> = (0..6)
+            .map(|i| synth_element(ID_SCE, &ch[i..i + 1], true))
+            .collect();
+        let too_many = RawBlockInput {
+            elements: &elems,
+            tot_fill_bits: 0,
+            align_bits: 3,
+            total_bits: 64,
+            max_bits_per_frame: 64,
+            min_bits_per_frame: 0,
+        };
+        let mut w = BitWriter::new(256);
+        assert_eq!(
+            write_raw_block(&too_many, &mut w),
+            Err(FrameError::MultiElementUnsupported(6))
+        );
+        assert_eq!(w.len_bits(), 0);
     }
 }

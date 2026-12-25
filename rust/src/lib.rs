@@ -109,9 +109,22 @@ amm-info@iis.fraunhofer.de
 //! ## Quickstart
 //!
 //! [`aac_enc::encoder::Encoder`] accepts interleaved `i16` PCM for the
-//! validated matrix (mono/stereo × 44.1/48 kHz × ADTS or Raw, 1024-sample
+//! validated matrix (1–8 channels × 44.1/48 kHz × ADTS or Raw, 1024-sample
 //! frames). Feed PCM in channel-aligned chunks, then flush exactly once:
 //! the stream is complete only after a successful flush.
+//!
+//! ## Channel layouts and transports
+//!
+//! Channel counts 1–8 select the layout by count
+//! ([`ChannelMode::from_channel_count`](aac_enc::channel_map::ChannelMode::from_channel_count):
+//! mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1 and 7.1). Input PCM is interleaved
+//! in WAV channel order; the fixed FDK `mapCfg` WAV→coder mapping is applied
+//! internally, so mono/stereo output is byte-unchanged. ADTS supports channel
+//! configurations 1–7 (optional CRC) and rejects 6.1 (configuration 11),
+//! which is Raw-only paired with `audio_specific_config()`; Raw covers every
+//! reachable layout. The extra 8-channel aliases (7.1-rear configuration 12
+//! and 7.1-top-front configuration 14) remain crate-internal. `aac-convert`
+//! and the GUI remain mono/stereo.
 //!
 //! ### Basic VBR encoding
 //!

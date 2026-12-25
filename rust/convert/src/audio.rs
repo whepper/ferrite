@@ -130,7 +130,7 @@ fn alac_cookie_bits(codec: AudioCodecId, extra_data: &Option<Box<[u8]>>) -> Opti
 /// A header shape that makes Symphonia 0.6.1's RIFF reader overflow a
 /// `u16` multiply (`num_channels * bytes_per_sample`) while probing, which
 /// panics in overflow-checked builds. Neither shape can occur in a valid
-/// converter input (channels are gated to 1 or 2 later), so rejecting it in
+/// converter input (channels are gated to 1-8 later), so rejecting it in
 /// [`probe_hazard`] preserves every accepted input's behavior while turning
 /// the debug-build panic into the typed error the release build produces
 /// (the multiply wraps there and probing then fails or reports the absurd
@@ -387,9 +387,10 @@ pub(crate) fn is_alac_codec(codec: AudioCodecId) -> bool {
 
 /// A validated FLAC, WAV, AIFF, or ALAC-in-M4A stream and its decoder, producing
 /// interleaved `i16` PCM under the converter's input envelope (44.1/48 kHz —
-/// plus every rate the selected [`ResampleMode`] could convert — mono/stereo,
-/// 16- or 24-bit integer, 32-bit integer, or 32-bit float; see
-/// `AudioProperties::validate`).
+/// plus every rate the selected [`ResampleMode`] could convert — 1-8 channels
+/// (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1), 16- or 24-bit integer,
+/// 32-bit integer, or 32-bit float; see `AudioProperties::validate`). Channel
+/// order is passed through unchanged in canonical WAV channel order.
 ///
 /// 16-bit input is handed to the caller unchanged. Wider sources are decoded
 /// as normalized `f64`, clamped, and reduced to the `i16` encoder interface
@@ -1040,16 +1041,85 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_channel_count() {
-        let err = match AudioSource::open(
-            &fixture("three-channel-48k-16.flac"),
-            DitherMode::default(),
-            ResampleMode::Off,
-        ) {
-            Ok(_) => panic!("three-channel input was accepted"),
-            Err(err) => err,
-        };
-        assert!(matches!(err, ConvertError::UnsupportedChannels(3)));
+    fn accepts_three_channel_fixture_as_3_0() {
+        let mut source = open("three-channel-48k-16.flac");
+        assert_eq!(
+            source.properties(),
+            AudioProperties {
+                sample_rate: 48_000,
+                channels: 3,
+                bits_per_sample: 16,
+            }
+        );
+        let mut pcm = Vec::new();
+        let mut all = Vec::new();
+        while source.next_pcm(&mut pcm).unwrap() {
+            all.extend_from_slice(&pcm);
+        }
+        source.verify().unwrap();
+        assert_eq!(all.len(), 1000 * 3);
+        // Generator: channel c at frame i is (i*3-1500, 1500-i*3, i).
+        assert_eq!(&all[0..3], &[-1500, 1500, 0]);
+        assert_eq!(&all[all.len() - 3..], &[1497, -1497, 999]);
+    }
+
+    #[test]
+    fn rejects_unsupported_channel_counts_beyond_eight() {
+        for channels in [9u16, 12, 26] {
+            let path = write_temp(
+                &format!("unsupported-{channels}.wav"),
+                &crafted_wav(channels, 16, 1, false),
+            );
+            let err = AudioSource::open(&path, DitherMode::default(), ResampleMode::Off)
+                .err()
+                .unwrap_or_else(|| panic!("{channels}-channel input was accepted"));
+            assert!(
+                matches!(err, ConvertError::UnsupportedChannels(got) if got == u32::from(channels)),
+                "{channels}: {err:?}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn accepts_one_to_eight_channel_wav_inputs() {
+        for channels in 1u16..=8 {
+            let frames = 32u16;
+            let mut body = b"WAVE".to_vec();
+            body.extend_from_slice(b"fmt ");
+            body.extend_from_slice(&16u32.to_le_bytes());
+            body.extend_from_slice(&1u16.to_le_bytes());
+            body.extend_from_slice(&channels.to_le_bytes());
+            body.extend_from_slice(&48_000u32.to_le_bytes());
+            body.extend_from_slice(&(48_000u32 * u32::from(channels) * 2).to_le_bytes());
+            body.extend_from_slice(&(channels * 2).to_le_bytes());
+            body.extend_from_slice(&16u16.to_le_bytes());
+            body.extend_from_slice(b"data");
+            body.extend_from_slice(&(u32::from(frames) * u32::from(channels) * 2).to_le_bytes());
+            for frame in 0..i32::from(frames) {
+                for channel in 0..i32::from(channels) {
+                    let sample = (frame * (channel + 1)) as i16;
+                    body.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+            let mut bytes = b"RIFF".to_vec();
+            bytes.extend_from_slice(&((body.len() as u32).to_le_bytes()));
+            bytes.extend_from_slice(&body);
+            let path = write_temp(&format!("channels-{channels}.wav"), &bytes);
+            let mut source = AudioSource::open(&path, DitherMode::None, ResampleMode::Off)
+                .unwrap_or_else(|err| panic!("{channels} channels rejected: {err:?}"));
+            assert_eq!(source.properties().channels, u32::from(channels));
+            let mut pcm = Vec::new();
+            let mut all = Vec::new();
+            while source.next_pcm(&mut pcm).unwrap() {
+                all.extend_from_slice(&pcm);
+            }
+            source.verify().unwrap();
+            assert_eq!(all.len(), usize::from(frames) * usize::from(channels));
+            assert_eq!(all[0], 0);
+            assert_eq!(all[usize::from(channels)], 1);
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     fn crafted_wav(channels: u16, bits: u16, format_tag: u16, junk_before_fmt: bool) -> Vec<u8> {

@@ -245,6 +245,9 @@ jobs:
       - name: Run decoded-waveform fidelity regressions
         run: cargo test --locked --test decoded_fidelity -- --ignored --nocapture
 
+      - name: Run multichannel decode/channel-order/LFE validation
+        run: cargo test --locked --test multichannel_validation -- --ignored --nocapture
+
   # Formatting and Clippy are informational baselines. Both report
   # known pre-existing repository drift and do not determine the workflow
   # result. They run as separate jobs so that a formatting failure cannot
@@ -443,6 +446,12 @@ jobs:
           AAC_DEC_BIN: ${{ github.workspace }}/.decoder/build/aac-dec
         run: cargo test --locked --test fpe_decode -- --ignored --nocapture
 
+      - name: Run multichannel reference decoder validation
+        working-directory: rust
+        env:
+          AAC_DEC_BIN: ${{ github.workspace }}/.decoder/build/aac-dec
+        run: cargo test --locked --test multichannel_reference_decode -- --ignored --nocapture
+
       - name: Run WP-A decoder-backed traces
         working-directory: rust
         env:
@@ -459,6 +468,10 @@ jobs:
 
   reference-platform-baselines:
     name: Reference-platform hashes and NEON suite (macOS arm64)
+    # Not part of tag-push publication validation (publish.yml reuses this
+    # workflow on the release tag): a queued macOS runner must not block
+    # crates.io publication. Pull requests, main pushes still run it.
+    if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-15
     timeout-minutes: 30
     env:

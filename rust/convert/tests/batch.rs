@@ -18,7 +18,8 @@ use aac_convert::batch::{
 use aac_convert::progress::{LoudnessOutcome, ProgressEvent};
 use aac_convert::{ConvertOptions, OutputFormat};
 use common::{
-    fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4, TempDir,
+    fixture, mp4_elst, mp4_itunsmpb, mp4_mdhd, mp4_mvhd, mp4_tkhd, parse_adts, parse_mp4,
+    seed_unsupported_channels_wav, TempDir,
 };
 
 fn binary() -> &'static str {
@@ -166,7 +167,7 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
     let workspace = TempDir::new("batch-progress-order");
     let input = workspace.join("in");
     seed_file(&input, "a.flac", "stereo-48k-16.flac");
-    seed_file(&input, "b.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "b.wav");
     seed_file(&input, "c.flac", "mono-441k-16.flac");
     let output = workspace.join("out");
     fs::create_dir_all(&output).unwrap();
@@ -232,8 +233,8 @@ fn progress_events_follow_plan_order_with_one_terminal_event_each() {
         vec![
             PathBuf::from("a.flac"),
             PathBuf::from("a.flac"),
-            PathBuf::from("b.flac"),
-            PathBuf::from("b.flac"),
+            PathBuf::from("b.wav"),
+            PathBuf::from("b.wav"),
             PathBuf::from("c.flac"),
         ]
     );
@@ -794,7 +795,7 @@ fn mixed_valid_and_broken_inputs_convert_what_can_convert() {
     let input = workspace.join("in");
     // Sorted order: bad-channels, broken, good — failures first exercise
     // isolation before the later valid file converts.
-    seed_file(&input, "a-channels.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "a-channels.wav");
     seed_file(&input, "b-truncated.flac", "truncated-stereo-48k-16.flac");
     seed_file(&input, "c-good.flac", "stereo-48k-16.flac");
 
@@ -1414,7 +1415,7 @@ fn cli_batch_quiet_suppresses_progress_but_keeps_findings() {
     let workspace = TempDir::new("cli-batch-quiet-progress");
     let input = workspace.join("in");
     seed_file(&input, "good.flac", "stereo-48k-16.flac");
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output = workspace.join("out");
 
     let result = run_cli(&["--quiet", input.to_str().unwrap(), output.to_str().unwrap()]);
@@ -1425,7 +1426,7 @@ fn cli_batch_quiet_suppresses_progress_but_keeps_findings() {
         "quiet must suppress normal progress: {stderr}"
     );
     assert!(
-        stderr.contains("error: bad.flac:"),
+        stderr.contains("error: bad.wav:"),
         "failures remain visible: {stderr}"
     );
     let lines = stdout_lines(&result);
@@ -1512,7 +1513,7 @@ fn cli_batch_partial_failure_exits_one_with_fail_lines() {
     let workspace = TempDir::new("cli-batch-partial");
     let input = workspace.join("in");
     seed_file(&input, "good.flac", "stereo-48k-16.flac");
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output = workspace.join("out");
 
     let result = run_cli(&[input.to_str().unwrap(), output.to_str().unwrap()]);
@@ -1521,7 +1522,7 @@ fn cli_batch_partial_failure_exits_one_with_fail_lines() {
     assert!(
         lines
             .iter()
-            .any(|l| l == "fail bad.flac: UnsupportedChannels"),
+            .any(|l| l == "fail bad.wav: UnsupportedChannels"),
         "{lines:?}"
     );
     assert!(
@@ -1538,8 +1539,8 @@ fn cli_batch_partial_failure_exits_one_with_fail_lines() {
         "{lines:?}"
     );
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
-    assert!(stderr.contains("bad.flac"), "{stderr}");
-    assert!(stderr.contains("unsupported channel count 3"), "{stderr}");
+    assert!(stderr.contains("bad.wav"), "{stderr}");
+    assert!(stderr.contains("unsupported channel count 9"), "{stderr}");
     assert!(output.join("good.m4a").is_file());
 }
 
@@ -1728,7 +1729,7 @@ fn cli_batch_quiet_prints_only_the_summary() {
     );
 
     // Quiet mode still reports failures on stderr and exits 1.
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output2 = workspace.join("out2");
     let result = run_cli(&[
         "--quiet",
@@ -1742,7 +1743,7 @@ fn cli_batch_quiet_prints_only_the_summary() {
         lines[0].starts_with("summary: 1 converted, 1 failed, 0 existing, 1 ignored ("),
         "{lines:?}"
     );
-    assert!(String::from_utf8_lossy(&result.stderr).contains("bad.flac"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("bad.wav"));
 }
 
 #[test]
@@ -2114,7 +2115,7 @@ fn skip_existing_does_not_hide_unrelated_failures() {
     let workspace = TempDir::new("skip-failure");
     let input = workspace.join("in");
     seed_file(&input, "done.flac", "stereo-48k-16.flac");
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output = workspace.join("out");
     fs::create_dir_all(&output).unwrap();
     fs::write(output.join("done.m4a"), b"sentinel").unwrap();
@@ -2306,7 +2307,7 @@ fn cli_skip_existing_mixed_run_converts_missing_and_reports_failures() {
     let input = workspace.join("in");
     seed_file(&input, "done.flac", "stereo-48k-16.flac");
     seed_file(&input, "todo.flac", "mono-441k-16.flac");
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output = workspace.join("out");
     fs::create_dir_all(&output).unwrap();
     fs::write(output.join("done.m4a"), b"sentinel").unwrap();
@@ -2333,7 +2334,7 @@ fn cli_skip_existing_mixed_run_converts_missing_and_reports_failures() {
     assert!(
         lines
             .iter()
-            .any(|l| l == "fail bad.flac: UnsupportedChannels"),
+            .any(|l| l == "fail bad.wav: UnsupportedChannels"),
         "{lines:?}"
     );
     assert!(
@@ -2552,7 +2553,7 @@ fn concurrent_progress_accounts_for_every_item_exactly_once() {
     let workspace = TempDir::new("jobs-progress");
     let input = workspace.join("in");
     seed_file(&input, "a.flac", "stereo-48k-16.flac");
-    seed_file(&input, "b.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "b.wav");
     seed_file(&input, "c.flac", "mono-441k-16.flac");
     seed_file(&input, "d.flac", "truncated-stereo-48k-16.flac");
     seed_file(&input, "e.flac", "stereo-48k-24.flac");
@@ -2687,7 +2688,7 @@ fn cli_parallel_batch_propagates_per_file_failures() {
     let workspace = TempDir::new("jobs-failure");
     let input = workspace.join("in");
     seed_file(&input, "good.flac", "stereo-48k-16.flac");
-    seed_file(&input, "bad.flac", "three-channel-48k-16.flac");
+    seed_unsupported_channels_wav(&input, "bad.wav");
     let output = workspace.join("out");
 
     let result = run_cli(&[
@@ -2708,7 +2709,7 @@ fn cli_parallel_batch_propagates_per_file_failures() {
     assert!(
         lines
             .iter()
-            .any(|line| line == "fail bad.flac: UnsupportedChannels"),
+            .any(|line| line == "fail bad.wav: UnsupportedChannels"),
         "{lines:?}"
     );
     assert!(
@@ -2719,7 +2720,7 @@ fn cli_parallel_batch_propagates_per_file_failures() {
         "{lines:?}"
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("error: bad.flac:"), "{stderr}");
+    assert!(stderr.contains("error: bad.wav:"), "{stderr}");
     assert!(output.join("good.m4a").is_file());
     assert!(!output.join("bad.m4a").exists());
     assert_no_temp_files_anywhere(&output);

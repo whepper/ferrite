@@ -1,3 +1,5 @@
+use ferrite_aac::aac_enc::channel_map::ChannelMode;
+
 use crate::{AudioProperties, ConvertError};
 
 const ADTS_HEADER_LEN: usize = 7;
@@ -32,8 +34,18 @@ pub(crate) fn validate(bytes: &[u8], properties: AudioProperties) -> Result<(), 
         return Err(ConvertError::AdtsInvalid("wrong ADTS sample rate"));
     }
 
+    // ADTS carries a 3-bit channel configuration (0-7), which is derived from
+    // the layout selected by channel count, not from the channel count itself
+    // (7.1 is 8 channels with configuration 7; 6.1 is configuration 11 and is
+    // never a valid ADTS stream without a Program Config Element).
     let channel_configuration = ((bytes[2] & 0x01) << 2) | ((bytes[3] >> 6) & 0x03);
-    if u32::from(channel_configuration) != properties.channels {
+    let expected = ChannelMode::from_channel_count(properties.channels)
+        .map(ChannelMode::channel_config)
+        .filter(|config| (1..=7).contains(config))
+        .ok_or(ConvertError::AdtsInvalid(
+            "layout cannot be signalled in ADTS",
+        ))?;
+    if u32::from(channel_configuration) != expected {
         return Err(ConvertError::AdtsInvalid(
             "wrong ADTS channel configuration",
         ));
@@ -156,6 +168,81 @@ mod tests {
             validate(&empty, properties()),
             Err(ConvertError::AdtsInvalid("empty AAC payload"))
         ));
+    }
+
+    #[test]
+    fn accepts_channel_configurations_one_through_seven() {
+        // Layout channel count -> ADTS config; 7.1 is 8 channels/config 7.
+        for (channels, config) in [(1u32, 1u8), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (8, 7)] {
+            let frame = test_frame(32, 1, 3, config, 0);
+            let properties = AudioProperties {
+                sample_rate: 48_000,
+                channels,
+                bits_per_sample: 16,
+            };
+            validate(&frame, properties)
+                .unwrap_or_else(|err| panic!("channels={channels} config={config}: {err}"));
+        }
+    }
+
+    #[test]
+    fn rejects_configuration_that_does_not_match_layout() {
+        // 8-channel 7.1 must be configuration 7, not 2 or 8-wrapped values.
+        let mut frame = test_frame(32, 1, 3, 2, 0);
+        let properties = AudioProperties {
+            sample_rate: 48_000,
+            channels: 8,
+            bits_per_sample: 16,
+        };
+        assert!(matches!(
+            validate(&frame, properties),
+            Err(ConvertError::AdtsInvalid(
+                "wrong ADTS channel configuration"
+            ))
+        ));
+        frame = test_frame(32, 1, 3, 7, 0);
+        validate(&frame, properties).unwrap();
+        // 3.0 expects config 3.
+        let wrong = test_frame(32, 1, 3, 2, 0);
+        let properties = AudioProperties {
+            sample_rate: 48_000,
+            channels: 3,
+            bits_per_sample: 16,
+        };
+        assert!(matches!(
+            validate(&wrong, properties),
+            Err(ConvertError::AdtsInvalid(
+                "wrong ADTS channel configuration"
+            ))
+        ));
+        // 6.1 (config 11) can never be validated as a 3-bit ADTS layout.
+        let frame = test_frame(32, 1, 3, 3, 0);
+        let properties = AudioProperties {
+            sample_rate: 48_000,
+            channels: 7,
+            bits_per_sample: 16,
+        };
+        assert!(matches!(
+            validate(&frame, properties),
+            Err(ConvertError::AdtsInvalid(
+                "layout cannot be signalled in ADTS"
+            ))
+        ));
+        // Zero and >8-channel layouts are not ADTS-signallable either.
+        for channels in [0u32, 9] {
+            let frame = test_frame(32, 1, 3, 2, 0);
+            let properties = AudioProperties {
+                sample_rate: 48_000,
+                channels,
+                bits_per_sample: 16,
+            };
+            assert!(matches!(
+                validate(&frame, properties),
+                Err(ConvertError::AdtsInvalid(
+                    "layout cannot be signalled in ADTS"
+                ))
+            ));
+        }
     }
 
     #[test]
