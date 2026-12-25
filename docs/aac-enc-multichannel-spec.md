@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1 & MC.2 COMPLETE — MC.3 AUTHORIZED — MC.4+ REQUIRE SEPARATE ODs**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2 & MC.3 COMPLETE — MC.4+ REQUIRE SEPARATE ODs**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -132,7 +132,9 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ---
 
-### MC.3 — Multichannel Rate Control
+### MC.3 — Multichannel Rate Control ✅ COMPLETE
+
+**Status:** IMPLEMENTATION COMPLETE (2026-12-25) — `rate.rs` per-element QC init/redistribution/grant/frame-level QC + `stream_driver.rs` orchestration; 794/0 self-contained lib tests (incl. 7 new MC.3 tests), production_baseline 3/3, CBR integration 8/0, licensing OK.
 
 **Authorization:** **OD-MC-3 GRANTED 2026-12-25** ([request](aac-enc-mc3-od3-request.md)) — bounded to scope, allowlist, work packages, VBR FDK-parity / Ferrite CBR policy clarification, regression gates, and stop conditions in request document.
 
@@ -332,7 +334,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1 & MC.2 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`). **MC.3 AUTHORIZED** via OD-MC-3 (2026-12-25, bounded by [request](aac-enc-mc3-od3-request.md)). Sub-milestones MC.4 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2 & MC.3 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 via OD-MC-3, implementation complete and verified). Sub-milestones MC.4 through MC.6 each require their own explicit owner decision before implementation begins, following the project's established governance model as documented in `docs/fpe/INDEX.md`.
 
 ## 9. Decision Log
 
