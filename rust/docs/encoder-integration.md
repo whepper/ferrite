@@ -201,8 +201,9 @@ Call `flush` exactly once after the last `push`:
   returning `Ok` as the success condition, not `is_finished()` alone.
 - ADTS carries no gapless metadata. The first 1600 decoded samples are
   filterbank/look-ahead priming. For gapless playback, use a container with
-  delay/padding signalling (the reference `aac-convert` writes M4A `iTunSMPB`
-  plus a standard `edts`/`elst` edit list) or trim on playback using
+  delay/padding signalling (for mono/stereo output the reference `aac-convert`
+  writes M4A `iTunSMPB` plus a standard `edts`/`elst` edit list; multichannel
+  output omits gapless signalling by design) or trim on playback using
   `EncoderConfig::encoder_delay()`.
 
 ## Error handling
@@ -259,8 +260,11 @@ encoders for independent streams.
 - Input is interleaved `i16`, or `f32` via `push_f32*` (quantized to the
   16-bit grid) in WAV channel order. No 24-bit input, resampling, downmix,
   or user-defined channel-layout conversion.
-- `aac-convert` and the desktop GUI remain mono/stereo; multichannel encoding
-  is available through the `ferrite-aac` library API only.
+- `aac-convert` (library and CLI) supports 1–8 channels: M4A covers every
+  layout including 6.1, ADTS covers channel configurations 1–7 only, and
+  >2-channel output is audio-only (no loudness/ReplayGain, metadata tags,
+  cover art, gapless signalling or album preparation; only `©too` in M4A
+  `ilst`, with a per-file notice). The desktop GUI remains mono/stereo.
 - No metadata, ID3, or gapless container in the library; applications must
   handle delay/padding.
 - Whole-buffer pushes are linear in buffer work but hold the input, feeder
@@ -276,19 +280,22 @@ encoders for independent streams.
 
 ## Reference consumer
 
-`rust/convert` (`aac-convert`) is the reference production consumer (it
-remains mono/stereo at this release; multichannel is library-only). It shows
-the complete pattern:
+`rust/convert` (`aac-convert`) is the reference production consumer. The
+converter library and CLI support 1–8 channels (M4A for all layouts including
+6.1, ADTS for channel configurations 1–7 only; >2-channel output is
+audio-only), while the desktop GUI remains mono/stereo. It shows the complete
+pattern:
 
 - construct `EncoderConfig` and `Encoder`,
-- feed FLAC-decoded PCM in 8,000-frame chunks (`encode_chunks`),
+- feed decoded input PCM (FLAC/WAV/AIFF/ALAC-in-M4A) in 8,000-frame chunks
+  (`encode_chunks`),
 - validate every frame (`adts::validate`),
 - write ADTS or mux the raw payload into M4A,
 - flush once and write the tail,
 - publish through a temporary file only after success,
 - map `EncodeError` into application errors.
 
-See `convert/src/lib.rs` and `convert/README.md`. The application-facing
-contract, including PCM precision, metadata preservation, error reporting,
-atomic publication, and gapless signalling, is in
+See `convert/src/lib.rs` and [`convert/README.md`](../convert/README.md). The
+application-facing contract, including PCM precision, metadata preservation,
+error reporting, atomic publication, and gapless signalling, is in
 [`aac-convert-integration-contract.md`](aac-convert-integration-contract.md).

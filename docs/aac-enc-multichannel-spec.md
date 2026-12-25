@@ -2,6 +2,8 @@
 
 **Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0–MC.6 COMPLETE (release preparation 2.1.0; no tag/publish performed)**
 
+**Post-completion status (2026-12-25):** OD-MC-7 repaired per-element-type `element_instance_tag` assignment and local FFmpeg 9.1 validation passed; see [`aac-enc-mc7-od7-request.md`](aac-enc-mc7-od7-request.md) and [`evidence/mc7-element-instance-tag-remediation-2026-12-25.md`](evidence/mc7-element-instance-tag-remediation-2026-12-25.md). Separate OD-AAC-CONVERT-MC-1 extended the `aac-convert` library/CLI to 1–8 channels with >2-channel audio-only output; the desktop GUI remains mono/stereo (see [`aac-convert-multichannel-spec.md`](aac-convert-multichannel-spec.md)). The MC.6 record below is preserved as recorded.
+
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
 **Baseline:** `main @ da6b227` (Ferrite 2.0.3)

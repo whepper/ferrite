@@ -1,8 +1,8 @@
 # How Ferrite's encoder pipeline works
 
-**Status:** explainer for Ferrite 2.1.0 (2026-12-25; multichannel encoder library documented). It describes the code as it stands at that release; it is not a specification or a quality claim.
+**Status:** explainer for Ferrite 2.1.0 (2026-12-25; multichannel encoder library and converter documented). It describes the code as it stands at that release; it is not a specification or a quality claim.
 
-Ferrite has two layers. The **encoder library**, `ferrite-aac` (`rust/src/aac_enc/`), turns 16-bit PCM into AAC-LC access units. The **converter**, `aac-convert` (`rust/convert/`), handles input decoding, optional resampling, bit-depth reduction, containers, tags, cover art and loudness. This page follows a sample through both layers and maps the settings to the stage they affect. API details are in the [encoder integration guide](encoder-integration.md); CLI use is in the [user manual](user-manual.md) and [converter reference](../convert/README.md).
+Ferrite has two layers. The **encoder library**, `ferrite-aac` (`rust/src/aac_enc/`), turns 16-bit PCM into AAC-LC access units. The **converter**, `aac-convert` (`rust/convert/`), handles input decoding, optional resampling, bit-depth reduction, containers and — for mono/stereo output — tags, cover art and loudness; >2-channel output is audio-only. This page follows a sample through both layers and maps the settings to the stage they affect. API details are in the [encoder integration guide](encoder-integration.md); CLI use is in the [user manual](user-manual.md) and [converter reference](../convert/README.md).
 
 ```text
 input (FLAC / WAV / AIFF / ALAC-in-M4A)              [aac-convert only]
@@ -24,12 +24,12 @@ AAC-LC raw access unit
 
 ## Converter front end (not the encoder library)
 
-The encoder library accepts 44.1/48 kHz, 1–8 channel input (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1 and 7.1, selected by channel count, in WAV channel order with the FDK `mapCfg` WAV→coder mapping applied internally) and 16-bit-grid PCM (`i16`, or `f32` clamped to it); it does not resample, downmix, remap arbitrary layouts, dither, tag or write M4A ([user manual](user-manual.md#2-what-files-can-be-converted) §2, [integration guide](encoder-integration.md)). The converter front end remains mono/stereo and belongs to `aac-convert`:
+The encoder library accepts 44.1/48 kHz, 1–8 channel input (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1 and 7.1, selected by channel count, in WAV channel order with the FDK `mapCfg` WAV→coder mapping applied internally) and 16-bit-grid PCM (`i16`, or `f32` clamped to it); it does not resample, downmix, remap arbitrary layouts, dither, tag or write M4A ([user manual](user-manual.md#2-what-files-can-be-converted) §2, [integration guide](encoder-integration.md)). The converter front end belongs to `aac-convert` and accepts 1–8 channels: M4A for all layouts including 6.1 and ADTS for channel configurations 1–7 only. For >2-channel output it is audio-only (loudness/ReplayGain, metadata tags, cover art, gapless signalling and album preparation are skipped; M4A carries only `©too`, with a per-file notice), while mono/stereo behavior and output bytes are unchanged ([converter reference](../convert/README.md)). It adds:
 
 - **Resampling.** `--resample auto` is the default and engages only above 48 kHz, converting to 48 kHz with a windowed-sinc resampler (`rust/convert/src/resample.rs`); explicit `44100`/`48000` targets convert any rate and `off` rejects other rates.
 - **TPDF dither.** Wide-input reduction happens in the converter (`rust/convert/src/dither.rs`), before the encoder: 24-bit integer, 32-bit integer and 32-bit float are reduced to 16-bit with deterministic triangular-PDF noise by default (`--dither none` truncates). Exact-zero samples stay `0` while the generator still advances, so nonzero samples keep their dither sequence; 16-bit is untouched.
-- **Loudness and tags.** Loudness is measured after resampling, using the undithered reduction; ReplayGain 2.0 and `iTunNORM` use a −18.0 LUFS reference and cap positive gains at a 4×-oversampled −1 dBTP ceiling (`rust/convert/src/loudness.rs`). Tag mapping, freeform atoms and cover art (`covr`, one JPEG/PNG) are also converter features ([user manual](user-manual.md#6-metadata-cover-art-and-loudness) §6).
-- **Gapless and containers.** M4A carries `iTunSMPB` and an `edts`/`elst` edit list trimming the 1600-sample delay, except two-frame streams, which use `iTunSMPB` only (`rust/convert/src/gapless.rs`). ADTS has no tags and no gapless metadata ([user manual](user-manual.md#7-gapless-playback-and-timing) §7).
+- **Loudness and tags (mono/stereo output).** Loudness is measured after resampling, using the undithered reduction; ReplayGain 2.0 and `iTunNORM` use a −18.0 LUFS reference and cap positive gains at a 4×-oversampled −1 dBTP ceiling (`rust/convert/src/loudness.rs`). Tag mapping, freeform atoms and cover art (`covr`, one JPEG/PNG) are also converter features ([user manual](user-manual.md#6-metadata-cover-art-and-loudness) §6).
+- **Gapless and containers.** For mono/stereo output, M4A carries `iTunSMPB` and an `edts`/`elst` edit list trimming the 1600-sample delay, except two-frame streams, which use `iTunSMPB` only (`rust/convert/src/gapless.rs`); multichannel M4A omits gapless signalling and uses encoded-media durations. ADTS has no tags and no gapless metadata ([user manual](user-manual.md#7-gapless-playback-and-timing) §7).
 
 ## Frame control and filterbank
 
@@ -47,7 +47,7 @@ VBR uses the profile's nominal bitrate to seed budgets and its bandwidth limit t
 
 Multichannel frames write multiple elements (SCE/CPE/LFE in FDK element order before `ID_END`); the psychoacoustic and quantization stages run per element, and the frame budget is distributed across elements using the FDK per-element relative bits. The effective (non-LFE) channel count drives the CBR reservoir and envelope bounds (`MIN_BUFSIZE_PER_EFF_CHAN * effective_channels`, LFE excluded), so the mono/stereo numbers above are unchanged and existing mono/stereo output stays byte-identical.
 
-The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optional CRC; channel configurations 1–7 only) or bare `Raw` access units with a two-byte AudioSpecificConfig (every reachable layout, including Raw-only 6.1, configuration 11; the two 8-channel aliases 7.1-rear/7.1-top-front are crate-internal). `aac-convert` writes ADTS directly or muxes M4A from the raw payloads and remains mono/stereo. Rate-control decisions are transport-independent.
+The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optional CRC; channel configurations 1–7 only) or bare `Raw` access units with a two-byte AudioSpecificConfig (every reachable layout, including Raw-only 6.1, configuration 11; the two 8-channel aliases 7.1-rear/7.1-top-front are crate-internal). `aac-convert` writes ADTS directly or muxes M4A from the raw payloads for 1–8 channels: M4A covers every layout including 6.1, ADTS supports channel configurations 1–7 only, and >2-channel converter output is audio-only (mono/stereo converter output and bytes are unchanged; the desktop GUI remains mono/stereo). Rate-control decisions are transport-independent.
 
 ## Settings and internal parameters → effect
 
@@ -58,8 +58,8 @@ The encoder emits `TransportType::Adts` frames (7-byte header, or 9 with optiona
 | Engine (`--engine fpe\|q31`) | CLI / library | FPE = default float arithmetic; Q31 = fixed-point reference. Also selects the attack gate and VBR-1..4 tuning. Both produce AAC-LC, with different bytes. |
 | Resample (`--resample auto\|44100\|48000\|off`) | Converter only | Sample-rate conversion before dither/encoding. Default `auto` engages only above 48 kHz → 48 kHz. |
 | Dither (`--dither tpdf\|none`) | Converter only | Deterministic TPDF noise on wide → 16-bit reduction (`tpdf`, default) or truncation (`none`). No effect on 16-bit input. |
-| Input sample rate / bit depth | Converter | Encoder accepts 44.1/48 kHz, 1–8 channels (up to 7.1); wider rates need resampling and >16-bit depths are reduced to 16-bit. The converter remains mono/stereo. |
-| Output format (`--format m4a\|adts`) | Converter | Container only; M4A adds tags, cover art, loudness and gapless signalling. ADTS carries none of these. |
+| Input sample rate / bit depth | Converter | Encoder accepts 44.1/48 kHz, 1–8 channels (up to 7.1); wider rates need resampling and >16-bit depths are reduced to 16-bit. The converter accepts 1–8 channels; >2-channel output is audio-only and 6.1 requires M4A. |
+| Output format (`--format m4a\|adts`) | Converter | Container only. For mono/stereo output, M4A adds tags, cover art, loudness and gapless signalling while ADTS carries none; for >2-channel output, M4A is audio-only (`©too` only, with a per-file notice; no tags, cover art, loudness or gapless signalling) and ADTS supports channel configurations 1–7 only. |
 
 Neither removed model has a knob in 2.0.0 ([OD-42](../../docs/fpe/assessment/ADR0006-OD42-perceptual-defaults-off-2026-12-18.md), [CHANGELOG](../../CHANGELOG.md)).
 

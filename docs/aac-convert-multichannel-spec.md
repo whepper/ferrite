@@ -8,6 +8,7 @@
 **Discovery evidence:** [`docs/evidence/aac-convert-multichannel-discovery-2026-12-25.md`](evidence/aac-convert-multichannel-discovery-2026-12-25.md) (includes dated owner clarification/disposition section)
 **Authorization request:** [`docs/aac-convert-multichannel-od1-request.md`](aac-convert-multichannel-od1-request.md) — **GRANTED 2026-12-25 as written** (bounded implementation; decision set D1–D7; no tag/publish or release-version changes)
 **Implementation evidence:** [`docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md`](evidence/aac-convert-multichannel-implementation-2026-12-25.md) — WP1–WP6 complete; converter 496/0 (12 ignored), encoder gates green, local CoreAudio validation passed, GUI tests 19/0; FFmpeg CI lane tests added.
+**Post-completion local validation (2026-12-25):** after OD-MC-7 repaired encoder element tags, local FFmpeg 9.1 validation passed for the encoder and actual converter outputs (including 7.1 ADTS/M4A; use `-strict strict` for spec-strict config-7 WAV order); see [`evidence/mc7-element-instance-tag-remediation-2026-12-25.md`](evidence/mc7-element-instance-tag-remediation-2026-12-25.md). This supersedes only the local-FFmpeg-broken environment limit recorded below; the historical implementation evidence is preserved verbatim. The desktop GUI remains mono/stereo.
 
 ---
 

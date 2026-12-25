@@ -70,8 +70,10 @@ decisions were reached, not as current normative guidance.
   regression-gate results.
 - [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
   source-only release preparation for the multichannel `ferrite-aac`
-  library (1–8 channels up to 7.1; `aac-convert`/GUI remain mono/stereo);
-  no tag or publish performed.
+  library and `aac-convert` converter library/CLI (1–8 channels up to 7.1;
+  converter >2-channel output is audio-only and 6.1 is M4A-only), plus the
+  MC.7 instance-tag remediation; the desktop GUI remains mono/stereo; no
+  tag or publish performed.
 - [`aac-convert` multichannel tooling specification](aac-convert-multichannel-spec.md) —
   OWNER ACCEPTED Rev 2 (2026-12-25), IMPLEMENTATION COMPLETE via
   OD-AAC-CONVERT-MC-1 (see implementation evidence below): extends the
