@@ -22,6 +22,8 @@ use aac_convert::{
     convert_file_with_options, ConvertOptions, CoverArtMode, DitherMode, OutputFormat, ResampleMode,
 };
 
+mod common;
+
 fn scratch(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -189,6 +191,49 @@ fn canceling_a_batch_stops_unstarted_files_and_keeps_completed_outputs() {
     assert!(output.join("a.m4a").is_file());
     assert!(!output.join("b.m4a").exists());
     assert!(!output.join("c.m4a").exists());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn gui_default_multichannel_path_matches_cli_defaults_byte_for_byte() {
+    let root = scratch("multichannel");
+    let input = root.join("five-one.wav");
+    let layout = common::TEST_LAYOUTS[5];
+    let samples = common::tone_pcm16(
+        48_000,
+        &common::layout_frequencies(layout),
+        4_096,
+        6_000.0,
+    );
+    fs::write(
+        &input,
+        common::wav_pcm16_samples(layout.channels, 48_000, &samples),
+    )
+    .unwrap();
+    let cli_output = root.join("cli.m4a");
+    let library_output = root.join("library.m4a");
+
+    run_cli(&[input.as_path(), cli_output.as_path()]);
+
+    let resolved = resolve_encoding(EncodingRequest::default()).unwrap();
+    let (vbr_mode, target_bitrate_bps) = resolved.vbr_selection();
+    let options = ConvertOptions {
+        format: OutputFormat::M4a,
+        write_tags: true,
+        cover_art: CoverArtMode::Embedded,
+        vbr_mode,
+        target_bitrate_bps,
+        engine: resolved.engine,
+        dither: resolved.dither,
+        resample: resolved.resample,
+    };
+    convert_file_with_options(&input, &library_output, &options).unwrap();
+
+    assert_eq!(
+        fs::read(&cli_output).unwrap(),
+        fs::read(&library_output).unwrap(),
+        "multichannel GUI/library default path must match CLI defaults"
+    );
     let _ = fs::remove_dir_all(root);
 }
 

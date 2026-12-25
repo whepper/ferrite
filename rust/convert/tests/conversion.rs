@@ -10,8 +10,8 @@ use aac_convert::{
 };
 use common::{
     fixture, mp4_audio_specific_config, mp4_chunk_offsets, mp4_elst, mp4_itunsmpb, mp4_mdhd,
-    mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4, temp_output_files,
-    TempDir,
+    mp4_mvhd, mp4_sample_sizes, mp4_stts, mp4_tkhd, parse_adts, parse_mp4,
+    seed_unsupported_channels_wav, temp_output_files, TempDir,
 };
 use ferrite_aac::aac_enc::config::{PsyEngineKind, VbrMode};
 
@@ -577,9 +577,10 @@ fn rejects_unsupported_sample_rate() {
 #[test]
 fn rejects_unsupported_channel_count() {
     let directory = TempDir::new("reject-channels");
+    let input = seed_unsupported_channels_wav(directory.path(), "unsupported.wav");
     let output = directory.join("out.aac");
-    let err = convert_file(&fixture("three-channel-48k-16.flac"), &output).unwrap_err();
-    assert!(matches!(err, ConvertError::UnsupportedChannels(3)));
+    let err = convert_file(&input, &output).unwrap_err();
+    assert!(matches!(err, ConvertError::UnsupportedChannels(9)));
     assert!(!output.exists());
 }
 

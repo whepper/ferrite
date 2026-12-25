@@ -16,7 +16,7 @@ The files are intentionally tiny:
 | `mono-441k-24.flac` | Supported mono 44.1 kHz, 24-bit input (1,000 frames, nonzero low 8 bits throughout) |
 | `boundary-48k-24.flac` | Stereo 48 kHz, 24-bit hand-picked edge vector (72 frames): full-scale ±, -1/+1, silence, low-bit values, DC pair, and a channel-asymmetric ramp for exact truncation checks |
 | `mono-32k-16.flac` | Explicitly rejected 32 kHz input |
-| `three-channel-48k-16.flac` | Explicitly rejected three-channel input |
+| `three-channel-48k-16.flac` | Supported 3.0 48 kHz, 16-bit three-channel input (1,000 frames); converts as the 3.0 layout (ADTS config 3 / M4A `mp4a.channelcount` 3, ASC `11 98`, audio-only notice) |
 | `truncated-stereo-48k-16.flac` | Last 100 bytes removed; conversion must fail without publishing |
 | `md5-mismatch-stereo-48k-16.flac` | Audio unchanged, StreamInfo MD5 deliberately altered; checksum verification must fail |
 | `no-md5-stereo-48k-16.flac` | Audio unchanged, StreamInfo MD5 zeroed; valid audio must be accepted with checksum verification explicitly unavailable |
@@ -54,6 +54,12 @@ The files are intentionally tiny:
 | `hires-stereo-96k-24.wav` | 96 kHz, 24-bit stereo, 12,000 frames, 440 Hz left / 880 Hz right at 0.5 full scale: `--resample off` rejection, `auto`/`48000` mapping to 48 kHz, and the exact 6,000-frame resampled count |
 | `hires-stereo-882k-24.wav` | 88.2 kHz, 24-bit stereo, 8,820 frames, the same tone pair: `auto` mapping to 44.1 kHz (4,410 resampled frames) and fixed-rate conversion to 48 kHz |
 | `hires-mono-882k-24.wav` | 88.2 kHz, 24-bit mono, 8,820 frames, 440 Hz: mono Hi-Res channel handling under `auto` and `44100` |
+
+Multichannel (4.0-7.1) test inputs, including the 9-channel rejection fixture,
+are generated deterministically at test runtime by the test helpers (see
+`rust/convert/tests/common/mod.rs`); they are not committed. The committed
+`three-channel-48k-16.flac` is the positive 3.0 fixture; inputs with more than
+eight channels fail typed with `UnsupportedChannels`.
 
 Regenerate with:
 

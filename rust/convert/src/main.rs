@@ -68,24 +68,28 @@ Usage: aac-convert [--format adts|m4a] [--vbr 1|2|3|4|5|6|7 | --bitrate <kbps>] 
        aac-convert [options] -o <output> <input>
                    (-o - writes encoded audio to stdout; input - reads stdin)
 
-Convert FLAC, WAV, AIFF, or ALAC-in-M4A files (44.1 kHz or 48 kHz, mono or
-stereo) to AAC-LC using the native Ferrite Rust AAC-LC encoder (VBR-6
-default, derived from FDK AAC). 16-bit input is used as-is. 24-bit integer,
-32-bit integer, and 32-bit float input is reduced to 16-bit PCM before
-encoding (one warning per file) with deterministic TPDF dither by default;
---dither none restores plain truncation. Other bit depths (8-bit, 64-bit
-float) are rejected. Higher sample rates (88.2, 96, 176.4, 192 kHz, ...) are
-converted under the default --resample auto, or rejected with
---resample off. MP4
-files are accepted only when their audio track is ALAC — an AAC `.m4a`
-input is rejected.
+Convert FLAC, WAV, AIFF, or ALAC-in-M4A files (44.1 kHz or 48 kHz, 1-8
+channels: mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1) to AAC-LC using the
+native Ferrite Rust AAC-LC encoder (VBR-6 default, derived from FDK AAC).
+16-bit input is used as-is. 24-bit integer, 32-bit integer, and 32-bit float
+input is reduced to 16-bit PCM before encoding (one warning per file) with
+deterministic TPDF dither by default; --dither none restores plain
+truncation. Other bit depths (8-bit, 64-bit float) are rejected. Higher
+sample rates (88.2, 96, 176.4, 192 kHz, ...) are converted under the default
+--resample auto, or rejected with --resample off. MP4 files are accepted
+only when their audio track is ALAC — an AAC `.m4a` input is rejected.
+Inputs with more than two channels are converted audio-only (see
+Multichannel below).
 
 A regular file input converts one file; a directory input converts every
 discovered FLAC/WAV/AIFF/ALAC file, mirroring the input structure.
 
 Output format:
-  --format m4a    Audio-only MP4/M4A container
-  --format adts   ADTS AAC stream (engineering/test output)
+  --format m4a    Audio-only MP4/M4A container (all layouts, 1-8 channels,
+                  including 6.1)
+  --format adts   ADTS AAC stream (engineering/test output; channel
+                  configurations 1-7 only, so 6.1 is rejected with a clear
+                  error suggesting M4A)
 
 Output destination:
   -o <output>, --output <output>
@@ -110,9 +114,12 @@ CBR target bitrate (mutually exclusive with --vbr):
                  <kbps> kbit/s total (all channels), e.g. --bitrate 128.
                  Delivered average bitrate tracks the target within a
                  few percent (ADTS header included; M4A payload runs
-                 the ~2.6 kbit/s header rate below it). Supported range
-                 is 16..=320 kbit/s overall, validated per file against
-                 the channel count (mono 16..=256, stereo 32..=320).
+                 the ~2.6 kbit/s header rate below it). Generic accepted
+                 range is 16..=1120 kbit/s overall, validated per file
+                 against the layout by the encoder: mono 16..=256;
+                 multichannel 16..=160 kbit/s per effective channel
+                 (stereo 32..=320, 5.1 80..=800, 6.1 96..=960,
+                 7.1 112..=1120).
                  Passing --vbr and --bitrate together is an error.
                  A trailing k is accepted (--bitrate 128k).
 
@@ -206,14 +213,32 @@ unparseable dimensions keeping the source-folder file and embedded tier/order
 rules unchanged. WebP is external-only and is written as cover.webp. External
 files are never overwritten. Conflicting embedded artwork across tracks in one
 output directory is reported and skipped for that directory. --no-tags and ADTS
-output never embed or extract artwork.
+output never embed or extract artwork. Multichannel (>2 channel) output
+never embeds or extracts artwork.
 
 Loudness (M4A with tags):
   M4A output with tags carries ReplayGain/iTunNORM loudness atoms, measured
   with a streaming R128 analysis of the source (a per-album pre-pass in batch
   mode). --no-loudness skips the analysis and writes no loudness atoms while
   keeping all other tags; it is a no-op for ADTS output and for --no-tags,
-  which never carry loudness anyway.
+  which never carry loudness anyway. Multichannel (>2 channel) output skips
+  loudness analysis entirely and emits no analysis-failed warning.
+
+Multichannel (3-8 channels; audio-only):
+  Layouts are selected by channel count and decoded in canonical WAV channel
+  order (passed through unchanged; FLAC 4-channel quad, FLAC 7-channel 6.1,
+  and noncanonical WAV channel masks are interpreted by channel count).
+  M4A supports all eight layouts (6.1 uses channel configuration 11 via
+  mp4a.channelcount and the 2-byte AudioSpecificConfig); ADTS supports
+  channel configurations 1-7 only, so 6.1 + --format adts fails with
+  UnsupportedChannelsForFormat before any output is created.
+  For more than two channels, loudness/ReplayGain/iTunNORM, source/user
+  metadata tags, cover art embedding/extraction, and gapless signalling
+  (iTunSMPB, edts/elst) are deliberately omitted; M4A carries only the
+  (c)too encoder identity in ilst. Each multichannel file emits this notice:
+  \"multichannel audio-only: loudness/ReplayGain, metadata tags, cover art,
+  and gapless signalling are omitted for multichannel inputs\".
+  Mono/stereo behavior and output bytes are unchanged.
 
 Without --format, a .m4a or .mp4 output selects M4A; every other extension
 selects ADTS. Existing output files are never overwritten.
@@ -297,10 +322,11 @@ fn parse_vbr(value: &OsStr) -> Result<VbrMode, CliError> {
 
 /// Parse `--bitrate <kbps>`: a total target bitrate in kbit/s, with an
 /// optional trailing `k` (e.g. `128`, `128k`). The generic CLI range is
-/// 16..=320 kbit/s; the per-channel-count range (mono 16..=256, stereo
-/// 32..=320) is validated by the encoder library per file, so a value
-/// like 16 passes the CLI and is then rejected for a stereo input with
-/// the encoder's descriptive range error.
+/// 16..=1120 kbit/s; the per-file layout range (mono 16..=256;
+/// multichannel 16..=160 per effective channel: stereo 32..=320, 5.1
+/// 80..=800, 6.1 96..=960, 7.1 112..=1120) is validated by the encoder
+/// library per file, so a value like 16 passes the CLI and is then rejected
+/// for a stereo input with the encoder's descriptive range error.
 fn parse_bitrate(value: &OsStr) -> Result<u32, CliError> {
     let text = value
         .to_str()
@@ -317,7 +343,8 @@ fn parse_bitrate(value: &OsStr) -> Result<u32, CliError> {
     if validate_bitrate_kbps(kbps).is_err() {
         return Err(CliError::Usage(format!(
             "invalid --bitrate value: {text} (expected {BITRATE_MIN_KBPS}..={BITRATE_MAX_KBPS} \
-             kbit/s overall; mono supports 16..=256 and stereo 32..=320)"
+             kbit/s overall; mono 16..=256; multichannel 16..=160 per effective channel: \
+             stereo 32..=320, 5.1 80..=800, 6.1 96..=960, 7.1 112..=1120)"
         )));
     }
     Ok(kbps * 1000)
@@ -1050,11 +1077,20 @@ fn run_single_file(cli: &Cli) -> Result<(), CliError> {
         }
         None => {
             let profile = cli.vbr_mode.profile();
-            let nominal = if summary.properties.channels == 1 {
-                profile.mono_bitrate()
-            } else {
-                profile.stereo_total_bitrate()
-            };
+            // VBR nominal is the effective-channel total from the encoder
+            // configuration (equal to the historical mono/stereo values, so
+            // mono/stereo summary text stays byte-identical, and correct for
+            // multichannel layouts such as 7.1 at VBR-6 = 672000 bit/s).
+            let cfg = EncoderConfig::new_with_mode(
+                summary.properties.sample_rate,
+                summary.properties.channels,
+                FRAME_LENGTH,
+                TransportType::Adts,
+                cli.vbr_mode,
+            )
+            .expect("a converted VBR file had a validated configuration")
+            .with_psy_engine(cli.engine);
+            let nominal = cfg.nominal_bitrate();
             // Report the active bandwidth: FPE at VBR-1..4 uses the Ferrite tuned
             // ladder; every other lane uses the profile table value.
             let active_bandwidth = if cli.engine == PsyEngineKind::Fpe {
@@ -1246,6 +1282,12 @@ fn channel_word(channels: u32) -> &'static str {
     match channels {
         1 => "mono",
         2 => "stereo",
+        3 => "3.0",
+        4 => "4.0",
+        5 => "5.0",
+        6 => "5.1",
+        7 => "6.1",
+        8 => "7.1",
         _ => "multi",
     }
 }

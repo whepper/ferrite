@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 use std::process::Command;
 
-use common::{fixture, TempDir};
+use common::{fixture, seed_unsupported_channels_wav, TempDir};
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_aac-convert")
@@ -324,7 +324,7 @@ fn converts_one_file() {
 fn conversion_failure_is_nonzero_and_actionable() {
     let directory = TempDir::new("cli-failure");
     let output = directory.join("out.aac");
-    let input = fixture("three-channel-48k-16.flac");
+    let input = seed_unsupported_channels_wav(directory.path(), "unsupported.wav");
     let result = Command::new(binary())
         .arg(&input)
         .arg(&output)
@@ -336,7 +336,7 @@ fn conversion_failure_is_nonzero_and_actionable() {
         stderr.contains(&format!("error: {}:", input.display())),
         "stderr must identify the input: {stderr}"
     );
-    assert!(stderr.contains("unsupported channel count 3"));
+    assert!(stderr.contains("unsupported channel count 9"));
     assert!(!output.exists());
 }
 

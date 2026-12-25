@@ -128,6 +128,9 @@ def main() -> None:
     )
     wav_to_flac(HERE / "mono-32k-16.wav", HERE / "mono-32k-16.flac")
 
+    # Supported 3.0 fixture (three channels; converter selects the 3.0 layout
+    # by channel count). The >8-channel rejection fixture is generated at
+    # test runtime instead of being committed.
     write_wav(
         "three-channel-48k-16.wav",
         48000,

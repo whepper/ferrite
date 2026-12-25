@@ -180,6 +180,7 @@ pub(crate) fn category_for(error: &ConvertError) -> &'static str {
         ConvertError::MissingAudioProperties => "MissingAudioProperties",
         ConvertError::UnsupportedSampleRate(..) => "UnsupportedSampleRate",
         ConvertError::UnsupportedChannels(..) => "UnsupportedChannels",
+        ConvertError::UnsupportedChannelsForFormat(..) => "UnsupportedChannelsForFormat",
         ConvertError::UnsupportedBitDepth(..) => "UnsupportedBitDepth",
         ConvertError::ResampleFailed(..) => "ResampleFailed",
         ConvertError::DecodeFailed => "DecodeFailed",
@@ -431,6 +432,11 @@ pub enum PlannedInput {
 /// Probe one input file for planning: validate its envelope under
 /// `resample` and construct the resampler when a target applies, without
 /// decoding audio. See [`PlannedInput`].
+///
+/// This format-agnostic form is preserved for GUI plan previews. Callers that
+/// know the planned output format (batch dry-run, CLI) should use
+/// [`probe_planned_input_for_format`] so format-dependent rejections such as
+/// 6.1 (channel configuration 11) to ADTS are reported as planned failures.
 pub fn probe_planned_input(path: &Path, resample: ResampleMode) -> PlannedInput {
     match crate::audio::probe_input(path, resample) {
         Ok((properties, None)) => PlannedInput::Passthrough {
@@ -445,6 +451,49 @@ pub fn probe_planned_input(path: &Path, resample: ResampleMode) -> PlannedInput 
             message: err.to_string(),
         },
     }
+}
+
+/// Format-aware form of [`probe_planned_input`]: also pre-validates that the
+/// probed layout can be written in `format` (6.1 / 7 channels / channel
+/// configuration 11 is M4A-only), matching the conversion-time preflight in
+/// [`crate::convert_file_with_options`]. Used by batch dry-run and the CLI.
+pub fn probe_planned_input_for_format(
+    path: &Path,
+    format: OutputFormat,
+    resample: ResampleMode,
+) -> PlannedInput {
+    match crate::audio::probe_input(path, resample) {
+        Ok((properties, target_rate)) => {
+            if let Err(err) = crate::validate_format_for_channels(format, properties.channels) {
+                return PlannedInput::Unsupported {
+                    category: category_for(&err),
+                    message: err.to_string(),
+                };
+            }
+            match target_rate {
+                None => PlannedInput::Passthrough {
+                    sample_rate: properties.sample_rate,
+                },
+                Some(target_rate) => PlannedInput::Resample {
+                    source_rate: properties.sample_rate,
+                    target_rate,
+                },
+            }
+        }
+        Err(err) => PlannedInput::Unsupported {
+            category: category_for(&err),
+            message: err.to_string(),
+        },
+    }
+}
+
+/// True when the input's probed channel count is above two. Probe failures
+/// return `false` so existing per-file error handling is preserved.
+fn is_audio_only_input(path: &Path, resample: ResampleMode) -> bool {
+    matches!(
+        crate::audio::probe_input(path, resample),
+        Ok((properties, _)) if properties.channels > 2
+    )
 }
 
 /// Ordered per-item batch result.
@@ -906,18 +955,34 @@ where
             )
         })
         .collect();
+    // Multichannel (>2 channel) members are deliberately audio-only (D1):
+    // they are excluded from album loudness aggregation and album artwork
+    // preparation. The probe reads only the input header; the per-file
+    // conversion path enforces the same rule authoritatively.
+    let multichannel_members: BTreeSet<PathBuf> = if preparation {
+        plan.entries
+            .iter()
+            .filter(|entry| is_audio_only_input(&entry.input, options.resample))
+            .map(|entry| entry.relative_input.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
 
-    // Albums with at least one converting (not known-skipped) member take
-    // part in loudness preparation; fully skipped albums do not. Computed
+    // Albums with at least one converting (not known-skipped) mono/stereo
+    // member take part in loudness preparation; fully skipped albums and
+    // albums whose only converting members are multichannel do not. Computed
     // from the same advisory snapshot as `known_skip`.
     let active_albums: BTreeSet<PathBuf> = albums
         .iter()
         .filter(|(_, indices)| {
             indices.iter().any(|&index| {
-                !known_skip
-                    .get(&plan.entries[index].relative_input)
-                    .copied()
-                    .unwrap_or(false)
+                let entry = &plan.entries[index];
+                !multichannel_members.contains(&entry.relative_input)
+                    && !known_skip
+                        .get(&entry.relative_input)
+                        .copied()
+                        .unwrap_or(false)
             })
         })
         .map(|(directory, _)| directory.clone())
@@ -935,7 +1000,13 @@ where
     // embedded fallback (on disk, not in RAM); existing-file albums need no
     // spill. If creation fails, embedded fallback is skipped but conversion
     // still proceeds.
-    let staging = if preparation && options.cover_art.extracts() {
+    let staging = if preparation
+        && options.cover_art.extracts()
+        && plan
+            .entries
+            .iter()
+            .any(|entry| !multichannel_members.contains(&entry.relative_input))
+    {
         ArtworkStaging::new(&output_root)
     } else {
         None
@@ -955,6 +1026,7 @@ where
             options,
             jobs,
             staging.as_ref(),
+            &multichannel_members,
             &mut progress,
         ))
     } else {
@@ -983,6 +1055,7 @@ where
                     .parent()
                     .unwrap_or_else(|| Path::new(""));
                 active_albums.contains(directory)
+                    && !multichannel_members.contains(&entry.relative_input)
             })
             .map(|entry| (entry.relative_input.clone(), entry.input.clone()))
             .collect::<Vec<_>>();
@@ -1064,6 +1137,7 @@ where
                 embed_cover,
                 loudness,
                 artwork_map,
+                &multichannel_members,
             )
         },
         |event| match event {
@@ -1175,6 +1249,7 @@ fn execute_work_item(
     embed_cover: bool,
     loudness: Option<&HashMap<PathBuf, loudness::FileLoudness>>,
     artwork: Option<&BTreeMap<PathBuf, AlbumArtwork>>,
+    multichannel_members: &BTreeSet<PathBuf>,
 ) -> BatchFileResult {
     match item {
         WorkItem::Discovery(failure) => BatchFileResult {
@@ -1193,17 +1268,23 @@ fn execute_work_item(
                     outcome: BatchFileOutcome::Skipped,
                 }
             } else {
-                let resolved = artwork
-                    .and_then(|map| {
-                        let album_dir = entry
-                            .relative_input
-                            .parent()
-                            .unwrap_or_else(|| Path::new(""));
-                        map.get(album_dir)
-                    })
-                    .and_then(|album| {
-                        resolved_cover_for(album, &entry.relative_input, options, embed_cover)
-                    });
+                let resolved = if multichannel_members.contains(&entry.relative_input) {
+                    // Multichannel audio-only (D1): no cover-art embedding
+                    // or per-file selection.
+                    None
+                } else {
+                    artwork
+                        .and_then(|map| {
+                            let album_dir = entry
+                                .relative_input
+                                .parent()
+                                .unwrap_or_else(|| Path::new(""));
+                            map.get(album_dir)
+                        })
+                        .and_then(|album| {
+                            resolved_cover_for(album, &entry.relative_input, options, embed_cover)
+                        })
+                };
                 execute_entry(
                     entry,
                     output_root,
@@ -1212,7 +1293,11 @@ fn execute_work_item(
                     write_loudness,
                     embed_cover,
                     resolved,
-                    loudness.and_then(|map| map.get(&entry.relative_input)),
+                    if multichannel_members.contains(&entry.relative_input) {
+                        None
+                    } else {
+                        loudness.and_then(|map| map.get(&entry.relative_input))
+                    },
                 )
             }
         }
@@ -1359,7 +1444,11 @@ fn execute_entry(
                 // input the conversion would reject fails here instead of
                 // mid-batch. Destination-exists outcomes above keep their
                 // historical precedence (a known skip never probes).
-                let outcome = match probe_planned_input(&entry.input, options.resample) {
+                let outcome = match probe_planned_input_for_format(
+                    &entry.input,
+                    format,
+                    options.resample,
+                ) {
                     PlannedInput::Passthrough { .. } => BatchFileOutcome::Planned,
                     PlannedInput::Resample {
                         source_rate,
@@ -1794,6 +1883,7 @@ fn prepare_album_artwork<F>(
     options: &BatchOptions,
     jobs: usize,
     staging: Option<&ArtworkStaging>,
+    multichannel_members: &BTreeSet<PathBuf>,
     progress: &mut F,
 ) -> (BTreeMap<PathBuf, AlbumArtwork>, ArtworkTotals)
 where
@@ -1804,7 +1894,23 @@ where
         albums.len(),
         jobs,
         |_| true,
-        |index| resolve_album_artwork(plan, &albums[index].1, options, staging, index),
+        |index| {
+            // Multichannel members are audio-only and excluded from album
+            // artwork preparation; an album with no mono/stereo member skips
+            // artwork discovery and embedded reads entirely.
+            let eligible: Vec<usize> = albums[index]
+                .1
+                .iter()
+                .copied()
+                .filter(|&entry_index| {
+                    !multichannel_members.contains(&plan.entries[entry_index].relative_input)
+                })
+                .collect();
+            if eligible.is_empty() {
+                return empty_album_artwork();
+            }
+            resolve_album_artwork(plan, &eligible, options, staging, index)
+        },
         |event| match event {
             parallel::IndexEvent::Started(index) => {
                 progress(ProgressEvent::ArtworkStarted {
@@ -1874,6 +1980,19 @@ fn resolve_album_artwork(
     )
 }
 
+fn empty_album_artwork() -> AlbumArtwork {
+    AlbumArtwork {
+        source: ArtworkSource::None,
+        source_path: None,
+        existing_format: None,
+        embedded_format: None,
+        spill_path: None,
+        member_warnings: HashMap::new(),
+        member_embedded_wins: BTreeSet::new(),
+        conflicted: false,
+    }
+}
+
 fn resolve_album_artwork_with<F>(
     plan: &BatchPlan,
     indices: &[usize],
@@ -1885,22 +2004,16 @@ fn resolve_album_artwork_with<F>(
 where
     F: Fn(&Path) -> Result<(Option<crate::meta::CoverArt>, Vec<String>), ConvertError>,
 {
+    if indices.is_empty() {
+        return empty_album_artwork();
+    }
     let relative_dir = plan.entries[indices[0]]
         .relative_input
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .to_path_buf();
     let directory = plan.input_root.join(&relative_dir);
-    let mut album = AlbumArtwork {
-        source: ArtworkSource::None,
-        source_path: None,
-        existing_format: None,
-        embedded_format: None,
-        spill_path: None,
-        member_warnings: HashMap::new(),
-        member_embedded_wins: BTreeSet::new(),
-        conflicted: false,
-    };
+    let mut album = empty_album_artwork();
 
     let mut existing_pixels: Option<u64> = None;
     if let Some(existing) = artwork::discover(&directory) {

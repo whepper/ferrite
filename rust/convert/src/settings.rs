@@ -16,8 +16,12 @@ use crate::{CoverArtMode, DitherMode, OutputFormat, ResampleMode};
 
 /// Lower bound for a CBR target bitrate in kbit/s (total, all channels).
 pub const BITRATE_MIN_KBPS: u32 = 16;
-/// Upper bound for a CBR target bitrate in kbit/s (total, all channels).
-pub const BITRATE_MAX_KBPS: u32 = 320;
+/// Generic upper bound for a CBR target bitrate in kbit/s (total, all
+/// channels): 7 effective channels x 160 kbit/s covers 7.1 (1120 kbit/s).
+/// The encoder validates the per-file layout range authoritatively
+/// (mono 16..=256; multichannel 16..=160 per effective channel: stereo
+/// 32..=320, 5.1 80..=800, 6.1 96..=960, 7.1 112..=1120).
+pub const BITRATE_MAX_KBPS: u32 = 1120;
 /// Default VBR profile for the CLI and GUI.
 pub const DEFAULT_VBR_MODE: VbrMode = VbrMode::Vbr6;
 /// Default output container when no output extension or explicit choice applies.
@@ -125,7 +129,8 @@ pub fn validate_bitrate_kbps(kbps: u32) -> Result<(), SettingsError> {
     if !(BITRATE_MIN_KBPS..=BITRATE_MAX_KBPS).contains(&kbps) {
         return Err(SettingsError::new(format!(
             "invalid CBR target bitrate: {kbps} kbit/s (expected {BITRATE_MIN_KBPS}..={BITRATE_MAX_KBPS} \
-             kbit/s overall; mono supports 16..=256 and stereo 32..=320)"
+             kbit/s overall; mono 16..=256; multichannel 16..=160 per effective channel: \
+             stereo 32..=320, 5.1 80..=800, 6.1 96..=960, 7.1 112..=1120)"
         )));
     }
     Ok(())
@@ -138,7 +143,8 @@ pub fn validate_target_bitrate_bps(target_bitrate_bps: u32) -> Result<(), Settin
     if !(min..=max).contains(&target_bitrate_bps) {
         return Err(SettingsError::new(format!(
             "invalid CBR target bitrate: {target_bitrate_bps} bit/s (expected {min}..={max} \
-             bit/s overall; mono supports 16..=256 kbit/s and stereo 32..=320 kbit/s)"
+             bit/s overall; mono 16..=256; multichannel 16..=160 per effective channel: \
+             stereo 32..=320, 5.1 80..=800, 6.1 96..=960, 7.1 112..=1120 kbit/s)"
         )));
     }
     Ok(())
@@ -197,8 +203,13 @@ mod tests {
     fn cbr_range_is_enforced() {
         assert!(validate_target_bitrate_bps(16_000).is_ok());
         assert!(validate_target_bitrate_bps(320_000).is_ok());
+        assert!(validate_target_bitrate_bps(1_120_000).is_ok());
         assert!(validate_target_bitrate_bps(15_999).is_err());
-        assert!(validate_target_bitrate_bps(320_001).is_err());
+        assert!(validate_target_bitrate_bps(1_120_001).is_err());
+        assert_eq!(BITRATE_MAX_KBPS, 1120);
+        let text = validate_target_bitrate_bps(1_120_001).unwrap_err().to_string();
+        assert!(text.contains("multichannel 16..=160 per effective channel"), "{text}");
+        assert!(text.contains("7.1 112..=1120"), "{text}");
     }
 
     #[test]

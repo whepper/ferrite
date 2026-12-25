@@ -2,13 +2,13 @@
 
 **Version:** 2.1.0<br>
 **Release:** 25 December 2026<br>
-**Audience:** Users converting FLAC music files with `aac-convert`
+**Audience:** Users converting audio files with `aac-convert`
 
-Ferrite is a native Rust AAC-LC encoder. Its companion command-line application, **`aac-convert`**, converts FLAC files into AAC audio in an M4A container or an ADTS stream.
+Ferrite is a native Rust AAC-LC encoder. Its companion command-line application, **`aac-convert`**, converts FLAC, WAV, AIFF, and ALAC-in-M4A files (1–8 channels) into AAC audio in an M4A container or an ADTS stream.
 
-This manual explains how to build and use the standalone converter. It focuses on everyday music conversion; it is not a developer guide to the encoder internals.
+This manual explains how to build and use the standalone converter. It focuses on everyday music conversion and on multichannel audio-only conversion for video pipelines (for example HandBrake); it is not a developer guide to the encoder internals.
 
-> **At a glance:** use M4A for normal music-library use. Use ADTS when you specifically need a raw AAC transport stream. The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-7 explicitly with `--vbr` (VBR-7 is the opt-in top tier). See [VBR profiles](vbr-profiles.md).
+> **At a glance:** use M4A for normal music-library use and for all multichannel layouts (including 6.1). Use ADTS when you specifically need a raw AAC transport stream (channel configurations 1–7 only). The encoder defaults to the Ferrite AAC-LC VBR-6 profile; select VBR-1 through VBR-7 explicitly with `--vbr` (VBR-7 is the opt-in top tier). See [VBR profiles](vbr-profiles.md).
 
 ## 1. What you need
 
@@ -79,10 +79,19 @@ The input must be a FLAC, WAV, AIFF, or ALAC-in-M4A file, or a directory contain
 |---|---|
 | Container | FLAC, WAV, AIFF, or ALAC in M4A (a non-ALAC MP4 audio track is not accepted) |
 | Sample rate | 44,100 Hz or 48,000 Hz by default; other rates only with `--resample auto|44100|48000` |
-| Channels | Mono or stereo |
+| Channels | 1–8: mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1 (layout selected by channel count) |
 | Bit depth | 16-bit (used as-is), or 24-bit integer, 32-bit integer, 32-bit float (reduced to 16-bit, TPDF-dithered by default) |
 
-Other channel counts and bit depths are rejected. Ferrite never downmixes or changes channel layouts. By default (`--resample auto`), input above 48 kHz is converted to the encoder's 44.1/48 kHz envelope (and `--resample 44100`/`48000` convert any rate); rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those. `--resample off` rejects every rate other than 44.1/48 kHz (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
+Zero channels and channel counts above 8, and other bit depths, are rejected with typed errors. Ferrite never downmixes, upmixes, or remaps channels. By default (`--resample auto`), input above 48 kHz is converted to the encoder's 44.1/48 kHz envelope (and `--resample 44100`/`48000` convert any rate) for 1–8 channels; rates below 44.1 kHz under `auto` are rejected — use an explicit fixed target for those. `--resample off` rejects every rate other than 44.1/48 kHz (see §3 and the [aac-convert reference](../convert/README.md#hi-res-resampling---resample)). The encoder library itself does not resample.
+
+### Multichannel (3–8 channels; audio-only)
+
+Multichannel conversion is aimed primarily at video pipelines such as HandBrake, not music-library conversion. The converter does not mux video, write MKV, or provide HandBrake integration; it produces AAC M4A or ADTS streams for downstream use.
+
+- **Output matrix.** M4A supports all eight layouts (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1); M4A uses bare AAC access units with `mp4a.channelcount` and a 2-byte AudioSpecificConfig (including 6.1 channel configuration 11) and writes no `chan` box. ADTS supports channel configurations 1–7 only (mono, stereo, 3.0, 4.0, 5.0, 5.1, 7.1). 6.1 is M4A-only: `--format adts` with a 7-channel input fails before any output is created with `UnsupportedChannelsForFormat` and the message `6.1 (7 channels, channel configuration 11) cannot be written as ADTS; use M4A output (--format m4a)`. Batch dry-run reports it as a planned failure with category `UnsupportedChannelsForFormat`.
+- **Channel order.** Input channels are interpreted in the canonical WAV channel order for the layout selected by channel count and passed through unchanged. The converter does not validate masks or remap channels. Caveats: 4-channel FLAC is quad (FL, FR, RL, RR) rather than the 4.0 WAV order; 7-channel FLAC (6.1) order differs from the encoder's 6.1 WAV order; noncanonical WAV channel masks and AIFF layout metadata are interpreted by channel count only. No layout warning is emitted in this release.
+- **Audio-only behavior (>2 channels).** Music-library extras are deliberately skipped for multichannel files: no loudness analysis or ReplayGain/`iTunNORM` atoms (no album prepass, no "analysis failed" warning), no source/user metadata tags, no cover-art embedding or external extraction, and no gapless signalling (`iTunSMPB`, `edts`/`elst`). M4A `ilst` keeps only the technical encoder identity `©too` = `Ferrite <version> (<engine>)`; ADTS carries no tags. M4A keeps fast-start layout, 1024-sample frame timing and the encoded media duration. Every multichannel file emits one warning: `multichannel audio-only: loudness/ReplayGain, metadata tags, cover art, and gapless signalling are omitted for multichannel inputs`.
+- **Batch.** Planning, dry-run, parallel workers, skip-existing, progress/verbose output, atomic publication and stdio all work for multichannel files. In a mixed album, multichannel members are excluded from album loudness/artwork/metadata preparation while mono/stereo members keep the existing behavior. Mono/stereo (1–2 channels) behavior and output bytes are unchanged.
 
 ### Important: 24-bit and 32-bit input
 
@@ -128,7 +137,7 @@ aac-convert --format m4a "track.flac" "track.anything"
 aac-convert --format adts "track.flac" "track.aac"
 ```
 
-The explicit `--format` option wins over the filename extension. Accepted values are `m4a` and `adts`.
+The explicit `--format` option wins over the filename extension. Accepted values are `m4a` and `adts`. M4A accepts all eight layouts including 6.1; ADTS accepts channel configurations 1–7 only, so a 6.1 input with `--format adts` fails with the actionable error described above.
 
 A successful single-file conversion prints a line similar to:
 
@@ -142,9 +151,12 @@ Warnings, such as the 24-bit precision notice or metadata warnings, are printed 
 
 | Option | Meaning |
 |---|---|
-| `--format m4a` | Write audio-only M4A. |
-| `--format adts` | Write an ADTS AAC stream. |
+| `--format m4a` | Write audio-only M4A (all 8 layouts). |
+| `--format adts` | Write an ADTS AAC stream (channel configurations 1–7; 6.1 requires M4A). |
 | `--vbr 1..7` | Select VBR-1 through VBR-7 (default: 6). VBR-1..VBR-5 are upstream FDK; VBR-6 is the Ferrite default; VBR-7 is an opt-in top tier (quality factor 0.035, tuned to ~256 kbit/s music average, much larger files). |
+| `--bitrate <kbps>` | Constrained CBR total target (mutually exclusive with `--vbr`). Generic range 16..=1120 kbit/s; per-file layout validation by the encoder: mono 16..=256; multichannel 16..=160 per effective channel (stereo 32..=320, 5.1 80..=800, 6.1 96..=960, 7.1 112..=1120). |
+| `--dither tpdf\|none` | 16-bit reduction policy for sources wider than 16 bits (default `tpdf`). |
+| `--resample off\|auto\|44100\|48000` | Hi-Res resampling policy (default `auto`; output is always 44.1/48 kHz). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). `q31` selects the fixed-point numerical reference. |
 | `--no-tags` | Omit user metadata from M4A. Encoder identification is retained. Accepted for ADTS as a no-op. |
 | `--cover-art embedded` | Embed selected cover art in the M4A (default). |
@@ -169,7 +181,7 @@ aac-convert --vbr 1 "track.flac" "track.aac"
 
 Existing output files are **never overwritten**. There is no force or overwrite option in Ferrite. Choose a new output path when the destination already exists.
 
-Cover-art modes apply to M4A output with tags. `--no-tags` disables both embedding and extraction, and ADTS output ignores `--cover-art` entirely. An existing `cover.jpg`, `cover.png` or `cover.webp` beside the output is left untouched.
+Cover-art modes apply to M4A output with tags. `--no-tags` disables both embedding and extraction, ADTS output ignores `--cover-art` entirely, and multichannel (>2 channel) output skips cover art entirely (no embedding or external file). An existing `cover.jpg`, `cover.png` or `cover.webp` beside the output is left untouched.
 
 Single-file mode does not accept batch-only options such as `--recursive`, `--dry-run`, `--skip-existing`, `--jobs`, `--verbose` or `--quiet`.
 
@@ -232,9 +244,10 @@ aac-convert --format adts "music/" "converted-adts/"
 
 | Option | Meaning |
 |---|---|
-| `--format m4a` | M4A output (the default). |
-| `--format adts` | ADTS output, using `.aac` filenames. |
+| `--format m4a` | M4A output (the default; all 8 layouts). |
+| `--format adts` | ADTS output, using `.aac` filenames (channel configurations 1–7; 6.1 fails with `UnsupportedChannelsForFormat`). |
 | `--vbr 1..7` | VBR profile (default: 6). |
+| `--bitrate <kbps>` | CBR target (generic range 16..=1120 kbit/s; per-file layout validation as above). |
 | `--engine fpe\|q31` | Psychoacoustic engine (default: `fpe`). |
 | `--recursive` | Search subdirectories (the default). |
 | `--no-recursive` | Convert only files directly inside the input directory. |
@@ -282,7 +295,7 @@ aac-convert --quiet "music/" "m4a/"
 
 ### What gets discovered?
 
-- Files with a `.flac` extension are discovered case-insensitively, including `.FLAC`.
+- Files with `.flac`, `.wav`, `.aiff`, `.aif`, `.m4a`, or `.alac` extensions are discovered case-insensitively, including `.FLAC`/`.WAV` (`.m4a`/`.alac` inputs must be ALAC audio).
 - Other entries are ignored and counted: for example, files with other extensions and extensionless files.
 - Hidden files and directories are included.
 - Directory symlinks are not followed. Symlinks to regular FLAC files are converted at their link path.
@@ -392,6 +405,8 @@ M4A output can preserve selected metadata from FLAC Vorbis comments. ADTS output
 
 Every M4A file also carries a `©too` (Tool) atom with the value `Ferrite <version> (<engine>)`, for example `Ferrite 2.1.0 (FPE)` or `Ferrite 2.1.0 (Q31)`: the engine field is always the bare lane label. This identifies the encoder and the engine lane that generated the file; it is technical output metadata, is written even with `--no-tags`, and is never overwritten by source tags. ADTS output has no metadata container, so for ADTS the identity is reported only in the tool's summary line.
 
+For multichannel (>2 channel) output, source/user text tags are not read or written: M4A `ilst` contains only `©too`, and ADTS carries no tags. This is part of the intentional multichannel audio-only behavior described in §2; the per-file notice names the omitted features.
+
 ### Text tags
 
 The following source tags are mapped:
@@ -480,7 +495,7 @@ One cover file is written per output directory, not per track. Before writing, t
 
 External cover publication never overwrites an existing `cover.jpg`, `cover.png` or `cover.webp`; the existing file is left untouched. With `--skip-existing`, an album whose audio outputs already exist can still receive an external cover if no cover file exists yet. Dry runs create no artwork.
 
-`--no-tags` disables both embedding and external extraction, and suppresses cover warnings. ADTS output never carries or writes cover art, regardless of `--cover-art`.
+`--no-tags` disables both embedding and external extraction, and suppresses cover warnings. ADTS output never carries or writes cover art, regardless of `--cover-art`. Multichannel (>2 channel) output also skips cover-art embedding, external extraction and album artwork preparation entirely; in a mixed album, mono/stereo members keep their normal cover behavior.
 
 ### ReplayGain and iTunes Sound Check
 
@@ -488,11 +503,11 @@ For M4A with tags enabled, the converter analyzes the decoded source audio and w
 
 For batch conversion, an album is defined by the source parent directory. Album loudness is written only when the album's members can all be analyzed. If a member is silent or otherwise unanalyzable, album-level loudness atoms are omitted with a warning rather than publishing a partial album result. Mixed sample-rate/channel layouts receive track-level loudness only; album-level atoms are omitted with a warning.
 
-Silence or unmeasurable audio omits loudness atoms with a warning. `--no-tags`, ADTS output and dry-run do not perform loudness analysis.
+Silence or unmeasurable audio omits loudness atoms with a warning. `--no-tags`, ADTS output, dry-run and multichannel (>2 channel) output do not perform loudness analysis. Multichannel members are excluded from the album loudness prepass entirely and emit no "analysis failed" warning; mixed albums aggregate only their mono/stereo members.
 
 ### What `--no-tags` means
 
-For M4A, `--no-tags` omits user text tags, cover art (embedded or external) and loudness atoms. It does **not** remove the M4A gapless signalling described below, nor the `©too` encoder identification. The AAC audio payload is byte-identical with and without user tags.
+For M4A, `--no-tags` omits user text tags, cover art (embedded or external) and loudness atoms. It does **not** remove the M4A gapless signalling described below, nor the `©too` encoder identification. The AAC audio payload is byte-identical with and without user tags. Multichannel (>2 channel) output is already audio-only: it always has only `©too` and no gapless signalling (see §2).
 
 ## 7. Gapless playback and timing
 
@@ -524,7 +539,7 @@ ignore or interpret the metadata differently. Very short two-frame clips do
 not carry an edit list, so a player that ignores `iTunSMPB` can expose their
 encoder delay or padding.
 
-ADTS has no gapless metadata. Applications using ADTS must account for the 1600-sample encoder delay themselves.
+ADTS has no gapless metadata. Applications using ADTS must account for the 1600-sample encoder delay themselves. Multichannel (>2 channel) M4A output deliberately omits both `iTunSMPB` and `edts`/`elst`; its `mvhd`/`tkhd`/`mdhd` durations describe the full encoded media timeline (`N * 1024` samples) and decoders present that timeline (plus/minus decoder priming, as CoreAudio/FFmpeg do).
 
 ## 8. Output safety and filesystem requirements
 
@@ -612,10 +627,11 @@ Warnings are printed to standard error in every mode, including quiet mode. Exam
 - Cover art was invalid, unsupported or oversized.
 - Different tracks in one output directory selected conflicting cover images.
 - Loudness could not be calculated.
+- Multichannel audio-only notice: `multichannel audio-only: loudness/ReplayGain, metadata tags, cover art, and gapless signalling are omitted for multichannel inputs` (one per >2 channel file, in single-file and batch modes).
 
 Missing optional metadata fields (for example, no `COMMENT` or no cover art) are silent. Preserving multiple text values with `; ` is normal behavior and does not warn.
 
-`--verbose` adds sample rate, channel count and source bit depth to successful per-file lines, plus tag counts, the keys that were not copied, the names of freeform tags written, and ignored paths with their planner reasons.
+`--verbose` adds sample rate, channel layout label (`mono`, `stereo`, `3.0`, `4.0`, `5.0`, `5.1`, `6.1`, `7.1`) and source bit depth to successful per-file lines, plus tag counts, the keys that were not copied, the names of freeform tags written, and ignored paths with their planner reasons.
 
 `--quiet` suppresses live progress and per-file result lines on standard output, leaving the final summary. Error and warning diagnostics still appear on standard error.
 
@@ -634,7 +650,15 @@ A fatal setup error occurs before file conversion begins. A per-file failure in 
 
 ### “Unsupported sample rate” or “unsupported channel count”
 
-By default the converter accepts only 44.1 or 48 kHz, mono or stereo input (FLAC, WAV, AIFF, or ALAC-in-M4A), and it never downmixes. For Hi-Res input, pass `--resample auto`, `--resample 44100`, or `--resample 48000` to convert it to 44.1/48 kHz instead of converting the source with a separate audio tool. Channel counts other than mono/stereo remain unsupported either way.
+By default the converter accepts 44.1 or 48 kHz, 1–8 channels (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1) in FLAC, WAV, AIFF, or ALAC-in-M4A, and it never downmixes or remaps channels. Zero channels and channel counts above 8 are rejected with `UnsupportedChannels`. For Hi-Res input, pass `--resample auto`, `--resample 44100`, or `--resample 48000` to convert it to 44.1/48 kHz instead of converting the source with a separate audio tool.
+
+### “6.1 … cannot be written as ADTS”
+
+6.1 uses channel configuration 11, which ADTS cannot carry without a Program Config Element. Choose M4A output (`--format m4a` or a `.m4a`/`.mp4` destination) for 6.1 inputs. The batch dry-run reports this as a planned failure with category `UnsupportedChannelsForFormat`.
+
+### “multichannel audio-only…”
+
+This warning is intentional for files with more than two channels: loudness/ReplayGain, metadata/user tags, cover art, and gapless signalling are omitted by design. Choose M4A output for all multichannel layouts (ADTS supports configurations 1–7 only). If you need tags/loudness/gapless metadata, keep those files in mono/stereo, whose behavior is unchanged.
 
 ### “24-bit → 16-bit (TPDF dither)…”
 
@@ -682,13 +706,13 @@ Ferrite 2.1.0 is deliberately focused:
   CBR keeps the baseline 1 024-bit/effective-channel reservoir and fill
   behavior. See [VBR profiles](vbr-profiles.md).
 - FLAC, WAV, AIFF, or ALAC-in-M4A input; M4A or ADTS output only.
-- 44.1/48 kHz, mono/stereo by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`.
+- 1–8 channels (mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1, 7.1) at 44.1/48 kHz by default; Hi-Res sample rates are accepted only with `--resample auto|44100|48000`. Multichannel (>2 channel) output is audio-only; 6.1 is M4A-only; 0 and 9+ channels are rejected.
 - 16-bit encoder input; 24-bit integer and 32-bit integer/float input is reduced to 16-bit with TPDF dither by default (exact-zero samples stay silent; `--dither none` truncates instead).
-- No downmixing or channel-layout change. The encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
+- No downmix, upmix, arbitrary channel remapping, mask validation, or layout selector. Channel order is canonical WAV order selected by channel count (see §2 caveats); the encoder library does not resample; the converter's `--resample` (default `auto`, engaging only above 48 kHz) is the only sample-rate conversion.
 - Single-atom native metadata for the core and extended text tags (repeated text values joined with `; `), a freeform atom for every other text tag, one JPEG/PNG cover image per output directory (embedded and/or external).
 - Bounded parallel batch conversion (`--jobs`); no intra-file or frame-level parallelism.
 - Hard-link-capable output filesystem required.
-- No universal gapless, perceptual transparency or bit-exact FDK equivalence claim.
+- No universal gapless (and multichannel M4A omits gapless signalling by design), perceptual transparency or bit-exact FDK equivalence claim.
 
 ## 12. More documentation
 

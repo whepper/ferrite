@@ -62,12 +62,20 @@ decisions were reached, not as current normative guidance.
   library (1–8 channels up to 7.1; `aac-convert`/GUI remain mono/stereo);
   no tag or publish performed.
 - [`aac-convert` multichannel tooling specification](aac-convert-multichannel-spec.md) —
-  OWNER ACCEPTED Rev 2 (2026-12-25), implementation authorized via
-  OD-AAC-CONVERT-MC-1: extends the converter library + CLI (not GUI/tools)
-  to 1–8 channel inputs targeting HandBrake/video pipelines, with
-  multichannel audio-only behavior (>2 ch skips loudness/ReplayGain, user
-  tags, cover art, gapless signalling), M4A all layouts incl. 6.1, ADTS
-  configs 1–7, WAV-order contract, and a documentation work package.
+  OWNER ACCEPTED Rev 2 (2026-12-25), IMPLEMENTATION COMPLETE via
+  OD-AAC-CONVERT-MC-1 (see implementation evidence below): extends the
+  converter library + CLI (not GUI/tools) to 1–8 channel inputs targeting
+  HandBrake/video pipelines, with multichannel audio-only behavior (>2 ch
+  skips loudness/ReplayGain, user tags, cover art, gapless signalling), M4A
+  all layouts incl. 6.1, ADTS configs 1–7, WAV-order contract, and a
+  documentation work package.
+- [`aac-convert` multichannel implementation evidence](evidence/aac-convert-multichannel-implementation-2026-12-25.md) —
+  IMPLEMENTATION EVIDENCE (2026-12-25, baseline `main @ 35486a6`; committed;
+  no tag/publish): WP1–WP6 implementation, decisions D1–D7, documentation
+  verification, exact regression gate commands/results, local CoreAudio
+  validation of actual converter M4A/ADTS outputs (all 8 layouts incl. 6.1,
+  channel order and LFE), and recorded environment limits (local FFmpeg
+  broken, CI FFmpeg lane).
 - [`aac-convert` multichannel discovery report](evidence/aac-convert-multichannel-discovery-2026-12-25.md) —
   read-only discovery of converter mono/stereo assumptions, input decoders,
   loudness/resampling, M4A/ADTS signalling, tests/fixtures/CI and risks;
@@ -75,7 +83,8 @@ decisions were reached, not as current normative guidance.
 - [OD-AAC-CONVERT-MC-1 authorization request](aac-convert-multichannel-od1-request.md) —
   GRANTED 2026-12-25 as written (bounded converter library + CLI
   multichannel implementation scope, decision set D1–D7, allowlist,
-  regression gates, stop conditions).
+  regression gates, stop conditions); implemented per the
+  [implementation evidence](evidence/aac-convert-multichannel-implementation-2026-12-25.md).
 - [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
   GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
   stop conditions).
