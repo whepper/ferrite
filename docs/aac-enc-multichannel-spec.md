@@ -1,6 +1,6 @@
 # Multichannel AAC Encoder — Milestone Specification
 
-**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE — MC.6 AUTHORIZED**
+**Status: OWNER ACCEPTED (2026-12-25) — REV 2 (MC.0 findings incorporated) — MC.0–MC.6 COMPLETE (release preparation 2.1.0; no tag/publish performed)**
 
 **Date:** 2026-12-25 (Rev 2: 2026-12-25)
 **Owner decision:** Spec accepted and MC.0 authorized via digest decision 2026-12-25. Rev 2 incorporates MC.0 discovery findings and three owner design decisions (see §9 Decision Log).
@@ -208,7 +208,9 @@ This milestone is decomposed into sub-milestones, each requiring its own owner d
 
 ---
 
-### MC.6 — Documentation and Release
+### MC.6 — Documentation and Release ✅ COMPLETE
+
+**Status:** IMPLEMENTATION COMPLETE (2026-12-25) — docs matrix + API docs updated (`encoder-integration.md`, `README.md`, `encoder-pipeline.md`, `vbr-profiles.md`, `user-manual.md`, `default-engine.md`, `lib.rs` docs), `CHANGELOG.md` + `rust/docs/releases/v2.1.0.md` added, version bumped 2.0.3 → 2.1.0 for `ferrite-aac`/`aac-convert` + lockfiles (incl. GUI), M4A goldens re-recorded version-string-only (2.0.3 hashes retained); converter tests 12/12 + 177/177, lib suite 802/0, baseline 3/3, doc tests 16/0, GUI metadata OK, licensing OK. Release preparation only — no tag/publish, no production code changes; `aac-convert`/GUI remain mono/stereo.
 
 **Goal:** Update documentation and prepare for release.
 
@@ -338,7 +340,7 @@ The milestone is complete when:
 
 ## 8. Authorization
 
-**Spec ACCEPTED by owner 2026-12-25.** **MC.0, MC.1, MC.2, MC.3, MC.4 & MC.5 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`; MC.5 `a312971`). **MC.6 AUTHORIZED** via OD-MC-6 (2026-12-25, bounded by [request](aac-enc-mc6-od6-request.md); documentation and release preparation, minor version bump 2.0.3 → 2.1.0, no tag/publish), following the project's established governance model as documented in `docs/fpe/INDEX.md`.
+**Spec ACCEPTED by owner 2026-12-25.** **MC.0–MC.6 COMPLETE** (MC.1 `00cc827`; MC.2 `6d4ef23`; MC.3 `f259962`; MC.4 `9e4711c`; MC.5 `a312971`; MC.6 via OD-MC-6, documentation and 2.1.0 release preparation complete with owner-approved allowlist amendment; no tag or publish performed). The milestone is complete as documentation/release preparation; publication/tagging remains a separate owner action.
 
 ## 9. Decision Log
 

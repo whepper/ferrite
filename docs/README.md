@@ -46,8 +46,8 @@ decisions were reached, not as current normative guidance.
 - [Multichannel AAC specification](aac-enc-multichannel-spec.md) —
   OWNER ACCEPTED (2026-12-25), Rev 2 with decisions D1–D4: extends the
   encoder library to support multichannel AAC-LC up to 7.1 (8 channels),
-  decomposed into sub-milestones MC.0–MC.6; MC.0–MC.5 complete,
-  MC.6 (docs + release prep) authorized.
+  decomposed into sub-milestones MC.0–MC.6; all complete (MC.6:
+  docs + 2.1.0 release preparation; no tag/publish performed).
 - [MC.0 discovery report](evidence/mc0-discovery-2026-12-25.md) —
   read-only discovery for the multichannel milestone: single-element
   assumptions mapped, element ordering and `mapCfg` tables derived from
@@ -57,6 +57,10 @@ decisions were reached, not as current normative guidance.
   and LFE verification for all reachable layouts/engines/transports, CI
   FFmpeg/reference decoder tests, ASC/transport/determinism coverage, and
   report-only release benchmark (no production code changed).
+- [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
+  source-only release preparation for the multichannel `ferrite-aac`
+  library (1–8 channels up to 7.1; `aac-convert`/GUI remain mono/stereo);
+  no tag or publish performed.
 - [OD-MC-1 authorization request](aac-enc-mc1-od1-request.md) —
   GRANTED 2026-12-25 (bounded MC.1 scope, allowlist, regression gates,
   stop conditions).
