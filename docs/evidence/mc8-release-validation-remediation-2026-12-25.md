@@ -4,7 +4,7 @@
 **Date:** 2026-12-25
 **Branch / PR:** `release/2.1.0`, PR #195
 **Baseline:** `release/2.1.0 @ 16305548e619d5be55e3b01093d886a036d1053c` (`chore(release): format changed files and fix Clippy ratchet drift`)
-**Scope:** MC.2-scope production fixes in `rust/src/aac_enc/{stream_driver,rate}.rs`; test expectation correction in `rust/tests/multichannel_reference_decode.rs`; this evidence record and release-doc/index pointers. No workflows/CI, manifests, lockfiles, version, GUI, or historical-evidence files were changed.
+**Scope:** MC.2-scope production fixes in `rust/src/aac_enc/{stream_driver,rate}.rs`; test expectation correction in `rust/tests/multichannel_reference_decode.rs`; this evidence record and release-doc/index pointers; plus an owner-approved CI policy follow-up in `.github/workflows/ci.yml` (§7). No manifests, lockfiles, version, GUI, or historical-evidence files were changed.
 
 ---
 
@@ -259,8 +259,10 @@ Environment: macOS arm64, Rust 1.99.1 (`rust-toolchain.toml`), local FFmpeg
 - **Preserved verbatim:** `docs/evidence/mc5-validation-2026-12-25.md`,
   `docs/evidence/aac-convert-multichannel-implementation-2026-12-25.md`,
   `docs/evidence/mc7-element-instance-tag-remediation-2026-12-25.md`, existing
-  M4A/ADTS GOLDENS and MC.7 tag tests. No workflows, manifests, lockfiles,
-  versions, GUI, release/tag, or public API changes.
+  M4A/ADTS GOLDENS and MC.7 tag tests. No manifests, lockfiles, versions,
+  GUI, release/tag, or public API changes in the remediation fix
+  (`1630554..56e1d35`); the separate owner-approved CI policy follow-up is
+  recorded in §7.
 
 ---
 
@@ -315,3 +317,19 @@ by encoder decision D2; its ADTS rejection behavior is unchanged and tested by t
 converter suite. Baseline/current binaries were built with Cargo locked from the
 respective source trees; no repository source or workflow was modified in the
 baseline build temp directory.
+
+---
+
+## 7. Follow-up CI policy change — macOS reference-platform job and tag-push publication
+
+**Owner decision (2026-12-26, decision card `ci-macos-reference-platform`, option 1):** keep the macOS `Reference-platform hashes and NEON suite (macOS arm64)` job in PR/main CI, but do not let a queued macOS runner block crates.io publication.
+
+On PR #195's run for `56e1d35`, every Linux job passed (including `alloc_budget` and the corrected reference `aac-dec` test), while the `macos-15` job stayed queued with no runner assigned; the earlier attempt on `1630554` never started either. The same job passed for 2.0.3 after a ~10-minute queue on this public repository.
+
+**Change:** `.github/workflows/ci.yml` job `reference-platform-baselines` now has:
+
+```yaml
+if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+```
+
+`publish.yml` runs this reusable workflow on a tag push (`refs/tags/v2.1.0`), so the macOS job is skipped there; pull-request and `main`-push runs still execute it unchanged. No other workflow/job logic, check names required by the `main` ruleset, or product code changed. All Linux publication validation jobs still run for tag pushes.

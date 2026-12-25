@@ -78,7 +78,9 @@ decisions were reached, not as current normative guidance.
   across all 30 layout/engine/transport pairs) and adapts the pinned FDK
   reference `aac-dec` 7.1 test to its documented default 6-channel PCM
   downmix while configs 1–6 keep identity/LFE coverage and full 8-channel 7.1
-  layout/LFE remains covered by FFmpeg 9.1 + CoreAudio.
+  layout/LFE remains covered by FFmpeg 9.1 + CoreAudio. Also records the
+  owner-approved follow-up CI policy change: the macOS reference-platform
+  job is skipped only for tag-push publish CI (still runs on PR/main).
 - [Ferrite 2.1.0 release notes](../rust/docs/releases/v2.1.0.md) —
   source-only release preparation for the multichannel `ferrite-aac`
   library and `aac-convert` converter library/CLI (1–8 channels up to 7.1;
