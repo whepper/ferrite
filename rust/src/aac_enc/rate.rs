@@ -95,51 +95,68 @@ Am Wolfsmantel 33
 www.iis.fraunhofer.de/amm
 amm-info@iis.fraunhofer.de
 ----------------------------------------------------------------------------- */
-//! M4-S6 QC gain loop and VBR rate-control closure (exact integers).
+//! M4-S6 QC gain loop and VBR/CBR rate-control closure (exact integers),
+//! extended in MC.3 to all ten channel layouts and multi-element frames.
 //!
 //! Exact port of the `cpp/libAACenc/src/qc_main.cpp` S6 responsibilities at
-//! base commit `1785529` (VBR-5, single element, `nSubFrames = 1`), plus the
+//! base commit `1785529` (VBR-5, `nSubFrames = 1`), plus the
 //! `DistributeBits` family from `cpp/libAACenc/src/adj_thr.cpp:2218-2798`.
 //! Reuses the S3 scalar quantizer ([`super::quant`]), the S5 sectioning and
 //! counting ([`super::bitcount`]) and the S1 static-bit counts
 //! ([`super::static_bits`]) without modification.
 //!
+//! MC.3 extends the VBR parity path to the multi-element, multi-channel
+//! layouts: `FDKaacEnc_InitElementBits` for all ten channel modes
+//! (`channel_map.cpp:377-597`), multi-element `BitResRedistribution` and
+//! `distributeElementDynBits` in C iteration order, per-element
+//! `DistributeBits`, and one frame-level outer quantization loop / fill /
+//! finalize / bit-reservoir update (`qc_main.cpp:788-1117`). CBR uses the
+//! documented Ferrite rate-control policy through [`CbrQcParams`] and the
+//! per-mode [`derive_qc_init_cbr_for_mode`] plane; it is not a bit-exact
+//! port of the FDK CBR branch.
+//!
 //! ## S6 contract (plan §9/S6, reference locations)
 //!
-//! Implemented here (all VBR branches; CBR/SFR/FF branches are unreachable
-//! at VBR-5 and panic loudly if selected):
+//! Implemented here (VBR branches; CBR frame path under the Ferrite CBR
+//! policy; SFR/FF are not represented in the encoder):
 //!
 //! - QC-init derivations (`aacenc.cpp:582-684`): `calc_bits_per_frame`,
-//!   VBR `averageBits/bitRes/maxBits/minBits`, `bitResMode` FULL check,
-//!   `bitDistributionMode`, `mean_pe`, `max_bit_fac`, `init_element_bits`
-//!   (MODE_1/MODE_2 arms), `init_bits2pe_factor` (LC default + dZone paths;
-//!   the ELD table-interpolation path is unreachable at LC and panics).
+//!   VBR `averageBits/bitRes/maxBits/minBits` (effective channels),
+//!   `bitResMode` FULL check, `bitDistributionMode`, `mean_pe`,
+//!   `max_bit_fac`, `init_element_bits_for_mode` (all ten channel modes),
+//!   `init_bits2pe_factor` (LC default + dZone paths; the ELD
+//!   table-interpolation path is unreachable at LC and panics).
 //! - `adjust_bitrate` + `frame_padding` + `calc_frame_len`
 //!   (`qc_main.cpp:179-195,206-223,469-489`).
-//! - `bit_res_redistribution` (`:738-786`), `distribute_element_dyn_bits`
-//!   (`:504-550`), `prepare_grants` (`:615-635` grant formula).
+//! - `bit_res_redistribution_multi` (`:738-786`),
+//!   `distribute_element_dyn_bits_multi` (`:504-550`), `prepare_grants`
+//!   (`:615-635` grant formula) plus single-element compatibility wrappers.
 //! - `bits2pe2` (`adj_thr.cpp:433-437`), `bitres_calc_bit_fac`
 //!   (`:2347-2431`, with `calc_bit_save/:2218`, `calc_bit_spend/:2236`,
 //!   `adjust_pe_min_max/:2281`), `calc_pe_correction` (`:2604-2662`),
 //!   `calc_pe_correction_low_bit_res` (`:2664-2721`), `distribute_bits`
 //!   (`:2723-2798`, FULL + REDUCED/DISABLED branches).
-//! - Gain loop (`qc_main.cpp:901-1107`): `calc_max_value_in_sfb`
-//!   (`:1219-1240`), `reduce_bit_consumption` (`:1119-1166`),
-//!   `crash_recovery` (`:1395-1498`), the consumed-bits accumulators
-//!   (`:677-736`), the `check_min_frame_demand` stub (`:571-575`, always 1)
-//!   and the exit matrix (`:1030-1107`, [`exit_matrix_step`]).
-//! - `update_fill_bits` VBR (`:1168-1209`), `finalize_bit_consumption` VBR
-//!   path (`:1283-1383`, CBR transport-correction block skipped) with a
-//!   ported `write_extension_data` fill-sizing loop (`bitenc.cpp:809-918`,
+//! - Multi-element gain loop (`qc_main.cpp:901-1107`):
+//!   `calc_max_value_in_sfb` (`:1219-1240`), `reduce_bit_consumption`
+//!   (`:1119-1166`), `crash_recovery` (`:1395-1498`), the consumed-bits
+//!   accumulators (`:677-736`), the `check_min_frame_demand` stub
+//!   (`:571-575`, always 1) and the exit matrix (`:1030-1107`,
+//!   [`exit_matrix_step_with_emergency`] / [`exit_matrix_step`]).
+//! - `update_fill_bits` (`:1168-1209`; VBR branch plus the CBR min/max
+//!   envelope used by the Ferrite policy), `finalize_bit_consumption`
+//!   (`:1283-1383`, CBR transport-correction block skipped) with a ported
+//!   `write_extension_data` fill-sizing loop (`bitenc.cpp:809-918`,
 //!   EXT_FILL_DATA/FIL branch), `update_bitres` VBR pin (`:1249-1274`).
-//! - Frame driver [`qc_main_frame`] wiring grants → gain loop (with the S3
-//!   re-quantizer and S5 counter) → fill/finalize.
+//! - Frame drivers: [`qc_main_frame_multi`] wires per-element budgets →
+//!   frame-level redistribution/grants → gain loop (with the S3
+//!   re-quantizer and S5 counter) → frame-level fill/finalize/reservoir;
+//!   [`qc_main_frame_slice`] / [`qc_main_frame`] are the single-element
+//!   compatibility views.
 //!
 //! Explicitly excluded (later stages): the `codeValues`/
 //! `codeScalefactorDelta` encode half (takes a bitstream handle — S7),
-//! `WriteBitstream`/transport writes, CBR/SFR/FF branches, multi-element
-//! (>1 element) and multi-channel-mode `InitElementBits` arms beyond
-//! MODE_1/MODE_2, the ELD `bits2pe` table path.
+//! `WriteBitstream`/transport writes, SFR/FF bitrate modes, the ELD
+//! `bits2pe` table path, and a bit-exact port of the FDK CBR branch.
 //!
 //! ## Key VBR-5 facts the port relies on
 //!
@@ -214,14 +231,19 @@ amm-info@iis.fraunhofer.de
 //!   (`|q| <= 32768 < i32::MAX`); `-32768` lines abort loudly (established
 //!   S3/S4/S5 safety policy — C would `fixp_abs` them into `i32::MIN` and
 //!   mis-gate).
-//! - [Open] Multi-element `InitElementBits` arms and the CBR family are
-//!   future work; selected explicitly with panics, never silent defaults.
+//! - [Open] SFR/FF bitrate modes, the ELD `bits2pe` table path, and a
+//!   bit-exact FDK CBR port remain out of scope; unsupported cases fail
+//!   loudly rather than falling back to silent defaults.
 
 use super::bitcount::{
     count_values, dyn_bit_count_reuse_into, BitCountInput, BitCountScratch, SectionData,
     CODE_BOOK_PNS_NO,
 };
-use super::q31::{fdiv_norm, fdiv_norm_e, fmult, fmult_add_div2, fmult_i, schur_div};
+use super::channel_map::ChannelMode;
+use super::q31::{
+    count_leading_bits, fdiv_norm, fdiv_norm_e, fmult, fmult_add_div2, fmult_i, fmult_norm,
+    scale_value_saturate, schur_div,
+};
 use super::static_bits::{ms_mask_bits, static_bits_cpe, static_bits_sce, MsDigest};
 use super::tns::TnsChannel;
 
@@ -407,6 +429,180 @@ pub fn adjust_bitrate(
     (frame_len << 3, rest)
 }
 
+/// Maximum number of elements covered by per-element QC tables
+/// (`FDKaacEnc_InitChannelMapping` asserts `nElements <= 8`).
+pub const MAX_QC_ELEMENTS: usize = 8;
+
+/// Per-element `ELEMENT_BITS` init slice from `FDKaacEnc_InitElementBits`
+/// (`channel_map.cpp:369-585`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ElementInitBits {
+    /// `chBitrateEl`: per-channel bitrate in the element.
+    pub ch_bitrate_el: i32,
+    /// `maxBitsEl`: element crash-recovery / element-buffer cap.
+    pub max_bits_el: i32,
+    /// `relativeBitsEl`: Q31 share of the frame dynamic bits.
+    pub relative_bits_el: i32,
+}
+
+/// `GetInvInt(5)` (`fixpoint_math.h:948` / `FDK_tools_rom.cpp:6523`).
+const GET_INV_INT_5: i32 = 0x1999_999A;
+
+/// `maxLfeBits` formula shared by the 5.1, 6.1 and 7.1 `InitElementBits`
+/// arms (`channel_map.cpp:447-457`, `:493-503`, `:538-548`).
+fn calc_max_lfe_bits(lfe_rate: i32, max_channel_bits: i32, average_bits_tot: i32) -> i32 {
+    let sc = count_leading_bits(fix_max(max_channel_bits, average_bits_tot));
+    let a = (fmult(
+        lfe_rate,
+        max_channel_bits.wrapping_shl(sc as u32),
+    ) >> sc)
+        .wrapping_shl(1);
+    let inner = fmult(lfe_rate, average_bits_tot.wrapping_shl(sc as u32));
+    let b = (fmult(PECORR_11_2, inner).wrapping_shl(1)) >> sc;
+    fix_max(a, b)
+}
+
+/// Port of `FDKaacEnc_InitElementBits` (`channel_map.cpp:369-585`) for all
+/// ten channel modes. `bitrate_tot` is `init->bitrate`, `average_bits_tot`
+/// is `average_bits - globHdrBits`, and `max_channel_bits` is
+/// `maxBitsPerFrame / nChannelsEff` (effective channels, LFE excluded).
+pub fn init_element_bits_for_mode(
+    mode: ChannelMode,
+    bitrate_tot: i32,
+    average_bits_tot: i32,
+    max_channel_bits: i32,
+) -> [ElementInitBits; MAX_QC_ELEMENTS] {
+    let descs = mode.elements();
+    assert!(
+        !descs.is_empty() && descs.len() <= MAX_QC_ELEMENTS,
+        "InitElementBits: unsupported channel mode {mode:?}"
+    );
+    let mut out = [ElementInitBits::default(); MAX_QC_ELEMENTS];
+    for (i, d) in descs.iter().enumerate() {
+        out[i].relative_bits_el = d.relative_bits_q31;
+    }
+    let rel: Vec<i32> = descs.iter().map(|d| d.relative_bits_q31).collect();
+    let sc_br = count_leading_bits(bitrate_tot);
+    let scaled_tot = bitrate_tot.wrapping_shl(sc_br as u32);
+    let ch_rate = |r: i32, extra_shift: i32| -> i32 {
+        fmult(r, scaled_tot) >> (sc_br + extra_shift)
+    };
+
+    match mode {
+        ChannelMode::Mono => {
+            out[0].ch_bitrate_el = bitrate_tot;
+            out[0].max_bits_el = max_channel_bits;
+        }
+        ChannelMode::Stereo => {
+            out[0].ch_bitrate_el = bitrate_tot >> 1;
+            out[0].max_bits_el = 2 * max_channel_bits;
+        }
+        ChannelMode::ThreeChannels => {
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[0].max_bits_el = max_channel_bits;
+            out[1].max_bits_el = 2 * max_channel_bits;
+        }
+        ChannelMode::FourChannels => {
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[2].ch_bitrate_el = ch_rate(rel[2], 0);
+            out[0].max_bits_el = max_channel_bits;
+            out[1].max_bits_el = 2 * max_channel_bits;
+            out[2].max_bits_el = max_channel_bits;
+        }
+        ChannelMode::FiveChannels => {
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[2].ch_bitrate_el = ch_rate(rel[2], 1);
+            out[0].max_bits_el = max_channel_bits;
+            out[1].max_bits_el = 2 * max_channel_bits;
+            out[2].max_bits_el = 2 * max_channel_bits;
+        }
+        ChannelMode::SixChannels51 => {
+            // MODE_1_2_2_1: sce + cpe + cpe + lfe.
+            let max_bits_tot = max_channel_bits * 5; // LFE does not add to bit reservoir
+            let max_lfe_bits = calc_max_lfe_bits(rel[3], max_channel_bits, average_bits_tot);
+            let mut per_ch = max_bits_tot - max_lfe_bits;
+            let sc = count_leading_bits(per_ch);
+            per_ch = fmult(per_ch.wrapping_shl(sc as u32), GET_INV_INT_5) >> sc;
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[2].ch_bitrate_el = ch_rate(rel[2], 1);
+            out[3].ch_bitrate_el = ch_rate(rel[3], 0);
+            out[0].max_bits_el = per_ch;
+            out[1].max_bits_el = 2 * per_ch;
+            out[2].max_bits_el = 2 * per_ch;
+            out[3].max_bits_el = max_lfe_bits;
+        }
+        ChannelMode::SevenChannels61 => {
+            // MODE_6_1: sce + cpe + cpe + sce + lfe.
+            let max_bits_tot = max_channel_bits * 6; // LFE does not add to bit reservoir
+            let max_lfe_bits = calc_max_lfe_bits(rel[4], max_channel_bits, average_bits_tot);
+            let per_ch = (max_bits_tot - max_lfe_bits) / 6;
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[2].ch_bitrate_el = ch_rate(rel[2], 1);
+            // Upstream `MODE_6_1` shifts the second SCE by `sc_brTot + 1`
+            // (`channel_map.cpp:527-529`); preserve that exact formula.
+            out[3].ch_bitrate_el = ch_rate(rel[3], 1);
+            out[4].ch_bitrate_el = ch_rate(rel[4], 0);
+            out[0].max_bits_el = per_ch;
+            out[1].max_bits_el = 2 * per_ch;
+            out[2].max_bits_el = 2 * per_ch;
+            out[3].max_bits_el = per_ch;
+            out[4].max_bits_el = max_lfe_bits;
+        }
+        ChannelMode::EightChannels71
+        | ChannelMode::EightChannels71Back
+        | ChannelMode::EightChannels71TopFront => {
+            let top_front = mode == ChannelMode::EightChannels71TopFront;
+            let lfe_idx = if top_front { 3 } else { 4 };
+            let cpe3_idx = if top_front { 4 } else { 3 };
+            let max_bits_tot = max_channel_bits * 7; // LFE does not add to bit reservoir
+            let max_lfe_bits =
+                calc_max_lfe_bits(rel[lfe_idx], max_channel_bits, average_bits_tot);
+            let per_ch = (max_bits_tot - max_lfe_bits) / 7;
+            out[0].ch_bitrate_el = ch_rate(rel[0], 0);
+            out[1].ch_bitrate_el = ch_rate(rel[1], 1);
+            out[2].ch_bitrate_el = ch_rate(rel[2], 1);
+            out[cpe3_idx].ch_bitrate_el = ch_rate(rel[cpe3_idx], 1);
+            out[lfe_idx].ch_bitrate_el = ch_rate(rel[lfe_idx], 0);
+            out[0].max_bits_el = per_ch;
+            out[1].max_bits_el = 2 * per_ch;
+            out[2].max_bits_el = 2 * per_ch;
+            out[cpe3_idx].max_bits_el = 2 * per_ch;
+            out[lfe_idx].max_bits_el = max_lfe_bits;
+        }
+        ChannelMode::Invalid | ChannelMode::Unknown => {
+            unreachable!("InitElementBits: unsupported channel mode {mode:?}")
+        }
+    }
+    out
+}
+
+/// `AdjThrInit` per-element bitrate (`adj_thr.cpp:2516-2520`):
+/// `(INT)fMultNorm(relativeBits, (FIXP_DBL)totalBitrate)`, or the total
+/// bitrate unchanged when `relativeBits == MAXVAL_DBL`.
+pub fn element_bitrate_in_element(relative_bits: i32, total_bitrate: i32) -> i32 {
+    if relative_bits != MAXVAL_DBL {
+        let (m, e) = fmult_norm(relative_bits, total_bitrate);
+        scale_value_saturate(m, e)
+    } else {
+        total_bitrate
+    }
+}
+
+/// `AdjThrInit` per-element channel bitrate (`adj_thr.cpp:2518-2520`):
+/// `bitrateInElement >> (nChannelsInElement == 1 ? 0 : 1)`.
+pub fn element_ch_bitrate(bitrate_in_element: i32, n_channels_in_element: usize) -> i32 {
+    if n_channels_in_element == 1 {
+        bitrate_in_element
+    } else {
+        bitrate_in_element >> 1
+    }
+}
+
 /// VBR QC-init derivations (`aacenc.cpp:582-592` + `:644-684`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QcInitParams {
@@ -415,24 +611,41 @@ pub struct QcInitParams {
     pub min_bits: i32,
     pub bit_res: i32,
     pub bit_res_mode: BitResMode,
-    /// `bitDistributionMode`: 1 (element-wise) for mono/stereo
-    /// (`aacenc.cpp:667-670`).
+    /// `bitDistributionMode`: 0 (over-all-elements) for multichannel
+    /// modes, 1 (element-wise) for mono/stereo (`aacenc.cpp:653-671`).
     pub bit_distribution_mode: i32,
     pub mean_pe: i32,
     /// `maxBitFac` mantissa at 24-bit accuracy (`aacenc.cpp:681-684`).
     pub max_bit_fac: i32,
-    /// Per-element bitrate/buffer derivation (`InitElementBits` inputs,
-    /// MODE_1/MODE_2 single-element arms).
+    /// First element's `chBitrateEl` (`InitElementBits`), kept for the
+    /// single-element diagnostics and the external mono/stereo tests.
     pub ch_bitrate_el: i32,
+    /// First element's `maxBitsEl` (`InitElementBits`).
     pub max_bits_el: i32,
+    /// Per-element `InitElementBits` values for all elements of the mode.
+    pub element_bits: [ElementInitBits; MAX_QC_ELEMENTS],
+    /// Number of valid entries in [`Self::element_bits`].
+    pub n_elements: usize,
 }
 
-/// Derive the VBR QC-init plane for mono/stereo LC.
+#[allow(dead_code)]
+fn mode_from_channels(n_channels: i32, n_eff: i32) -> ChannelMode {
+    ChannelMode::from_channel_count(n_channels.max(0) as u32).unwrap_or(if n_eff == 1 {
+        ChannelMode::Mono
+    } else {
+        ChannelMode::Stereo
+    })
+}
+
+/// Derive the VBR QC-init plane for any channel mode (all 10 layouts).
 /// `average_bits_per_frame` is the `LimitBitrate` out-param (which leaves
 /// the VBR bitrate unchanged): `CalcBitsPerFrame(bitrate, 1024, rate)`.
 /// `bandwidth_90db` is the effective bandwidth in Hz (19293 at VBR-5).
+/// `glob_hdr_bits` is the transport header bits (`averageBitsTot` input of
+/// `InitElementBits`: `(averageBits / nSubFrames) - globHdrBits`).
 #[allow(clippy::too_many_arguments)]
-pub fn derive_qc_init(
+pub fn derive_qc_init_for_mode(
+    mode: ChannelMode,
     total_bitrate: i32,
     average_bits_per_frame: i32,
     n_channels: i32,
@@ -440,7 +653,9 @@ pub fn derive_qc_init(
     sample_rate: i32,
     bandwidth_90db: i32,
     frame_length: i32,
+    glob_hdr_bits: i32,
 ) -> QcInitParams {
+    assert!(n_eff > 0, "derive_qc_init: n_eff must be positive");
     let average_bits = (average_bits_per_frame + 7) & !7;
     let bit_res = MIN_BUFSIZE_PER_EFF_CHAN * n_eff;
     let max_bits = fix_max(
@@ -462,26 +677,61 @@ pub fn derive_qc_init(
     // `maxBitFac` at 24-bit accuracy (`aacenc.cpp:681-684`).
     let (mbfac, mbfac_e) = fdiv_norm_e(max_bits, average_bits);
     let max_bit_fac = scale_value(mbfac, -(DFRACT_BITS - 1 - 24 - mbfac_e));
-    // `InitElementBits` MODE_1/MODE_2 single-element arms
-    // (`channel_map.cpp:377-396`): `maxChannelBits` is the per-channel
-    // share `maxBitsPerFrame / nChannelsEff`.
-    let (ch_bitrate_el, max_bits_el) = if n_eff == 1 {
-        (total_bitrate, max_bits)
-    } else {
-        (total_bitrate >> 1, 2 * (max_bits / n_eff))
-    };
+    // `FDKaacEnc_InitElementBits` (`channel_map.cpp:369-585`) with
+    // `maxChannelBits = maxBitsPerFrame / nChannelsEff`.
+    let element_bits = init_element_bits_for_mode(
+        mode,
+        total_bitrate,
+        average_bits - glob_hdr_bits,
+        max_bits / n_eff,
+    );
+    let bit_distribution_mode =
+        if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+            1
+        } else {
+            0
+        };
     QcInitParams {
         average_bits,
         max_bits,
         min_bits,
         bit_res,
         bit_res_mode,
-        bit_distribution_mode: 1,
+        bit_distribution_mode,
         mean_pe,
         max_bit_fac,
-        ch_bitrate_el,
-        max_bits_el,
+        ch_bitrate_el: element_bits[0].ch_bitrate_el,
+        max_bits_el: element_bits[0].max_bits_el,
+        element_bits,
+        n_elements: mode.elements().len(),
     }
+}
+
+/// Mono/stereo-compatible wrapper around [`derive_qc_init_for_mode`]
+/// (kept for existing callers; header bits default to the 56-bit ADTS
+/// header, irrelevant for the mono/stereo element arms).
+#[allow(clippy::too_many_arguments, dead_code)]
+pub fn derive_qc_init(
+    total_bitrate: i32,
+    average_bits_per_frame: i32,
+    n_channels: i32,
+    n_eff: i32,
+    sample_rate: i32,
+    bandwidth_90db: i32,
+    frame_length: i32,
+) -> QcInitParams {
+    let mode = mode_from_channels(n_channels, n_eff);
+    derive_qc_init_for_mode(
+        mode,
+        total_bitrate,
+        average_bits_per_frame,
+        n_channels,
+        n_eff,
+        sample_rate,
+        bandwidth_90db,
+        frame_length,
+        56,
+    )
 }
 
 /// Baseline CBR bit-reservoir capacity per effective channel, in bits.
@@ -490,8 +740,9 @@ pub fn derive_qc_init(
 /// rate-control policy uses a wider horizon
 /// (`FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN` in `stream_driver`, 6144 bit/ch)
 /// and caps each frame's raw envelope at
-/// [`MIN_BUFSIZE_PER_EFF_CHAN`] × channels; Q31 CBR keeps this constant and
-/// is byte-identical to the baseline policy.
+/// [`MIN_BUFSIZE_PER_EFF_CHAN`] × effective channels (`nChannelsEff`, LFE
+/// excluded); Q31 CBR keeps this constant and is byte-identical to the
+/// baseline policy.
 ///
 /// Deliberately far smaller than the VBR `MIN_BUFSIZE_PER_EFF_CHAN` buffer
 /// (6144 bit/ch): the reservoir is the worst-case average-rate residue on
@@ -527,8 +778,10 @@ pub const CBR_RESERVOIR_BITS_PER_EFF_CHAN: i32 = 1024;
 /// - `bit_res_mode` — FULL when the reservoir clears the same
 ///   `BITRES_MIN` threshold the VBR derivation uses (always at the
 ///   operating points this encoder validates), else REDUCED/DISABLED.
-/// - `mean_pe`, `max_bit_fac`, `ch_bitrate_el`, `max_bits_el` — the same
-///   derivations as [`derive_qc_init`] with the CBR `max_bits` above.
+/// - `mean_pe`, `max_bit_fac` — the same derivations as
+///   [`derive_qc_init_for_mode`] with the CBR `max_bits` above; the
+///   per-element `element_bits` table comes from `InitElementBits` with
+///   `maxChannelBits = max_bits / n_eff` (effective channels).
 ///
 /// This is a Ferrite constrained-bitrate plane built from the ported VBR
 /// primitives, not a bit-exact port of the FDK CBR branch (which the VBR
@@ -536,7 +789,8 @@ pub const CBR_RESERVOIR_BITS_PER_EFF_CHAN: i32 = 1024;
 /// gain-loop and fill machinery are the verified VBR pieces, driven with
 /// CBR budgets.
 #[allow(clippy::too_many_arguments)]
-pub fn derive_qc_init_cbr(
+pub fn derive_qc_init_cbr_for_mode(
+    mode: ChannelMode,
     total_bitrate: i32,
     average_bits_per_frame: i32,
     n_channels: i32,
@@ -545,7 +799,9 @@ pub fn derive_qc_init_cbr(
     bandwidth_90db: i32,
     frame_length: i32,
     reservoir_bits: i32,
+    glob_hdr_bits: i32,
 ) -> QcInitParams {
+    assert!(n_eff > 0, "derive_qc_init_cbr: n_eff must be positive");
     let average_bits = (average_bits_per_frame + 7) & !7;
     let max_bits = average_bits + reservoir_bits;
     let min_bits = fix_max(0, average_bits - reservoir_bits);
@@ -560,23 +816,59 @@ pub fn derive_qc_init_cbr(
     let mean_pe = fix_max(scale_value(bw_ratio, qbw + 1 - (DFRACT_BITS - 1)), 1);
     let (mbfac, mbfac_e) = fdiv_norm_e(max_bits, average_bits);
     let max_bit_fac = scale_value(mbfac, -(DFRACT_BITS - 1 - 24 - mbfac_e));
-    let (ch_bitrate_el, max_bits_el) = if n_eff == 1 {
-        (total_bitrate, max_bits)
-    } else {
-        (total_bitrate >> 1, 2 * (max_bits / n_eff))
-    };
+    let element_bits = init_element_bits_for_mode(
+        mode,
+        total_bitrate,
+        average_bits - glob_hdr_bits,
+        max_bits / n_eff,
+    );
+    let bit_distribution_mode =
+        if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+            1
+        } else {
+            0
+        };
     QcInitParams {
         average_bits,
         max_bits,
         min_bits,
         bit_res: reservoir_bits,
         bit_res_mode,
-        bit_distribution_mode: 1,
+        bit_distribution_mode,
         mean_pe,
         max_bit_fac,
-        ch_bitrate_el,
-        max_bits_el,
+        ch_bitrate_el: element_bits[0].ch_bitrate_el,
+        max_bits_el: element_bits[0].max_bits_el,
+        element_bits,
+        n_elements: mode.elements().len(),
     }
+}
+
+/// Mono/stereo-compatible wrapper around [`derive_qc_init_cbr_for_mode`].
+#[allow(clippy::too_many_arguments, dead_code)]
+pub fn derive_qc_init_cbr(
+    total_bitrate: i32,
+    average_bits_per_frame: i32,
+    n_channels: i32,
+    n_eff: i32,
+    sample_rate: i32,
+    bandwidth_90db: i32,
+    frame_length: i32,
+    reservoir_bits: i32,
+) -> QcInitParams {
+    let mode = mode_from_channels(n_channels, n_eff);
+    derive_qc_init_cbr_for_mode(
+        mode,
+        total_bitrate,
+        average_bits_per_frame,
+        n_channels,
+        n_eff,
+        sample_rate,
+        bandwidth_90db,
+        frame_length,
+        reservoir_bits,
+        56,
+    )
 }
 
 /// Per-frame CBR envelope handed to [`qc_main_frame_slice`] alongside the
@@ -588,7 +880,8 @@ pub fn derive_qc_init_cbr(
 /// - `min_raw_bits` — smallest permitted raw frame (`avg − headroom`,
 ///   where headroom is the reservoir space still available);
 /// - `max_raw_bits` — largest permitted raw frame (`avg + reservoir
-///   level`, capped for FPE CBR at the element-buffer bound);
+///   level`, capped for FPE CBR at the effective-channel element-buffer
+///   bound);
 /// - `reservoir_bits` — total reservoir capacity, for the post-frame
 ///   level update `clamp(level + avg − total, 0, capacity)`.
 ///
@@ -629,17 +922,19 @@ pub struct CbrQcParams {
 ///
 /// Q31 CBR and the baseline policy keep the uncapped sum; FPE CBR clamps
 /// the sum to the QC element-buffer bound
-/// `MIN_BUFSIZE_PER_EFF_CHAN * channels` so its wider reservoir envelope
-/// can never request a frame the element cap rejects with `QuantError`.
+/// `MIN_BUFSIZE_PER_EFF_CHAN * nChannelsEff` so its wider reservoir
+/// envelope can never request a frame the element cap rejects with
+/// `QuantError`. `eff_channels` is the effective channel count (LFE
+/// excluded; `ChannelModeInfo::effective_channels()`).
 pub(crate) fn cbr_max_raw_bits(
-    channels: usize,
+    eff_channels: usize,
     avg_raw_bits: i32,
     reservoir_before: i32,
     cap_to_element_buffer: bool,
 ) -> i32 {
     let envelope = avg_raw_bits + reservoir_before;
     if cap_to_element_buffer {
-        envelope.min((channels as i32).saturating_mul(MIN_BUFSIZE_PER_EFF_CHAN))
+        envelope.min((eff_channels as i32).saturating_mul(MIN_BUFSIZE_PER_EFF_CHAN))
     } else {
         envelope
     }
@@ -707,6 +1002,23 @@ pub fn distribute_state_init(mean_pe: i32) -> DistributeState {
         pe_last: 0,
         dyn_bits_last: -1,
     }
+}
+
+/// Per-element `AdjThrInit` grant-state slice: `mean_pe` common values plus
+/// the element's `bits2PeFactor` from its element bitrate/channel count
+/// (`adj_thr.cpp:2593-2595`). At AAC-LC this factor is the same constant
+/// for every element (the dZone/ELD branches are inactive), but the
+/// element inputs are threaded exactly as in C.
+pub fn distribute_state_init_for_element(
+    mean_pe: i32,
+    bitrate_in_element: i32,
+    n_channels_in_element: i32,
+) -> DistributeState {
+    let mut st = distribute_state_init(mean_pe);
+    let (m, e) = init_bits2pe_factor(false, false, bitrate_in_element, n_channels_in_element);
+    st.bits2pe_factor_m = m;
+    st.bits2pe_factor_e = e;
+    st
 }
 
 /// `FDKaacEnc_bits2pe2` (`adj_thr.cpp:433-437`).
@@ -1062,16 +1374,24 @@ pub fn distribute_bits(
     (granted_pe, granted_pe_corr)
 }
 
-/// `FDKaacEnc_BitResRedistribution` (`qc_main.cpp:738-786`): single-element
-/// general loop. `avg_total_bits_arg` is `maxBitsPerFrame` at VBR
-/// (`:805-806`). Returns `(bit_res_level_el, max_bit_res_bits_el)`.
-pub fn bit_res_redistribution(
+/// `FDKaacEnc_BitResRedistribution` (`qc_main.cpp:738-786`): multi-element
+/// port. Iteration order matches C exactly: initial per-element levels run
+/// `nElements-1..=0`, then the correction loop runs `0..nElements`.
+/// `avg_total_bits_arg` is `maxBitsPerFrame` at VBR (`:805-806`) and the
+/// frame average at CBR. `bit_res_level_el` / `max_bit_res_bits_el` receive
+/// one entry per element.
+pub fn bit_res_redistribution_multi(
     bit_res_tot: i32,
     bit_res_tot_max: i32,
     max_bits_per_frame: i32,
     avg_total_bits_arg: i32,
-    relative_bits_el: i32,
-) -> Result<(i32, i32), QcError> {
+    relative_bits_el: &[i32],
+    bit_res_level_el: &mut [i32],
+    max_bit_res_bits_el: &mut [i32],
+) -> Result<(), QcError> {
+    let n = relative_bits_el.len();
+    assert_eq!(bit_res_level_el.len(), n);
+    assert_eq!(max_bit_res_bits_el.len(), n);
     if bit_res_tot < 0 {
         return Err(QcError::BitresTooLow);
     }
@@ -1080,24 +1400,100 @@ pub fn bit_res_redistribution(
     }
     let total_bitreservoir = fix_min(bit_res_tot, max_bits_per_frame - avg_total_bits_arg);
     let total_bitreservoir_max = fix_min(bit_res_tot_max, max_bits_per_frame - avg_total_bits_arg);
-    let mut level = fmult_i(relative_bits_el, total_bitreservoir);
-    let mut max = fmult_i(relative_bits_el, total_bitreservoir_max);
-    // Second loop: the first (only) audio element absorbs the delta.
-    level += fix_max(total_bitreservoir - level, -level);
-    max += fix_max(total_bitreservoir_max - max, -max);
-    Ok((level, max))
+    let mut total_bits = 0i32;
+    let mut total_bits_max = 0i32;
+    for i in (0..n).rev() {
+        bit_res_level_el[i] = fmult_i(relative_bits_el[i], total_bitreservoir);
+        total_bits += bit_res_level_el[i];
+        max_bit_res_bits_el[i] = fmult_i(relative_bits_el[i], total_bitreservoir_max);
+        total_bits_max += max_bit_res_bits_el[i];
+    }
+    for i in 0..n {
+        let delta_bits = fix_max(total_bitreservoir - total_bits, -bit_res_level_el[i]);
+        bit_res_level_el[i] += delta_bits;
+        total_bits += delta_bits;
+        let delta_max = fix_max(total_bitreservoir_max - total_bits_max, -max_bit_res_bits_el[i]);
+        max_bit_res_bits_el[i] += delta_max;
+        total_bits_max += delta_max;
+    }
+    Ok(())
+}
+
+/// Single-element compatibility wrapper around
+/// [`bit_res_redistribution_multi`]. Returns
+/// `(bit_res_level_el, max_bit_res_bits_el)`.
+#[allow(dead_code)]
+pub fn bit_res_redistribution(
+    bit_res_tot: i32,
+    bit_res_tot_max: i32,
+    max_bits_per_frame: i32,
+    avg_total_bits_arg: i32,
+    relative_bits_el: i32,
+) -> Result<(i32, i32), QcError> {
+    let rel = [relative_bits_el];
+    let mut level = [0i32];
+    let mut max = [0i32];
+    bit_res_redistribution_multi(
+        bit_res_tot,
+        bit_res_tot_max,
+        max_bits_per_frame,
+        avg_total_bits_arg,
+        &rel,
+        &mut level,
+        &mut max,
+    )?;
+    Ok((level[0], max[0]))
 }
 
 /// `FDKaacEnc_distributeElementDynBits` (`qc_main.cpp:504-550`):
-/// single-element general loop. Returns the element grant.
-pub fn distribute_element_dyn_bits(relative_bits_el: i32, code_bits: i32) -> i32 {
-    let mut granted = fix_max(0, fmult_i(relative_bits_el, code_bits));
-    let total = granted;
-    if code_bits != total {
-        // Single element is both min and max: the whole difference lands here.
-        granted += code_bits - total;
+/// multi-element port. Grants are computed in the C reverse element loop
+/// (`nElements-1..=0`); the min/max search also runs in reverse and keeps
+/// the highest-index tie, and the rounding delta is added to the
+/// least-granted element (positive) or subtracted from the most-granted
+/// element (negative).
+pub fn distribute_element_dyn_bits_multi(
+    relative_bits_el: &[i32],
+    code_bits: i32,
+    granted_dyn_bits: &mut [i32],
+) {
+    let n = relative_bits_el.len();
+    assert_eq!(granted_dyn_bits.len(), n);
+    if n == 0 {
+        return;
     }
-    granted
+    let mut total_bits = 0i32;
+    for i in (0..n).rev() {
+        granted_dyn_bits[i] = fix_max(0, fmult_i(relative_bits_el[i], code_bits));
+        total_bits += granted_dyn_bits[i];
+    }
+    if code_bits != total_bits {
+        let mut el_max_bits = n - 1;
+        let mut el_min_bits = n - 1;
+        for i in (0..n).rev() {
+            if granted_dyn_bits[i] > granted_dyn_bits[el_max_bits] {
+                el_max_bits = i;
+            }
+            if granted_dyn_bits[i] < granted_dyn_bits[el_min_bits] {
+                el_min_bits = i;
+            }
+        }
+        let delta = code_bits - total_bits;
+        if delta > 0 {
+            granted_dyn_bits[el_min_bits] += delta;
+        } else {
+            granted_dyn_bits[el_max_bits] += delta;
+        }
+    }
+}
+
+/// Single-element compatibility wrapper around
+/// [`distribute_element_dyn_bits_multi`]. Returns the element grant.
+#[allow(dead_code)]
+pub fn distribute_element_dyn_bits(relative_bits_el: i32, code_bits: i32) -> i32 {
+    let rel = [relative_bits_el];
+    let mut granted = [0i32];
+    distribute_element_dyn_bits_multi(&rel, code_bits, &mut granted);
+    granted[0]
 }
 
 /// `FDKaacEnc_prepareBitDistribution` grant formula (`qc_main.cpp:615-635`,
@@ -1792,17 +2188,18 @@ pub fn check_min_frame_demand() -> bool {
     true
 }
 
-/// QCMain exit-matrix step (`qc_main.cpp:1030-1107`, single subframe).
+/// QCMain exit-matrix step (`qc_main.cpp:1030-1107`, single subframe) with
+/// an explicit frame-level `emergency_iterations` flag
+/// (`emergencyIterations` is the AND over all elements in C).
 /// Returns `(quantization_done, next_decrease, reset_constraints)`.
 #[allow(clippy::too_many_arguments)]
-pub fn exit_matrix_step(
+pub fn exit_matrix_step_with_emergency(
     sum_bits: i32,
     sum_dyn: i32,
     total_avail: i32,
     avg_total_dyn: i32,
     decrease: i32,
-    iterations: i32,
-    max_iterations: i32,
+    emergency_iterations: bool,
     used_dyn: i32,
     max_dyn: i32,
 ) -> (bool, i32, bool) {
@@ -1818,7 +2215,7 @@ pub fn exit_matrix_step(
     } else {
         done = false;
     }
-    let emergency = if iterations < max_iterations { 0 } else { 1 };
+    let emergency = if emergency_iterations { 1 } else { 0 };
     let overshoot = if used_dyn > max_dyn { 1 } else { 0 };
     let mut next_decrease = decrease;
     let mut reset = false;
@@ -1844,6 +2241,32 @@ pub fn exit_matrix_step(
         reset = true;
     }
     (done, next_decrease, reset)
+}
+
+/// Single-element QCMain exit-matrix step (`iterations >= max_iterations`
+/// means emergency). Returns `(quantization_done, next_decrease, reset)`.
+#[allow(clippy::too_many_arguments, dead_code)]
+pub fn exit_matrix_step(
+    sum_bits: i32,
+    sum_dyn: i32,
+    total_avail: i32,
+    avg_total_dyn: i32,
+    decrease: i32,
+    iterations: i32,
+    max_iterations: i32,
+    used_dyn: i32,
+    max_dyn: i32,
+) -> (bool, i32, bool) {
+    exit_matrix_step_with_emergency(
+        sum_bits,
+        sum_dyn,
+        total_avail,
+        avg_total_dyn,
+        decrease,
+        iterations >= max_iterations,
+        used_dyn,
+        max_dyn,
+    )
 }
 
 /// `FDKaacEnc_updateFillBits` VBR branch (`qc_main.cpp:1178-1191`).
@@ -2079,6 +2502,94 @@ pub struct QcFrameOutput {
     pub bit_res_tot: i32,
 }
 
+/// One element's frame inputs to [`qc_main_frame_multi`]: its 1–2 channels
+/// plus the per-element `InitElementBits`/static/PE fields from S1/S4.
+pub struct QcElementInput<'a> {
+    /// Channels of this element in element order (1 for SCE/LFE, 2 for CPE).
+    pub channels: &'a [QcChannelInput<'a>],
+    /// Element PE without reduction (`peData.pe`).
+    pub no_red_pe: i32,
+    /// Element static bits (`ChannelElementWrite(NULL)`).
+    pub static_bits: i32,
+    pub ms_digest: MsDigest,
+    /// Per-element `ELEMENT_BITS.maxBitsEl` from `InitElementBits`.
+    pub max_bits_el: i32,
+    /// Per-element `ELEMENT_BITS.relativeBitsEl` from `InitElementBits`.
+    pub relative_bits_el: i32,
+}
+
+/// One element's final QC artifacts and element-level accounting.
+#[derive(Debug, Clone)]
+pub struct QcElementOutput {
+    pub el_granted: i32,
+    pub granted_pe: i32,
+    pub granted_pe_corr: i32,
+    pub bit_res_level_el: i32,
+    pub bit_res_max_el: i32,
+    pub passes: Vec<PassTrace>,
+    pub final_sections: Vec<SectionData>,
+    pub final_gains: Vec<i32>,
+    pub final_max_sfb: Vec<usize>,
+    pub final_quants: Vec<Vec<i16>>,
+    pub final_qmaxs: Vec<Vec<u32>>,
+    pub static_bits_used: i32,
+    pub used_dyn_bits: i32,
+}
+
+/// Frame-level multi-element QC output: one frame-level fill/finalize/
+/// reservoir accounting block plus one [`QcElementOutput`] per element in
+/// element write order.
+#[derive(Debug, Clone)]
+pub struct QcMultiFrameOutput {
+    /// Initial frame dynamic grant (`prepareBitDistribution`).
+    pub granted_dyn_bits: i32,
+    /// Initial frame dynamic cap (`maxDynBits`), before crash savings.
+    pub max_dyn_bits: i32,
+    /// Frame availability (`totalAvailableBits`, C formula).
+    pub total_avail: i32,
+    /// Sum of final element static bits.
+    pub static_bits_used: i32,
+    /// Sum of final element dynamic bits.
+    pub used_dyn_bits: i32,
+    pub tot_fill_bits: i32,
+    pub align_bits: i32,
+    pub total_bits: i32,
+    pub bit_res_tot: i32,
+    /// Per-element outputs in element write order.
+    pub elements: Vec<QcElementOutput>,
+}
+
+impl QcMultiFrameOutput {
+    /// Clone the frame + first-element view as a legacy single-element
+    /// [`QcFrameOutput`] (used by the single-element wrapper, the R22
+    /// replay capture, and tests).
+    pub fn single_output(&self) -> QcFrameOutput {
+        let el = &self.elements[0];
+        QcFrameOutput {
+            granted_dyn_bits: self.granted_dyn_bits,
+            max_dyn_bits: self.max_dyn_bits,
+            total_avail: self.total_avail,
+            el_granted: el.el_granted,
+            granted_pe: el.granted_pe,
+            granted_pe_corr: el.granted_pe_corr,
+            bit_res_level_el: el.bit_res_level_el,
+            bit_res_max_el: el.bit_res_max_el,
+            passes: el.passes.clone(),
+            final_sections: el.final_sections.clone(),
+            final_gains: el.final_gains.clone(),
+            final_max_sfb: el.final_max_sfb.clone(),
+            final_quants: el.final_quants.clone(),
+            final_qmaxs: el.final_qmaxs.clone(),
+            static_bits_used: el.static_bits_used,
+            used_dyn_bits: el.used_dyn_bits,
+            tot_fill_bits: self.tot_fill_bits,
+            align_bits: self.align_bits,
+            total_bits: self.total_bits,
+            bit_res_tot: self.bit_res_tot,
+        }
+    }
+}
+
 /// Persistent per-stream QC kernel state (`QC_STATE` VBR-5 slice:
 /// bit-reservoir totals only; padding is owned by `StreamEncoder`).
 ///
@@ -2127,12 +2638,849 @@ impl QcState {
     }
 }
 
+/// Static recount for one element's crash recovery
+/// (`ChannelElementWrite(NULL)` mirror over `static_bits`). `wipeout`
+/// (full-band drop, `sfb == 0`) clears tools+TNS exactly like C
+/// `crashRecovery :1470-1473`; otherwise the MS mask is recounted under
+/// `surv_max_sfb`.
+fn recount_element_static(
+    channels: &[QcChannelInput<'_>],
+    ms_digest: MsDigest,
+    wipeout: bool,
+    surv_max_sfb: usize,
+) -> i32 {
+    use super::bitcount::BLOCK_SHORT;
+    let n_channels = channels.len();
+    let tns0;
+    let tns1;
+    let (t0, t1): (&TnsChannel, &TnsChannel) = if wipeout {
+        tns0 = TnsChannel::default();
+        tns1 = TnsChannel::default();
+        (&tns0, &tns1)
+    } else if n_channels == 2 {
+        (channels[0].tns, channels[1].tns)
+    } else {
+        (channels[0].tns, channels[0].tns)
+    };
+    let (digest, bands) = if wipeout {
+        (MsDigest::None, 0)
+    } else if ms_digest == MsDigest::Some {
+        (
+            ms_digest,
+            ms_mask_bits(
+                channels[0].sfb_cnt,
+                channels[0].sfb_per_group,
+                surv_max_sfb,
+            ),
+        )
+    } else {
+        (ms_digest, 0)
+    };
+    let s0 = channels[0].block_type == BLOCK_SHORT;
+    if n_channels == 2 {
+        let s1 = channels[1].block_type == BLOCK_SHORT;
+        static_bits_cpe(true, s0, s1, digest, bands, t0, t1)
+    } else {
+        static_bits_sce(s0, t0)
+    }
+}
+
+struct QcLoopElementState {
+    iterations: i32,
+    max_iterations: i32,
+    constraints: bool,
+    ch_ok: Vec<bool>,
+    recalc: Vec<bool>,
+    gains: Vec<i32>,
+    quants: Vec<Vec<i16>>,
+    maxes: Vec<Vec<u32>>,
+    max_sfb: Vec<usize>,
+    sections: Vec<SectionData>,
+    dyns: Vec<i32>,
+    el_dyn: i32,
+    el_static: i32,
+    el_granted: i32,
+    crash_mark: i32,
+    passes: Vec<PassTrace>,
+}
+
+/// S6 multi-element frame driver: per-element `InitElementBits` budgets →
+/// frame-level `BitResRedistribution`/`distributeElementDynBits` → C-style
+/// outer quantization loop over all elements → frame-level fill/finalize/
+/// bit-reservoir update (`qc_main.cpp:788-1117`).
+///
+/// The outer loop mirrors C `QCMain`: each pass runs every element's inner
+/// quantization / element-cap loop in element order, the exit matrix sees
+/// frame-summed dynamic/static bits, and each element keeps its own
+/// `iterations`/constraints/gain/grant/max-bit state. The single-element
+/// case is bit-identical to the former per-element driver.
+#[allow(clippy::too_many_arguments)]
+pub fn qc_main_frame_multi<'a>(
+    qc: &mut QcState,
+    dist: &mut [DistributeState],
+    elements: &[QcElementInput<'a>],
+    glob_hdr_bits: i32,
+    max_bits_per_frame: i32,
+    avg_bits_per_frame_arg: i32,
+    max_bit_fac: i32,
+    bit_res_mode: BitResMode,
+    cbr: Option<CbrQcParams>,
+    max_iterations: i32,
+) -> Result<QcMultiFrameOutput, QcError> {
+    use super::bitcount::BLOCK_SHORT;
+    use super::quant::quantize_spectrum;
+
+    let n_elements = elements.len();
+    assert!(n_elements > 0, "qc_main_frame_multi: no elements");
+    assert!(n_elements <= MAX_QC_ELEMENTS, "too many elements");
+    assert_eq!(dist.len(), n_elements, "dist state count mismatch");
+    for el in elements {
+        let n_channels = el.channels.len();
+        assert!(
+            n_channels == 1 || n_channels == 2,
+            "qc_main_frame_multi: element must have 1 or 2 channels"
+        );
+    }
+    let max_outer_passes = cbr.map_or(MAX_OUTER_PASSES, |c| c.max_outer_passes);
+
+    // CBR reservoir level on entry (unused on the VBR path, where the
+    // reservoir is pinned full by `update_bitres_vbr` below).
+    let cbr_reservoir_before = qc.bit_res_tot;
+    // 1. Frame-level bit-reservoir redistribution across all elements
+    // (`FDKaacEnc_BitResRedistribution`, C element-order loops).
+    let relative_bits: Vec<i32> = elements.iter().map(|e| e.relative_bits_el).collect();
+    let mut bit_res_level_els = vec![0i32; n_elements];
+    let mut max_bit_res_bits_els = vec![0i32; n_elements];
+    bit_res_redistribution_multi(
+        qc.bit_res_tot,
+        qc.bit_res_tot_max,
+        max_bits_per_frame,
+        avg_bits_per_frame_arg,
+        &relative_bits,
+        &mut bit_res_level_els,
+        &mut max_bit_res_bits_els,
+    )?;
+    // 2. Frame-level grants over the summed element static bits
+    // (`FDKaacEnc_prepareBitDistribution` grant formula).
+    let static_bits_sum: i32 = elements.iter().map(|e| e.static_bits).sum();
+    let (granted, max_dyn) = prepare_grants(
+        max_bits_per_frame,
+        avg_bits_per_frame_arg,
+        glob_hdr_bits,
+        GLOBAL_EXT_BITS,
+        static_bits_sum,
+        0,
+        qc.bit_res_tot,
+    )?;
+    let mut el_granted_init = vec![0i32; n_elements];
+    distribute_element_dyn_bits_multi(&relative_bits, granted, &mut el_granted_init);
+    let total_bitreservoir_avail: i32 = bit_res_level_els.iter().sum();
+    let total_avail = fix_min(
+        max_bits_per_frame,
+        avg_bits_per_frame_arg + total_bitreservoir_avail,
+    );
+    // 3. Per-element `DistributeBits` (mutates each element's grant state).
+    let mut granted_pe_els = vec![0i32; n_elements];
+    let mut granted_pe_corr_els = vec![0i32; n_elements];
+    for ei in 0..n_elements {
+        let el = &elements[ei];
+        let n_channels = el.channels.len();
+        let any_short = el
+            .channels
+            .iter()
+            .any(|c| c.block_type == BLOCK_SHORT);
+        let (gpe, gpe_corr) = distribute_bits(
+            &mut dist[ei],
+            any_short,
+            el.no_red_pe,
+            n_channels as i32,
+            el_granted_init[ei],
+            bit_res_level_els[ei],
+            max_bit_res_bits_els[ei],
+            max_bit_fac,
+            bit_res_mode,
+        );
+        granted_pe_els[ei] = gpe;
+        granted_pe_corr_els[ei] = gpe_corr;
+    }
+
+    // 4. Per-element gain-loop working state (each element owns its gains,
+    // quantized spectra, band maxima, sections and pass trace).
+    let mut states: Vec<QcLoopElementState> = Vec::with_capacity(n_elements);
+    let mut seeds: Vec<[Option<&'a [i16]>; 2]> = Vec::with_capacity(n_elements);
+    for ei in 0..n_elements {
+        let el = &elements[ei];
+        let n_channels = el.channels.len();
+        let mut gains = std::mem::take(&mut qc.gains_pool);
+        gains.clear();
+        gains.extend(el.channels.iter().map(|c| c.global_gain));
+        let mut quants = std::mem::take(&mut qc.quants_pool);
+        quants.resize_with(n_channels, Vec::new);
+        quants.truncate(n_channels);
+        for (i, c) in el.channels.iter().enumerate() {
+            quants[i].clear();
+            quants[i].resize(c.spectrum.len(), 0i16);
+        }
+        let mut maxes = std::mem::take(&mut qc.maxes_pool);
+        maxes.resize_with(n_channels, Vec::new);
+        maxes.truncate(n_channels);
+        for (i, c) in el.channels.iter().enumerate() {
+            maxes[i].clear();
+            maxes[i].resize(c.sfb_cnt, 0u32);
+        }
+        let mut max_sfb = std::mem::take(&mut qc.max_sfb_pool);
+        max_sfb.clear();
+        max_sfb.extend(el.channels.iter().map(|c| c.max_sfb_per_group));
+        let mut sections = std::mem::take(&mut qc.sections_outer_pool);
+        sections.clear();
+        for (i, c) in el.channels.iter().enumerate() {
+            sections.push(SectionData {
+                block_type: c.block_type,
+                no_of_groups: 0,
+                sfb_cnt: c.sfb_cnt as i32,
+                max_sfb_per_group: c.max_sfb_per_group as i32,
+                sfb_per_group: c.sfb_per_group as i32,
+                sections: std::mem::take(&mut qc.bc_scratch.sections_pool[i]),
+                side_info_bits: 0,
+                huffman_bits: 0,
+                scalefac_bits: 0,
+                noise_nrg_bits: 0,
+                first_scf: 0,
+            });
+        }
+        let mut dyns = std::mem::take(&mut qc.dyns_pool);
+        dyns.clear();
+        dyns.resize(n_channels, 0);
+        let mut ch_ok = std::mem::take(&mut qc.ch_ok_pool);
+        ch_ok.clear();
+        ch_ok.resize(n_channels, true);
+        let mut recalc = std::mem::take(&mut qc.recalc_pool);
+        recalc.clear();
+        recalc.resize(n_channels, true);
+        let mut passes = std::mem::take(&mut qc.passes_pool);
+        passes.clear();
+        let mut seed_arr: [Option<&[i16]>; 2] = [None, None];
+        for (i, c) in el.channels.iter().enumerate() {
+            seed_arr[i] = c.seed_quant;
+        }
+        seeds.push(seed_arr);
+        states.push(QcLoopElementState {
+            iterations: 0,
+            max_iterations,
+            constraints: true,
+            ch_ok,
+            recalc,
+            gains,
+            quants,
+            maxes,
+            max_sfb,
+            sections,
+            dyns,
+            el_dyn: 0,
+            el_static: el.static_bits,
+            el_granted: el_granted_init[ei],
+            crash_mark: -1,
+            passes,
+        });
+    }
+
+    let mut decrease = -1i32;
+    let mut done = false;
+    let mut frame_granted = granted;
+    let mut frame_max_dyn = max_dyn;
+    #[cfg(test)]
+    let probe_frame_entry = (
+        bit_res_level_els.iter().sum::<i32>(),
+        max_bit_res_bits_els.iter().sum::<i32>(),
+        granted,
+        max_dyn,
+        el_granted_init.iter().sum::<i32>(),
+        total_avail,
+    );
+    let mut outer_guard = 0i32;
+    // FPE CBR: bounded filler-to-quantization spending state.
+    let spend_enabled = cbr.is_some_and(|c| c.spend_to_min);
+    let spend_max_steps = cbr.map_or(0, |c| c.spend_max_steps.max(0));
+    let mut spend_attempts = 0i32;
+    let mut spend_locked = false;
+    let mut spend_before_bits = -1i32;
+    let mut next_pass_spend = false;
+    let no_crash_drop = cbr.is_some_and(|c| c.no_crash_drop);
+
+    while !done {
+        if outer_guard >= max_outer_passes {
+            return Err(QcError::QuantError);
+        }
+        outer_guard += 1;
+        let is_spend_pass = next_pass_spend;
+        next_pass_spend = false;
+        #[cfg(test)]
+        let pass_index = states[0].passes.len();
+        #[cfg(test)]
+        s6_probe::set_pass(pass_index);
+        #[cfg(test)]
+        let mut probe_entries: Vec<(
+            usize,
+            i32,
+            i32,
+            bool,
+            Vec<bool>,
+            Vec<bool>,
+            i32,
+            i32,
+            i32,
+            i32,
+            i32,
+        )> = Vec::with_capacity(n_elements);
+        #[cfg(test)]
+        let mut probe_maxq: Vec<Vec<s6_probe::MaxQuantRec>> = Vec::with_capacity(n_elements);
+
+        // Per-element quantization / element-cap loops (`qc_main.cpp:913-1020`).
+        for ei in 0..n_elements {
+            let el = &elements[ei];
+            let n_channels = el.channels.len();
+            let st = &mut states[ei];
+            #[cfg(test)]
+            let probe_entry = (
+                st.passes.len(),
+                st.iterations,
+                decrease,
+                st.constraints,
+                st.ch_ok.clone(),
+                st.recalc.clone(),
+                st.el_dyn,
+                st.el_static,
+                st.el_granted,
+                frame_granted,
+                frame_max_dyn,
+            );
+            #[cfg(test)]
+            let mut maxq_gate_recs: Vec<s6_probe::MaxQuantRec> = Vec::new();
+            loop {
+                // MAX_QUANT loop (`:915-981`).
+                loop {
+                    if !st.constraints {
+                        let adjustment = if decrease != 0 { 1 } else { -1 };
+                        match reduce_bit_consumption(
+                            &mut st.iterations,
+                            st.max_iterations,
+                            adjustment,
+                            &st.ch_ok,
+                            &mut st.gains,
+                            &mut st.recalc,
+                            st.el_dyn,
+                            bit_res_level_els[ei],
+                            st.el_granted,
+                            st.el_static,
+                            el.max_bits_el,
+                        )? {
+                            ReduceOutcome::GainBumped => {}
+                            ReduceOutcome::CrashRequired { bits_to_save } => {
+                                #[cfg(test)]
+                                let probe_pass_idx = st.passes.len();
+                                #[cfg(test)]
+                                {
+                                    s6_probe::record_decision(s6_probe::CrashDecisionRec {
+                                        seq: s6_probe::next_seq(),
+                                        pass_idx: probe_pass_idx,
+                                        bits_to_save,
+                                        decision: if bits_to_save > 0 {
+                                            "crash"
+                                        } else {
+                                            "fallback"
+                                        },
+                                    });
+                                }
+                                if no_crash_drop {
+                                    for g in st.gains.iter_mut() {
+                                        *g += 1;
+                                    }
+                                    st.max_iterations = st.iterations;
+                                } else if bits_to_save > 0 {
+                                    let short_win: Vec<bool> = el
+                                        .channels
+                                        .iter()
+                                        .map(|c| c.block_type == BLOCK_SHORT)
+                                        .collect();
+                                    let offs: Vec<Vec<i32>> = el
+                                        .channels
+                                        .iter()
+                                        .map(|c| c.sfb_offsets.to_vec())
+                                        .collect();
+                                    let surv = crash_recovery(
+                                        &st.quants,
+                                        &mut st.sections,
+                                        &mut st.max_sfb,
+                                        el.channels[0].sfb_cnt,
+                                        el.channels[0].sfb_per_group,
+                                        &offs,
+                                        &short_win,
+                                        bits_to_save,
+                                        &mut st.el_static,
+                                        &mut st.el_granted,
+                                        &mut frame_granted,
+                                        &mut frame_max_dyn,
+                                        &|wipeout, surv| {
+                                            recount_element_static(
+                                                el.channels,
+                                                el.ms_digest,
+                                                wipeout,
+                                                surv,
+                                            )
+                                        },
+                                    );
+                                    st.crash_mark = surv as i32;
+                                } else {
+                                    for g in st.gains.iter_mut() {
+                                        *g += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    st.constraints = true;
+                    for ch in 0..n_channels {
+                        st.ch_ok[ch] = true;
+                        if st.recalc[ch] {
+                            st.recalc[ch] = false;
+                            let c = &el.channels[ch];
+                            if let Some(seed) = seeds[ei][ch].take() {
+                                st.quants[ch].copy_from_slice(seed);
+                            } else {
+                                quantize_spectrum(
+                                    c.sfb_cnt,
+                                    st.max_sfb[ch],
+                                    c.sfb_per_group,
+                                    c.sfb_offsets,
+                                    c.spectrum,
+                                    st.gains[ch],
+                                    c.scf,
+                                    &mut st.quants[ch],
+                                    false,
+                                );
+                            }
+                            for &q in st.quants[ch].iter() {
+                                assert_ne!(q, i16::MIN, "qc_main_frame: -32768 line");
+                            }
+                            let max_all = calc_max_value_in_sfb(
+                                c.sfb_cnt,
+                                st.max_sfb[ch],
+                                c.sfb_per_group,
+                                c.sfb_offsets,
+                                &st.quants[ch],
+                                &mut st.maxes[ch],
+                            );
+                            #[cfg(test)]
+                            maxq_gate_recs.push(s6_probe::MaxQuantRec {
+                                ch,
+                                max_all,
+                                limit: MAX_QUANT,
+                                fail: max_all > MAX_QUANT as u32,
+                            });
+                            if max_all > MAX_QUANT as u32 {
+                                st.ch_ok[ch] = false;
+                                st.constraints = false;
+                                decrease = 1;
+                            }
+                        }
+                    }
+                    if st.constraints {
+                        break;
+                    }
+                }
+                // Dynamic bit count per channel (`:988-1003`).
+                st.el_dyn = 0;
+                for ch in 0..n_channels {
+                    let c = &el.channels[ch];
+                    let bc_input = BitCountInput {
+                        quant_spec: &st.quants[ch],
+                        max_value_in_sfb: &st.maxes[ch],
+                        scf: c.scf,
+                        block_type: c.block_type,
+                        sfb_cnt: c.sfb_cnt,
+                        max_sfb_per_group: st.max_sfb[ch],
+                        sfb_per_group: c.sfb_per_group,
+                        sfb_offsets: c.sfb_offsets,
+                        noise_nrg: c.noise_nrg,
+                        is_book: c.is_book,
+                        is_scale: c.is_scale,
+                        use_vcb11: false,
+                    };
+                    let d = dyn_bit_count_reuse_into(
+                        &bc_input,
+                        &mut qc.bc_scratch,
+                        &mut st.sections[ch],
+                    );
+                    st.dyns[ch] = d;
+                    st.el_dyn += d;
+                }
+                if dist[ei].dyn_bits_last == -1 {
+                    dist[ei].dyn_bits_last = st.el_dyn;
+                }
+                // Element cap (`:1011-1018`): `- extBitsUsed`, always 0 here.
+                if st.el_dyn > (n_channels as i32) * MIN_BUFSIZE_PER_EFF_CHAN - st.el_static {
+                    st.constraints = false;
+                }
+                if st.constraints {
+                    break;
+                }
+            }
+            // Pass trace (`:1026-1037`).
+            let mut maxq = [0u32; 2];
+            for ch in 0..n_channels {
+                let mut m = 0u32;
+                for &v in st.maxes[ch].iter() {
+                    if v > m {
+                        m = v;
+                    }
+                }
+                maxq[ch] = m;
+            }
+            let mut dyn_pair = [0i32; 2];
+            let mut gain_pair = [0i32; 2];
+            dyn_pair[..n_channels].copy_from_slice(&st.dyns[..n_channels]);
+            gain_pair[..n_channels].copy_from_slice(&st.gains[..n_channels]);
+            st.passes.push(PassTrace {
+                iterations: st.iterations,
+                decrease,
+                dyn_bits: dyn_pair,
+                gains: gain_pair,
+                maxq,
+                el_dyn: st.el_dyn,
+                el_static: st.el_static,
+                crash: st.crash_mark,
+            });
+            #[cfg(test)]
+            {
+                probe_entries.push(probe_entry);
+                probe_maxq.push(maxq_gate_recs);
+            }
+        }
+
+        // Frame accounting + exit matrix (`:1026-1105`).
+        let sum_dyn: i32 = states.iter().map(|s| s.el_dyn).sum();
+        let sum_static: i32 = states.iter().map(|s| s.el_static).sum();
+        let sum_bits = total_consumed_bits(sum_dyn, sum_static, 0, GLOBAL_EXT_BITS, glob_hdr_bits);
+        let emergency = states
+            .iter()
+            .all(|s| s.iterations >= s.max_iterations);
+        #[cfg(test)]
+        let probe_exit_inputs = (
+            sum_bits,
+            sum_dyn,
+            total_avail,
+            0,
+            decrease,
+            states[0].iterations,
+            states[0].max_iterations,
+            sum_dyn,
+            frame_max_dyn,
+        );
+        let (next_done, next_decrease, reset) = exit_matrix_step_with_emergency(
+            sum_bits,
+            sum_dyn,
+            total_avail,
+            0,
+            decrease,
+            emergency,
+            sum_dyn,
+            frame_max_dyn,
+        );
+        #[cfg(test)]
+        {
+            let exit_rec = s6_probe::ExitRec {
+                seq: s6_probe::next_seq(),
+                sum_bits: probe_exit_inputs.0,
+                sum_dyn: probe_exit_inputs.1,
+                total_avail: probe_exit_inputs.2,
+                avg_total_dyn: probe_exit_inputs.3,
+                decrease_before: probe_exit_inputs.4,
+                iterations: probe_exit_inputs.5,
+                max_iterations: probe_exit_inputs.6,
+                used_dyn: probe_exit_inputs.7,
+                max_dyn: probe_exit_inputs.8,
+                done: next_done,
+                next_decrease,
+                reset,
+            };
+            s6_probe::record_exit(exit_rec.clone());
+            for ei in 0..n_elements {
+                let (
+                    pass_idx,
+                    e_iter,
+                    e_dec,
+                    e_con,
+                    e_ch_ok,
+                    e_recalc,
+                    e_el_dyn,
+                    e_el_static,
+                    e_el_granted,
+                    e_fg,
+                    e_fmd,
+                ) = &probe_entries[ei];
+                let st = &states[ei];
+                s6_probe::record_pass(s6_probe::PassRec {
+                    pass_idx: *pass_idx,
+                    max_quant: probe_maxq[ei].clone(),
+                    entry_iterations: *e_iter,
+                    entry_decrease: *e_dec,
+                    entry_constraints: *e_con,
+                    entry_ch_ok: e_ch_ok.clone(),
+                    entry_recalc: e_recalc.clone(),
+                    entry_el_dyn: *e_el_dyn,
+                    entry_el_static: *e_el_static,
+                    entry_el_granted: *e_el_granted,
+                    entry_frame_granted: *e_fg,
+                    entry_frame_max_dyn: *e_fmd,
+                    exit_sum_bits: sum_bits,
+                    exit_el_dyn: st.el_dyn,
+                    exit_el_static: st.el_static,
+                    exit_el_granted: st.el_granted,
+                    exit_frame_granted: frame_granted,
+                    exit_frame_max_dyn: frame_max_dyn,
+                    exit_crash_mark: st.crash_mark,
+                    exit: exit_rec.clone(),
+                });
+            }
+        }
+        // FPE CBR: spend spare frame budget on quantization quality instead
+        // of fill padding, bounded by `spend_max_steps` and the max envelope.
+        let raw_sum = sum_bits - glob_hdr_bits;
+        let spend_target = cbr.map_or(0, |c| c.min_raw_bits);
+        if spend_enabled && is_spend_pass {
+            if next_done && raw_sum <= spend_before_bits {
+                spend_locked = true;
+            }
+            if raw_sum > total_avail - glob_hdr_bits {
+                spend_locked = true;
+            }
+        }
+        let iterations_below_bound = states
+            .iter()
+            .all(|s| s.iterations < s.max_iterations);
+        let want_spend = spend_enabled
+            && !spend_locked
+            && next_done
+            && raw_sum < spend_target
+            && iterations_below_bound
+            && spend_attempts < spend_max_steps;
+        if want_spend {
+            done = false;
+            decrease = 0;
+            for st in states.iter_mut() {
+                st.constraints = false;
+                for ok in st.ch_ok.iter_mut() {
+                    *ok = false;
+                }
+            }
+            spend_before_bits = raw_sum;
+            next_pass_spend = true;
+            spend_attempts += 1;
+        } else {
+            done = next_done;
+            decrease = next_decrease;
+            if reset {
+                for st in states.iter_mut() {
+                    st.constraints = false;
+                    for ok in st.ch_ok.iter_mut() {
+                        *ok = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Frame-level fill, finalize, reservoir (`:955-968` driver order).
+    let sum_dyn_final: i32 = states.iter().map(|s| s.el_dyn).sum();
+    let sum_static_final: i32 = states.iter().map(|s| s.el_static).sum();
+    let (tot_fill_sized, align_bits, total_bits) = match cbr {
+        None => {
+            let (tot_fill, _) = update_fill_bits(
+                frame_granted,
+                sum_dyn_final,
+                sum_static_final,
+                0,
+                GLOBAL_EXT_BITS,
+                0,
+            );
+            let out = finalize_bit_consumption(
+                sum_static_final,
+                sum_dyn_final,
+                tot_fill,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                max_bits_per_frame,
+                0,
+            )?;
+            qc.bit_res_tot = update_bitres_vbr(max_bits_per_frame, qc.bit_res_tot_max);
+            out
+        }
+        Some(cbr) => {
+            let (mut demand, _) = update_fill_bits(
+                frame_granted,
+                sum_dyn_final,
+                sum_static_final,
+                0,
+                GLOBAL_EXT_BITS,
+                cbr.min_raw_bits,
+            );
+            let mut probe = finalize_bit_consumption(
+                sum_static_final,
+                sum_dyn_final,
+                demand,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                i32::MAX,
+                0,
+            )?;
+            for _ in 0..8 {
+                let total = probe.2;
+                if total >= cbr.min_raw_bits && total <= cbr.max_raw_bits {
+                    break;
+                }
+                if total < cbr.min_raw_bits {
+                    demand += cbr.min_raw_bits - total;
+                } else {
+                    demand = (demand - (total - cbr.max_raw_bits)).max(0);
+                    if demand == 0 {
+                        break;
+                    }
+                }
+                probe = finalize_bit_consumption(
+                    sum_static_final,
+                    sum_dyn_final,
+                    demand,
+                    0,
+                    GLOBAL_EXT_BITS,
+                    glob_hdr_bits,
+                    i32::MAX,
+                    0,
+                )?;
+            }
+            let out = finalize_bit_consumption(
+                sum_static_final,
+                sum_dyn_final,
+                demand,
+                0,
+                GLOBAL_EXT_BITS,
+                glob_hdr_bits,
+                cbr.max_raw_bits,
+                cbr.min_raw_bits,
+            )?;
+            qc.bit_res_tot =
+                (cbr_reservoir_before + cbr.avg_raw_bits - out.2).clamp(0, cbr.reservoir_bits);
+            out
+        }
+    };
+    #[cfg(test)]
+    {
+        let (f_lvl, f_max, f_gr, f_md, f_el_init, f_av) = probe_frame_entry;
+        let single = states.len() == 1;
+        let final_max_sfb = if single {
+            states[0].max_sfb.clone()
+        } else {
+            states
+                .iter()
+                .flat_map(|s| s.max_sfb.iter().copied())
+                .collect()
+        };
+        let npass = states
+            .iter()
+            .map(|s| s.passes.len())
+            .max()
+            .unwrap_or(0);
+        s6_probe::record_frame(s6_probe::FrameRec {
+            seq: s6_probe::next_seq(),
+            bit_res_level_el: f_lvl,
+            bit_res_max_el: f_max,
+            granted: f_gr,
+            max_dyn: f_md,
+            el_granted_init: f_el_init,
+            total_avail: f_av,
+            static_used: if single {
+                states[0].el_static
+            } else {
+                sum_static_final
+            },
+            used_dyn: if single {
+                states[0].el_dyn
+            } else {
+                sum_dyn_final
+            },
+            tot_fill: tot_fill_sized,
+            align: align_bits,
+            total: total_bits,
+            bit_res_tot: qc.bit_res_tot,
+            final_max_sfb,
+            npass,
+        });
+    }
+    // Build per-element outputs and return loop-internal buffers to pools.
+    let mut element_outputs: Vec<QcElementOutput> = Vec::with_capacity(n_elements);
+    let mut dyns_ret = Vec::new();
+    let mut ch_ok_ret = Vec::new();
+    let mut recalc_ret = Vec::new();
+    for (ei, st) in states.into_iter().enumerate() {
+        let QcLoopElementState {
+            ch_ok,
+            recalc,
+            gains,
+            quants,
+            maxes,
+            max_sfb,
+            sections,
+            dyns,
+            el_dyn,
+            el_static,
+            el_granted,
+            passes,
+            ..
+        } = st;
+        element_outputs.push(QcElementOutput {
+            el_granted,
+            granted_pe: granted_pe_els[ei],
+            granted_pe_corr: granted_pe_corr_els[ei],
+            bit_res_level_el: bit_res_level_els[ei],
+            bit_res_max_el: max_bit_res_bits_els[ei],
+            passes,
+            final_sections: sections,
+            final_gains: gains,
+            final_max_sfb: max_sfb,
+            final_quants: quants,
+            final_qmaxs: maxes,
+            static_bits_used: el_static,
+            used_dyn_bits: el_dyn,
+        });
+        dyns_ret = dyns;
+        ch_ok_ret = ch_ok;
+        recalc_ret = recalc;
+    }
+    qc.dyns_pool = dyns_ret;
+    qc.ch_ok_pool = ch_ok_ret;
+    qc.recalc_pool = recalc_ret;
+    Ok(QcMultiFrameOutput {
+        granted_dyn_bits: granted,
+        max_dyn_bits: max_dyn,
+        total_avail,
+        static_bits_used: sum_static_final,
+        used_dyn_bits: sum_dyn_final,
+        tot_fill_bits: tot_fill_sized,
+        align_bits,
+        total_bits,
+        bit_res_tot: qc.bit_res_tot,
+        elements: element_outputs,
+    })
+}
+
 /// S6 frame driver: grants → gain loop → fill/finalize/bitres
-/// (`qc_main.cpp:788-1117` orchestration at VBR-5, single element).
+/// (`qc_main.cpp:788-1117` orchestration, single-element compatibility
+/// view over [`qc_main_frame_multi`]).
 /// Returns [`QcError`] loudly on `QUANT_ERROR`/`BITRES_TOO_LOW` (never
 /// silent), including when the [`MAX_OUTER_PASSES`] bound trips (C
 /// terminates via the same exit matrix on valid inputs).
-#[allow(dead_code)] // production driver uses `qc_main_frame_slice` directly
+#[allow(dead_code)]
 pub fn qc_main_frame(
     qc: &mut QcState,
     dist: &mut DistributeState,
@@ -2160,18 +3508,10 @@ pub fn qc_main_frame(
     )
 }
 
-/// Step 3 (v0.8.0 Track 3) slice entry point behind [`qc_main_frame`]:
-/// identical gain-loop body and decisions, but the per-channel inputs are
-/// a borrowed slice (the production driver passes a stack array) instead
-/// of an owned `Vec`. The scalar fields are the [`QcFrameInput`] fields
-/// minus `channels`, in the same order.
-///
-/// `max_iterations` is the gain-loop iteration bound; FPE CBR passes its
-/// larger policy bound (48) while VBR/Q31 pass [`MAX_ITERATIONS`] (5).
-/// `cbr` carries the per-frame envelope and, for FPE CBR, the bounded
-/// spend/no-band-drop policy described on [`CbrQcParams`]; `None` on VBR.
-/// The outer pass guard is [`MAX_OUTER_PASSES`] unless CBR overrides it
-/// through `max_outer_passes`.
+/// Single-element slice entry point behind [`qc_main_frame`]: delegates to
+/// [`qc_main_frame_multi`] with one element and converts the result to the
+/// legacy [`QcFrameOutput`] view (byte-identical to the former single-
+/// element driver).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn qc_main_frame_slice(
     qc: &mut QcState,
@@ -2190,671 +3530,31 @@ pub(crate) fn qc_main_frame_slice(
     cbr: Option<CbrQcParams>,
     max_iterations: i32,
 ) -> Result<QcFrameOutput, QcError> {
-    let mut max_iterations = max_iterations;
-    let max_outer_passes = cbr.map_or(MAX_OUTER_PASSES, |c| c.max_outer_passes);
-    use super::bitcount::BLOCK_SHORT;
-    use super::quant::quantize_spectrum;
-
-    let n_channels = channels.len();
     assert!(
-        n_channels == 1 || n_channels == 2,
+        channels.len() == 1 || channels.len() == 2,
         "qc_main_frame: single element mono/stereo"
     );
-    // CBR reservoir level on entry (unused on the VBR path, where the
-    // reservoir is pinned full by `update_bitres_vbr` below). Captured
-    // before redistribution so the post-frame update can settle accounts
-    // against exactly the level this frame was budgeted with.
-    let cbr_reservoir_before = qc.bit_res_tot;
-    // 1. Bit-reservoir redistribution. VBR passes `maxBitsPerFrame` as
-    // both arguments (the reservoir term vanishes); CBR passes the
-    // frame maximum (average + reservoir level) and the frame average,
-    // so the redistribution yields the available reservoir level.
-    let (bit_res_level_el, bit_res_max_el) = bit_res_redistribution(
-        qc.bit_res_tot,
-        qc.bit_res_tot_max,
-        max_bits_per_frame,
-        avg_bits_per_frame_arg,
-        relative_bits_el,
-    )?;
-    // 2. Grants (same avg-argument convention as redistribution).
-    let (granted, max_dyn) = prepare_grants(
-        max_bits_per_frame,
-        avg_bits_per_frame_arg,
-        glob_hdr_bits,
-        GLOBAL_EXT_BITS,
-        static_bits,
-        0,
-        qc.bit_res_tot,
-    )?;
-    let mut el_granted = distribute_element_dyn_bits(relative_bits_el, granted);
-    let total_avail = fix_min(max_bits_per_frame, max_bits_per_frame + bit_res_level_el);
-    // 3. Real DistributeBits (mutates grant state, like C). Either channel
-    // short selects the SHORT bit-factor branch (`adj_thr.cpp:2733-2742`).
-    let any_short = channels.iter().any(|c| c.block_type == BLOCK_SHORT);
-    let (granted_pe, granted_pe_corr) = distribute_bits(
-        dist,
-        any_short,
+    let element = QcElementInput {
+        channels,
         no_red_pe,
-        n_channels as i32,
-        el_granted,
-        bit_res_level_el,
-        bit_res_max_el,
+        static_bits,
+        ms_digest,
+        max_bits_el,
+        relative_bits_el,
+    };
+    let multi = qc_main_frame_multi(
+        qc,
+        std::slice::from_mut(dist),
+        std::slice::from_ref(&element),
+        glob_hdr_bits,
+        max_bits_per_frame,
+        avg_bits_per_frame_arg,
         max_bit_fac,
         bit_res_mode,
-    );
-    // 4. Gain loop working state. Pass 0 always re-quantizes
-    // (`calculateQuant = 1`, `qc_main.cpp:879-882`), so no first-pass
-    // inputs are needed beyond spectrum/scf/gain.
-    //
-    // Step 3b: pooled buffers taken from `QcState` (returned after the loop /
-    // by the driver after S8); every lane fully re-initialized below.
-    let mut gains: Vec<i32> = std::mem::take(&mut qc.gains_pool);
-    gains.clear();
-    gains.extend(channels.iter().map(|c| c.global_gain));
-    let mut quants: Vec<Vec<i16>> = std::mem::take(&mut qc.quants_pool);
-    quants.resize_with(n_channels, Vec::new);
-    quants.truncate(n_channels);
-    for (i, c) in channels.iter().enumerate() {
-        quants[i].clear();
-        quants[i].resize(c.spectrum.len(), 0i16);
-    }
-    let mut maxes: Vec<Vec<u32>> = std::mem::take(&mut qc.maxes_pool);
-    maxes.resize_with(n_channels, Vec::new);
-    maxes.truncate(n_channels);
-    for (i, c) in channels.iter().enumerate() {
-        maxes[i].clear();
-        maxes[i].resize(c.sfb_cnt, 0u32);
-    }
-    let mut max_sfb: Vec<usize> = std::mem::take(&mut qc.max_sfb_pool);
-    max_sfb.clear();
-    max_sfb.extend(channels.iter().map(|c| c.max_sfb_per_group));
-    let mut sections: Vec<SectionData> = std::mem::take(&mut qc.sections_outer_pool);
-    sections.clear();
-    // Step 3b: seed each channel's `sections` buffer from the recycled pool
-    // (capacity reuse; contents fully overwritten by the recount below).
-    for (i, c) in channels.iter().enumerate() {
-        sections.push(SectionData {
-            block_type: c.block_type,
-            no_of_groups: 0,
-            sfb_cnt: c.sfb_cnt as i32,
-            max_sfb_per_group: c.max_sfb_per_group as i32,
-            sfb_per_group: c.sfb_per_group as i32,
-            sections: std::mem::take(&mut qc.bc_scratch.sections_pool[i]),
-            side_info_bits: 0,
-            huffman_bits: 0,
-            scalefac_bits: 0,
-            noise_nrg_bits: 0,
-            first_scf: 0,
-        });
-    }
-    let mut dyns: Vec<i32> = std::mem::take(&mut qc.dyns_pool);
-    dyns.clear();
-    dyns.resize(n_channels, 0);
-    let mut iterations = 0i32;
-    let mut constraints = true;
-    let mut ch_ok: Vec<bool> = std::mem::take(&mut qc.ch_ok_pool);
-    ch_ok.clear();
-    ch_ok.resize(n_channels, true);
-    let mut recalc: Vec<bool> = std::mem::take(&mut qc.recalc_pool);
-    recalc.clear();
-    recalc.resize(n_channels, true);
-    let mut decrease = -1i32;
-    let mut done = false;
-    let mut el_dyn = 0i32;
-    let mut el_static = static_bits;
-    let mut frame_granted = granted;
-    let mut frame_max_dyn = max_dyn;
-    #[cfg(test)]
-    let probe_frame_entry = (
-        bit_res_level_el,
-        bit_res_max_el,
-        granted,
-        max_dyn,
-        el_granted,
-        total_avail,
-    );
-    let mut crash_mark = -1i32;
-    let mut passes: Vec<PassTrace> = std::mem::take(&mut qc.passes_pool);
-    passes.clear();
-    let mut outer_guard = 0i32;
-    // FPE CBR: bounded filler-to-quantization spending state.
-    let spend_enabled = cbr.is_some_and(|c| c.spend_to_min);
-    let spend_max_steps = cbr.map_or(0, |c| c.spend_max_steps.max(0));
-    let mut spend_attempts = 0i32;
-    let mut spend_locked = false;
-    let mut spend_before_bits = -1i32;
-    let mut next_pass_spend = false;
-    // R1b: per-channel S4 seed quants for pass 0. `.take()` consumes each
-    // seed exactly once, so any gain-loop retry falls through to fresh
-    // `quantize_spectrum`, exactly as before.
-    // Step 3: stack array (channels ≤ 2, asserted above) instead of a
-    // per-call `Vec` collect.
-    let mut seeds: [Option<&[i16]>; 2] = [None, None];
-    for (i, c) in channels.iter().enumerate() {
-        seeds[i] = c.seed_quant;
-    }
-    // Static recount for crash recovery (`ChannelElementWrite(NULL)`
-    // mirror over `static_bits`, run after `maxSfbPerGroup` was reduced
-    // like C `crashRecovery :1484-1486`). `surv_max_sfb` is the surviving
-    // band count: the MS mask is recounted under it (fewer mask bits when
-    // `digest == MS_SOME`), and `wipeout` (full-band drop, `sfb == 0`)
-    // clears tools+TNS exactly like C `:1470-1473`.
-    let recount = |wipeout: bool, surv_max_sfb: usize| -> i32 {
-        let tns0;
-        let tns1;
-        let (t0, t1): (&TnsChannel, &TnsChannel) = if wipeout {
-            tns0 = TnsChannel::default();
-            tns1 = TnsChannel::default();
-            (&tns0, &tns1)
-        } else if n_channels == 2 {
-            (channels[0].tns, channels[1].tns)
-        } else {
-            (channels[0].tns, channels[0].tns)
-        };
-        let (digest, bands) = if wipeout {
-            (MsDigest::None, 0)
-        } else if ms_digest == MsDigest::Some {
-            (
-                ms_digest,
-                ms_mask_bits(channels[0].sfb_cnt, channels[0].sfb_per_group, surv_max_sfb),
-            )
-        } else {
-            (ms_digest, 0)
-        };
-        let s0 = channels[0].block_type == BLOCK_SHORT;
-        if n_channels == 2 {
-            let s1 = channels[1].block_type == BLOCK_SHORT;
-            static_bits_cpe(true, s0, s1, digest, bands, t0, t1)
-        } else {
-            static_bits_sce(s0, t0)
-        }
-    };
-    while !done {
-        if outer_guard >= max_outer_passes {
-            return Err(QcError::QuantError);
-        }
-        outer_guard += 1;
-        let is_spend_pass = next_pass_spend;
-        next_pass_spend = false;
-        // S6 probe: per-outer-pass entry snapshot (actual local values,
-        // cloned; no feedback into decisions or control flow).
-        #[cfg(test)]
-        let probe_entry = (
-            passes.len(),
-            iterations,
-            decrease,
-            constraints,
-            ch_ok.clone(),
-            recalc.clone(),
-            el_dyn,
-            el_static,
-            el_granted,
-            frame_granted,
-            frame_max_dyn,
-        );
-        #[cfg(test)]
-        let mut maxq_gate_recs: Vec<s6_probe::MaxQuantRec> = Vec::new();
-        #[cfg(test)]
-        s6_probe::set_pass(passes.len());
-        // NOTE: C resets `quantizationDone = 0` here (`:903`); the reset is
-        // subsumed by the `exit_matrix_step` assignment below, which runs
-        // unconditionally every pass.
-        // Element-cap loop (single element, `qc_main.cpp:913-1020`).
-        loop {
-            // MAX_QUANT loop (`:915-981`).
-            loop {
-                if !constraints {
-                    let adjustment = if decrease != 0 { 1 } else { -1 };
-                    match reduce_bit_consumption(
-                        &mut iterations,
-                        max_iterations,
-                        adjustment,
-                        &ch_ok,
-                        &mut gains,
-                        &mut recalc,
-                        el_dyn,
-                        bit_res_level_el,
-                        el_granted,
-                        el_static,
-                        max_bits_el,
-                    )? {
-                        ReduceOutcome::GainBumped => {}
-                        ReduceOutcome::CrashRequired { bits_to_save } => {
-                            #[cfg(test)]
-                            let probe_pass_idx = passes.len();
-                            #[cfg(test)]
-                            {
-                                s6_probe::record_decision(s6_probe::CrashDecisionRec {
-                                    seq: s6_probe::next_seq(),
-                                    pass_idx: probe_pass_idx,
-                                    bits_to_save,
-                                    decision: if bits_to_save > 0 {
-                                        "crash"
-                                    } else {
-                                        "fallback"
-                                    },
-                                });
-                            }
-                            let no_crash_drop = cbr.is_some_and(|c| c.no_crash_drop);
-                            if no_crash_drop {
-                                // Smooth gain bump instead of crash-recovery
-                                // band dropping; extend the iteration bound.
-                                for g in gains.iter_mut() {
-                                    *g += 1;
-                                }
-                                max_iterations = iterations;
-                            } else if bits_to_save > 0 {
-                                let short_win: Vec<bool> = channels
-                                    .iter()
-                                    .map(|c| c.block_type == BLOCK_SHORT)
-                                    .collect();
-                                let offs: Vec<Vec<i32>> =
-                                    channels.iter().map(|c| c.sfb_offsets.to_vec()).collect();
-                                let surv = crash_recovery(
-                                    &quants,
-                                    &mut sections,
-                                    &mut max_sfb,
-                                    channels[0].sfb_cnt,
-                                    channels[0].sfb_per_group,
-                                    &offs,
-                                    &short_win,
-                                    bits_to_save,
-                                    &mut el_static,
-                                    &mut el_granted,
-                                    &mut frame_granted,
-                                    &mut frame_max_dyn,
-                                    &recount,
-                                );
-                                crash_mark = surv as i32;
-                            } else {
-                                for g in gains.iter_mut() {
-                                    *g += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-                constraints = true;
-                for ch in 0..n_channels {
-                    ch_ok[ch] = true;
-                    if recalc[ch] {
-                        recalc[ch] = false;
-                        let c = &channels[ch];
-                        if let Some(seed) = seeds[ch].take() {
-                            // R1b: reuse S4's winning quantization for pass
-                            // 0 (length-checked copy; S4 guarantees
-                            // spectrum-length buffers). QMAX, the
-                            // `-32768` envelope assert, the bit count, and
-                            // all later passes run unchanged below.
-                            quants[ch].copy_from_slice(seed);
-                        } else {
-                            quantize_spectrum(
-                                c.sfb_cnt,
-                                max_sfb[ch],
-                                c.sfb_per_group,
-                                c.sfb_offsets,
-                                c.spectrum,
-                                gains[ch],
-                                c.scf,
-                                &mut quants[ch],
-                                false,
-                            );
-                        }
-                        for &q in quants[ch].iter() {
-                            assert_ne!(q, i16::MIN, "qc_main_frame: -32768 line");
-                        }
-                        let max_all = calc_max_value_in_sfb(
-                            c.sfb_cnt,
-                            max_sfb[ch],
-                            c.sfb_per_group,
-                            c.sfb_offsets,
-                            &quants[ch],
-                            &mut maxes[ch],
-                        );
-                        #[cfg(test)]
-                        maxq_gate_recs.push(s6_probe::MaxQuantRec {
-                            ch,
-                            max_all,
-                            limit: MAX_QUANT,
-                            fail: max_all > MAX_QUANT as u32,
-                        });
-                        if max_all > MAX_QUANT as u32 {
-                            ch_ok[ch] = false;
-                            constraints = false;
-                            decrease = 1;
-                        }
-                    }
-                }
-                if constraints {
-                    break;
-                }
-            }
-            // Dynamic bit count per channel (`:988-1003`).
-            el_dyn = 0;
-            for ch in 0..n_channels {
-                let c = &channels[ch];
-                let bc_input = BitCountInput {
-                    quant_spec: &quants[ch],
-                    max_value_in_sfb: &maxes[ch],
-                    scf: c.scf,
-                    block_type: c.block_type,
-                    sfb_cnt: c.sfb_cnt,
-                    max_sfb_per_group: max_sfb[ch],
-                    sfb_per_group: c.sfb_per_group,
-                    sfb_offsets: c.sfb_offsets,
-                    noise_nrg: c.noise_nrg,
-                    is_book: c.is_book,
-                    is_scale: c.is_scale,
-                    use_vcb11: false,
-                };
-                // Step 3b: in-place recount into the pooled `sections[ch]`
-                // slot (capacity reused across gain-loop passes).
-                let d = dyn_bit_count_reuse_into(&bc_input, &mut qc.bc_scratch, &mut sections[ch]);
-                dyns[ch] = d;
-                el_dyn += d;
-            }
-            if dist.dyn_bits_last == -1 {
-                dist.dyn_bits_last = el_dyn;
-            }
-            // Element cap (`:1011-1018`): `- extBitsUsed`, always 0 here
-            // (kept explicit for C fidelity).
-            if el_dyn > (n_channels as i32) * MIN_BUFSIZE_PER_EFF_CHAN - el_static {
-                constraints = false;
-            }
-            if constraints {
-                break;
-            }
-        }
-        // Frame accounting + pass trace (`:1026-1037`).
-        let sum_bits = total_consumed_bits(el_dyn, el_static, 0, GLOBAL_EXT_BITS, glob_hdr_bits);
-        let mut maxq = [0u32; 2];
-        for ch in 0..n_channels {
-            let mut m = 0u32;
-            for &v in maxes[ch].iter() {
-                if v > m {
-                    m = v;
-                }
-            }
-            maxq[ch] = m;
-        }
-        let mut dyn_pair = [0i32; 2];
-        let mut gain_pair = [0i32; 2];
-        dyn_pair[..n_channels].copy_from_slice(&dyns[..n_channels]);
-        gain_pair[..n_channels].copy_from_slice(&gains[..n_channels]);
-        passes.push(PassTrace {
-            iterations,
-            decrease,
-            dyn_bits: dyn_pair,
-            gains: gain_pair,
-            maxq,
-            el_dyn,
-            el_static,
-            crash: crash_mark,
-        });
-        // Exit matrix (`:1040-1105`).
-        #[cfg(test)]
-        let probe_exit_inputs = (
-            sum_bits,
-            el_dyn,
-            total_avail,
-            0,
-            decrease,
-            iterations,
-            el_dyn,
-            frame_max_dyn,
-        );
-        let (next_done, next_decrease, reset) = exit_matrix_step(
-            sum_bits,
-            el_dyn,
-            total_avail,
-            0,
-            decrease,
-            iterations,
-            max_iterations,
-            el_dyn,
-            frame_max_dyn,
-        );
-        #[cfg(test)]
-        {
-            let (
-                pass_idx,
-                e_iter,
-                e_dec,
-                e_con,
-                e_ch_ok,
-                e_recalc,
-                e_el_dyn,
-                e_el_static,
-                e_el_granted,
-                e_fg,
-                e_fmd,
-            ) = probe_entry;
-            let exit_rec = s6_probe::ExitRec {
-                seq: s6_probe::next_seq(),
-                sum_bits: probe_exit_inputs.0,
-                sum_dyn: probe_exit_inputs.1,
-                total_avail: probe_exit_inputs.2,
-                avg_total_dyn: probe_exit_inputs.3,
-                decrease_before: probe_exit_inputs.4,
-                iterations: probe_exit_inputs.5,
-                max_iterations,
-                used_dyn: probe_exit_inputs.6,
-                max_dyn: probe_exit_inputs.7,
-                done: next_done,
-                next_decrease,
-                reset,
-            };
-            s6_probe::record_exit(exit_rec.clone());
-            s6_probe::record_pass(s6_probe::PassRec {
-                pass_idx,
-                max_quant: maxq_gate_recs,
-                entry_iterations: e_iter,
-                entry_decrease: e_dec,
-                entry_constraints: e_con,
-                entry_ch_ok: e_ch_ok,
-                entry_recalc: e_recalc,
-                entry_el_dyn: e_el_dyn,
-                entry_el_static: e_el_static,
-                entry_el_granted: e_el_granted,
-                entry_frame_granted: e_fg,
-                entry_frame_max_dyn: e_fmd,
-                exit_sum_bits: sum_bits,
-                exit_el_dyn: el_dyn,
-                exit_el_static: el_static,
-                exit_el_granted: el_granted,
-                exit_frame_granted: frame_granted,
-                exit_frame_max_dyn: frame_max_dyn,
-                exit_crash_mark: crash_mark,
-                exit: exit_rec,
-            });
-        }
-        // FPE CBR: spend spare frame budget on quantization quality instead
-        // of fill padding, bounded by `spend_max_steps` and the max envelope.
-        let raw_sum = sum_bits - glob_hdr_bits;
-        let spend_target = cbr.map_or(0, |c| c.min_raw_bits);
-        if spend_enabled && is_spend_pass {
-            if next_done && raw_sum <= spend_before_bits {
-                // Downward step made no progress (e.g. MAX_QUANT restore).
-                spend_locked = true;
-            }
-            if raw_sum > total_avail - glob_hdr_bits {
-                // Overshot max envelope; standard restore raises gain back.
-                spend_locked = true;
-            }
-        }
-        let want_spend = spend_enabled
-            && !spend_locked
-            && next_done
-            && raw_sum < spend_target
-            && iterations < max_iterations
-            && spend_attempts < spend_max_steps;
-        if want_spend {
-            // Drive `reduce_bit_consumption`'s -1 gain adjustment in a new
-            // pass while keeping the same reservoir floor/ceiling bounds.
-            done = false;
-            decrease = 0;
-            constraints = false;
-            for ok in ch_ok.iter_mut() {
-                *ok = false;
-            }
-            spend_before_bits = raw_sum;
-            next_pass_spend = true;
-            spend_attempts += 1;
-        } else {
-            done = next_done;
-            decrease = next_decrease;
-            if reset {
-                constraints = false;
-                for ok in ch_ok.iter_mut() {
-                    *ok = false;
-                }
-            }
-        }
-    }
-    // 5. Fill, finalize, reservoir (`:955-968` driver order).
-    let (tot_fill_sized, align_bits, total_bits) = match cbr {
-        None => {
-            // VBR path, byte-identical to the pre-CBR driver: alignment
-            // fill only, `minBitsPerFrame = 0`, reservoir pinned by
-            // `update_bitres_vbr`.
-            let (tot_fill, _) =
-                update_fill_bits(frame_granted, el_dyn, el_static, 0, GLOBAL_EXT_BITS, 0);
-            let out = finalize_bit_consumption(
-                el_static,
-                el_dyn,
-                tot_fill,
-                0,
-                GLOBAL_EXT_BITS,
-                glob_hdr_bits,
-                max_bits_per_frame,
-                0,
-            )?;
-            qc.bit_res_tot = update_bitres_vbr(max_bits_per_frame, qc.bit_res_tot_max);
-            out
-        }
-        Some(cbr) => {
-            // CBR path: fill up to at least `min_raw_bits` (the average
-            // minus the reservoir headroom still available), then settle
-            // the reservoir against the frame's actual raw total.
-            let (mut demand, _) = update_fill_bits(
-                frame_granted,
-                el_dyn,
-                el_static,
-                0,
-                GLOBAL_EXT_BITS,
-                cbr.min_raw_bits,
-            );
-            // The fill sizing (`fill_extension_bits` + alignment) can
-            // land a few bits either side of the demand, which is
-            // harmless inside the `[min, max]` envelope but must not
-            // cross it: re-demand the delta and re-finalize (with loose
-            // bounds) until the total sits inside the envelope. The
-            // sizing is monotone in the demand, so this
-            // converges in a couple of passes; eight is a loud bound,
-            // and the strict finalize below still fails closed with
-            // `QuantError` if a pathological frame ever exhausted it.
-            let mut probe = finalize_bit_consumption(
-                el_static,
-                el_dyn,
-                demand,
-                0,
-                GLOBAL_EXT_BITS,
-                glob_hdr_bits,
-                i32::MAX,
-                0,
-            )?;
-            for _ in 0..8 {
-                let total = probe.2;
-                if total >= cbr.min_raw_bits && total <= cbr.max_raw_bits {
-                    break;
-                }
-                if total < cbr.min_raw_bits {
-                    demand += cbr.min_raw_bits - total;
-                } else {
-                    demand = (demand - (total - cbr.max_raw_bits)).max(0);
-                    if demand == 0 {
-                        break;
-                    }
-                }
-                probe = finalize_bit_consumption(
-                    el_static,
-                    el_dyn,
-                    demand,
-                    0,
-                    GLOBAL_EXT_BITS,
-                    glob_hdr_bits,
-                    i32::MAX,
-                    0,
-                )?;
-            }
-            let out = finalize_bit_consumption(
-                el_static,
-                el_dyn,
-                demand,
-                0,
-                GLOBAL_EXT_BITS,
-                glob_hdr_bits,
-                cbr.max_raw_bits,
-                cbr.min_raw_bits,
-            )?;
-            qc.bit_res_tot =
-                (cbr_reservoir_before + cbr.avg_raw_bits - out.2).clamp(0, cbr.reservoir_bits);
-            out
-        }
-    };
-    #[cfg(test)]
-    {
-        let (f_lvl, f_max, f_gr, f_md, f_el_init, f_av) = probe_frame_entry;
-        s6_probe::record_frame(s6_probe::FrameRec {
-            seq: s6_probe::next_seq(),
-            bit_res_level_el: f_lvl,
-            bit_res_max_el: f_max,
-            granted: f_gr,
-            max_dyn: f_md,
-            el_granted_init: f_el_init,
-            total_avail: f_av,
-            static_used: el_static,
-            used_dyn: el_dyn,
-            tot_fill: tot_fill_sized,
-            align: align_bits,
-            total: total_bits,
-            bit_res_tot: qc.bit_res_tot,
-            final_max_sfb: max_sfb.clone(),
-            npass: passes.len(),
-        });
-    }
-    // Step 3b: return loop-internal buffers to the pools (the output-moving
-    // lanes — passes/sections/gains/max_sfb/quants/maxes — are recycled by
-    // the stream driver after S8).
-    qc.dyns_pool = dyns;
-    qc.ch_ok_pool = ch_ok;
-    qc.recalc_pool = recalc;
-    Ok(QcFrameOutput {
-        granted_dyn_bits: granted,
-        max_dyn_bits: max_dyn,
-        total_avail,
-        el_granted,
-        granted_pe,
-        granted_pe_corr,
-        bit_res_level_el,
-        bit_res_max_el,
-        passes,
-        final_sections: sections,
-        final_gains: gains,
-        final_max_sfb: max_sfb,
-        // M5.18: the loop's final-pass quantized spectra and per-band
-        // maxima were previously dropped here and re-derived by the
-        // stream driver; they are moved out unchanged instead. No
-        // decision, arithmetic, or loop behavior is affected.
-        final_quants: quants,
-        final_qmaxs: maxes,
-        static_bits_used: el_static,
-        used_dyn_bits: el_dyn,
-        tot_fill_bits: tot_fill_sized,
-        align_bits,
-        total_bits,
-        bit_res_tot: qc.bit_res_tot,
-    })
+        cbr,
+        max_iterations,
+    )?;
+    Ok(multi.single_output())
 }
 
 #[cfg(test)]
@@ -4205,8 +4905,8 @@ pub(crate) mod tests {
         // Below the cap both policies agree on the reservoir envelope.
         assert_eq!(cbr_max_raw_bits(2, 5500, 1000, true), 6500);
         assert_eq!(cbr_max_raw_bits(2, 5500, 1000, false), 6500);
-        // Above the cap FPE clamps at MIN_BUFSIZE_PER_EFF_CHAN * channels
-        // (6144 stereo, 12288 stereo sum); baseline/Q31 stays uncapped.
+        // Above the cap FPE clamps at MIN_BUFSIZE_PER_EFF_CHAN * effective
+        // channels (6144 mono, 12288 stereo); baseline/Q31 stays uncapped.
         assert_eq!(cbr_max_raw_bits(1, 5500, 1000, true), 6144);
         assert_eq!(cbr_max_raw_bits(1, 5500, 1000, false), 6500);
         assert_eq!(cbr_max_raw_bits(2, 7000, 6000, true), 12288);
@@ -5528,4 +6228,381 @@ pub(crate) mod tests {
         }
         println!("S6-PROBE canary stream on/off identical (bytes/digest/gains/scf/quant/state)");
     }
+
+    // -----------------------------------------------------------------------
+    // MC.3 — Multichannel rate-control tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn mc3_init_element_bits_matches_fdk_all_layouts() {
+        use crate::aac_enc::channel_map::ChannelMode;
+        // Expected values computed independently from the upstream
+        // `FDKaacEnc_InitElementBits` Q31 formulas (`channel_map.cpp:369-585`)
+        // at VBR-5's 96 kbit/s per effective channel, 48 kHz, 1024 frame:
+        // `(ch_bitrate_el, max_bits_el)` per element in write order.
+        let cases: [(ChannelMode, i32, i32, &[(i32, i32)]); 10] = [
+            (ChannelMode::Mono, 1, 1, &[(96_000, 6_144)]),
+            (ChannelMode::Stereo, 2, 2, &[(96_000, 12_288)]),
+            (
+                ChannelMode::ThreeChannels,
+                3,
+                3,
+                &[(115_200, 6_144), (86_400, 12_288)],
+            ),
+            (
+                ChannelMode::FourChannels,
+                4,
+                4,
+                &[(115_200, 6_144), (76_800, 12_288), (115_200, 6_144)],
+            ),
+            (
+                ChannelMode::FiveChannels,
+                5,
+                5,
+                &[
+                    (124_799, 6_144),
+                    (88_800, 12_288),
+                    (88_800, 12_288),
+                ],
+            ),
+            (
+                ChannelMode::SixChannels51,
+                6,
+                5,
+                &[
+                    (115_199, 5_996),
+                    (83_999, 11_992),
+                    (83_999, 11_992),
+                    (28_799, 736),
+                ],
+            ),
+            (
+                ChannelMode::SevenChannels61,
+                7,
+                6,
+                &[
+                    (115_200, 6_032),
+                    (79_200, 12_064),
+                    (79_200, 12_064),
+                    (57_600, 6_032),
+                    (28_800, 672),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71,
+                8,
+                7,
+                &[
+                    (120_960, 6_054),
+                    (87_359, 12_108),
+                    (87_359, 12_108),
+                    (87_359, 12_108),
+                    (26_879, 628),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71Back,
+                8,
+                7,
+                &[
+                    (120_960, 6_054),
+                    (87_359, 12_108),
+                    (87_359, 12_108),
+                    (87_359, 12_108),
+                    (26_879, 628),
+                ],
+            ),
+            (
+                ChannelMode::EightChannels71TopFront,
+                8,
+                7,
+                &[
+                    (120_960, 6_054),
+                    (87_359, 12_108),
+                    (87_359, 12_108),
+                    (26_879, 628),
+                    (87_359, 12_108),
+                ],
+            ),
+        ];
+        assert_eq!(cases.len(), 10);
+        for (mode, total_ch, eff_ch, expected) in cases {
+            let total_br = 96_000 * eff_ch;
+            let abpf = calc_bits_per_frame(total_br, 1024, 48_000);
+            let init = derive_qc_init_for_mode(
+                mode,
+                total_br,
+                abpf,
+                total_ch,
+                eff_ch,
+                48_000,
+                19_293,
+                1024,
+                56,
+            );
+            assert_eq!(init.n_elements, expected.len(), "{mode:?} elements");
+            assert_eq!(init.bit_res, 6144 * eff_ch, "{mode:?} bitRes effective");
+            assert_eq!(
+                init.bit_distribution_mode,
+                if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+                    1
+                } else {
+                    0
+                },
+                "{mode:?} bitDistributionMode"
+            );
+            let descs = mode.elements();
+            for (i, &(ch_br, max_el)) in expected.iter().enumerate() {
+                let eb = init.element_bits[i];
+                assert_eq!(
+                    eb.ch_bitrate_el, ch_br,
+                    "{mode:?} el{i} chBitrateEl"
+                );
+                assert_eq!(eb.max_bits_el, max_el, "{mode:?} el{i} maxBitsEl");
+                assert_eq!(
+                    eb.relative_bits_el, descs[i].relative_bits_q31,
+                    "{mode:?} el{i} relativeBitsEl"
+                );
+            }
+            assert_eq!(
+                init.ch_bitrate_el, expected[0].0,
+                "{mode:?} scalar chBitrateEl"
+            );
+            assert_eq!(
+                init.max_bits_el, expected[0].1,
+                "{mode:?} scalar maxBitsEl"
+            );
+        }
+    }
+
+    #[test]
+    fn mc3_lfe_excluded_from_effective_channel_budgets() {
+        use crate::aac_enc::channel_map::ChannelMode;
+        // LFE modes: effective channels exclude the LFE element.
+        for (mode, total_ch, eff_ch) in [
+            (ChannelMode::SixChannels51, 6, 5),
+            (ChannelMode::SevenChannels61, 7, 6),
+            (ChannelMode::EightChannels71, 8, 7),
+            (ChannelMode::EightChannels71Back, 8, 7),
+            (ChannelMode::EightChannels71TopFront, 8, 7),
+        ] {
+            let total_br = 96_000 * eff_ch;
+            let abpf = calc_bits_per_frame(total_br, 1024, 48_000);
+            let init = derive_qc_init_for_mode(
+                mode,
+                total_br,
+                abpf,
+                total_ch,
+                eff_ch,
+                48_000,
+                19_293,
+                1024,
+                56,
+            );
+            assert_eq!(init.bit_res, MIN_BUFSIZE_PER_EFF_CHAN * eff_ch, "{mode:?}");
+            assert_eq!(init.max_bits, MIN_BUFSIZE_PER_EFF_CHAN * eff_ch, "{mode:?}");
+            assert_eq!(init.bit_res_mode, BitResMode::Full, "{mode:?}");
+            let lfe_el = mode
+                .elements()
+                .iter()
+                .position(|d| d.is_lfe)
+                .expect("LFE element");
+            let non_lfe_min = (0..mode.elements().len())
+                .filter(|&i| i != lfe_el)
+                .map(|i| init.element_bits[i].max_bits_el)
+                .min()
+                .expect("non-LFE element");
+            assert!(
+                init.element_bits[lfe_el].max_bits_el < non_lfe_min,
+                "{mode:?} LFE maxBitsEl {} < non-LFE min {non_lfe_min}",
+                init.element_bits[lfe_el].max_bits_el
+            );
+
+            // CBR plane uses the same effective-channel split and
+            // MaxElementBits derivation from its own `max_bits`.
+            let reservoir = CBR_RESERVOIR_BITS_PER_EFF_CHAN * eff_ch;
+            let cbr = derive_qc_init_cbr_for_mode(
+                mode,
+                total_br,
+                abpf,
+                total_ch,
+                eff_ch,
+                48_000,
+                19_293,
+                1024,
+                reservoir,
+                56,
+            );
+            assert_eq!(cbr.bit_res, reservoir, "{mode:?} CBR bitRes");
+            assert_eq!(
+                cbr.max_bits,
+                ((abpf + 7) & !7) + reservoir,
+                "{mode:?} CBR maxBits"
+            );
+            assert_eq!(cbr.bit_distribution_mode, 0, "{mode:?} CBR dist mode");
+            assert_eq!(cbr.n_elements, mode.elements().len(), "{mode:?}");
+            assert!(
+                cbr.element_bits[lfe_el].max_bits_el > 0,
+                "{mode:?} CBR LFE maxBitsEl positive"
+            );
+        }
+        // FPE CBR raw-envelope cap uses effective channels (5.1 -> 5 ×
+        // 6144 = 30720, not 6 × 6144 = 36864).
+        assert_eq!(
+            cbr_max_raw_bits(5, 40_000, 6_000, true),
+            MIN_BUFSIZE_PER_EFF_CHAN * 5
+        );
+        assert_eq!(cbr_max_raw_bits(5, 40_000, 6_000, false), 46_000);
+        assert_ne!(
+            MIN_BUFSIZE_PER_EFF_CHAN * 5,
+            MIN_BUFSIZE_PER_EFF_CHAN * 6
+        );
+    }
+
+    #[test]
+    fn mc3_bit_res_redistribution_iteration_order() {
+        // 2 equal 0.5 elements, target 1 bit: each fMultI(0.5, 1) rounds to
+        // 1 (sum 2); C's forward correction loop (i = 0..n) subtracts the
+        // excess from element 0 first -> [0, 1], not reverse [1, 0].
+        let rel = [0x4000_0000, 0x4000_0000];
+        let mut level = [0i32; 2];
+        let mut max = [0i32; 2];
+        bit_res_redistribution_multi(1, 1, 100, 99, &rel, &mut level, &mut max).unwrap();
+        assert_eq!(level, [0, 1], "forward correction order (level)");
+        assert_eq!(max, [0, 1], "forward correction order (max)");
+
+        // Two 0.25 elements, target 1 bit: each fMultI(0.25, 1) rounds to 0
+        // (sum 0); the positive remaining delta lands on element 0 first.
+        let rel_quarter = [0x2000_0000, 0x2000_0000];
+        bit_res_redistribution_multi(
+            1,
+            1,
+            100,
+            99,
+            &rel_quarter,
+            &mut level,
+            &mut max,
+        )
+        .unwrap();
+        assert_eq!(level, [1, 0], "positive delta lands forward");
+        assert_eq!(max, [1, 0], "positive delta lands forward (max)");
+
+        // 5.1 relative bits: every element gets a non-negative share whose
+        // sum exactly equals the redistributed total (C correction loop).
+        let rel51 = [
+            0x1EB8_51E0,
+            0x2CCC_CCC0,
+            0x2CCC_CCC0,
+            0x07AE_1478,
+        ];
+        let mut lvl51 = [0i32; 4];
+        let mut max51 = [0i32; 4];
+        bit_res_redistribution_multi(
+            30720,
+            30720,
+            30720,
+            10240,
+            &rel51,
+            &mut lvl51,
+            &mut max51,
+        )
+        .unwrap();
+        assert_eq!(lvl51.iter().sum::<i32>(), 20480);
+        assert_eq!(max51.iter().sum::<i32>(), 20480);
+        assert!(lvl51.iter().all(|&v| v >= 0));
+        assert!(max51.iter().all(|&v| v >= 0));
+        // Single-element wrapper remains identical for mono/stereo.
+        assert_eq!(
+            bit_res_redistribution(-1, 100, 6144, 6144, MAXVAL_DBL),
+            Err(QcError::BitresTooLow)
+        );
+    }
+
+    #[test]
+    fn mc3_distribute_element_dyn_bits_iteration_order() {
+        // Reverse loop tie-break: three equal 0.25 elements, codeBits = 1.
+        // fMultI(0.25, 1) = 0 each; positive delta goes to the min element,
+        // and the reverse search with strict `<` keeps the highest index (2).
+        let rel = [0x2000_0000, 0x2000_0000, 0x2000_0000];
+        let mut grants = [0i32; 3];
+        distribute_element_dyn_bits_multi(&rel, 1, &mut grants);
+        assert_eq!(grants, [0, 0, 1], "positive delta tie-break reverse order");
+        assert_eq!(grants.iter().sum::<i32>(), 1);
+
+        // Negative delta: three equal 0.6 elements, codeBits = 2.
+        // fMultI(0.6, 2) = 1 each (sum 3), excess -1 goes to the max element;
+        // reverse search keeps the highest index (2).
+        let rel60 = [0x4CCC_CD00, 0x4CCC_CD00, 0x4CCC_CD00];
+        let mut grants60 = [0i32; 3];
+        distribute_element_dyn_bits_multi(&rel60, 2, &mut grants60);
+        assert_eq!(grants60, [1, 1, 0], "negative delta tie-break reverse order");
+
+        // 5.1 relative bits: grants sum exactly to codeBits and each is
+        // non-negative; the single-element wrapper matches the multi path.
+        let rel51 = [
+            0x1EB8_51E0,
+            0x2CCC_CCC0,
+            0x2CCC_CCC0,
+            0x07AE_1478,
+        ];
+        for code_bits in [0, 8, 997, 16_384] {
+            let mut g = [0i32; 4];
+            distribute_element_dyn_bits_multi(&rel51, code_bits, &mut g);
+            assert_eq!(g.iter().sum::<i32>(), code_bits, "sum == codeBits {code_bits}");
+            assert!(g.iter().all(|&v| v >= 0), "non-negative grants {code_bits}");
+            for (i, &r) in rel51.iter().enumerate() {
+                let single = distribute_element_dyn_bits(r, code_bits);
+                if code_bits != 0 {
+                    assert!(single >= 0);
+                }
+            }
+        }
+        assert_eq!(
+            distribute_element_dyn_bits(MAXVAL_DBL, 997),
+            997,
+            "single-element MAXVAL_DBL grant"
+        );
+    }
+
+    #[test]
+    fn mc3_cbr_init_uses_effective_channels_and_family_mode() {
+        use crate::aac_enc::channel_map::ChannelMode;
+        // 5.1 at 480 kbit/s (96 kbit/s per effective channel): the max bits
+        // is 6144 * 5 (not 6), and `maxChannelBits = maxBits / nChannelsEff`.
+        let total = 480_000;
+        let abpf = calc_bits_per_frame(total, 1024, 48_000);
+        let init = derive_qc_init_for_mode(
+            ChannelMode::SixChannels51,
+            total,
+            abpf,
+            6,
+            5,
+            48_000,
+            19_293,
+            1024,
+            56,
+        );
+        assert_eq!(init.bit_res, 6144 * 5);
+        assert_eq!(init.max_bits, 6144 * 5);
+        assert_eq!(init.element_bits[3].max_bits_el, 736);
+        // Recompute with the old total-channel bug would have been 36864/6.
+        assert_ne!(init.max_bits, 6144 * 6);
+        // Mono/stereo keep bitDistributionMode = 1.
+        for (mode, ch) in [(ChannelMode::Mono, 1), (ChannelMode::Stereo, 2)] {
+            let br = 96_000 * ch;
+            let init = derive_qc_init_for_mode(
+                mode,
+                br,
+                calc_bits_per_frame(br, 1024, 48_000),
+                ch,
+                ch,
+                48_000,
+                19_293,
+                1024,
+                56,
+            );
+            assert_eq!(init.bit_distribution_mode, 1, "{mode:?}");
+        }
+    }
+
 }

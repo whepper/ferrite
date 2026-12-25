@@ -94,12 +94,15 @@ use super::psy::{
 };
 use super::psy_config::load_cfg_for_profile;
 use super::q31::calc_ld_data;
+#[cfg(test)]
 use super::rate::QcFrameOutput;
 use super::rate::{
-    adjust_bitrate, calc_bits_per_frame, cbr_max_raw_bits, derive_qc_init, derive_qc_init_cbr,
-    distribute_state_init, init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams,
-    DistributeState, QcChannelInput, QcError, QcInitParams, QcState,
-    CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS, MAX_OUTER_PASSES,
+    adjust_bitrate, calc_bits_per_frame, cbr_max_raw_bits, derive_qc_init_cbr_for_mode,
+    derive_qc_init_for_mode, distribute_state_init_for_element, element_bitrate_in_element,
+    element_ch_bitrate, init_bits2pe_factor, total_consumed_bits, BitResMode, CbrQcParams,
+    DistributeState, QcChannelInput, QcElementInput, QcError, QcInitParams, QcMultiFrameOutput,
+    QcState, CBR_RESERVOIR_BITS_PER_EFF_CHAN, GLOBAL_EXT_BITS, MAXVAL_DBL, MAX_ITERATIONS,
+    MAX_OUTER_PASSES,
 };
 use super::scf::{
     estimate_scale_factors_channel_reuse, ScfChannelInput, ScfGeometry, ScfWorkspace,
@@ -122,8 +125,9 @@ use crate::common::enums::WindowShape;
 // - `FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN` (6144, six times the Q31/baseline
 //   CBR horizon) lets the reservoir carry enough surplus across transients,
 //   while the driver caps each frame's raw envelope at
-//   `MIN_BUFSIZE_PER_EFF_CHAN * channels` (12,288 bits stereo), matching the
-//   QC element-buffer bound. Without that cap a wide envelope asks the gain
+//   `MIN_BUFSIZE_PER_EFF_CHAN * nChannelsEff` (effective channels, LFE
+//   excluded; 12,288 bits stereo), matching the effective-channel
+//   element-buffer bound. Without that cap a wide envelope asks the gain
 //   loop for a frame the element check can never satisfy and fails closed
 //   with `QuantError`.
 // - `FPE_CBR_MAX_ITERS` (48) and `FPE_CBR_MAX_OUTER_PASSES` (100) leave
@@ -1656,8 +1660,7 @@ pub(crate) struct StreamEncoder {
     fpe_ch: Vec<FpeChannel>,
     /// Per-element ATS state, indexed in element write order.
     ats: Vec<AtsElement>,
-    /// Per-element distribute state (MC.2 plumbing; MC.3 replaces the
-    /// single-element QC orchestration that consumes it).
+    /// Per-element distribute state, indexed in element write order.
     dist: Vec<DistributeState>,
     qc: QcState,
     s4_ws: ScfWorkspace,
@@ -1762,14 +1765,14 @@ impl StreamEncoder {
     /// limits; FPE CBR uses the wider 6144-bit/effective-channel horizon
     /// plus the bounded spend/no-band-drop policy constants above (the
     /// per-frame raw envelope is capped at `MIN_BUFSIZE_PER_EFF_CHAN *
-    /// channels`). The VBR branch below is untouched.
+    /// nChannelsEff`, effective channels, LFE excluded).
     pub(crate) fn with_config(cfg: EncoderConfig) -> Self {
         let mode = cfg.channel_mode();
         Self::with_config_for_mode(cfg, mode)
     }
 
-    /// Internal layout-explicit constructor (MC.2): builds the driver with
-    /// the element descriptors of `mode`, validating that its channel count
+    /// Internal layout-explicit constructor: builds the driver with the
+    /// element descriptors of `mode`, validating that its channel count
     /// matches `cfg`. The public `Encoder::new` restriction stays mono/stereo
     /// until MC.4; this crate-internal entry point lets tests construct all 10
     /// layouts (including the 8-channel aliases that share a channel count).
@@ -1786,6 +1789,7 @@ impl StreamEncoder {
             "channel count exceeds MAX_TOTAL_CHANNELS"
         );
         let elements = mode.elements();
+        let n_eff = info.effective_channels();
         assert_eq!(
             elements.len() as u32,
             info.elements(),
@@ -1869,57 +1873,82 @@ impl StreamEncoder {
             Vec::new()
         };
         let bitrate_mode = cfg.bitrate_mode();
+        let n_eff = n_eff as i32;
         let fpe_cbr = psy_engine == PsyEngineKind::Fpe && bitrate_mode.is_cbr();
         let cbr_reservoir_bits = if bitrate_mode.is_cbr() {
             if fpe_cbr {
-                FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN.saturating_mul(channels as i32)
+                FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN.saturating_mul(n_eff)
             } else {
-                CBR_RESERVOIR_BITS_PER_EFF_CHAN * channels as i32
+                CBR_RESERVOIR_BITS_PER_EFF_CHAN * n_eff
             }
         } else {
             0
         };
         let avg0 = calc_bits_per_frame(total_br as i32, FRAME_LENGTH as i32, sample_rate as i32);
+        let header_bits = if cfg.adts_crc() {
+            ADTS_HEADER_BITS_CRC as i32
+        } else {
+            ADTS_HEADER_BITS as i32
+        };
         // QC init plane: VBR derives the budget from the profile buffer
         // size; CBR (`total_br` is the requested target there, via
         // `nominal_bitrate`) derives it from the target average plus the
         // bounded reservoir. `mean_pe` (bandwidth-derived) and the
-        // element-bitrate derivation are shared.
+        // per-element `InitElementBits` derivation are shared; LFE is
+        // excluded from `n_eff` and only enters the `maxLfeBits` formula.
         let init = if bitrate_mode.is_cbr() {
-            derive_qc_init_cbr(
+            derive_qc_init_cbr_for_mode(
+                mode,
                 total_br as i32,
                 avg0,
                 channels as i32,
-                channels as i32,
+                n_eff,
                 sample_rate as i32,
                 bandwidth as i32,
                 FRAME_LENGTH as i32,
                 cbr_reservoir_bits,
+                header_bits,
             )
         } else {
-            derive_qc_init(
+            derive_qc_init_for_mode(
+                mode,
                 total_br as i32,
                 avg0,
                 channels as i32,
-                channels as i32,
+                n_eff,
                 sample_rate as i32,
                 bandwidth as i32,
                 FRAME_LENGTH as i32,
+                header_bits,
             )
         };
         let (b2m, b2e) = init_bits2pe_factor(false, false, init.ch_bitrate_el, channels as i32);
-        // Per-element distribute/ATS state in element write order. MC.2
-        // carries the per-element structures; MC.3 replaces the single-element
-        // QC orchestration that consumes them.
         debug_assert!(elements.iter().all(|d| d.relative_bits_q31 <= MAXVAL_DBL));
-        let dist: Vec<DistributeState> = (0..elements.len())
-            .map(|_| distribute_state_init(init.mean_pe))
+        debug_assert_eq!(init.n_elements, elements.len());
+        // Per-element `AdjThrInit` bitrate: `(INT)fMultNorm(relativeBits,
+        // totalBitrate)` (CBR keeps the documented profile-keyed
+        // psychoacoustic setup, so its element seed uses the mapped
+        // profile's per-channel bitrate).
+        let element_bitrates: Vec<i32> = elements
+            .iter()
+            .map(|d| element_bitrate_in_element(d.relative_bits_q31, total_br as i32))
+            .collect();
+        let dist: Vec<DistributeState> = elements
+            .iter()
+            .enumerate()
+            .map(|(ei, d)| {
+                distribute_state_init_for_element(
+                    init.mean_pe,
+                    element_bitrates[ei],
+                    d.channels.len() as i32,
+                )
+            })
             .collect();
         let qc = if bitrate_mode.is_cbr() {
             // Reservoir starts half full: the first transient may borrow
             // immediately, and the unspent-residue bound on short clips
-            // is halved. The level itself is settled per frame in
-            // `qc_main_frame_slice`'s CBR branch.
+            // is halved. The level itself is settled per frame in the
+            // QC CBR branch.
             let mut qc = QcState::new(cbr_reservoir_bits);
             qc.bit_res_tot = cbr_reservoir_bits / 2;
             qc
@@ -1927,20 +1956,38 @@ impl StreamEncoder {
             QcState::new(init.max_bits)
         };
         let fpe_ws_seeded = FpeScratch::default();
-        let pe_offset = super::pe::vbr_pe_offset(ch_br);
         let vbr_qual_factor = cfg.vbr_qual_q31();
-        // Per-element ATS state: every element starts from the same
-        // AdjThrInit seed and quality factor (element-relative budgets are
-        // MC.3 scope). For mono/stereo (one element) this is bit-identical to
-        // the former single AtsElement.
-        let ats: Vec<AtsElement> = (0..elements.len())
-            .map(|_| {
+        // Per-element ATS state (`AdjThrInit`): each element derives its
+        // own `peOffset`/`ahParam` seed from its element bitrate
+        // (`bitrateInElement >> (nChannelsInEl == 1 ? 0 : 1)`). VBR uses
+        // the element-relative bitrate; CBR keeps the documented
+        // profile-keyed setup (`ch_br`) shared across elements. For
+        // mono/stereo this is bit-identical to the former single element.
+        let ats: Vec<AtsElement> = elements
+            .iter()
+            .enumerate()
+            .map(|(ei, desc)| {
+                let ch_bitrate = if bitrate_mode.is_cbr() {
+                    ch_br as i32
+                } else {
+                    element_ch_bitrate(element_bitrates[ei], desc.channels.len())
+                };
+                let pe_offset = super::pe::vbr_pe_offset(ch_bitrate.max(0) as u32);
                 let mut ats = AtsElement::for_vbr_mode(cfg.vbr_mode(), pe_offset);
                 // Engine-aware quality factor: `cfg.vbr_qual_q31()` resolves
                 // to the FPE tuned ladder at VBR-1..4 and to the upstream
                 // value everywhere else (Q31 any profile; FPE VBR-5/6),
                 // where it already equals the `for_vbr_mode` seed.
                 ats.vbr_qual_factor = vbr_qual_factor;
+                if ch_bitrate >= 20_000 {
+                    ats.ah_modify_min_snr = 1;
+                    ats.ah_start_sfb_l = 15;
+                    ats.ah_start_sfb_s = 3;
+                } else {
+                    ats.ah_modify_min_snr = 0;
+                    ats.ah_start_sfb_l = 0;
+                    ats.ah_start_sfb_s = 0;
+                }
                 ats
             })
             .collect();
@@ -2374,14 +2421,15 @@ struct ElementMsState {
 }
 
 /// Frame-level S5/S6 budget computed once in `step_frame_inner` and passed to
-/// each element's QC invocation. MC.2 invokes the existing single-element QC
-/// primitives per element with this shared frame budget; MC.3 replaces this
-/// temporary approximate per-element orchestration with the real
-/// multi-element budget derivation, redistribution and fill/finalize/reservoir
-/// hoisting.
+/// the single frame-level QC orchestration (`qc_main_frame_multi`): one
+/// bit-reservoir redistribution, one grant distribution, one exit matrix,
+/// one fill/finalize and one reservoir update for the whole frame.
 struct FrameQcBudget {
     qc_max_bits: i32,
     qc_avg_bits_arg: i32,
+    /// Single-element compatibility cap (mono/stereo VBR `init.max_bits_el`
+    /// / CBR frame envelope); multi-element budgets use each element's
+    /// `InitElementBits.maxBitsEl`.
     qc_max_bits_el: i32,
     qc_bit_res_mode: BitResMode,
     cbr_params: Option<CbrQcParams>,
@@ -2408,15 +2456,10 @@ struct S4StageOut {
     r22_s4: Option<R22S4Cap>,
 }
 
-/// S5/S6 outputs crossing from [`StreamEncoder::frame_qc_stage`] to the S8
-/// write stage: the converged QC frame output and the raw-block bit bounds.
-struct QcStageOut {
-    qc_out: QcFrameOutput,
-}
-
 /// Test-only S1/S2/S4 replay captures carried from their stage helpers into
 /// the frame-level R2.2 capture assembled at S6. Production builds use a
 /// zero-sized empty carrier so the stage signature stays uniform.
+#[derive(Default)]
 struct R22EarlyCaptures {
     #[cfg(test)]
     s1: Option<R22S1Cap>,
@@ -2870,15 +2913,21 @@ impl StreamEncoder {
             .iter()
             .any(|&n| n != NO_NOISE_PNS);
 
-        // Frame-level S5/S6 budget (computed once; per-element QC invocations
-        // below share it as the documented MC.2 temporary approximation).
+        // Frame-level S5/S6 budget (computed once; the whole frame shares
+        // one redistribution/grant/fill/finalize/reservoir update below).
         let budget = self.frame_qc_budget();
 
         let mut ms_states: Vec<ElementMsState> = Vec::with_capacity(elements.len());
-        let mut element_qc_outs: Vec<QcFrameOutput> = Vec::with_capacity(elements.len());
+        let mut static_bits_each: Vec<i32> = Vec::with_capacity(elements.len());
+        let mut pe_each: Vec<i32> = Vec::with_capacity(elements.len());
+        let mut max_commons: Vec<usize> = Vec::with_capacity(elements.len());
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut r22_primary_early = R22EarlyCaptures::default();
         let mut static_bits_total = 0i32;
         let mut frame_ms_bookkeeping_recorded = false;
 
+        // Per-element IS/MS, S1, S2 and S4; S6 (the frame-level QC loop) runs
+        // once after all elements have their pre-QC inputs ready.
         for (ei, desc) in elements.iter().enumerate() {
             let capture_primary = ei == 0;
             // --- IS / MS decision for this element (CPE only; SCE/LFE skip) ---
@@ -2898,16 +2947,17 @@ impl StreamEncoder {
                 snap.ms_cap = ms_state.ms_cap.take();
             }
 
-            // The element's MS mask feeds S1 PE/S2 and this element's S6.
+            // The element's MS mask feeds S1 PE/S2 for this element.
             self.scratch.ms_mask.clear();
             self.scratch.ms_mask.extend_from_slice(&ms_state.mask);
 
             // --- S1: form factor + PE + static bits for this element ---
+            let max_common = element_fronts[ei].max_common;
             let s1_out = self.element_s1_stage(
                 &mut snap,
                 &mut live,
                 desc,
-                element_fronts[ei].max_common,
+                max_common,
                 &ms_state.mask,
                 ms_state.digest,
                 ei,
@@ -2917,6 +2967,9 @@ impl StreamEncoder {
             static_bits_total += s1static;
             snap.static_bits = static_bits_total;
             snap.pe += s1_out.pe;
+            static_bits_each.push(s1static);
+            pe_each.push(s1_out.pe);
+            max_commons.push(max_common);
             let mut pe_f = s1_out.pe_f;
             #[cfg(test)]
             let r22_s1 = s1_out.r22_s1;
@@ -2928,7 +2981,7 @@ impl StreamEncoder {
                 &seqs,
                 &groupings,
                 desc,
-                element_fronts[ei].max_common,
+                max_common,
                 &ms_state.mask,
                 &pe_f,
                 ei,
@@ -2942,7 +2995,7 @@ impl StreamEncoder {
             let s4_out = self.element_s4_stage(
                 &live,
                 desc,
-                element_fronts[ei].max_common,
+                max_common,
                 &pe_f,
                 &s2_f,
                 capture_primary,
@@ -2962,49 +3015,37 @@ impl StreamEncoder {
             }
 
             #[cfg(test)]
-            let r22_early = R22EarlyCaptures {
-                s1: r22_s1,
-                s2: r22_s2,
-                s4: r22_s4,
-            };
-            #[cfg(not(test))]
-            let r22_early = R22EarlyCaptures {};
-
-            // --- S6: per-element QC gain loop (temporary MC.2 invocation) ---
-            let qc_out = match self.element_qc_stage(
-                &mut snap,
-                &live,
-                &seqs,
-                desc,
-                element_fronts[ei].max_common,
-                ms_state.digest,
-                s1static,
-                &budget,
-                ei,
-                capture_primary,
-                r22_early,
-            ) {
-                Ok(out) => out.qc_out,
-                Err(()) => return (None, snap),
-            };
-            #[cfg(test)]
-            {
-                snap.section_books.extend(qc_out.final_sections.iter().map(|s| {
-                    s.sections
-                        .iter()
-                        .map(|sec| sec.code_book)
-                        .collect::<Vec<i32>>()
-                }));
+            if capture_primary {
+                r22_primary_early = R22EarlyCaptures {
+                    s1: r22_s1,
+                    s2: r22_s2,
+                    s4: r22_s4,
+                };
             }
-            element_qc_outs.push(qc_out);
             ms_states.push(ms_state);
         }
 
+        // --- S6: one frame-level QC orchestration across all elements ---
+        let qc_out = match self.frame_qc_stage(
+            &mut snap,
+            &live,
+            &seqs,
+            &ms_states,
+            &static_bits_each,
+            &pe_each,
+            &max_commons,
+            &budget,
+            r22_primary_early,
+        ) {
+            Ok(out) => out,
+            Err(()) => return (None, snap),
+        };
+
         // Final-pass QC results (M5.18): reuse the gain loop's own last
         // quantization per element/channel (no driver re-quantization).
-        for (ei, qc_out) in element_qc_outs.iter().enumerate() {
+        for (ei, el_out) in qc_out.elements.iter().enumerate() {
             for (li, &ch) in elements[ei].channels.iter().enumerate() {
-                self.scratch.final_max[ch] = qc_out.final_max_sfb[li];
+                self.scratch.final_max[ch] = el_out.final_max_sfb[li];
             }
         }
 
@@ -3013,7 +3054,7 @@ impl StreamEncoder {
             out,
             live,
             ms_states,
-            element_qc_outs,
+            qc_out,
             &seqs,
             &groupings,
             &budget,
@@ -3024,10 +3065,19 @@ impl StreamEncoder {
         (Some(adts_len), snap)
     }
 
-    /// Frame-level S5/S6 budget computed once per frame. Mirrors the former
-    /// single-element budget block verbatim; for mono/stereo (one element)
-    /// the values are bit-identical. MC.3 replaces the temporary per-element
-    /// QC orchestration that consumes this shared budget.
+    /// Effective channel count for rate-control math (LFE excluded,
+    /// `ChannelModeInfo::effective_channels()`).
+    fn effective_channels(&self) -> usize {
+        self.mode
+            .info()
+            .map(|info| info.effective_channels() as usize)
+            .expect("valid channel mode")
+    }
+
+    /// Frame-level S5/S6 budget computed once per frame (one redistribution,
+    /// one grant distribution and one fill/finalize/reservoir update per
+    /// frame across all elements; the single-element mono/stereo values are
+    /// bit-identical to the former per-element block).
     fn frame_qc_budget(&mut self) -> FrameQcBudget {
         let pad_pre = self.padding_rest;
         let (avg_frame_bits, rest) = adjust_bitrate(
@@ -3048,8 +3098,12 @@ impl StreamEncoder {
         ) = if let BitrateMode::Cbr(_) = self.bitrate_mode {
             let reservoir_before = self.qc.bit_res_tot.clamp(0, self.cbr_reservoir_bits);
             let avg_raw_bits = avg_frame_bits - self.header_bits();
-            let max_raw_bits =
-                cbr_max_raw_bits(self.channels, avg_raw_bits, reservoir_before, self.fpe_cbr);
+            let max_raw_bits = cbr_max_raw_bits(
+                self.effective_channels(),
+                avg_raw_bits,
+                reservoir_before,
+                self.fpe_cbr,
+            );
             let min_raw_bits =
                 (avg_raw_bits - (self.cbr_reservoir_bits - reservoir_before)).max(0);
             (
@@ -3911,100 +3965,125 @@ impl StreamEncoder {
         out
     }
 
-    /// S6 QC gain loop for one element. Uses the existing single-element QC
-    /// primitive (`qc_main_frame_slice`) once per element with the frame
-    /// budget computed above; this per-element invocation is explicitly
-    /// temporary/approximate and MC.3 replaces it with the correct
-    /// multi-element orchestration.
+    /// S6 frame-level QC orchestration: builds every element's
+    /// `QcElementInput` from the S1/S4 outputs and runs the FDK-parity
+    /// multi-element QC driver once for the whole frame. One bit-reservoir
+    /// redistribution, one grant distribution, one exit matrix, one
+    /// fill/finalize and one reservoir update run per frame after all
+    /// elements' quantization loops; mono/stereo (one element) is
+    /// bit-identical to the former single-element invocation.
     #[allow(clippy::too_many_arguments)]
-    fn element_qc_stage(
+    fn frame_qc_stage(
         &mut self,
         snap: &mut FrameSnapshot,
         live: &[LiveChannel],
         seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
-        desc: &ElementDesc,
-        max_common: usize,
-        digest: i32,
-        s1static: i32,
+        ms_states: &[ElementMsState],
+        static_bits_each: &[i32],
+        pe_each: &[i32],
+        max_commons: &[usize],
         budget: &FrameQcBudget,
-        ei: usize,
-        capture_primary: bool,
         r22_early: R22EarlyCaptures,
-    ) -> Result<QcStageOut, ()> {
+    ) -> Result<QcMultiFrameOutput, ()> {
         #[cfg(not(test))]
-        let _ = capture_primary;
+        let _ = r22_early;
         #[cfg(test)]
         let R22EarlyCaptures {
             s1: r22_s1,
             s2: r22_s2,
             s4: r22_s4,
         } = r22_early;
-        #[cfg(not(test))]
-        let _ = r22_early;
-        let chans = desc.channels;
-        let n = chans.len();
+        let elements = self.elements;
         let noise = &self.scratch.noise;
-        let ms_digest = MsDigest::from_i32(digest).expect("ms digest range");
-        let qc_second = if n == 2 { 1 } else { 0 };
-        let make_qc_input = |li: usize| {
-            let ch = chans[li];
-            let c = &live[ch];
-            QcChannelInput {
-                spectrum: &self.scratch.s4_mutated[ch],
-                scf: &self.scratch.s4_scf[ch],
-                global_gain: self.scratch.s4_gain[ch],
-                sfb_cnt: c.cnt,
-                max_sfb_per_group: max_common,
-                sfb_per_group: c.per,
-                sfb_offsets: &c.offsets,
-                block_type: seqs[ch] as i32,
-                noise_nrg: noise,
-                is_book: &self.scratch.books[ch],
-                is_scale: &self.scratch.scales[ch],
-                tns: &c.tns,
-                seed_quant: Some(&self.scratch.s4_quant[ch]),
+        assert_eq!(elements.len(), ms_states.len());
+        assert_eq!(elements.len(), static_bits_each.len());
+        assert_eq!(elements.len(), pe_each.len());
+        assert_eq!(elements.len(), max_commons.len());
+
+        // Per-element channel inputs; each element's slice borrows its own
+        // vector, so build the channel vectors first and then the element
+        // input list referencing them.
+        let mut per_el_channels: Vec<Vec<QcChannelInput<'_>>> =
+            Vec::with_capacity(elements.len());
+        for (ei, desc) in elements.iter().enumerate() {
+            let chans = desc.channels;
+            let max_common = max_commons[ei];
+            let mut ch_inputs = Vec::with_capacity(chans.len());
+            for &ch in chans {
+                let c = &live[ch];
+                ch_inputs.push(QcChannelInput {
+                    spectrum: &self.scratch.s4_mutated[ch],
+                    scf: &self.scratch.s4_scf[ch],
+                    global_gain: self.scratch.s4_gain[ch],
+                    sfb_cnt: c.cnt,
+                    max_sfb_per_group: max_common,
+                    sfb_per_group: c.per,
+                    sfb_offsets: &c.offsets,
+                    block_type: seqs[ch] as i32,
+                    noise_nrg: noise,
+                    is_book: &self.scratch.books[ch],
+                    is_scale: &self.scratch.scales[ch],
+                    tns: &c.tns,
+                    seed_quant: Some(&self.scratch.s4_quant[ch]),
+                });
             }
-        };
-        let qc_inputs = [make_qc_input(0), make_qc_input(qc_second)];
+            per_el_channels.push(ch_inputs);
+        }
+        let single_element = elements.len() == 1;
+        let mut element_inputs: Vec<QcElementInput<'_>> = Vec::with_capacity(elements.len());
+        for (ei, desc) in elements.iter().enumerate() {
+            // Single-element mono/stereo keeps the legacy cap override path
+            // (`init.max_bits_el` test hooks; CBR frame envelope); multi-
+            // element frames use each element's `InitElementBits.maxBitsEl`.
+            let max_bits_el = if single_element {
+                budget.qc_max_bits_el
+            } else {
+                self.init.element_bits[ei].max_bits_el
+            };
+            let relative_bits_el = if single_element {
+                desc.relative_bits_q31
+            } else {
+                self.init.element_bits[ei].relative_bits_el
+            };
+            element_inputs.push(QcElementInput {
+                channels: per_el_channels[ei].as_slice(),
+                no_red_pe: pe_each[ei],
+                static_bits: static_bits_each[ei],
+                ms_digest: MsDigest::from_i32(ms_states[ei].digest).expect("ms digest range"),
+                max_bits_el,
+                relative_bits_el,
+            });
+        }
         #[cfg(test)]
-        let r22_dist_pre: Option<DistributeState> = if self.r22_capture && capture_primary {
-            Some(self.dist[ei])
+        let r22_dist_pre: Option<DistributeState> = if self.r22_capture {
+            Some(self.dist[0])
         } else {
             None
         };
         #[cfg(test)]
-        let r22_qc_pre: Option<(i32, i32)> = if self.r22_capture && capture_primary {
+        let r22_qc_pre: Option<(i32, i32)> = if self.r22_capture {
             Some((self.qc.bit_res_tot, self.qc.bit_res_tot_max))
         } else {
             None
         };
         let hdr_bits = self.header_bits();
-        let pe = self
-            .scratch
-            .pe_lane
-            .mirror_pe
-            .as_ref()
-            .expect("PE result produced on every arm");
-        let qc_out = match super::rate::qc_main_frame_slice(
+        let max_bit_fac = self.init.max_bit_fac;
+        let max_iterations = if self.fpe_cbr {
+            FPE_CBR_MAX_ITERS
+        } else {
+            MAX_ITERATIONS
+        };
+        let qc_out = match super::rate::qc_main_frame_multi(
             &mut self.qc,
-            &mut self.dist[ei],
-            &qc_inputs[..n],
-            pe.data.pe,
-            s1static,
-            ms_digest,
+            &mut self.dist,
+            &element_inputs,
             hdr_bits,
             budget.qc_max_bits,
             budget.qc_avg_bits_arg,
-            budget.qc_max_bits_el,
-            desc.relative_bits_q31,
-            self.init.max_bit_fac,
+            max_bit_fac,
             budget.qc_bit_res_mode,
             budget.cbr_params,
-            if self.fpe_cbr {
-                FPE_CBR_MAX_ITERS
-            } else {
-                MAX_ITERATIONS
-            },
+            max_iterations,
         ) {
             Ok(o) => o,
             Err(e) => {
@@ -4013,12 +4092,22 @@ impl StreamEncoder {
                 return Err(());
             }
         };
-        self.qc.bit_res_tot = qc_out.bit_res_tot;
-        let side_bits: i32 = qc_out.final_sections.iter().map(|s| s.side_info_bits).sum();
-        let huff_bits: i32 = qc_out.final_sections.iter().map(|s| s.huffman_bits).sum();
-        let scf_bits: i32 = qc_out
-            .final_sections
+        let side_bits: i32 = qc_out
+            .elements
             .iter()
+            .flat_map(|el| el.final_sections.iter())
+            .map(|s| s.side_info_bits)
+            .sum();
+        let huff_bits: i32 = qc_out
+            .elements
+            .iter()
+            .flat_map(|el| el.final_sections.iter())
+            .map(|s| s.huffman_bits)
+            .sum();
+        let scf_bits: i32 = qc_out
+            .elements
+            .iter()
+            .flat_map(|el| el.final_sections.iter())
             .map(|s| s.scalefac_bits)
             .sum();
         snap.side_bits += side_bits;
@@ -4028,146 +4117,176 @@ impl StreamEncoder {
         snap.tot_fill = qc_out.tot_fill_bits;
         snap.align = qc_out.align_bits;
         snap.total = qc_out.total_bits;
-        snap.npass = snap.npass.max(qc_out.passes.len());
-        let el_crash = qc_out
-            .passes
+        let npass = qc_out
+            .elements
             .iter()
+            .map(|el| el.passes.len())
+            .max()
+            .unwrap_or(0);
+        snap.npass = snap.npass.max(npass);
+        let el_crash = qc_out
+            .elements
+            .iter()
+            .flat_map(|el| el.passes.iter())
             .map(|p| p.crash)
             .max()
             .unwrap_or(-1);
         snap.crash = snap.crash.max(el_crash);
         #[cfg(test)]
         {
-            snap.gains.extend_from_slice(&qc_out.final_gains);
+            for el in &qc_out.elements {
+                snap.gains.extend_from_slice(&el.final_gains);
+            }
         }
-        snap.last_iterations = snap
-            .last_iterations
-            .max(qc_out.passes.last().expect("qc output has at least one pass").iterations);
+        let last_iterations = qc_out
+            .elements
+            .iter()
+            .filter_map(|el| el.passes.last())
+            .map(|p| p.iterations)
+            .max()
+            .unwrap_or(0);
+        snap.last_iterations = snap.last_iterations.max(last_iterations);
         snap.sum_bits += total_consumed_bits(
             qc_out.used_dyn_bits,
             qc_out.static_bits_used,
             0,
             GLOBAL_EXT_BITS,
-            self.header_bits(),
+            hdr_bits,
         );
-        snap.el_granted += qc_out.el_granted;
+        snap.el_granted += qc_out.elements.iter().map(|el| el.el_granted).sum::<i32>();
         snap.max_dyn += qc_out.max_dyn_bits;
         snap.total_avail = qc_out.total_avail;
         snap.static_used += qc_out.static_bits_used;
         #[cfg(test)]
         {
-            if self.r22_capture && capture_primary {
-                let dist_pre = r22_dist_pre.expect("r22 dist pre");
-                let (qc_pre, qc_max) = r22_qc_pre.expect("r22 qc pre");
-                let pad_pre = budget.pad_pre;
-                let s1 = r22_s1.expect("r22 s1");
-                let s2 = r22_s2.expect("r22 s2");
-                let s4 = r22_s4.expect("r22 s4");
-                let ats_frame_pre = s1.ats_pre.clone();
-                let ats_frame_post = s2.ats_post.clone();
-                let s6 = R22S6Cap {
-                    ch: chans
+            snap.section_books = qc_out
+                .elements
+                .iter()
+                .flat_map(|el| el.final_sections.iter())
+                .map(|s| {
+                    s.sections
                         .iter()
-                        .map(|&ch| {
-                            let c = &live[ch];
-                            R22S6Channel {
-                                spectrum: self.scratch.s4_mutated[ch].clone(),
-                                scf: self.scratch.s4_scf[ch].clone(),
-                                gain: self.scratch.s4_gain[ch],
-                                cnt: c.cnt,
-                                max: max_common,
-                                per: c.per,
-                                offsets: c.offsets.clone(),
-                                block_type: seqs[ch] as i32,
-                                is_book: self.scratch.books[ch].clone(),
-                                is_scale: self.scratch.scales[ch].clone(),
-                                tns: c.tns.clone(),
-                                seed_quant: Some(self.scratch.s4_quant[ch].clone()),
-                            }
-                        })
-                        .collect(),
-                    noise: noise.clone(),
-                    no_red_pe: pe.data.pe,
-                    static_bits: s1static,
-                    ms_digest: digest,
-                    glob_hdr: self.header_bits(),
-                    max_bits_frame: budget.qc_max_bits,
-                    max_bits_el: budget.qc_max_bits_el,
-                    relative: desc.relative_bits_q31,
-                    max_bit_fac: self.init.max_bit_fac,
-                    bit_res_mode: budget.qc_bit_res_mode,
-                    dist_pre,
-                    qc_pre,
-                    qc_max,
-                    dist_post: self.dist[ei],
-                    qc_post: qc_out.bit_res_tot,
-                    output: qc_out.clone(),
-                };
-                let acct = R22AcctCap {
-                    side: snap.side_bits,
-                    huff: snap.huff_bits,
-                    scf_bits: snap.scf_bits,
-                    used_dyn: snap.used_dyn,
-                    tot_fill: snap.tot_fill,
-                    align: snap.align,
-                    total: snap.total,
-                    npass: snap.npass,
-                    crash: snap.crash,
-                    gains: snap.gains.clone(),
-                    last_iterations: snap.last_iterations,
-                    sum_bits: snap.sum_bits,
-                    el_granted: snap.el_granted,
-                    max_dyn: snap.max_dyn,
-                    total_avail: snap.total_avail,
-                    static_used: snap.static_used,
-                    pad_pre,
-                    pad_post: self.padding_rest,
-                    bit_res_tot: qc_out.bit_res_tot,
-                    bit_res_max: qc_max,
-                };
-                let state = R22FrameState {
-                    ats_pre: ats_frame_pre,
-                    ats_post: ats_frame_post,
-                    dist_pre,
-                    dist_post: self.dist[ei],
-                    qc_pre,
-                    qc_max,
-                    qc_post: qc_out.bit_res_tot,
-                    pad_pre,
-                    pad_post: self.padding_rest,
-                };
-                snap.r22_cap = Some(R22Capture {
-                    engine: self.psy_engine,
-                    s1,
-                    s2,
-                    s4,
-                    s6,
-                    acct,
-                    state,
-                });
-            }
+                        .map(|sec| sec.code_book)
+                        .collect::<Vec<i32>>()
+                })
+                .collect();
         }
-        Ok(QcStageOut { qc_out })
+        #[cfg(test)]
+        if self.r22_capture {
+            let dist_pre = r22_dist_pre.expect("r22 dist pre");
+            let (qc_pre, qc_max) = r22_qc_pre.expect("r22 qc pre");
+            let pad_pre = budget.pad_pre;
+            let s1 = r22_s1.expect("r22 s1");
+            let s2 = r22_s2.expect("r22 s2");
+            let s4 = r22_s4.expect("r22 s4");
+            let ats_frame_pre = s1.ats_pre.clone();
+            let ats_frame_post = s2.ats_post.clone();
+            let chans = elements[0].channels;
+            let max_common = max_commons[0];
+            let s6 = R22S6Cap {
+                ch: chans
+                    .iter()
+                    .map(|&ch| {
+                        let c = &live[ch];
+                        R22S6Channel {
+                            spectrum: self.scratch.s4_mutated[ch].clone(),
+                            scf: self.scratch.s4_scf[ch].clone(),
+                            gain: self.scratch.s4_gain[ch],
+                            cnt: c.cnt,
+                            max: max_common,
+                            per: c.per,
+                            offsets: c.offsets.clone(),
+                            block_type: seqs[ch] as i32,
+                            is_book: self.scratch.books[ch].clone(),
+                            is_scale: self.scratch.scales[ch].clone(),
+                            tns: c.tns.clone(),
+                            seed_quant: Some(self.scratch.s4_quant[ch].clone()),
+                        }
+                    })
+                    .collect(),
+                noise: noise.clone(),
+                no_red_pe: pe_each[0],
+                static_bits: static_bits_each[0],
+                ms_digest: ms_states[0].digest,
+                glob_hdr: hdr_bits,
+                max_bits_frame: budget.qc_max_bits,
+                max_bits_el: element_inputs[0].max_bits_el,
+                relative: elements[0].relative_bits_q31,
+                max_bit_fac,
+                bit_res_mode: budget.qc_bit_res_mode,
+                dist_pre,
+                qc_pre,
+                qc_max,
+                dist_post: self.dist[0],
+                qc_post: qc_out.bit_res_tot,
+                output: qc_out.single_output(),
+            };
+            let acct = R22AcctCap {
+                side: snap.side_bits,
+                huff: snap.huff_bits,
+                scf_bits: snap.scf_bits,
+                used_dyn: snap.used_dyn,
+                tot_fill: snap.tot_fill,
+                align: snap.align,
+                total: snap.total,
+                npass: snap.npass,
+                crash: snap.crash,
+                gains: snap.gains.clone(),
+                last_iterations: snap.last_iterations,
+                sum_bits: snap.sum_bits,
+                el_granted: snap.el_granted,
+                max_dyn: snap.max_dyn,
+                total_avail: snap.total_avail,
+                static_used: snap.static_used,
+                pad_pre,
+                pad_post: self.padding_rest,
+                bit_res_tot: qc_out.bit_res_tot,
+                bit_res_max: qc_max,
+            };
+            let state = R22FrameState {
+                ats_pre: ats_frame_pre,
+                ats_post: ats_frame_post,
+                dist_pre,
+                dist_post: self.dist[0],
+                qc_pre,
+                qc_max,
+                qc_post: qc_out.bit_res_tot,
+                pad_pre,
+                pad_post: self.padding_rest,
+            };
+            snap.r22_cap = Some(R22Capture {
+                engine: self.psy_engine,
+                s1,
+                s2,
+                s4,
+                s6,
+                acct,
+                state,
+            });
+        }
+        Ok(qc_out)
     }
 
     /// Recycle per-element QC outputs into the shared QC pools. For the
     /// single-element (mono/stereo) path this is bit-identical to the former
-    /// per-channel recycle loop.
-    fn recycle_qc_outputs(&mut self, qc_outs: Vec<QcFrameOutput>) {
-        for mut qc_out in qc_outs {
-            let n_sections = qc_out.final_sections.len();
+    /// per-channel recycle loop; multi-element frames retain the last
+    /// element's buffers in the single-element pools (correctness does not
+    /// depend on pool reuse).
+    fn recycle_qc_outputs(&mut self, qc_out: QcMultiFrameOutput) {
+        for mut el_out in qc_out.elements {
+            let n_sections = el_out.final_sections.len();
             for ch in 0..n_sections {
                 if ch < self.qc.bc_scratch.sections_pool.len() {
-                    let taken = std::mem::take(&mut qc_out.final_sections[ch].sections);
+                    let taken = std::mem::take(&mut el_out.final_sections[ch].sections);
                     self.qc.bc_scratch.sections_pool[ch] = taken;
                 }
             }
-            self.qc.quants_pool = qc_out.final_quants;
-            self.qc.maxes_pool = qc_out.final_qmaxs;
-            self.qc.sections_outer_pool = std::mem::take(&mut qc_out.final_sections);
-            self.qc.gains_pool = std::mem::take(&mut qc_out.final_gains);
-            self.qc.max_sfb_pool = std::mem::take(&mut qc_out.final_max_sfb);
-            self.qc.passes_pool = std::mem::take(&mut qc_out.passes);
+            self.qc.quants_pool = el_out.final_quants;
+            self.qc.maxes_pool = el_out.final_qmaxs;
+            self.qc.sections_outer_pool = std::mem::take(&mut el_out.final_sections);
+            self.qc.gains_pool = std::mem::take(&mut el_out.final_gains);
+            self.qc.max_sfb_pool = std::mem::take(&mut el_out.final_max_sfb);
+            self.qc.passes_pool = std::mem::take(&mut el_out.passes);
         }
     }
 
@@ -4181,7 +4300,7 @@ impl StreamEncoder {
         out: &mut Vec<u8>,
         mut live: Vec<LiveChannel>,
         ms_states: Vec<ElementMsState>,
-        qc_outs: Vec<QcFrameOutput>,
+        qc_out: QcMultiFrameOutput,
         seqs: &[WindowSequence; MAX_TOTAL_CHANNELS],
         groupings: &[(u8, [u8; 4]); MAX_TOTAL_CHANNELS],
         budget: &FrameQcBudget,
@@ -4210,6 +4329,7 @@ impl StreamEncoder {
             self.scratch.gmasks[ch] = grouping_mask(n, &gl);
         }
         let write_res: Result<(), ()> = (|| {
+            let qc_outs = &qc_out.elements;
             let tns_cleared: Vec<[TnsChannel; 2]> = elements
                 .iter()
                 .map(|_| [TnsChannel::default(), TnsChannel::default()])
@@ -4300,36 +4420,14 @@ impl StreamEncoder {
                     channels: per_el_ch_inputs[ei].as_slice(),
                 });
             }
-            let single = elements.len() == 1;
-            let (raw_tot_fill, raw_align, raw_total, raw_max, raw_min) = if single {
-                let q = &qc_outs[0];
-                (
-                    q.tot_fill_bits,
-                    q.align_bits,
-                    q.total_bits,
-                    budget.raw_max_bits,
-                    budget.raw_min_bits,
-                )
-            } else {
-                // Temporary MC.2 multi-element frame assembly: zero global
-                // fill + byte alignment from the summed element static/dyn
-                // bits. MC.3 replaces this with frame-level fill/finalize and
-                // the real multi-element budget gate.
-                let sum_static: i32 = qc_outs.iter().map(|q| q.static_bits_used).sum();
-                let sum_dyn: i32 = qc_outs.iter().map(|q| q.used_dyn_bits).sum();
-                let fill = 0i32;
-                let align = (8 - ((sum_static + sum_dyn + GLOBAL_EXT_BITS) % 8)) % 8;
-                let total = sum_static + sum_dyn + GLOBAL_EXT_BITS + align;
-                let max = budget.raw_max_bits.max(total);
-                (fill, align, total, max, 0)
-            };
-            if !single {
-                snap.tot_fill = raw_tot_fill;
-                snap.align = raw_align;
-                snap.total = raw_total;
-                snap.static_used = qc_outs.iter().map(|q| q.static_bits_used).sum();
-                snap.used_dyn = qc_outs.iter().map(|q| q.used_dyn_bits).sum();
-            }
+            // Frame-level fill/finalize/bounds from the frame-level QC
+            // output (all element counts use the same real multi-element
+            // budget gate).
+            let raw_tot_fill = qc_out.tot_fill_bits;
+            let raw_align = qc_out.align_bits;
+            let raw_total = qc_out.total_bits;
+            let raw_max = budget.raw_max_bits;
+            let raw_min = budget.raw_min_bits;
             let raw_input = RawBlockInput {
                 elements: &elements_input,
                 tot_fill_bits: raw_tot_fill,
@@ -4390,7 +4488,7 @@ impl StreamEncoder {
         };
         snap.adts_len = adts_len;
         self.scratch.recycle_live_batch(&mut live);
-        self.recycle_qc_outputs(qc_outs);
+        self.recycle_qc_outputs(qc_out);
         Some(adts_len)
     }
 }
@@ -11678,6 +11776,241 @@ mod multichannel_mc2_tests {
             assert!(qs.notes.is_empty() && fs.notes.is_empty());
             assert!(qb.is_some(), "Q31 frame {f_idx}");
             assert!(fb.is_some(), "FPE frame {f_idx}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod multichannel_mc3_tests {
+    use super::*;
+    use crate::aac_enc::channel_map::ChannelMode;
+    use crate::aac_enc::config::{PsyEngineKind, TransportType, FRAME_LENGTH};
+
+    const ALL_MODES: [ChannelMode; 10] = [
+        ChannelMode::Mono,
+        ChannelMode::Stereo,
+        ChannelMode::ThreeChannels,
+        ChannelMode::FourChannels,
+        ChannelMode::FiveChannels,
+        ChannelMode::SixChannels51,
+        ChannelMode::SevenChannels61,
+        ChannelMode::EightChannels71,
+        ChannelMode::EightChannels71Back,
+        ChannelMode::EightChannels71TopFront,
+    ];
+
+    fn mixed_frame(channels: usize, frame: u32) -> Vec<[i16; 1024]> {
+        let mut out = vec![[0i16; 1024]; channels];
+        for (w, ch) in out.iter_mut().enumerate() {
+            let f = 180.0 + 97.0 * w as f64;
+            for (i, v) in ch.iter_mut().enumerate() {
+                let t = (frame as usize * 1024 + i) as f64;
+                *v = (7000.0 * (2.0 * std::f64::consts::PI * f * t / 48000.0).sin()) as i16;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn mc3_init_budgets_all_layouts_effective_channels_and_element_table() {
+        for mode in ALL_MODES {
+            let info = mode.info().expect("valid mode");
+            let channels = info.channels() as usize;
+            let eff = info.effective_channels() as i32;
+            let elements = mode.elements();
+            assert_eq!(elements.len() as u32, info.elements(), "{mode:?}");
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                // VBR-5 plane
+                let cfg = EncoderConfig::new(
+                    48000,
+                    channels as u32,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                )
+                .expect("cfg")
+                .with_vbr_mode(VbrMode::Vbr5)
+                .with_psy_engine(engine);
+                let enc = StreamEncoder::with_config_for_mode(cfg, mode);
+                assert_eq!(enc.init.bit_res, 6144 * eff, "{mode:?} {engine:?}");
+                assert!(
+                    enc.init.max_bits >= 6144 * eff,
+                    "{mode:?} {engine:?} max bits effective"
+                );
+                assert_eq!(
+                    enc.init.bit_distribution_mode,
+                    if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+                        1
+                    } else {
+                        0
+                    },
+                    "{mode:?} {engine:?} bitDistributionMode"
+                );
+                assert_eq!(enc.init.n_elements, elements.len(), "{mode:?}");
+                assert_eq!(enc.dist.len(), elements.len(), "{mode:?}");
+                let (default_m, default_e) = init_bits2pe_factor(false, false, 0, 1);
+                for (ei, desc) in elements.iter().enumerate() {
+                    let eb = enc.init.element_bits[ei];
+                    assert_eq!(
+                        eb.relative_bits_el, desc.relative_bits_q31,
+                        "{mode:?} el{ei} relative bits"
+                    );
+                    assert!(eb.ch_bitrate_el > 0, "{mode:?} el{ei} chBitrateEl");
+                    assert!(eb.max_bits_el > 0, "{mode:?} el{ei} maxBitsEl");
+                    assert_eq!(
+                        enc.dist[ei].bits2pe_factor_m, default_m,
+                        "{mode:?} el{ei} bits2pe_m"
+                    );
+                    assert_eq!(
+                        enc.dist[ei].bits2pe_factor_e, default_e,
+                        "{mode:?} el{ei} bits2pe_e"
+                    );
+                }
+                assert_eq!(enc.cbr_reservoir_bits, 0, "{mode:?}");
+
+                // CBR plane (64 kbit/s per effective channel, within range)
+                let target = 64_000u32 * eff as u32;
+                let cbr_cfg = EncoderConfig::new_cbr(
+                    48000,
+                    channels as u32,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                    target,
+                )
+                .expect("valid cbr cfg")
+                .with_psy_engine(engine);
+                let cenc = StreamEncoder::with_config_for_mode(cbr_cfg, mode);
+                let want_res = if engine == PsyEngineKind::Fpe {
+                    FPE_CBR_RESERVOIR_BITS_PER_EFF_CHAN * eff
+                } else {
+                    CBR_RESERVOIR_BITS_PER_EFF_CHAN * eff
+                };
+                assert_eq!(cenc.cbr_reservoir_bits, want_res, "{mode:?} {engine:?}");
+                assert_eq!(cenc.init.bit_res, want_res, "{mode:?} {engine:?}");
+                assert_eq!(
+                    cenc.init.bit_distribution_mode,
+                    if matches!(mode, ChannelMode::Mono | ChannelMode::Stereo) {
+                        1
+                    } else {
+                        0
+                    },
+                    "{mode:?} {engine:?} CBR dist mode"
+                );
+                assert_eq!(cenc.init.n_elements, elements.len(), "{mode:?}");
+                for (ei, desc) in elements.iter().enumerate() {
+                    assert_eq!(
+                        cenc.init.element_bits[ei].relative_bits_el, desc.relative_bits_q31,
+                        "{mode:?} CBR el{ei} relative bits"
+                    );
+                    assert!(
+                        cenc.init.element_bits[ei].max_bits_el > 0,
+                        "{mode:?} CBR el{ei} maxBitsEl"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mc3_multichannel_cbr_and_vbr_sanity_all_layouts_both_engines() {
+        for mode in ALL_MODES {
+            let info = mode.info().expect("valid mode");
+            let channels = info.channels() as usize;
+            let eff = info.effective_channels() as u32;
+            for engine in [PsyEngineKind::Q31, PsyEngineKind::Fpe] {
+                // VBR-5 end-to-end: frame-level QC accounting identities.
+                let vbr_cfg = EncoderConfig::new(
+                    48000,
+                    channels as u32,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                )
+                .expect("cfg")
+                .with_vbr_mode(VbrMode::Vbr5)
+                .with_psy_engine(engine);
+                let mut venc = StreamEncoder::with_config_for_mode(vbr_cfg, mode);
+                for f in 0..2u32 {
+                    let fresh = mixed_frame(channels, f);
+                    let (bytes, snap) = venc.step_frame(f, &fresh);
+                    assert!(
+                        snap.notes.is_empty(),
+                        "{mode:?} {engine:?} VBR f{f}: notes {:?}",
+                        snap.notes
+                    );
+                    assert_eq!(snap.crash, -1, "{mode:?} {engine:?} VBR f{f}");
+                    let bytes = bytes.unwrap_or_else(|| {
+                        panic!("{mode:?} {engine:?} VBR f{f}: no frame bytes")
+                    });
+                    assert!(!bytes.is_empty(), "{mode:?} {engine:?} VBR f{f}");
+                    assert_eq!(
+                        snap.total,
+                        (bytes.len() * 8) as i32,
+                        "{mode:?} {engine:?} VBR f{f}: raw total vs bytes"
+                    );
+                    assert_eq!(
+                        snap.static_used, snap.static_bits,
+                        "{mode:?} {engine:?} VBR f{f}: no-crash static identity"
+                    );
+                    assert!(
+                        snap.sum_bits <= snap.total_avail,
+                        "{mode:?} {engine:?} VBR f{f}: sum={} avail={}",
+                        snap.sum_bits,
+                        snap.total_avail
+                    );
+                    assert!(snap.el_granted > 0, "{mode:?} {engine:?} VBR f{f}");
+                    assert!(snap.max_dyn > 0, "{mode:?} {engine:?} VBR f{f}");
+                }
+
+                // CBR: frame-level fill/finalize must keep every raw frame
+                // inside its budget and the average delivered raw rate near
+                // the target once the reservoir reaches steady state. The
+                // reservoir starts half full, so early frames may undershoot
+                // the target while it fills to capacity (fine at 16 frames).
+                let target = 64_000u32 * eff;
+                let cbr_cfg = EncoderConfig::new_cbr(
+                    48000,
+                    channels as u32,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                    target,
+                )
+                .expect("valid cbr cfg")
+                .with_psy_engine(engine);
+                let mut cenc = StreamEncoder::with_config_for_mode(cbr_cfg, mode);
+                let mut raw_bits = 0i32;
+                let frames = 16u32;
+                for f in 0..frames {
+                    let fresh = mixed_frame(channels, f);
+                    let (bytes, snap) = cenc.step_frame(f, &fresh);
+                    assert!(
+                        snap.notes.is_empty(),
+                        "{mode:?} {engine:?} CBR f{f}: notes {:?}",
+                        snap.notes
+                    );
+                    let bytes = bytes.unwrap_or_else(|| {
+                        panic!("{mode:?} {engine:?} CBR f{f}: no frame bytes")
+                    });
+                    assert!(!bytes.is_empty(), "{mode:?} {engine:?} CBR f{f}");
+                    assert_eq!(
+                        snap.total,
+                        (bytes.len() * 8) as i32,
+                        "{mode:?} {engine:?} CBR f{f}: raw total vs bytes"
+                    );
+                    assert!(
+                        snap.sum_bits <= snap.total_avail,
+                        "{mode:?} {engine:?} CBR f{f}: sum={} avail={}",
+                        snap.sum_bits,
+                        snap.total_avail
+                    );
+                    raw_bits += snap.total;
+                }
+                let avg_raw = raw_bits as f64 / frames as f64;
+                let target_raw =
+                    target as f64 * 1024.0 / 48000.0 - 56.0;
+                assert!(
+                    avg_raw >= 0.5 * target_raw && avg_raw <= 1.5 * target_raw,
+                    "{mode:?} {engine:?}: CBR avg raw {avg_raw:.1} vs target {target_raw:.1}"
+                );
+            }
         }
     }
 }

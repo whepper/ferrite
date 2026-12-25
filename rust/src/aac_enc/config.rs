@@ -1939,6 +1939,67 @@ mod tests {
     }
 
     #[test]
+    fn mc3_cbr_target_validation_covers_all_channel_counts() {
+        // Channels 1..=8; effective channels exclude LFE (6 -> 5, 7 -> 6,
+        // 8 -> 7). Mono keeps its higher 256 kbit/s cap.
+        let expected_eff = [1u32, 2, 3, 4, 5, 5, 6, 7];
+        for (idx, &eff) in expected_eff.iter().enumerate() {
+            let channels = (idx + 1) as u32;
+            let min_ok = CBR_MIN_BITRATE_PER_CHANNEL * eff;
+            let max_ok = if channels == 1 {
+                CBR_MAX_BITRATE_MONO
+            } else {
+                CBR_MAX_BITRATE_PER_CHANNEL * eff
+            };
+            assert_eq!(
+                cbr_bitrate_range(channels),
+                (min_ok, max_ok),
+                "{channels}ch range"
+            );
+            for bps in [min_ok, max_ok] {
+                let cfg = EncoderConfig::new_cbr(
+                    48000,
+                    channels,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                    bps,
+                )
+                .unwrap_or_else(|e| panic!("{channels}ch {bps}: {e:?}"));
+                assert_eq!(cfg.nominal_bitrate(), bps, "{channels}ch {bps}");
+                assert_eq!(
+                    cfg.channel_bitrate(),
+                    bps / eff,
+                    "{channels}ch {bps} effective quotient"
+                );
+            }
+            for bps in [min_ok - 1, max_ok + 1] {
+                match EncoderConfig::new_cbr(
+                    48000,
+                    channels,
+                    FRAME_LENGTH,
+                    TransportType::Raw,
+                    bps,
+                )
+                .unwrap_err()
+                {
+                    ConfigError::UnsupportedBitrate {
+                        bitrate_bps,
+                        channels: err_ch,
+                        min_bps,
+                        max_bps,
+                    } => {
+                        assert_eq!(bitrate_bps, bps);
+                        assert_eq!(err_ch, channels);
+                        assert_eq!(min_bps, min_ok);
+                        assert_eq!(max_bps, max_ok);
+                    }
+                    other => panic!("{channels}ch {bps}: unexpected {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cbr_maps_to_nearest_psychoacoustic_profile() {
         // Constructed configs default to FPE. Targets at or above
         // 160 kbit/s per effective channel (320 kbit/s stereo) resolve to
