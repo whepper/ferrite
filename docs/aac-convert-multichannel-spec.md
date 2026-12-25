@@ -1,12 +1,12 @@
 # `aac-convert` Multichannel Extension — Tooling Specification
 
-**Status: DRAFT FOR OWNER REVIEW — REV 2 (2026-12-25). No implementation is authorized by this document.**
+**Status: OWNER ACCEPTED — REV 2 (2026-12-25). Implementation authorized via OD-AAC-CONVERT-MC-1 (bounded).**
 **Date:** 2026-12-25
 **Baseline:** `main @ 8a37d68` (`docs(aac_enc): mark MC.6 complete and close multichannel milestone`; Ferrite 2.1.0 release preparation; no tag/publish)
 **Revision note:** Rev 2 incorporates owner clarifications received 2026-12-25: HandBrake/video-pipeline use-case priority, a **multichannel audio-only** policy for >2-channel inputs (explicit skip of loudness/ReplayGain, source/user metadata, cover art, gapless signalling and album preparation, with a deliberate per-file notice), and a defined documentation work package. Lead-proposed resolutions of D1–D7 are recorded as the grantable decision set (owner may amend).
 **Scope:** `aac-convert` converter library and CLI (`rust/convert`). `ferrite-aac` encoder library is a dependency (multichannel MC.0–MC.6 complete); desktop GUI (`gui/`) and `tools/` are out of scope.
 **Discovery evidence:** [`docs/evidence/aac-convert-multichannel-discovery-2026-12-25.md`](evidence/aac-convert-multichannel-discovery-2026-12-25.md) (includes dated owner clarification/disposition section)
-**Authorization request:** [`docs/aac-convert-multichannel-od1-request.md`](aac-convert-multichannel-od1-request.md) (DRAFT, pending owner grant)
+**Authorization request:** [`docs/aac-convert-multichannel-od1-request.md`](aac-convert-multichannel-od1-request.md) — **GRANTED 2026-12-25 as written** (bounded implementation; decision set D1–D7; no tag/publish or release-version changes)
 
 ---
 

@@ -1,10 +1,10 @@
 # OD-AAC-CONVERT-MC-1 — Authorization Request: Multichannel `aac-convert` Library + CLI
 
-**Status: DRAFT — PENDING OWNER GRANT. No implementation is authorized by this document.**
+**Status: GRANTED 2026-12-25 as written — IMPLEMENTATION AUTHORIZED (bounded by this request)**
 **Date:** 2026-12-25
 **Request ID:** OD-AAC-CONVERT-MC-1
 **Milestone:** `aac-convert` multichannel extension, Rev 2 of [`docs/aac-convert-multichannel-spec.md`](aac-convert-multichannel-spec.md) (incorporates owner clarifications of 2026-12-25)
-**Baseline:** `main @ 8a37d68` (`docs(aac_enc): mark MC.6 complete and close multichannel milestone`; Ferrite 2.1.0 release preparation; no tag/publish)
+**Baseline:** `main @ 8507a04` (discovery, spec Rev 2, and OD request committed; encoder MC.0–MC.6 complete at `8a37d68`; Ferrite 2.1.0 release preparation; no tag/publish)
 **Prior evidence:** [`docs/evidence/aac-convert-multichannel-discovery-2026-12-25.md`](evidence/aac-convert-multichannel-discovery-2026-12-25.md) (discovery report plus dated owner clarification/disposition section)
 **Related accepted contract:** [`docs/aac-enc-multichannel-spec.md`](aac-enc-multichannel-spec.md) (encoder MC.0–MC.6 complete; D1 element ordering, D2 Raw-only configs 11/12/14, D3 WAV channel order)
 
@@ -195,4 +195,4 @@ If authorized, implementation will be delegated to an agreed subagent model (`op
 
 ## 10. Decision
 
-**PENDING — NOT AUTHORIZED.** Owner grants (or amends and grants, or declines) bounded authorization for OD-AAC-CONVERT-MC-1 with the resolved/proposed decision set D1–D7 in §3 (owner may amend any item in the grant). Until then the only artifacts are the read-only discovery report and the Rev 2 draft spec and this draft request; no production code, tests, manifests, or existing docs/indexes have been changed and nothing has been committed.
+**GRANTED 2026-12-25 as written** — owner selected "Grant OD-AAC-CONVERT-MC-1 as written" via digest decision on 2026-12-25. Bounded by the scope, decision set D1–D7, allowlist, regression gates, and stop conditions in this request, including the owner clarifications (HandBrake/video-pipeline focus; multichannel audio-only skipping loudness/ReplayGain, user tags, cover art, and gapless signalling; documentation work package WP5). No tag/publish or release-notes/version changes are authorized by this OD.
