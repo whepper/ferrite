@@ -54,7 +54,7 @@ toolchain = "stable"
 crate-type = ["lib"]
 
 [dependencies]
-itertools = "0.15.0"
+itertools = "0.16.0"
 # Pure-Rust deterministic f64 transcendentals (MIT, exact-pinned); replaces
 # platform libm calls on the encoder math path only, so encoder output is
 # byte-identical across targets for the pinned ADTS corpus. Converter
